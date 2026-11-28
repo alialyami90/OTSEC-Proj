@@ -533,7 +533,7 @@ func (r *Runtime) checkSensorAddrsAtLoad(st *sensorState) {
 	}
 }
 
-// sensorDecision is an accepted node.sensor_enrol as the manager decides
+// sensorDecision is an accepted enrolment request as the manager decides
 // it: the acceptance's decision_seq (its collector_seq, or repeat_of) and
 // payload hash, the payload's issued_at, and the verified body.
 type sensorDecision struct {
