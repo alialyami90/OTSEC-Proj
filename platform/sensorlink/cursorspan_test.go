@@ -202,7 +202,8 @@ func jsonClone(c *Cursor) *Cursor {
 // "a cursor of run """.
 func TestCursorCloneFarFloor(t *testing.T) {
 	far := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC).Add(HeartbeatGapMax + MaxSkew)
-	c := &Cursor{Generation: 2, RunCounter: 5, RunID: testRun, Taken: 1, Digest: testDigest, M: far, DropsDriver: ptr(uint64(3)),
+	c := &Cursor{Generation: 2, RunCounter: 5, RunID: testRun, Taken: 1, Digest: testDigest, M: far,
+		FramesOutgoing: ptr(uint64(1)), DropsHolder: ptr(uint64(2)), FramesOverlong: ptr(uint64(4)), DropsDriver: ptr(uint64(3)),
 		Spans: []HeldSpan{{FromUTC: "2026-11-07T09:00:00Z", ToUTC: "9999-12-31T23:59:59.999999999Z", CutUTC: "2026-11-07T10:00:00Z"}},
 		Prior: &HeldPrior{PreviousEnd: "clean", StartedBy: "agent", Spans: []HeldSpan{}},
 		Held:  &HeldGap{From: t0, To: t0, Cause: CauseSilent, Causes: 1, Gaps: 1}, Ifaces: []IfaceMark{{Packets: 1, RiseUTC: t0}}}
@@ -210,8 +211,10 @@ func TestCursorCloneFarFloor(t *testing.T) {
 	if !reflect.DeepEqual(got, c) {
 		t.Fatalf("clone %+v, want %+v", got, c)
 	}
-	got.Spans[0].Owed, *got.DropsDriver, got.Prior.RunsSkipped, got.Held.Gaps, got.Ifaces[0].Packets = true, 9, 9, 9, 9
-	if c.Spans[0].Owed || *c.DropsDriver != 3 || c.Prior.RunsSkipped != 0 || c.Held.Gaps != 1 || c.Ifaces[0].Packets != 1 {
+	got.Spans[0].Owed, got.Prior.RunsSkipped, got.Held.Gaps, got.Ifaces[0].Packets = true, 9, 9, 9
+	*got.FramesOutgoing, *got.DropsHolder, *got.FramesOverlong, *got.DropsDriver = 9, 9, 9, 9
+	if c.Spans[0].Owed || c.Prior.RunsSkipped != 0 || c.Held.Gaps != 1 || c.Ifaces[0].Packets != 1 ||
+		*c.FramesOutgoing != 1 || *c.DropsHolder != 2 || *c.FramesOverlong != 4 || *c.DropsDriver != 3 {
 		t.Fatalf("the clone shares memory with the original: %+v", c)
 	}
 	near := *c

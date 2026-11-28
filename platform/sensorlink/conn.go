@@ -149,7 +149,7 @@ type HeldPrior struct {
 // digest, the heartbeat baselines, and its spans and prior. It holds one run: what an earlier run owed is
 // written before row 6's save replaces it (D1's ruling on #732). Its
 // stored form is section 1.4's text form (cursorform.go); the JSON tags
-// serve clone only.
+// serve only the tests' JSON form of a cursor (jsonClone, mustJSON).
 type Cursor struct {
 	Generation uint64 `json:"generation"`
 	RunCounter uint64 `json:"run_counter"`
