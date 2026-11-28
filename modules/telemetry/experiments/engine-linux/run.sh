@@ -264,10 +264,14 @@ fi
 # HR25-S5 (D4-132 item 8.5; design section 2.10): S5's measurement of the
 # cost per fragment, on C2A with the shipped script, over the captures that
 # zeek-patch/hr25_s5.py writes from D6's builders, as D6's s5- rows state.
-# Every timed run loads the same scripts: probe.zeek, zeek-patch/viol.zeek,
-# A's script part zeek-patch/resync.zeek, and zeek-patch/s5cpu.zeek, which
-# loads misc/loaded-scripts and writes the process's own CPU time at
-# zeek_done. Each run is one fresh Zeek process in its own container under
+# Every timed run loads the same scripts, those s5-metric names: probe.zeek,
+# zeek-patch/viol.zeek, A's script part zeek-patch/resync.zeek, and
+# misc/loaded-scripts by its absolute path in the image. Its configuration
+# s5-r<k> makes in-container.sh read the zeek -r process's CPU time after it
+# exits (s5cpu; D1's ruling 7244660844 on #812, item 1). The report copies
+# C2A's lines of WORK/zeek-build.txt, which build.sh wrote in this job, and
+# the mount check's search-path and hash-set lines over every run.
+# Each run is one fresh Zeek process in its own container under
 # mountcheck.py's rules, rounds of every capture s5-runs times. A watchdog
 # kills a run's container at hr25_s5.py's time limit; a capture's later runs
 # are skipped after its first run that did not end with exit 0. Each run's
@@ -300,7 +304,8 @@ if [ "$mode" = hr25-s5 ]; then
       rc=0
       mc_run --network none -v "$u/pcaps/$c:/pcaps:ro" -v "$u/out:/out" -v "$here:/exp:ro" \
         "$HR25_C2A_IMAGE" sh /exp/in-container.sh zeek "$cfg" "/pcaps/$c.pcap" \
-        /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek /exp/zeek-patch/s5cpu.zeek \
+        /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \
+        /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek \
         >> "$u/engine.log" || rc=$?
       kill "$dog" 2> /dev/null || true
       wait "$dog" 2> /dev/null || true
@@ -320,10 +325,13 @@ if [ "$mode" = hr25-s5 ]; then
   { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
     echo "S5's captures, written by zeek-patch/hr25_s5.py from D6's builders; no GT-PCAP capture and no D6 case."
     echo "Causes, counts, weird names and CPU times only (D4-132 items 3 and 5.1)."; echo
-    python3 -I "$s5py" check "$u/pcaps" "$u/readings" || rc=$?
+    python3 -I "$s5py" build "$work/zeek-build.txt" || rc=1
+    echo
+    python3 -I "$s5py" check "$u/pcaps" "$u/readings" || rc=1
     echo; cat "$work/mountcheck-$mode.md"
     echo "mount check: $(cat "$u"/meta/*/*/mount.txt | grep -c 'container(s) checked; every rule held') run(s), each"
     echo "checked by its own record right after its container exited, before its output was read"
+    python3 -I "$s5py" mounts "$u/meta"
     echo; echo "The check's record, one line per container:"; echo; echo '```'
     cat "$u"/meta/*/*/mount.txt | sed -n '/^```$/,/^```$/p' | grep -v '^```$'
     echo '```'; } > "$work/hr25-s5.md"

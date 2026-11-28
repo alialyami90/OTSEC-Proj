@@ -16,16 +16,19 @@ counts and weird names (D4-132 items 3 and 5.1): the last resync row of
 each end in otsec_probe.log, its budget rows, its fc rows as a count and a
 hash of the sequence per end, weird.log's dnp3_ names, the rows of
 otsec_viol.log as a count, loaded_scripts.log's script names (the proof
-that the shipped script was loaded), and otsec_s5_cpu.log, which
-s5cpu.zeek writes. No reason, message or payload text is read.
+that the shipped script, viol.zeek with it, was loaded), and the two
+`times` readings in-container.sh writes. No reason, message or payload text
+is read. A run that did not end with exit 0 is read for its status and
+duration only; on a run that did, a log line that does not parse refuses
+the run (D1's ruling 7244660844 on #812, item 3).
 
-The CPU time is the zeek process's own, read inside its container by the
-process itself: s5cpu.zeek's zeek_done handler, at the lowest priority,
-calls get_proc_stats(), whose user_time and system_time are getrusage
-(RUSAGE_SELF) and so cover every thread of the process. Zeek raises
-zeek_done after done_with_network has drained every session, so every
-analyzer's work, the end rows included, is in it; the log manager's final
-flush after it is not.
+The CPU time is the zeek -r process's, read inside its container after it
+exits by its parent shell (in-container.sh's s5cpu, D1's ruling item 1):
+the shell's `times` before and after the one child, whose second line is
+the user and system time of its waited-for children. The difference covers
+every thread of the process from its start to its exit, so the writers'
+last rows, the managers' shutdown and the teardown after zeek_done are in
+it. `times` counts in clock ticks (1/100 s on Linux).
 
 Evidence class: the builds and the judge are `desk` until a run that D1
 dispatches; its result is `simulated` (CI-Linux).
@@ -36,17 +39,22 @@ Usage: python -I hr25_s5.py write PCAPS        the captures and PCAPS/plan.json
        python -I hr25_s5.py reduce OUT META    one run's reading, as JSON, on stdout
        python -I hr25_s5.py ended READING      exit 0 when that run ended with exit 0
        python -I hr25_s5.py check PCAPS READINGS    the report; exit 0 only when S5 concludes
+       python -I hr25_s5.py build RECORD       C2A's lines of build.sh's record; exit 1 if one is missing
+       python -I hr25_s5.py mounts META        the mount check's search-path and hash-set lines over every run
 """
 import hashlib
 import json
 import os
+import re
 import statistics
 import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "..", "..", "tests", "integration", "gt_pcap"))
+sys.path.insert(0, HERE)
 import dnp3  # noqa: E402
+import hr25_unit  # noqa: E402
 import pcapfile  # noqa: E402
 import resync_cases as rc  # noqa: E402
 import synth  # noqa: E402
@@ -57,19 +65,18 @@ RUNS = int(COND["s5-runs"]["value"])
 RATIO = float(COND["val-ratio"]["value"])
 LEG = float(COND["s5-sensitivity"]["value"])
 # The time the harness gives one run (s5-metric: "the time the harness gives
-# each run, short of the job's"). The job's 330 minutes hold the build
-# (about 25 minutes, D4-132 item 2.2), 147 runs at up to 60 s each, and one
-# run cut at this limit on each of the sixteen inputs, since a capture's
-# later runs are skipped after its first run that does not end with exit 0
-# (test_hr25_s5.py). A run cut at 300 s is at least 5 times a baseline that
-# takes up to 60 s, so the cut itself never turns a ratio within val-ratio
-# into one above it unless the baseline is slower than that; the report
-# gives each cut run's duration.
-LIMIT_S = 300
+# each run, short of the job's"; D1's ruling 7244660844 on #812, item 2).
+# Every one of the dispatch's 147 runs at this limit, plus each run's
+# overhead (the container's check, start and removal, and its reading), the
+# build, and the captures' writing, the check's controls and the report,
+# fit the job's 330 minutes (test_hr25_s5.py, with the allowances it
+# states). A cut run is judged above val-ratio, so a lower limit cannot
+# understate a cost; it can judge above an input whose ratio a baseline
+# slower than LIMIT_S / val-ratio would have allowed, which fails safe. The
+# report gives each cut run's duration.
+LIMIT_S = 100
 UDP_MAX, TCP_MAX = 1472, 1460
-CAUSES = ["magic", "header_crc", "link_length", "chunk_crc", "embedded_header", "first_chunk_missing",
-          "fir_restart", "transport_seq", "fragment_limit", "app_parse", "gap", "truncated", "budget",
-          "invariant"]
+CAUSES = hr25_unit.CAUSES
 HEADER = "s5-header"
 L4S = ("udp", "tcp")
 DPD_BUFFER, DPD_PACKETS = 1024, 100   # test_hr25_unit.py's attachment check (#807)
@@ -327,10 +334,17 @@ def attach_ok(path):
 # --- one run's reading ----------------------------------------------------------
 
 def jlines(path):
+    """A log's JSON rows. ValueError when its last line is cut: it does not
+    end in a newline, or does not parse (a cut write ends the file)."""
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as fh:
-        return [ln for ln in fh if ln.startswith("{")]
+        lines = fh.readlines()
+    if lines and not lines[-1].endswith("\n"):
+        raise ValueError(f"{os.path.basename(path)}: its last line is cut")
+    if lines and lines[-1].startswith("{"):
+        json.loads(lines[-1])
+    return [ln for ln in lines if ln.startswith("{")]
 
 
 def text(path):
@@ -340,9 +354,30 @@ def text(path):
         return fh.read().strip()
 
 
+TIMES = re.compile(r"(\d+)m\s*([0-9.]+)s")
+
+
+def children_cpu(path):
+    """The second line of a `times` reading, user plus system seconds of the
+    shell's waited-for children (dash prints 0m1.230000s, bash 0m1.230s)."""
+    t = text(path)
+    v = [int(m) * 60 + float(s) for m, s in TIMES.findall(t or "")]
+    return v[2] + v[3] if len(v) == 4 else None
+
+
+def cpu_time(d):
+    """The zeek -r process's CPU time: in-container.sh's reading after it
+    exited less its reading before it started."""
+    a, b = children_cpu(os.path.join(d, "times-before")), children_cpu(os.path.join(d, "times-after"))
+    return None if a is None or b is None else b - a
+
+
 def reduce(d, meta):
     """One run's reading: its end, its CPU time, its proof, and its counts.
-    d is the run's output folder, meta the harness's record of it."""
+    d is the run's output folder, meta the harness's record of it. A run that
+    did not end with exit 0 is read for its status and duration only (its
+    logs may end in a cut line); on one that did, a line that does not parse
+    marks the run unreadable, which refuses it."""
     code = text(os.path.join(d, "exit-code"))
     if code is not None:
         status = code
@@ -352,15 +387,21 @@ def reduce(d, meta):
         status = f"no exit code (container exit {text(os.path.join(meta, 'container-exit'))})"
     wall = text(os.path.join(meta, "wall-ms"))
     r = dict(status=status, wall_ms=int(wall) if wall and wall.isdigit() else None)
-    scripts = [json.loads(x).get("name", "").strip() for x in jlines(os.path.join(d, "loaded_scripts.log")) or []]
-    r["proof"] = (any(s.endswith("/probe.zeek") for s in scripts)
-                  and any(s.endswith("/zeek-patch/resync.zeek") for s in scripts))
-    cpu = text(os.path.join(d, "otsec_s5_cpu.log"))
+    if status != "0":
+        return r
     try:
-        u, s = (float(x) for x in cpu.split())
-        r["cpu"] = u + s
-    except (AttributeError, ValueError):
-        r["cpu"] = None
+        return logs(d, r)
+    except ValueError:
+        return dict(r, proof=False, cpu=None, unreadable=True)
+
+
+def logs(d, r):
+    """An exit-0 run's reading from its logs; ValueError on a line that does
+    not parse."""
+    scripts = [json.loads(x).get("name", "").strip() for x in jlines(os.path.join(d, "loaded_scripts.log")) or []]
+    r["proof"] = all(any(s.endswith(x) for s in scripts)
+                     for x in ("/probe.zeek", "/zeek-patch/resync.zeek", "/zeek-patch/viol.zeek"))
+    r["cpu"] = cpu_time(d)
     counts = {"m": [0] * len(CAUSES), "o": [0] * len(CAUSES)}
     scanned, fc, budget, rows = {"m": 0, "o": 0}, {"m": [], "o": []}, 0, 0
     for x in jlines(os.path.join(d, "otsec_probe.log")) or []:
@@ -491,6 +532,8 @@ def judge(plan, readings, pcaps):
     ms = {c: measure(plan[c], readings.get(c, [None] * RUNS), os.path.join(pcaps, c, c + ".pcap")) for c in names()}
     hdr = ms[HEADER]
     unjudged = []
+    if hdr["invalid"]:
+        unjudged.append(f"{HEADER}: invalid ({hdr['invalid']})")
     for c in names():
         if c.startswith("s5-in"):
             continue
@@ -504,7 +547,7 @@ def judge(plan, readings, pcaps):
         b, g = ms[f"s5-base-{t}"], ms[f"s5-leg-{t}"]
         if g["invalid"]:
             unjudged.append(f"s5-leg-{t}: invalid")
-        if b["median"] is None or g["median"] is None or hdr["median"] is None:
+        if b["median"] is None or g["median"] is None or hdr["median"] is None or b["invalid"] or g["invalid"]:
             legs[t] = None
             continue
         nb, ng = net(b, hdr), net(g, hdr)
@@ -547,35 +590,40 @@ def secs(x):
     return "-" if x is None else f"{x:.6f}"
 
 
+def shown_net(m, hdr):
+    """A capture's net median as the report prints it: none for a capture
+    that reads invalid (D3's N1 on #812), or that was not measured."""
+    return None if m["invalid"] or m["median"] is None or hdr is None else m["median"] - hdr
+
+
 def report(plan, readings, pcaps, env=None):
     env = os.environ if env is None else env
     ms, verdicts, legs, unjudged, concluded = judge(plan, readings, pcaps)
-    hdr = ms[HEADER]["median"]
+    h = ms[HEADER]
+    hdr = h["median"]
     out = ["Each input's and each baseline's validity is read first, from every run's own output; a time is judged "
-           "only after it. CPU time: user plus system of the zeek process, read by the process itself at zeek_done "
-           f"(s5cpu.zeek). Each median is of {RUNS} fresh processes; the header-only median is subtracted from each "
-           f"other median. Time limit per run: {LIMIT_S} s.", "",
+           "only after it. CPU time: user plus system of the zeek -r process, read after it exited by its parent "
+           f"shell inside the container (in-container.sh's s5cpu). Each median is of {RUNS} fresh processes; the "
+           f"header-only median is subtracted from each other median. Time limit per run: {LIMIT_S} s.", "",
            f"Runner: ImageOS {env.get('ImageOS', '-')}, ImageVersion {env.get('ImageVersion', '-')}; "
            f"C2A {env.get('HR25_C2A_IMAGE', '-')}", "",
-           f"Header-only capture: median {secs(hdr)} s", "",
+           f"Header-only capture: {h['invalid'] or 'valid'}; median {secs(None if h['invalid'] else hdr)} s", "",
            "| input | transport | validity | net median (s) | baseline's net median (s) | ratio and verdict |",
            "| --- | --- | --- | --- | --- | --- |"]
     for t in L4S:
-        b = ms[f"s5-base-{t}"]
-        nb = None if b["median"] is None or hdr is None else b["median"] - hdr
+        nb = shown_net(ms[f"s5-base-{t}"], hdr)
         for n in range(1, 9):
             m = ms[f"s5-in{n}-{t}"]
-            nm = None if m["median"] is None or hdr is None else m["median"] - hdr
-            out.append(f"| ({n}) | {t} | {m['invalid'] or 'valid'} | {secs(nm)} | {secs(nb)} | {verdicts[n, t]} |")
+            out.append(f"| ({n}) | {t} | {m['invalid'] or 'valid'} | {secs(shown_net(m, hdr))} | {secs(nb)} | "
+                       f"{verdicts[n, t]} |")
     out += ["", "| baseline | validity | net median (s) |", "| --- | --- | --- |"]
     for c in (f"s5-{k}-{t}" for k in ("base", "leg") for t in L4S):
         m = ms[c]
-        out.append(f"| {c} | {m['invalid'] or 'valid'} | "
-                   f"{secs(None if m['median'] is None or hdr is None else m['median'] - hdr)} |")
+        out.append(f"| {c} | {m['invalid'] or 'valid'} | {secs(shown_net(m, hdr))} |")
     out.append("")
     for t in L4S:
         leg = legs[t]
-        out.append(f"Sensitivity leg, {t}: " + ("not measured" if leg is None else
+        out.append(f"Sensitivity leg, {t}: " + ("not measured, or a capture reads invalid" if leg is None else
                                                 f"baseline {secs(leg[0])} s, twice its sessions {secs(leg[1])} s, "
                                                 f"{leg[2]!r} (at least {LEG})"))
     out += ["", "| capture | SHA-256 | file octets | octets (s5-size) | packets |", "| --- | --- | --- | --- | --- |"]
@@ -586,11 +634,56 @@ def report(plan, readings, pcaps, env=None):
     bad = [(c, k, r) for c in names() for k, r in enumerate(readings.get(c, []), 1) if r and r["status"] != "0"]
     out += [f"- {c} run {k}: {r['status']}, {r['wall_ms']} ms" for c, k, r in bad] or ["- none"]
     refused = [(c, ms[c]["refused"]) for c in names() if ms[c]["refused"]]
-    out += ["", "Runs refused (no proof that the shipped script was loaded, or no CPU time): "
+    out += ["", "Runs refused (no proof that the shipped script was loaded, no CPU time, or a log line that does not "
+            "parse): "
             + (", ".join(f"{c} {k}" for c, k in refused) or "none")]
     out += ["", "No ratio of this dispatch is judged: " + "; ".join(unjudged) if unjudged else
             "", "S5 " + ("concludes." if concluded else "stays open (s5-conclusion).")]
     return "\n".join(out) + "\n", concluded
+
+
+def record_lines(text_):
+    """C2A's lines of build.sh's record (D7's N1 on #812): the tarball's,
+    both patches', and the `## c2a` section's heading and zeek binary
+    SHA-256. Returns (lines, what is missing)."""
+    lines = text_.split("\n")
+    out = [ln for ln in lines if ln.startswith(("tarball: ", "patch: "))]
+    sec = False
+    for ln in lines:
+        if ln.startswith("## "):
+            sec = ln.startswith("## c2a: ")
+            if sec:
+                out.append(ln)
+        elif sec and ln.startswith("zeek binary sha256: "):
+            out.append(ln)
+    want = [("tarball: ", 1), ("patch: ", 2), ("## c2a: ", 1), ("zeek binary sha256: ", 1)]
+    missing = [w for w, k in want if sum(ln.startswith(w) for ln in out) != k]
+    return out, missing
+
+
+MOUNT = re.compile(r"mount check, (/\S*): (.*)")
+HASH_SET = re.compile(r"hash set (\S+) in (\d+) container\(s\)")
+
+
+def mount_lines(texts):
+    """The mount check's search-path lines and its hash set per mount
+    destination, over every run's own record (D6's N4 on #812): each
+    distinct search-path line with its runs, and each destination's
+    distinct hash sets with their containers."""
+    paths, sets = {}, {}
+    for t in texts:
+        for ln in t.split("\n"):
+            if ln.startswith("mount check, search path from "):
+                paths[ln] = paths.get(ln, 0) + 1
+                continue
+            m = MOUNT.fullmatch(ln)
+            if m:
+                s = sets.setdefault(m.group(1), {})
+                for h, c in HASH_SET.findall(m.group(2)):
+                    s[h] = s.get(h, 0) + int(c)
+    return ([f"{ln}; in {n} run(s)" for ln, n in sorted(paths.items())]
+            + [f"mount check, {dst}: " + "; ".join(f"hash set {h} in {c} container(s)" for h, c in sorted(s.items()))
+               for dst, s in sorted(sets.items())])
 
 
 def load_readings(d):
@@ -627,6 +720,21 @@ def main(argv):
         text_, concluded = report(plan, load_readings(argv[2]), argv[1])
         sys.stdout.write(text_)
         return 0 if concluded else 1
+    elif argv[:1] == ["build"] and len(argv) == 2:
+        lines, missing = record_lines(text(argv[1]) or "")
+        print("C2A's build (zeek-build.txt):")
+        print("\n".join(lines))
+        if missing:
+            print("the build record lacks: " + ", ".join(m.strip() for m in missing))
+            return 1
+    elif argv[:1] == ["mounts"] and len(argv) == 2:
+        texts = []
+        for c in sorted(os.listdir(argv[1])):
+            for cfg in sorted(os.listdir(os.path.join(argv[1], c))):
+                p = os.path.join(argv[1], c, cfg, "mount.txt")
+                if os.path.exists(p):
+                    texts.append(text(p))
+        print("\n".join(mount_lines(texts)))
     else:
         sys.exit(__doc__)
     return 0

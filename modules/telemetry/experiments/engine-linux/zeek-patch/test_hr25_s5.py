@@ -11,6 +11,7 @@ below its bound. Evidence class: `desk`.
 
 Run: python -m pytest -q modules/telemetry/experiments/engine-linux/zeek-patch/test_hr25_s5.py
 """
+import hashlib
 import json
 import os
 import shutil
@@ -222,12 +223,16 @@ WRONG = [
     (2, lambda r: bump(r, "m", "fir_restart")),
     (2, lambda r: dict(r, fc={"m": [r["fc"]["m"][0] + 1, r["fc"]["m"][1]], "o": r["fc"]["o"]})),
     (3, lambda r: bump(r, "m", "first_chunk_missing", -1)),
+    (3, lambda r: dict(r, budget_rows=1)),
     (4, lambda r: dict(r, budget_rows=1)),
     (5, lambda r: bump(r, "m", "header_crc")),
     (5, lambda r: dict(r, scanned={"m": r["scanned"]["m"] - 1, "o": 0})),
     (5, lambda r: bump(r, "o", "magic")),
+    (5, lambda r: dict(r, budget_rows=1)),
     (6, lambda r: bump(r, "m", "link_length", -1)),
     (6, lambda r: dict(r, budget_rows=1)),
+    (6, lambda r: dict(r, scanned={"m": r["scanned"]["m"] + 1, "o": 0})),
+    (6, lambda r: bump(r, "o", "magic")),
     (7, lambda r: bump(r, "m", "embedded_header", -1)),
     (8, lambda r: bump(r, "m", "transport_seq", -1)),
     (8, lambda r: bump(r, "m", "first_chunk_missing")),
@@ -243,6 +248,9 @@ def test_an_input_whose_counts_do_not_match_its_build_reads_invalid(built, n, wr
         ms, verdicts, _, _, concluded = s5.judge(plan, rd, pcaps)
         assert ms[f"s5-in{n}-{t}"]["invalid"].startswith("run 4: ") and verdicts[n, t] == "invalid: not judged"
         assert not concluded
+        # D3's N1 on #812: an invalid capture's net median is printed as -.
+        row = next(x for x in s5.report(plan, rd, pcaps, env={})[0].split("\n") if x.startswith(f"| ({n}) | {t} |"))
+        assert row.split(" | ")[3] == "-", row
 
 
 def test_an_input_built_wrong_in_its_bytes_reads_invalid(built, tmp_path):
@@ -283,15 +291,27 @@ def test_a_baseline_with_one_bad_chunk_crc_reads_invalid(built):
                 assert all(verdicts[n, t].startswith("its baseline is invalid") for n in range(1, 9))
             else:
                 assert any("leg" in x and "invalid" in x for x in unjudged)
-            # Each fact alone reads invalid too.
+            assert f"| {name} | {ms[name]['invalid']} | - |" in s5.report(plan, rd, pcaps, env={})[0]
+            # Each fact alone reads invalid too, a cause on o among them (D6's N1 on #812).
             for one in ({"weirds": {"dnp3_x": 1}}, {"viol": 1}):
                 rd = with_leg(all_good(plan), plan)
                 rd[name][2].update(one)
                 assert s5.judge(plan, rd, pcaps)[0][name]["invalid"]
+            rd = with_leg(all_good(plan), plan)
+            bump(rd[name][2], "o", "chunk_crc")
+            assert "o chunk_crc 1" in s5.judge(plan, rd, pcaps)[0][name]["invalid"]
 
 
-def write_run(d, meta, status="0", cpu=(0.5, 0.25), scripts=("/exp/probe.zeek", "/exp/zeek-patch/resync.zeek"),
-              probe=(), weirds=(), viol=0):
+SCRIPTS = ("/exp/probe.zeek", "/exp/zeek-patch/viol.zeek", "/exp/zeek-patch/resync.zeek")
+
+
+def times_text(shell, children):
+    """A `times` reading as dash prints it: the shell's user and system
+    seconds, then its waited-for children's."""
+    return "".join("%dm%.6fs %dm%.6fs\n" % (int(u // 60), u % 60, int(s // 60), s % 60) for u, s in (shell, children))
+
+
+def write_run(d, meta, status="0", cpu=(0.5, 0.25), scripts=SCRIPTS, probe=(), weirds=(), viol=0):
     os.makedirs(d, exist_ok=True)
     os.makedirs(meta, exist_ok=True)
     if status is not None:
@@ -301,7 +321,9 @@ def write_run(d, meta, status="0", cpu=(0.5, 0.25), scripts=("/exp/probe.zeek", 
         for x in ("/usr/local/zeek/share/zeek/base/init-bare.zeek",) + tuple(scripts):
             fh.write(json.dumps({"name": "  " + x}) + "\n")
     if cpu is not None:
-        open(os.path.join(d, "otsec_s5_cpu.log"), "w").write("%.6f %.6f\n" % cpu)
+        # in-container.sh's two readings: the basename and mkdir before zeek are in both.
+        open(os.path.join(d, "times-before"), "w").write(times_text((0.01, 0.0), (0.02, 0.01)))
+        open(os.path.join(d, "times-after"), "w").write(times_text((0.01, 0.0), (0.02 + cpu[0], 0.01 + cpu[1])))
     with open(os.path.join(d, "otsec_probe.log"), "w") as fh:
         for r in probe:
             fh.write(json.dumps(r, separators=(",", ":")) + "\n")
@@ -326,7 +348,7 @@ def test_reduce_reads_counts_proof_and_cpu_and_no_text(tmp_path):
              {"kind": "resync", "why": "overflow", "overflow": 5, "is_orig": True}]
     write_run(str(d), str(meta), probe=probe, weirds=["dnp3_a", "dnp3_a", "other"], viol=2)
     r = s5.reduce(str(d), str(meta))
-    assert r["status"] == "0" and r["proof"] and r["cpu"] == 0.75 and r["wall_ms"] == 1234
+    assert r["status"] == "0" and r["proof"] and r["cpu"] == pytest.approx(0.75) and r["wall_ms"] == 1234
     assert r["counts"]["m"][s5.CAUSES.index("chunk_crc")] == 3 and r["scanned"]["m"] == 40
     assert r["counts"]["o"][s5.CAUSES.index("magic")] == 2 and r["budget_rows"] == 1
     assert r["fc"]["m"] == s5.fc_digest([250]) and r["fc"]["o"] == s5.fc_digest([251])
@@ -341,23 +363,72 @@ def test_reduce_on_a_run_that_left_nothing(tmp_path):
     meta.mkdir()
     (meta / "container-exit").write_text("137\n")
     r = s5.reduce(str(tmp_path / "none"), str(meta))
-    assert r["status"] == "no exit code (container exit 137)" and not r["proof"] and r["cpu"] is None
+    assert r == {"status": "no exit code (container exit 137)", "wall_ms": None}
     (meta / "killed").write_text("")
     assert s5.reduce(str(tmp_path / "none"), str(meta))["status"] == "killed at the time limit"
     d = tmp_path / "bad"
     write_run(str(d), str(meta))
-    (d / "otsec_s5_cpu.log").write_text("not a number\n")
+    (d / "times-after").write_text("not a reading\n")
+    assert s5.reduce(str(d), str(meta))["cpu"] is None
+    (d / "times-after").unlink()
     assert s5.reduce(str(d), str(meta))["cpu"] is None
     assert s5.load_readings(str(tmp_path / "no-readings"))["s5-in1-udp"] == [None] * 7
 
 
-def test_a_run_whose_own_output_lacks_the_proof_is_refused(built, tmp_path):
-    # s5-metric: the proof is read from the run's own output, loaded_scripts.log, never from its command line.
+def test_times_readings_in_dash_and_bash_forms(tmp_path):
+    p = tmp_path / "t"
+    p.write_text("0m0.004000s 0m0.000000s\n1m2.500000s 0m0.250000s\n")
+    assert s5.children_cpu(str(p)) == pytest.approx(62.75)
+    p.write_text("0m0.004s 0m0.000s\n0m1.230s 0m0.020s\n")
+    assert s5.children_cpu(str(p)) == pytest.approx(1.25)
+
+
+CUT = '{"kind":"fc","is_orig":tr'
+
+
+def test_a_run_that_did_not_end_is_read_for_its_status_only(tmp_path):
+    # D1's ruling item 3 (D6's B2, D3's B1): a killed or crashed run whose logs end in a cut line is read for its
+    # status and duration and never raises.
+    for status, killed in ((None, True), ("139", False)):
+        d, meta = tmp_path / f"o{status}", tmp_path / f"m{status}"
+        write_run(str(d), str(meta), status=status)
+        for f in ("otsec_probe.log", "loaded_scripts.log", "weird.log", "otsec_viol.log"):
+            with open(d / f, "a") as fh:
+                fh.write(CUT)
+        if killed:
+            (meta / "killed").write_text("")
+        r = s5.reduce(str(d), str(meta))
+        assert r == {"status": "killed at the time limit" if killed else "139", "wall_ms": 1234}
+
+
+def test_an_exit_0_run_with_one_cut_line_is_refused(built, tmp_path):
     pcaps, plan = built
-    for scripts in (("/exp/probe.zeek",), ("/exp/zeek-patch/resync.zeek",), ()):
-        d, meta = tmp_path / str(len(scripts)) / "o", tmp_path / str(len(scripts)) / "m"
+    # Cut anywhere in a row, a row reduce reads or one it skips, and a row whole but for its newline.
+    for k, cut in enumerate((CUT, '{"ts":1.5,"ki', '{"name":"x"}')):
+        for f in ("otsec_probe.log", "loaded_scripts.log", "weird.log", "otsec_viol.log"):
+            d, meta = tmp_path / f"{k}-{f}" / "o", tmp_path / f"{k}-{f}" / "m"
+            write_run(str(d), str(meta))
+            with open(d / f, "a") as fh:
+                fh.write(cut)
+            r = s5.reduce(str(d), str(meta))
+            assert r.get("unreadable") and not r["proof"] and r["cpu"] is None, (cut, f)
+    rd = with_leg(all_good(plan), plan)
+    rd["s5-in2-udp"][4] = r
+    ms, verdicts, _, _, concluded = s5.judge(plan, rd, pcaps)
+    assert ms["s5-in2-udp"]["refused"] == 1 and verdicts[2, "udp"] == "not measured: not judged" and not concluded
+
+
+def test_a_run_whose_own_output_lacks_the_proof_is_refused(built, tmp_path):
+    # s5-metric: the proof is read from the run's own output, loaded_scripts.log, never from its command line;
+    # viol.zeek is in it too (D6's N3 on #812).
+    pcaps, plan = built
+    for k in range(len(SCRIPTS)):
+        scripts = SCRIPTS[:k] + SCRIPTS[k + 1:]
+        d, meta = tmp_path / str(k) / "o", tmp_path / str(k) / "m"
         write_run(str(d), str(meta), scripts=scripts)
-        assert not s5.reduce(str(d), str(meta))["proof"]
+        assert not s5.reduce(str(d), str(meta))["proof"], scripts
+    write_run(str(tmp_path / "none" / "o"), str(tmp_path / "none" / "m"), scripts=())
+    assert not s5.reduce(str(tmp_path / "none" / "o"), str(tmp_path / "none" / "m"))["proof"]
     write_run(str(tmp_path / "ok" / "o"), str(tmp_path / "ok" / "m"))
     assert s5.reduce(str(tmp_path / "ok" / "o"), str(tmp_path / "ok" / "m"))["proof"]
     # A refused run leaves its capture unmeasured: an input is then not judged, and on the header-only capture or
@@ -460,6 +531,65 @@ def test_a_net_median_not_above_zero_judges_no_ratio(built):
     assert all(v == "not judged (see below)" for v in verdicts.values())
 
 
+def test_a_baseline_and_leg_net_median_below_zero_judge_no_ratio(built):
+    # D6's N1 on #812 (D3's B4 on #810): a baseline's net -0.2 s and its leg's -0.1 s judge no ratio.
+    pcaps, plan = built
+    rd = with_leg(all_good(plan), plan)
+    rd[s5.HEADER] = [good(plan[s5.HEADER], 1.0) for _ in range(7)]
+    rd["s5-base-udp"] = [good(plan["s5-base-udp"], 0.8) for _ in range(7)]
+    rd["s5-leg-udp"] = [good(plan["s5-leg-udp"], 0.9) for _ in range(7)]
+    ms, verdicts, _, unjudged, concluded = s5.judge(plan, rd, pcaps)
+    assert "udp: a net median of a baseline is not above 0" in unjudged and not concluded
+    assert all(v == "not judged (see below)" for v in verdicts.values())
+
+
+def test_a_udp_capture_no_analyzer_would_attach_to_reads_invalid_in_the_judge(built, tmp_path):
+    # D6's N1 on #812: #807's check is read through measure, with the capture's written hash kept matching.
+    pcaps, plan = built
+    d = tmp_path / "p"
+    shutil.copytree(pcaps, d)
+    name = "s5-in3-udp"
+    c = s5.synth.UDPConv(s5.synth.Host("02:00:00:00:00:14", "192.0.2.14", 20000),
+                         s5.synth.Host("02:00:00:00:00:20", "192.0.2.20", 20000), s5.synth.Clock())
+    for _ in range(100):
+        c.send(True, b"\x11")
+    c.send(True, s5.short("udp", 0x40))
+    s5.pcapfile.write(cap(str(d), name), c.frames)
+    plan2 = dict(plan)
+    plan2[name] = dict(plan[name], sha256=s5.hashlib.sha256(open(cap(str(d), name), "rb").read()).hexdigest())
+    ms, verdicts, _, _, concluded = s5.judge(plan2, with_leg(all_good(plan2), plan2), str(d))
+    assert ms[name]["invalid"].startswith("no DNP3 analyzer would attach (#807's check)")
+    assert verdicts[3, "udp"] == "invalid: not judged" and not concluded
+
+
+def test_a_header_only_capture_not_the_one_written_leaves_s5_open(built, tmp_path):
+    # D6's N1 on #812: 40 octets appended to the header-only capture.
+    pcaps, plan = built
+    d = tmp_path / "p"
+    shutil.copytree(pcaps, d)
+    with open(cap(str(d), s5.HEADER), "ab") as fh:
+        fh.write(bytes(40))
+    rd = with_leg(all_good(plan), plan)
+    ms, verdicts, _, unjudged, concluded = s5.judge(plan, rd, str(d))
+    assert ms[s5.HEADER]["invalid"] == "the capture's SHA-256 is not the one written"
+    assert any(x.startswith(f"{s5.HEADER}: invalid") for x in unjudged) and not concluded
+    assert all(v == "not judged (see below)" for v in verdicts.values())
+    text, concluded = s5.report(plan, rd, str(d), env={})
+    assert "Header-only capture: the capture's SHA-256 is not the one written; median - s" in text and not concluded
+
+
+def test_the_causes_are_the_unit_runs_list():
+    assert s5.CAUSES is u.CAUSES
+
+
+def test_the_step_summary_over_the_limit_is_one_line():
+    # D6's N1 on #812: step_summary's fallback, when the rest is still over the limit.
+    text = "\n".join(["| a row |"] * 100)
+    assert u.step_summary(text, limit=50) == f"The summary would be {len(text)} bytes, over GitHub's limit; " \
+                                             "the artifact holds the report.\n"
+    assert u.step_summary(text, limit=len(text)) == text
+
+
 def test_a_run_that_does_not_end_is_above_on_an_input_and_a_fault_elsewhere(built):
     pcaps, plan = built
     rd = metric_case(plan)
@@ -491,14 +621,31 @@ def test_the_report_names_the_image_the_digest_and_each_capture(built):
     assert u.step_summary(text) == text
 
 
-def test_the_time_limit_fits_the_job():
-    # The build (30 minutes allowed), 147 runs at 60 s and one run cut at the limit on each of the 16 inputs fit
-    # the job's minutes.
+# The allowances of the fit (D1's ruling 7244660844 on #812, item 2): the steps before S5's, the build among
+# them (27 min 44 s in run 46100366626), 30 minutes; each run's overhead outside its time limit, the container's
+# check, start and removal and its reading (run 46100366626 made 4,992 containers in 41 min 14 s, about 0.5 s
+# each), 10 s; the captures' writing (34 s on the owner's PC), the check's controls and the report, 15 minutes.
+BEFORE_S, OVERHEAD_S, SETUP_S = 30 * 60, 10, 15 * 60
+
+
+def fits(limit_s, minutes):
+    return BEFORE_S + len(s5.names()) * s5.RUNS * (limit_s + OVERHEAD_S) + SETUP_S <= minutes * 60
+
+
+def job_minutes():
     wf = open(os.path.join(HERE, "..", "..", "..", "..", "..", ".github", "workflows", "d4-engine-linux-eval.yml"),
               encoding="utf-8").read()
-    minutes = int(wf.split("  hr23:\n", 1)[1].split("timeout-minutes: ", 1)[1].split("\n", 1)[0])
-    assert len(s5.names()) * s5.RUNS == 147
-    assert 30 * 60 + 147 * 60 + 16 * s5.LIMIT_S < minutes * 60
+    return int(wf.split("  hr23:\n", 1)[1].split("timeout-minutes: ", 1)[1].split("\n", 1)[0])
+
+
+def test_the_time_limit_fits_the_job_with_every_run_at_the_limit():
+    assert len(s5.names()) * s5.RUNS == 147 and job_minutes() == 330
+    assert fits(s5.LIMIT_S, job_minutes())
+
+
+def test_the_time_limit_control_the_old_limit_does_not_fit():
+    # The control: 300 s, the limit at eb531aa0, and 110 s do not fit with every run at the limit.
+    assert not fits(300, job_minutes()) and not fits(110, job_minutes())
 
 
 def test_run_sh_loads_the_same_scripts_on_every_timed_run():
@@ -507,18 +654,174 @@ def test_run_sh_loads_the_same_scripts_on_every_timed_run():
     block = t[t.index('if [ "$mode" = hr25-s5 ]; then'):]
     block = block[:block.index("\nfi\n")]
     runs = [ln for ln in block.split("\n") if "sh /exp/in-container.sh zeek" in ln]
-    assert len(runs) == 1 and '"$HR25_C2A_IMAGE"' in runs[0]
-    assert ("/exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek /exp/zeek-patch/s5cpu.zeek"
-            in block)
-    with open(os.path.join(HERE, "s5cpu.zeek"), encoding="utf-8") as fh:
-        z = fh.read()
-    assert "@load misc/loaded-scripts" in z and "get_proc_stats()" in z
+    assert len(runs) == 1 and '"$HR25_C2A_IMAGE"' in runs[0] and '"$cfg"' in runs[0]
+    # s5-metric's scripts, and no other (D6's B1 on #812): misc/loaded-scripts by its absolute path in the image.
+    assert ("/exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \\\n"
+            "        /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek \\\n"
+            '        >> "$u/engine.log" || rc=$?') in block
+    assert "cfg=s5-r$k" in block and ".zeek" not in block.replace("/exp/probe.zeek", "").replace(
+        "/exp/zeek-patch/viol.zeek", "").replace("/exp/zeek-patch/resync.zeek", "").replace(
+        "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek", "")
+    assert not os.path.exists(os.path.join(HERE, "s5cpu.zeek"))
+
+
+def test_the_build_records_c2a_lines_and_a_missing_one_is_named(tmp_path):
+    lines, missing = s5.record_lines(BUILD_RECORD)
+    assert missing == [] and len(lines) == 5 and "zeek binary sha256: 55" in lines and "zeek binary sha256: 44" not in lines
+    # The control: a record without A's patch line, and one without the c2a section.
+    no_patch = BUILD_RECORD.replace("patch: hr25-resync.patch", "x: hr25-resync.patch")
+    assert s5.record_lines(no_patch)[1] == ["patch: "]
+    assert s5.record_lines(BUILD_RECORD.split("## c2a")[0])[1] == ["## c2a: ", "zeek binary sha256: "]
+    p = tmp_path / "rec.txt"
+    p.write_text(no_patch)
+    assert s5.main(["build", str(p)]) == 1
+    p.write_text(BUILD_RECORD)
+    assert s5.main(["build", str(p)]) == 0
+
+
+# --- in-container.sh's S5 reading (D1's ruling 7244660844 on #812, item 1) ---------------
+
+SH = shutil.which("sh")
+IC = os.path.join(HERE, "..", "in-container.sh")
+# in-container.sh at 945c2c58 (main before #812), its line ends LF.
+IC_MAIN_SHA256 = "493fcb194c747269efa97f843079fc8a3e22541eec8eaa1dbdedf5e72a94f2a8"
+IC_ADDED = [
+    '''# HR25-S5 (D1's ruling 7244660844 on #812): under engine zeek and a
+# configuration s5-r<k>, which only run.sh's hr25-s5 mode uses, this shell
+# reads the zeek -r process's CPU time after the process exits: `times`
+# before and after it, whose second line is the user and system time of the
+# shell's waited-for children, so the difference is that one child's, every
+# thread from its start to its exit, the writers' last rows and the teardown
+# after zeek_done included. Every other engine and configuration runs the
+# case below as before.
+s5cpu() {
+  times > times-before
+  zeek -C -r "$p" LogAscii::use_json=T "$@" > zeek.stderr 2>&1
+  r=$?
+  times > times-after
+  return "$r"
+}
+''',
+    '''  if [ "$eng" = zeek ] && [ "${cfg#s5-r}" != "$cfg" ]; then s5cpu "$@"; else
+''',
+    '''  esac
+  fi
+''',
+]
+
+
+def ic_text():
+    with open(IC, encoding="utf-8") as fh:
+        return fh.read().replace("\r", "")
+
+
+def ic_rest_sha256(text):
+    """The SHA-256 of in-container.sh without S5's lines; each must be there once."""
+    for a in IC_ADDED:
+        assert text.count(a) == 1, a
+        text = text.replace(a, "  esac\n" if a.startswith("  esac") else "")
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def test_in_container_runs_every_other_mode_as_before():
+    # Without S5's lines the script is main's, byte for byte: every other engine and configuration runs as before.
+    assert ic_rest_sha256(ic_text()) == IC_MAIN_SHA256
+
+
+def test_in_container_control_a_changed_line_is_caught():
+    t = ic_text()
+    with pytest.raises(AssertionError):
+        ic_rest_sha256(t.replace('[ "${cfg#s5-r}" != "$cfg" ]', "true"))
+    assert ic_rest_sha256(t.replace("zeek-pipe) cat", "zeek-pipe) cat -u")) != IC_MAIN_SHA256
+
+
+ZEEK_STUB = """#!/bin/sh
+# A stand-in for zeek -r: work up to its zeek_done, the reading s5cpu.zeek took there, then work after it (the
+# writers' last rows and the teardown), and its own reading at exit.
+burn() { i=0; while [ "$i" -lt "$S5_BURN" ]; do i=$((i + 1)); done; }
+burn
+times > at-zeek-done
+burn
+times > at-exit
+echo "$@" > args
+"""
+
+
+def shell_cpu(path):
+    """The first line of a `times` reading: the shell's own user plus system seconds."""
+    v = [int(m) * 60 + float(s) for m, s in s5.TIMES.findall(open(path).read())]
+    return v[0] + v[1]
+
+
+def run_ic(tmp_path, text, cfg, burn=1):
+    pcaps, out, b = tmp_path / "pcaps", tmp_path / "out", tmp_path / "bin"
+    for x in (pcaps, out, b):
+        x.mkdir(parents=True, exist_ok=True)
+    (pcaps / "t.pcap").write_bytes(b"")
+    (b / "zeek").write_text(ZEEK_STUB, newline="\n")
+    os.chmod(b / "zeek", 0o755)
+    for old, new in (("for p in /pcaps/*", 'for p in "$PCAPS"/*'), ("d=/out/$n/$cfg", 'd="$OUT/$n/$cfg"')):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    script = tmp_path / f"ic-{cfg}.sh"
+    script.write_text(text, newline="\n")
+    fwd = lambda p: str(p).replace("\\", "/")
+    env = dict(os.environ, PCAPS=fwd(pcaps), OUT=fwd(out), S5_BURN=str(burn),
+               PATH=fwd(b) + os.pathsep + os.environ.get("PATH", ""))
+    r = subprocess.run([SH, fwd(script), "zeek", cfg, "all", "/exp/probe.zeek"], env=env, capture_output=True,
+                       text=True, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return out / "t" / cfg
+
+
+def covers(reading, at_exit):
+    """Whether a reading holds the process's CPU time to its exit, within two clock ticks."""
+    return reading is not None and reading >= at_exit - 0.02
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+def test_the_s5_time_includes_the_work_after_zeek_done(tmp_path):
+    for k, burn in enumerate((300000, 1200000, 4800000)):
+        d = run_ic(tmp_path / str(k), ic_text(), "s5-r1", burn=burn)
+        done, end = shell_cpu(d / "at-zeek-done"), shell_cpu(d / "at-exit")
+        if end - done >= 0.1:
+            break
+    assert end - done >= 0.1, (done, end)   # the work after zeek_done is measurable
+    s5time = s5.cpu_time(str(d))
+    assert covers(s5time, end), (s5time, done, end)
+    assert (d / "exit-code").read_text().strip() == "0" and (d / "args").read_text().split() == [
+        "-C", "-r", f"{str(d.parents[2] / 'pcaps').replace(chr(92), '/')}/t.pcap", "LogAscii::use_json=T",
+        "/exp/probe.zeek"]
+    # The control: the old reading, taken at zeek_done, leaves that work out.
+    assert not covers(done, end)
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+def test_only_an_s5_configuration_takes_the_reading(tmp_path):
+    for cfg, timed in (("zeek-probe", False), ("zeek-hr25-c2a", False), ("s5-r7", True)):
+        d = run_ic(tmp_path, ic_text(), cfg)
+        assert ((d / "times-before").exists() and (d / "times-after").exists()) is timed, cfg
+        assert (d / "exit-code").read_text().strip() == "0" and (d / "zeek.stderr").exists()
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+def test_only_an_s5_configuration_control_the_reading_on_every_zeek_run(tmp_path):
+    t = ic_text().replace('[ "$eng" = zeek ] && [ "${cfg#s5-r}" != "$cfg" ]', '[ "$eng" = zeek ]')
+    d = run_ic(tmp_path, t, "zeek-probe")
+    assert (d / "times-before").exists()
+
+
+def test_run_sh_names_an_s5_configuration_only_in_its_s5_block():
+    with open(os.path.join(HERE, "..", "run.sh"), encoding="utf-8") as fh:
+        t = fh.read().replace("\r", "")
+    i = t.index('if [ "$mode" = hr25-s5 ]; then')
+    j = t.index("\nfi\n", i)
+    assert not [ln for ln in (t[:i] + t[j:]).split("\n") if "s5-r" in ln and not ln.startswith("#")]
 
 
 # --- run.sh's S5 block, run under sh with Docker and the engine stubbed -----------------
 
-SH = shutil.which("sh")
-FAKE_S5 = """import os, sys
+FAKE_S5 ="""import os, sys
 sys.path.insert(0, %r)
 import hr25_s5
 if sys.argv[1:2] == ["write"]:
@@ -543,17 +846,35 @@ mc_run() {
   c=$(echo "$@" | sed 's|.*/pcaps/\([a-z0-9-]*\)\.pcap.*|\1|')
   d=$u/out/$c/$cfg
   mkdir -p "$d" "$mc/1"
+  printf '%s\n' '{"help":"  $ZEEKPATH | file search path (.:/usr/local/zeek/share/zeek)\n  $ZEEK_PLUGIN_PATH | plugin search path (/usr/local/zeek/lib/zeek/plugins)"}' > "$mc/image-c2a-zeek.json"
+  printf '%s\n' '{"/exp":["aa  probe.zeek"],"/pcaps":["'"$c"'"]}' > "$mc/1/before.json"
+  echo '["--network","none"]' > "$mc/1/create.json"
+  printf '{"name":"/exp/probe.zeek"}\n{"name":"/exp/zeek-patch/viol.zeek"}\n{"name":"/exp/zeek-patch/resync.zeek"}\n' > "$d/loaded_scripts.log"
+  printf '0m0.00s 0m0.00s\n0m0.10s 0m0.00s\n' > "$d/times-before"
   if [ "$c" = s5-in3-tcp ] && [ "$cfg" = s5-r2 ]; then
+    # Cut where the watchdog's kill cut the writers: each log ends mid-line (D6's B2 on #812).
+    printf '{"name":"/exp/zeek-pat' >> "$d/loaded_scripts.log"
+    printf '{"kind":"fc","is_orig":tr' > "$d/otsec_probe.log"
     touch "$work/running"; sleep 4; rm -f "$work/running"; return 137
   fi
   echo 0 > "$d/exit-code"
-  printf '{"name":"/exp/probe.zeek"}\n{"name":"/exp/zeek-patch/resync.zeek"}\n' > "$d/loaded_scripts.log"
-  echo "0.5 0.25" > "$d/otsec_s5_cpu.log"
-  echo '{}' > "$mc/1/before.json"
-  echo '["--network","none"]' > "$mc/1/create.json"
+  printf '0m0.00s 0m0.00s\n0m0.85s 0m0.00s\n' > "$d/times-after"
   echo '{"exit":0,"path":null,"lines":null}' > "$mc/1/after.json"
 }
 '''
+BUILD_RECORD = """base image: debian@sha256:00
+tarball: https://download.zeek.org/zeek-9.0.1.tar.gz sha256 11
+signature: AA 1
+patch: hr23-fc-dispatch.patch sha256 22 (C2 and C2A)
+patch: hr25-resync.patch sha256 33 (C2A only, applied after hr23-fc-dispatch.patch)
+
+## c2: image sha256:c2
+zeek binary sha256: 44
+
+## c2a: image sha256:00
+zeek --version: zeek version 9.0.1
+zeek binary sha256: 55
+"""
 
 
 @pytest.mark.skipif(SH is None, reason="no sh on PATH")
@@ -569,6 +890,7 @@ def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path)
     (exp / "zeek-patch" / "hr25_unit.py").write_text(FAKE_UNIT % HERE.replace("\\", "/"))
     work = tmp_path / "w"
     work.mkdir()
+    (work / "zeek-build.txt").write_text(BUILD_RECORD)
     py = sys.executable.replace("\\", "/")
     script = (STUBS + f'python3() {{ "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
               f'here="{str(exp).replace(chr(92), "/")}"\nHR25_C2A_IMAGE=sha256:00\nZEEK_IMAGE=z\n' + block)
@@ -581,11 +903,26 @@ def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path)
     assert len(readings) == 21 * 7 - 5, readings
     assert "s5-in3-tcp-s5-r3.json" not in readings and (work / "killed").read_text().split() == ["c1"]
     r2 = json.load(open(work / "hr25-s5" / "readings" / "s5-in3-tcp-s5-r2.json"))
-    assert r2["status"] == "killed at the time limit"
-    # Each run's logs are deleted once read, and the report and the step summary are written.
+    assert set(r2) == {"status", "wall_ms"} and r2["status"] == "killed at the time limit"
+    # Each run's logs are deleted once read, and the report and the step summary are written. The cut run's logs,
+    # which end mid-line, did not stop the mode (D6's B2 on #812): its input reads above val-ratio.
     assert not any(os.listdir(work / "hr25-s5" / "out" / c) for c in os.listdir(work / "hr25-s5" / "out"))
     assert "- s5-in3-tcp run 2: killed at the time limit" in rep and "S5 stays open" in rep
+    row = next(x for x in rep.split("\n") if x.startswith("| (3) | tcp |"))
+    assert row.endswith("| above val-ratio: a run did not end (killed at the time limit); a crash or overload finding |")
     assert "mount check: 142 run(s), each" in rep
+    # D7's N1: C2A's lines of the build record; D6's N4: the search path and each mount's hash sets over every run.
+    for ln in ("tarball: https://download.zeek.org/zeek-9.0.1.tar.gz sha256 11",
+               "patch: hr23-fc-dispatch.patch sha256 22 (C2 and C2A)",
+               "patch: hr25-resync.patch sha256 33 (C2A only, applied after hr23-fc-dispatch.patch)",
+               "## c2a: image sha256:00", "zeek binary sha256: 55",
+               "mount check, search path from the image's own zeek --help (c2a): "
+               "$ZEEKPATH=.:/usr/local/zeek/share/zeek; $ZEEK_PLUGIN_PATH=/usr/local/zeek/lib/zeek/plugins; in 142 run(s)",
+               f"mount check, /exp: hash set {s5.hashlib.sha256(b'aa  probe.zeek').hexdigest()} in 142 container(s)"):
+        assert ln in rep.split("\n"), ln
+    assert "zeek binary sha256: 44" not in rep
+    pc = next(x for x in rep.split("\n") if x.startswith("mount check, /pcaps: "))
+    assert pc.count("hash set ") == 21 and pc.count(" in 7 container(s)") == 20, pc
     assert (tmp_path / "summary.md").read_text() == u.step_summary(rep)
     assert p.returncode == 1, p.stderr[-2000:]   # S5 does not conclude on these made-up readings
 

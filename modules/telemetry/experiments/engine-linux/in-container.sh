@@ -32,6 +32,21 @@ fifo() {
   rm -f in.fifo
   return "$r"
 }
+# HR25-S5 (D1's ruling 7244660844 on #812): under engine zeek and a
+# configuration s5-r<k>, which only run.sh's hr25-s5 mode uses, this shell
+# reads the zeek -r process's CPU time after the process exits: `times`
+# before and after it, whose second line is the user and system time of the
+# shell's waited-for children, so the difference is that one child's, every
+# thread from its start to its exit, the writers' last rows and the teardown
+# after zeek_done included. Every other engine and configuration runs the
+# case below as before.
+s5cpu() {
+  times > times-before
+  zeek -C -r "$p" LogAscii::use_json=T "$@" > zeek.stderr 2>&1
+  r=$?
+  times > times-after
+  return "$r"
+}
 timed_out=
 for p in /pcaps/*; do
   case "$p" in *.pcap|*.pcapng|*.cap) ;; *) continue ;; esac
@@ -45,6 +60,7 @@ for p in /pcaps/*; do
     echo skipped > exit-code
     continue
   fi
+  if [ "$eng" = zeek ] && [ "${cfg#s5-r}" != "$cfg" ]; then s5cpu "$@"; else
   case $eng in
     zeek) zeek -C -r "$p" LogAscii::use_json=T "$@" > zeek.stderr 2>&1 ;;
     zeek-pipe) cat "$p" | zeek -C -r - LogAscii::use_json=T "$@" > zeek-pipe.stderr 2>&1 ;;
@@ -52,6 +68,7 @@ for p in /pcaps/*; do
     suricata-fifo) fifo "$@" ;;
     *) echo "unknown engine $eng" >&2; exit 2 ;;
   esac
+  fi
   rc=$?
   echo "$rc" > exit-code
   [ "$eng" = suricata-fifo ] && [ "$rc" = 124 ] && timed_out=1
