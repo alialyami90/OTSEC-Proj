@@ -146,7 +146,8 @@ def test_the_conditions_are_whole_and_hold_the_values():
     v = {r["id"]: r["value"] for r in rs}
     assert int(v["val-F"]) == 8 and int(v["val-O"]) == 2048 and int(v["val-K"]) == 100
     assert int(v["val-interval"]) == 60 and int(v["val-limit"]) == 102400
-    # -max_len holds O and a session (P R W R Q R: 18 + 14 + 35 + 14 + 24 + 14 octets).
+    # -max_len holds O and a session: P R W R Q R as the builder makes them is 18 + 17 + 35 + 37 + 24 + 17 = 148
+    # octets, above the 119 checked here.
     assert int(v["fuzz-max-len"]) >= int(v["val-O"]) + 119
     # F failures fit in FuzzBuffer's 64 chunks.
     assert int(v["val-F"]) <= 64
