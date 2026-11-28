@@ -1180,8 +1180,10 @@ func (r *rig) helloAnswer(h *netobs.SensorHello) string {
 // 300 years ahead or a stated span's upper end 250 years ahead. M is
 // clamped when written, so once the sensor's clock is put right its next
 // hello is acked; the floor in memory stays past 2262 and refuses every
-// tie. Control: M written unclamped, whose save fails, so the corrected
-// hello closes position-not-saved.
+// tie. Since option (c) (D4-120 item 3.5, #811) the span is saved with
+// the tick, so the corrected hello restates it with its drops_channel.
+// Control: M written unclamped, whose save fails, so the corrected hello
+// closes position-not-saved.
 func TestSkewFarClockRecovers(t *testing.T) {
 	type leg struct {
 		name string
@@ -1204,11 +1206,14 @@ func TestSkewFarClockRecovers(t *testing.T) {
 		p := r.accepted(r.agreeHello(live02()))
 		p.taken()
 		r.pass(netobs.TickMinSpacing + time.Second)
-		p.send(l.tick(r))
+		tk := l.tick(r)
+		p.send(tk)
 		p.taken()
 		p.end()
 		r.pass(time.Minute)
-		return r.helloAnswer(r.agreeHello(resume(1, 20))), r
+		h := resume(1, 20)
+		h.DropsChannel, h.Lost = tk.DropsChannel, tk.Lost
+		return r.helloAnswer(r.agreeHello(h)), r
 	}
 	for _, l := range legs {
 		t.Run(l.name, func(t *testing.T) {
