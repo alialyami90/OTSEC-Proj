@@ -133,15 +133,17 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 	return m, m.Validate()
 }
 
-// ReplaceTail writes CH-12's count at a replace: the saved run's last
-// newest_seq less T, as a sensor.run-loss through Options.Owed. Nothing is
-// written when the cursor holds no run or no tail.
-func (l *Link) ReplaceTail(ctx context.Context) error {
+// ReplaceTail writes CH-12's count at a replace to generation gen: the
+// saved run's last newest_seq less T, as a sensor.run-loss through
+// Options.Owed. Nothing is written when the cursor holds no run or no tail,
+// or when its run is of gen or later: a new host's run is never counted as
+// the old one's (D3's N1 on #813).
+func (l *Link) ReplaceTail(ctx context.Context, gen uint64) error {
 	cur, err := l.readCursor(ctx)
 	if err != nil {
 		return err
 	}
-	if cur == nil || cur.RunID == "" {
+	if cur == nil || cur.RunID == "" || cur.Generation >= gen {
 		return nil
 	}
 	newest := cur.NewestSeq

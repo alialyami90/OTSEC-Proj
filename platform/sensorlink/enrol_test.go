@@ -409,7 +409,7 @@ func TestReplaceTailAcrossRestart(t *testing.T) {
 		h.FirstSeq, h.NewestSeq = "101", "120"
 		r.accepted(h).end()
 		r.restart()
-		if err := r.l.ReplaceTail(bg); err != nil {
+		if err := r.l.ReplaceTail(bg, 3); err != nil {
 			t.Fatal(err)
 		}
 		var out []map[string]string

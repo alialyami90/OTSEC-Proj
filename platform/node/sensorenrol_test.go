@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -320,6 +321,9 @@ func TestSensorEnrolDenied(t *testing.T) {
 		{"reason: replace with the same pin", func(e *enrolNode) sensorDecision {
 			return enrolDecision(57, "2", a, authz.SensorEnrolReplace, e.pin)
 		}, audit.DeniedReason},
+		// A new is at generation 1 only (C7-4), so check 2 refuses it
+		// first: check 5 has no new clause for an enrolled sensor_id (D6's
+		// B1 on #813).
 		{"reason: new for an enrolled sensor_id", func(e *enrolNode) sensorDecision {
 			return enrolDecision(58, "1", b, authz.SensorEnrolNew, e.pin)
 		}, audit.DeniedGeneration},
@@ -361,16 +365,25 @@ func TestSensorEnrolDenied(t *testing.T) {
 		if n := len(e.enrolled(t)); n != len(legs)+1 {
 			return fmt.Errorf("%d sensor.enrolled records; want %d", n, len(legs)+1)
 		}
-		// With the state unknown: a renew and a new are denied (reason),
-		// and a replace is applied with previous_state unknown.
+		// With the state unknown: a renew and a new are denied (reason), a
+		// replace naming the pin held for a fork is denied (forked_key;
+		// D3's B2 on #813), and a replace is applied with previous_state
+		// unknown.
 		// The new names a sensor_id the node has seen no generation of, so
 		// check 2 passes it to check 5.
 		heldManager(e.r, func() { e.r.smgr.sstate.markUnknown() })
 		fresh := enrolDecision(71, "1", b, authz.SensorEnrolNew, e.pin)
 		fresh.Body.SensorID = "8b2d3c4e-5f60-4a71-9b82-a3c4d5e6f708"
-		for i, d := range []sensorDecision{enrolDecision(70, "2", a, authz.SensorEnrolRenew, e.pin), fresh} {
-			if p := e.decide(d); p.state != partRefused || !strings.Contains(p.detail, audit.DeniedReason) {
-				return fmt.Errorf("unknown state, leg %d: %+v", i, p)
+		for i, l := range []struct {
+			d    sensorDecision
+			want string
+		}{
+			{enrolDecision(70, "2", a, authz.SensorEnrolRenew, e.pin), audit.DeniedReason},
+			{fresh, audit.DeniedReason},
+			{enrolDecision(74, "2", dd, authz.SensorEnrolReplace, e.pin), audit.DeniedForkedKey},
+		} {
+			if p := e.decide(l.d); p.state != partRefused || p.detail != "denied: "+l.want {
+				return fmt.Errorf("unknown state, leg %d: %+v, want denied %s", i, p, l.want)
 			}
 		}
 		if p := e.decide(enrolDecision(72, "2", b, authz.SensorEnrolReplace, e.pin)); p.state != partDone {
@@ -531,6 +544,72 @@ func TestSensorEnrolOnceAcrossKill(t *testing.T) {
 			withControl(t, "enrolNoLookup", &enrolNoLookup, run)
 		})
 	}
+	t.Run("fold-record", enrolOnceFoldRecord)
+}
+
+// enrolOnceFoldRecord is TestSensorEnrolOnceAcrossKill's fold-record leg
+// (D3's B1 on #813; SL-6): a rekey killed after its append, with an
+// unreadable record before that append when the node starts again. While
+// that record stands the fold has not read the decision's own record, so
+// the decision stays pending, nothing is written, and no link is handed
+// an enrolment (D6's B1 on #813, M-m); once the record reads the
+// decision is found: one record of it, the part done, the chain verified
+// from the acceptance. Controls: enrolNoLookup, and the source mutant
+// that decides while the record stands (the PR's comment).
+func enrolOnceFoldRecord(t *testing.T) {
+	run := func() error {
+		e := newEnrolNode(t, nil)
+		if p := e.decide(enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)); p.state != partDone {
+			return fmt.Errorf("the first enrolment: %+v", p)
+		}
+		bad := testPin("unparseable")
+		revokedRecord(t, e.r, bad) // not folded: no step before the restart
+		d := enrolDecision(41, "2", testPin("b"), authz.SensorEnrolRekey, e.pin)
+		acc := acceptanceRecord(t, e.r, d)
+		enrolKill = true
+		p := e.decide(d)
+		enrolKill = false
+		of := func() (n int) {
+			for _, rec := range e.enrolled(t) {
+				if rec.Sensor.DecisionSeq == d.DecisionSeq {
+					n++
+				}
+			}
+			return n
+		}
+		if p.state != partPending || of() != 1 {
+			return fmt.Errorf("the killed decision: %+v, %d records", p, of())
+		}
+		parseAuditRecord = func(b []byte) (*audit.Record, error) {
+			if bytes.Contains(b, []byte(bad)) {
+				return nil, errors.New("test: unparseable")
+			}
+			return audit.ParseRecord(b)
+		}
+		defer func() { parseAuditRecord = audit.ParseRecord }()
+		e.restart(t)
+		var handed bool
+		heldManager(e.r, func() { _, handed = e.r.smgr.sstate.linkEnrolment(sensorID) })
+		if p := e.decide(d); p.state != partPending || of() != 1 || handed {
+			return fmt.Errorf("with the record unreadable: %+v, %d records of the decision, an enrolment handed %v", p, of(), handed)
+		}
+		parseAuditRecord = audit.ParseRecord
+		sensorStep(t, e.r)
+		if p := e.decide(d); p.state != partDone || of() != 1 {
+			return fmt.Errorf("with the record read: %+v, %d records of the decision", p, of())
+		}
+		if en := e.state().Sensors[sensorID]; en == nil || en.Generation != 2 || en.State != sensorLive {
+			return fmt.Errorf("the enrolment %+v", en)
+		}
+		var view []*audit.Record
+		for _, rec := range auditRecords(t, e.r) {
+			if rec.Seq >= uint64(acc) {
+				view = append(view, rec)
+			}
+		}
+		return audit.VerifySensorFrom(view, uint64(acc))
+	}
+	withControl(t, "enrolNoLookup", &enrolNoLookup, run)
 }
 
 // slAsset is C1's golden sel-751-address-only.json (ip_address 192.0.2.21,

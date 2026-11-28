@@ -110,7 +110,11 @@ type sensorsFile struct {
 	Unknown     bool                        `json:"unknown,omitempty"`
 	Sensors     map[string]*sensorEnrolment `json:"sensors"`
 	RevokedPins []string                    `json:"revoked_pins"`
-	Decided     []sensorDecided             `json:"decided"`
+	// ForkPins are the pins of the enrolments held for a fork when the
+	// state was made unknown: like the revoked pins, they stay in force
+	// through the unknown state (check 4; D3's B2 on #813).
+	ForkPins []string        `json:"fork_held_pins,omitempty"`
+	Decided  []sensorDecided `json:"decided"`
 	// ChainGen is, for an unknown state, the highest generation of each
 	// sensor_id the node has seen; check 2 then needs one above it.
 	ChainGen map[string]uint64 `json:"chain_generation,omitempty"`
@@ -132,6 +136,9 @@ type sensorState struct {
 	prev    uint64
 	saved   []byte
 	savedAt time.Duration
+	// at is where SensorsConsumer's cursor stands in the store, read at
+	// the load and raised by each save; a save never moves it back.
+	at c5.Seq
 	// addrAlarm: AlarmSensorAddressIsAsset was raised at this start.
 	addrAlarm bool
 }
@@ -265,10 +272,21 @@ func (r *Runtime) stepSensorState(ctx context.Context) {
 	if !st.loaded {
 		if err := r.loadSensorState(ctx, st); err != nil {
 			f.stand(StateUnreadFoldRead, err)
+			if r.auditPastFill(ctx) {
+				r.releaseAtFill(ctx, st)
+			}
 			return
 		}
 	}
 	f.fold(ctx)
+	if f.unread == StateUnreadFoldRead && r.auditPastFill(ctx) && r.saveSensorState(ctx, st, true) {
+		// F8 for a read that fails: what was read is in sensors.json, the
+		// file is read again under the old-file rule at the next step, and
+		// the cursor no longer holds the audit class (D6's B2 on #813).
+		st.loaded = false
+		r.releaseAtFill(ctx, st)
+		return
+	}
 	st.byRecord = f.unread == StateUnreadFoldRecord
 	if st.byRecord && !sensorCursorHeldAtFill && r.auditPastFill(ctx) && r.saveSensorState(ctx, st, true) {
 		// F8: the cursor never holds the audit class past three quarters
@@ -311,6 +329,16 @@ func (r *Runtime) loadSensorState(ctx context.Context, st *sensorState) error {
 	if err != nil {
 		return err
 	}
+	cs, err := db.LoadCursors(ctx, AuditStream)
+	if err != nil {
+		return err
+	}
+	st.at = 0
+	for _, c := range cs {
+		if c.Consumer == SensorsConsumer {
+			st.at = c.Through
+		}
+	}
 	st.file, st.loaded, st.prev = f, true, f.ThroughSeq
 	r.smgr.sfold.through = c5.Seq(f.ThroughSeq)
 	if len(first) == 1 && uint64(first[0].Key.Seq) > f.ThroughSeq+1 && !sensorOldFileFolded {
@@ -320,9 +348,9 @@ func (r *Runtime) loadSensorState(ctx context.Context, st *sensorState) error {
 	return nil
 }
 
-// markUnknown makes the state unknown: the revoked pins stay in force, the
-// enrolments held are set aside, and their generations stay the floor of
-// check 2.
+// markUnknown makes the state unknown: the revoked pins and the pins held
+// for a fork stay in force, the enrolments held are set aside, and their
+// generations stay the floor of check 2.
 func (st *sensorState) markUnknown() {
 	f := &st.file
 	if f.Unknown {
@@ -334,6 +362,9 @@ func (st *sensorState) markUnknown() {
 	}
 	for id, e := range f.Sensors {
 		f.ChainGen[id] = max(f.ChainGen[id], e.Generation)
+		if e.State == sensorForkHeld && !slices.Contains(f.ForkPins, e.SensorSPKI) {
+			f.ForkPins = append(f.ForkPins, e.SensorSPKI)
+		}
 	}
 	f.Sensors = map[string]*sensorEnrolment{}
 }
@@ -436,14 +467,38 @@ func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed 
 		r.raiseOnceSensor(AlarmSensorStateNotDurable, fmt.Sprintf("%s not written; the state in memory stands, and the write is tried again: %v", SensorsFileName, err))
 		return false
 	}
-	prev := st.prev
+	through := max(c5.Seq(st.prev), st.at)
 	st.prev, st.saved, st.savedAt = st.file.ThroughSeq, b, r.opt.Mono()
 	if db := r.Store(AuditStream); db != nil {
-		if err := db.SaveCursor(ctx, c5.Cursor{Consumer: SensorsConsumer, Stream: AuditStream, Through: c5.Seq(prev)}); err != nil {
+		if err := db.SaveCursor(ctx, c5.Cursor{Consumer: SensorsConsumer, Stream: AuditStream, Through: through}); err != nil {
 			r.raiseOnceSensor(AlarmSensorStateNotDurable, "the node-sensors cursor was not saved; the audit stream is pruned less: "+err.Error())
+		} else {
+			st.at = through
 		}
 	}
 	return true
+}
+
+// releaseAtFill is F8 for a state that cannot be read (D6's B2 on #813):
+// past three quarters of the audit quota, SensorsConsumer moves to the
+// stream's head, so the other consumers alone bound the prune. Nothing is
+// written over sensors.json and nothing is decided; when the state reads
+// again, the old-file rule makes it unknown if the stream was pruned past
+// it, and its revoked pins stay in force (section 1.3).
+func (r *Runtime) releaseAtFill(ctx context.Context, st *sensorState) {
+	db := r.Store(AuditStream)
+	if db == nil {
+		return
+	}
+	last, err := db.LastCommitted(ctx, AuditStream)
+	if err != nil || last <= st.at {
+		return
+	}
+	if err := db.SaveCursor(ctx, c5.Cursor{Consumer: SensorsConsumer, Stream: AuditStream, Through: last}); err != nil {
+		r.raiseOnceSensor(AlarmSensorStateNotDurable, "the node-sensors cursor was not moved past the fill: "+err.Error())
+		return
+	}
+	st.at = last
 }
 
 // auditPastFill reports whether the audit class holds more than three
@@ -455,8 +510,11 @@ func (r *Runtime) auditPastFill(ctx context.Context) bool {
 		return false
 	}
 	used, err := db.ClassBytes(ctx, c5.ClassAudit)
-	return err == nil && used*4 > q*3
+	return err == nil && pastFill(used, q)
 }
+
+// pastFill: used is more than three quarters of quota q.
+func pastFill(used, q int64) bool { return used*4 > q*3 }
 
 // linkEnrolment is the enrolment the node hands sensor id's link (section
 // 1.3, "Enrolment" step 6; section 1.9 item 5): its generation, the
@@ -490,12 +548,19 @@ func (r *Runtime) handEnrolment(ctx context.Context, st *sensorState, b authz.No
 		return
 	}
 	if b.Reason == authz.SensorEnrolReplace {
-		if err := l.ReplaceTail(ctx); err != nil {
-			r.opt.Status.Raise("", sensorlink.AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the replaced generation's unsent tail was not written: %v", b.SensorID, err))
-		}
+		r.replaceTail(ctx, l, b)
 	}
 	if en, ok := st.linkEnrolment(b.SensorID); ok {
 		l.Enrol(ctx, en)
+	}
+}
+
+// replaceTail writes a replace's count of the old generation's unsent tail
+// (CH-12), while the link's cursor is of a generation below the replace's.
+func (r *Runtime) replaceTail(ctx context.Context, l *sensorlink.Link, b authz.NodeSensorEnrolBody) {
+	gen, _ := strconv.ParseUint(b.Generation, 10, 64) // checked by Validate
+	if err := l.ReplaceTail(ctx, gen); err != nil {
+		r.opt.Status.Raise("", sensorlink.AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the replaced generation's unsent tail was not written: %v", b.SensorID, err))
 	}
 }
 
@@ -630,11 +695,17 @@ type sensorDecision struct {
 // manager's goroutine. It returns the part's state:
 //
 //   - pending, with nothing written, while the state is unread (checks 2
-//     to 5 are made only once it is read) or the link key is not loaded
-//     (check 1): a fault of the node's own denies nothing;
+//     to 5 are made only once it is read), while a record in the fold
+//     cannot be parsed (the fold has not read the chain past it, so this
+//     decision's own record after it is not found; SL-6, D3's B1 on
+//     #813), or while the link key is not loaded (check 1): a fault of the
+//     node's own denies nothing;
 //   - done or refused, with nothing written, when the chain already holds
 //     a sensor.enrolled of this decision: a decision is never made twice
-//     (D3's B1 on #809, C8-3's writer rule);
+//     (D3's B1 on #809, C8-3's writer rule). A replace found succeeded
+//     writes its tail again while the link's cursor is of an older
+//     generation, so a kill after the append counts it twice, never not
+//     at all (D3's N1 on #813);
 //   - refused, after a denied sensor.enrolled with the first failing
 //     check's code, which changes nothing else;
 //   - done, after a succeeded sensor.enrolled written with
@@ -647,13 +718,16 @@ type sensorDecision struct {
 func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 	m := r.smgr
 	st := m.sstate
-	if st == nil || !st.loaded || !st.read && !st.byRecord {
+	if st == nil || !st.loaded || !st.read || st.byRecord {
 		return adminPart{state: partPending, detail: "the sensor state is not read yet"}
 	}
 	if !enrolNoLookup {
 		for _, e := range st.file.Decided {
 			if e.DecisionSeq == d.DecisionSeq && e.PayloadSHA256 == d.PayloadSHA256 {
 				if e.Outcome == audit.OutcomeSucceeded {
+					if l := m.slinks[d.Body.SensorID]; l != nil && d.Body.Reason == authz.SensorEnrolReplace && !enrolNoHand {
+						r.replaceTail(ctx, l, d.Body)
+					}
 					return adminPart{state: partDone}
 				}
 				return adminPart{state: partRefused, detail: "denied: " + e.Reason}
@@ -671,16 +745,17 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 	}
 	log := r.Log(AuditStream)
 	if reason != "" {
-		if log == nil {
-			return adminPart{state: partPending, detail: "the audit stream is not open"}
-		}
-		if _, err := log.Append(ctx, rec.stored); err != nil {
+		// One path for a stream not open and an append that fails, so that
+		// a denial not recorded is never kept (D6's N1 on #813, M-i).
+		if err := c5.AuditBeforeAct(ctx, log, rec.stored, func(c5.Receipt) error {
+			if enrolKill {
+				return errEnrolKilled
+			}
+			st.apply(rec.rec)
+			return nil
+		}); err != nil {
 			return adminPart{state: partPending, detail: "the denial was not recorded: " + err.Error()}
 		}
-		if enrolKill {
-			return adminPart{state: partPending, detail: errEnrolKilled.Error()}
-		}
-		st.apply(rec.rec)
 		r.saveSensorState(ctx, st, true)
 		return adminPart{state: partRefused, detail: "denied: " + reason}
 	}
@@ -738,18 +813,24 @@ func (st *sensorState) check(d sensorDecision, nodePin string, assets map[netip.
 	if slices.Contains(f.RevokedPins, b.SensorSPKI) {
 		return audit.DeniedRevokedKey
 	}
-	// (4) forked-key.
+	// (4) forked-key, the pins held for a fork kept through an unknown
+	// state too.
+	if slices.Contains(f.ForkPins, b.SensorSPKI) {
+		return audit.DeniedForkedKey
+	}
 	for _, o := range f.Sensors {
 		if o.State == sensorForkHeld && o.SensorSPKI == b.SensorSPKI {
 			return audit.DeniedForkedKey
 		}
 	}
 	// (5) reason, by C7-4's table: renew with the same pin, rekey and
-	// replace with another, new with no enrolment; neither new nor renew
-	// while the state is unknown.
+	// replace with another; neither new nor renew while the state is
+	// unknown. A new is at generation 1 only (C7-4, which Validate
+	// enforces), so a new for an enrolled sensor_id is refused by check 2
+	// before this one (D6's B1 on #813).
 	switch b.Reason {
 	case authz.SensorEnrolNew:
-		if unknown || e != nil {
+		if unknown {
 			return audit.DeniedReason
 		}
 	case authz.SensorEnrolRenew:
