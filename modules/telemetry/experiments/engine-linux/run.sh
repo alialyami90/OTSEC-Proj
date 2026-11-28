@@ -290,6 +290,19 @@ if [ "$mode" = hr25-s5 ]; then
   mkdir -p "$u/out" "$u/meta" "$u/readings"
   docker pull -q "$ZEEK_IMAGE" > /dev/null
   mc_selftest
+  # D3's N3 on #812: misc/loaded-scripts must be in C2A's image at the path
+  # every timed run loads. Without it every run would fail, and each input
+  # would read above val-ratio, so the mode stops first as a harness fault.
+  ls_zeek=/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek
+  if ! docker run --rm --network none "$HR25_C2A_IMAGE" test -f "$ls_zeek"; then
+    { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
+      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image."
+      echo "No run was made and no input is judged."; echo
+      echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
+    cat "$work/hr25-s5.md"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
+    exit 1
+  fi
   limit=$(python3 -I "$s5py" limit)
   for k in $(seq 1 "$(python3 -I "$s5py" runs)"); do
     for c in $(python3 -I "$s5py" names); do
@@ -305,7 +318,7 @@ if [ "$mode" = hr25-s5 ]; then
       mc_run --network none -v "$u/pcaps/$c:/pcaps:ro" -v "$u/out:/out" -v "$here:/exp:ro" \
         "$HR25_C2A_IMAGE" sh /exp/in-container.sh zeek "$cfg" "/pcaps/$c.pcap" \
         /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \
-        /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek \
+        "$ls_zeek" \
         >> "$u/engine.log" || rc=$?
       kill "$dog" 2> /dev/null || true
       wait "$dog" 2> /dev/null || true

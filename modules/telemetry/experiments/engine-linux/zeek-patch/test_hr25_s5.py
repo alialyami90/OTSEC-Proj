@@ -657,8 +657,9 @@ def test_run_sh_loads_the_same_scripts_on_every_timed_run():
     assert len(runs) == 1 and '"$HR25_C2A_IMAGE"' in runs[0] and '"$cfg"' in runs[0]
     # s5-metric's scripts, and no other (D6's B1 on #812): misc/loaded-scripts by its absolute path in the image.
     assert ("/exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \\\n"
-            "        /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek \\\n"
+            '        "$ls_zeek" \\\n'
             '        >> "$u/engine.log" || rc=$?') in block
+    assert block.count("ls_zeek=/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek\n") == 1
     assert "cfg=s5-r$k" in block and ".zeek" not in block.replace("/exp/probe.zeek", "").replace(
         "/exp/zeek-patch/viol.zeek", "").replace("/exp/zeek-patch/resync.zeek", "").replace(
         "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek", "")
@@ -838,7 +839,14 @@ sys.stdout.write(hr25_unit.step_summary(open(sys.argv[2], encoding="utf-8").read
 """
 STUBS = r'''set -eu
 exec 9>&2
-docker() { case $1 in ps) [ ! -e "$work/running" ] || echo c1 ;; kill) echo "$2" >> "$work/killed" ;; esac; }
+docker() {
+  case $1 in
+    ps) [ ! -e "$work/running" ] || echo c1 ;;
+    kill) echo "$2" >> "$work/killed" ;;
+    # The check of misc/loaded-scripts in C2A: docker run --rm --network none IMAGE test -f PATH.
+    run) shift 4; echo "$@" > "$work/checked"; [ ! -e "$work/no-loaded-scripts" ] ;;
+  esac
+}
 mc_selftest() { echo "selftest table" > "$work/mountcheck-$mode.md"; }
 # One container: the run's output as Zeek leaves it, and its check record.
 mc_run() {
@@ -878,7 +886,20 @@ zeek binary sha256: 55
 
 
 @pytest.mark.skipif(SH is None, reason="no sh on PATH")
-def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path):
+def test_run_sh_s5_block_stops_as_a_harness_fault_without_loaded_scripts(tmp_path):
+    # D3's N3 on #812: the stubbed check finds no misc/loaded-scripts in C2A, so no run is made, no input is
+    # judged, and the mode exits 1 with its report naming the fault.
+    p, work = s5_block(tmp_path, missing=True)
+    rep = (work / "hr25-s5.md").read_text()
+    assert p.returncode == 1 and (work / "checked").read_text().split() == [
+        "sha256:00", "test", "-f", "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"]
+    assert not os.listdir(work / "hr25-s5" / "readings")
+    assert "A harness fault: /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek" in rep
+    assert "S5 stays open" in rep and "val-ratio" not in rep and "| (" not in rep
+
+
+def s5_block(tmp_path, missing=False):
+    """run.sh's S5 block under sh with Docker and the engine stubbed: (the process, WORK)."""
     with open(os.path.join(HERE, "..", "run.sh"), encoding="utf-8") as fh:
         t = fh.read().replace("\r", "")
     block = t[t.index('if [ "$mode" = hr25-s5 ]; then'):]
@@ -891,13 +912,21 @@ def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path)
     work = tmp_path / "w"
     work.mkdir()
     (work / "zeek-build.txt").write_text(BUILD_RECORD)
+    if missing:
+        (work / "no-loaded-scripts").write_text("")
     py = sys.executable.replace("\\", "/")
     script = (STUBS + f'python3() {{ "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
               f'here="{str(exp).replace(chr(92), "/")}"\nHR25_C2A_IMAGE=sha256:00\nZEEK_IMAGE=z\n' + block)
     (tmp_path / "s5.sh").write_text(script, newline="\n")
     env = dict(os.environ, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
-    p = subprocess.run([SH, str(tmp_path / "s5.sh")], capture_output=True, text=True, env=env, timeout=600)
+    return subprocess.run([SH, str(tmp_path / "s5.sh")], capture_output=True, text=True, env=env, timeout=600), work
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path):
+    p, work = s5_block(tmp_path)
     rep = (work / "hr25-s5.md").read_text()
+    assert (work / "checked").read_text().split()[-1] == "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"
     readings = sorted(os.listdir(work / "hr25-s5" / "readings"))
     # Every capture's 7 runs, but s5-in3-tcp's after its second, which the watchdog cut.
     assert len(readings) == 21 * 7 - 5, readings
