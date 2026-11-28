@@ -2935,6 +2935,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Exclusions: wiring (F-027); any gap rule; the sensor side.
 - Uncertainty or safety risks: an alarm cleared on a late heartbeat would hide a blind sensor; every ambiguity fails towards raising the alarm.
 - Scratch files: `d5-blind-*`
+- Result: #802, merged as `d07f83cd` at `f03204cd` (D4-132 items 2.1 and 4). Its 60 s rule was widened in the PR (D4-132 item 4.2).
 
 ## After D4-125: the workflows' actions pinned to commits (issued 2026-11-22, D4-126)
 
@@ -3066,4 +3067,92 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: any dispatch other than D1's `build_only`; any run of an engine over a capture, a case of D6's or a unit input; any change to D6's cases or to a row of the conditions file outside the five; the fuzz harness; the S5 bound; a C13 change; any GitHub setting; a re-run of a run that started before #793 (D4-130 item 6.3).
 - Uncertainty or safety risks: more hand-written C++ in `DNP3.cc`, still not run by an engine, and now with state that decides when a flow goes quiet: a budget that can be spent by an attacker makes a flow loud, never silent, and a control shows `skip` is set by the analyzer and not left to `dpd.zeek`'s bound. Script state keyed by connection would let a sender grow it, so the mark lives on the connection record only. Disclosure: the held-rows rule binds every text and every row, and no held item is named in the PR, a comment or a commit.
 - Scratch files: `d4-hr25b2-*`
-- Result: none yet. Issued and not started (D4-131 items 4.2 and 6).
+- Result: #803, squash-merged as `5e5c8028` at `8639311e` (D4-132 items 2.2 and 3). `build_only` run 46080021548 on that head concluded `success`.
+
+## After D4-131: the C13 text and the Windows test time (issued 2026-11-28, D4-132)
+
+### P4-4-C13-TEXT (D4; D5, D3 and D6 review; records-auditor first): C13's text after #788 and #802
+- Objective and rationale: D4-131 item 5.5 and the text items D4 listed on #802 (D4-132 item 8.1), so that C13's text says what the node now does (R6.1, R6.6). Each is a text change, not a minor (D4, 7112608701, 7113750833 and 7228359028), and no wire form changes.
+- Owner, and the reviewers: D4, as C13's owner. D5 reviews for the node's behaviour, D3 for the trust boundary, D6 for testability; they start together on the same head (D4-99). `records-auditor` reads it first.
+- Required inputs and dependencies: D4-131 items 5.5 and 8 (D4's half of D4-122 item 3.3, C13's text naming the copy); D4's text list on #802 (comments 7221771174, 7228359028 and 7229797557); `docs/phase4/D4-c13-0.2-proposal.md` and `docs/phase4/D4-c13-0.3-proposal.md`; `docs/phase4/D5-sensor-node.md` §1.8, §1.10, §1.11 and §1.14 as merged by #788 and #802; `platform/sensorlink/blind.go` and `gap.go` as on `main`.
+- Files or modules each role may modify: D4's C13 documents above. Nothing else.
+- Expected interfaces: C13 0.3, unchanged in form. If a sentence would change what a sensor or a node may send or must accept, D4 stops and proposes it on the PR as a minor instead.
+- Deliverable: one records PR from `main`, with these items, each named in the PR body by its source:
+  1. From D4-131 item 5.5: CH-18's figures and its new item, "G and D at W's heartbeat"; CH-39 part 1 across a start; "across a node stop there can be two"; CH-45's "once, or twice where a kill falls between a start's cap and that gap's close"; and C13's text naming the copy (D4-122 item 3.3, D4's half).
+  2. From #802: CH-31 and CH-44 say "current" where they say "not late"; the comparison restarts at a node start; `sensor.past-blind`'s rank, with the alarms' events; CH-44's 60 s check at every accepted frame that is not a current heartbeat; CH-31's no grace at a new run for an interface named in a standing stretch, or for any once its names have overflowed; CH-31's rise seen only in backlog or late heartbeats, credited at the receipt less its age by `at_utc`, between the previous credit and the receipt; and at most `MaxInterfaces` names in a stretch, with a count of the rest.
+- Acceptance tests: each item's sentence matches the code on `main` by function, which D5 confirms; `records-auditor` finds no contradiction with the decision log, `D5-sensor-node.md` or the code; no sentence changes a message's form.
+- Owed: none.
+- Explicit exclusions: any C13 minor; any code; any other contract; the HR-25 design's text.
+- Uncertainty or safety risks: a sentence that reads wider than the code would let a later sensor build rely on behaviour the node does not have. Where the code and a sentence differ, the code is reported, not the sentence kept.
+- Scratch files: `d4-c13text-*`
+- Result: #804, merged as `58544e29` at `dc80369a` (D4-132 item 2.6).
+
+### P4-NODE-WINTIME (D5; D6 and D3 review): the tests that wait on real time, and the Windows cost of `platform/sensorlink`
+- Objective and rationale: D4-127 item 8.2 (findings (a), (b) and (d) of its item 3.4), with D4-131 items 5.2 and 5.3. The diagnostic's limit is not sized for more Windows test time (D4-127 item 8.2), and tests that leave a connection idle on real time failed on Windows under load (D4-131 item 3.1; on the owner's PC during #802, D5's 7221673940 and D6's 7222073689).
+- Owner, and the reviewers: D5. D6 reviews for reliability and for each control; D3 reviews only if product code changes. They start together on the same head.
+- Required inputs and dependencies: D4-127 items 3 and 8.2; D4-131 items 3.1, 5.2 and 5.3; D5's list in 7112362339 on #788 (the tests that leave a connection idle on real time, about eleven in `platform/sensorlink` and one in `platform/node/sensortest`); D6's N8 on #788 (7113870971); D5's comment 7221673940 and D6's review 7222073689 on #802 (`peer.taken`'s 20 s real-time wait in `TestGapChainClockBack` and `TestGapNodeAndSensorStopped`).
+- Files or modules each role may modify: tests and test helpers in `platform/sensorlink/` and `platform/node/` (with `platform/node/sensortest/`); product code in those packages only for item 3 below, after its option is agreed on the PR.
+- Expected interfaces: the node's design and C13 0.3, unchanged.
+- Deliverable: one PR, unwired (F-027's gate holds):
+  1. Each test on D5's list, and `peer.taken`'s wait, moved off real time to the rig's fake clock, or, where a real wait is the point of the test, named in the PR with the reason. No test loses what it checks.
+  2. Findings (a) and (b) of D4-127 item 3.4: why `TestTieRecordBeforeSensorStep` became slower on Windows after #781, and the cost of `TestStepCheckThreshold`'s control subtest; each either made cheaper without losing its check or stated with its measured cause. Finding (d) is answered where the measurements allow it, and what stays `unknown` is named.
+  3. D6's N8 on #788 (D4-131 item 5.2): D5 proposes on the PR either a fix or that it stays recorded as it is (it fails loud, by at most about 60 s). A fix that needs a new persisted field is a new mechanism and is settled in comments first (CLAUDE.md, "A finding that needs a new mechanism").
+- Acceptance tests: each moved test passes by name in both `go` jobs, with a named control shown failing; `platform/sensorlink`'s and `platform/node`'s Windows times in `ci`'s `go (windows-latest)` job on the PR's head, against `main`'s latest push run, reported per package; the twenty `integration-long` legs under `full-ci`.
+- Owed: none in this brief. Whether the owner's PC failures came from load is settled only by a whole-package control run of `main` there, which this brief does not make (HANDOFF's limits: run by name).
+- Explicit exclusions: the diagnostic's limit; any workflow; any product change outside item 3; the sensor side.
+- Uncertainty or safety risks: a test moved to a fake clock can stop checking the real-time behaviour it was written for; the PR names any such case, and every ambiguity keeps the test's check.
+- Scratch files: `d5-wintime-*`
+- Result: #805, merged as `6fb17b51` at `32d40c87` (D4-132 item 2.4). Item 3 was ruled option (b) and built in #806 (D4-132 item 6.1).
+
+### P4-NODE-PASTCAP (D5; D6 and D3 review): the name cap in `sensor.past-blind`, and the 60 s check at a late heartbeat
+- Objective and rationale: R6.1 and SL-20. #802 capped the interface names of a `sensor-blind` stretch at `MaxInterfaces` (D3's N4 there), but `pastLocked` in `platform/sensorlink/blind.go` does not cap the names within one `sensor.past-blind` stretch: D6's rig probe on `5e5c8028` wrote one event naming 25 interfaces with no count (D6's B2 on #804, 7230712735). That breaks CH-45's 4,096-byte record and bounded memory, and contradicts `blind.go`'s comment, `docs/phase4/D5-sensor-node.md` §1.8 and C13's CH-44 as #804 states it. Beside it, no test pins the 60 s `sensor-no-heartbeat` check at a late heartbeat (D6's N1 there: the mutant `if !current && !late` passes every `TestBlind*` test). Starts after P4-NODE-WINTIME; #804 merges after this PR.
+- Owner, and the reviewers: D5. D6 reviews for the tests and controls, D3 for the bound. They start together on the same head.
+- Required inputs and dependencies: D6's review 7230712735 on #804, with its probe; `blind.go` (`pastLocked`, `liveLocked`, and the cap #802 added); `TestBlindNamesCapped` and `TestBlindNoHeartbeatWithoutTicks`; C13's CH-44 and CH-45.
+- Files or modules each role may modify: `platform/sensorlink/` and its tests; `docs/phase4/D5-sensor-node.md` §1.8 if a sentence must change.
+- Expected interfaces: C13 0.3 and C4 0.6, unchanged; the events keep `sensor_id` and `detail`.
+- Deliverable: one PR, unwired (F-027's gate holds):
+  1. A `sensor.past-blind` stretch names at most `MaxInterfaces` interfaces and counts the rest, each once a run, as a `sensor-blind` stretch does. `endPastLocked` can today count a name twice in one run (D6's 7230756917 on #804); the count is made once a run.
+  2. A test leg in which a late heartbeat, 60 s or more after the last current one, raises `sensor-no-heartbeat`.
+  3. Added by D4-132 item 6.1: D6's N8 on #788 by option (b) of D5's 7230536810. A start that holds no W and caps a copy later than its wall clock opens the `node-start` gap from the Unix epoch with `from_bound: true`, and writes the epoch to the run file as the copy (D3's condition, 7230895738). §1.9 item 5 and §1.14 are aligned.
+- Acceptance tests: D6's probe as a committed test, with the uncapped `pastLocked` as its control; a name seen twice in one run counted once, with `endPastLocked` as on `main` as its control; the late-heartbeat leg, with the mutant `if !current && !late` as its control; each by name in both `go` jobs, on the fake clock.
+- Owed: none.
+- Explicit exclusions: any other rule of the blindness alarms; wiring; the sensor side.
+- Uncertainty or safety risks: a cap that drops names without counting them would hide an interface; the count keeps it visible.
+- Scratch files: `d5-pastcap-*`
+- Result: #806, merged as `0b79d8b5` at `ba6d92a1` (D4-132 items 2.5 and 6.2).
+
+### HR25-UNIT-FIX (D4; D3 and D6 review, under the held-rows rule): the unit judge's completion proof, and the garbage input over TCP
+- Objective and rationale: the first `hr25_unit` dispatch (run 46086376121 on `main` at `5e5c8028`) gave 61 rows `pass` and 3 `FAIL`, each failure one of five cells read as "not run" while every container exited 0 (D4-132 item 7.1). The run cannot show whether the patch does what the model does until the harness reads a completed run correctly.
+- Owner, and the reviewers: D4, who wrote the harness and the inputs. D3 reviews for D4-131 item 5.1's output limits and the held-rows rule, D6 for the judge and each control. They start together on the same head.
+- Required inputs and dependencies: run 46086376121's artifact and job log; D4-131 item 5.1 as D4-132 item 5.1 rules it; `hr25_unit.py`, `test_hr25_unit.py` and the inputs of `cases_b2()` as merged by #803; `docs/phase4/D4-hr23-design.md` section 1 item 3 and section 4.1; the held-rows file, which D1 names privately.
+- Files or modules each role may modify: `modules/telemetry/experiments/engine-linux/hr25_unit.py` and `test_hr25_unit.py`. Nothing else.
+- Expected interfaces: none changes. No pin moves.
+- Deliverable: one PR from `main`: the judge reads an absent log as no rows only when the run is shown complete, and never reads a non-zero exit or a missing run as empty or as a kill; any input that cannot reach the analyzer it is meant to test is changed so that it does, with the same expectation; a check that every UDP input reaches the analyzer; and the diagnosis per cell in the PR body. D1 vets any changed input privately before it is pushed.
+- Acceptance tests: a named control showing that a cell without the proof of completion stays "not run"; the UDP attachment check with its controls at each edge; mutations shown failing; `ci`'s `python` job; D1's merge check with the twenty `integration-long` legs under `full-ci`. Then D1 dispatches `hr25_unit` once on `main` after the merge.
+- Owed: none.
+- Explicit exclusions: the patch, the controls, the script part, the model's rules and the expectations of any row; any workflow; any other dispatch.
+- Uncertainty or safety risks: a judge that reads absence as success would turn a crash into a pass; the completion proof and its control guard against that. Disclosure: the held-rows rule binds every text; no public text states what the inputs use or avoid.
+- Scratch files: `d4-hr25fix-*`
+- Result: #807, merged as `5c751e7c` at `d6b0625b` (D4-132 items 2.3 and 7.2). `hr25_unit` run 46100366626 on `6fb17b51` concluded `success` (D4-132 item 7.3).
+
+## After D4-132: HR-25's cost per fragment, measured before the fuzz run (issued 2026-11-28, D4-132)
+
+### HR25-S5 (D4; D3, D6 and D7 review, under the held-rows rule): S5's measurement on the (i)+A build
+- Objective and rationale: design §2.10 (D3's S5). Option A turns one exception per flow into one per fragment, so a hostile flow can make the engine work harder per octet. D6 pinned the metric, the inputs and the ratio (`val-ratio`, `s5-metric`, `s5-runs`, `s5-size`, `s5-inputs`, `builder-s5-7`, `s5-report` in `tests/integration/gt_pcap/resync-conditions.tsv`). D4-132 item 8.5 rules that S5 comes before HR25-B3's fuzz run, so that the fuzz run measures the patch as it will be pinned.
+- Owner, and the reviewers: D4, who built the patch and the unit mode. D3 reviews for S5's terms and the output limits, D6 for the metric, the inputs' validity checks and each control against its rows, and D7 for the workflow and the pins. They start together on the same head (D4-99).
+- Required inputs and dependencies: design §2.6, §2.7, §2.8 and §2.10 of `docs/phase4/D4-hr25-design.md`; the rows above and `builder-msgs`, `builder-c1-udp-4` and the throw fragment's definition; D6's builders in `tests/integration/gt_pcap/resync_cases.py` (`s5_7_frame` among them), read and called, not changed; `hr25_unit.py`, `run.sh` and `.github/workflows/d4-engine-linux-eval.yml` as merged by #803 and #807, with #807's UDP attachment check; D4-132 items 5.1 and 3 (the output limits and the disclosure rule); the held-rows file, which D1 names privately.
+- Files or modules each role may modify: D4's `modules/telemetry/experiments/engine-linux/` (a new S5 mode beside `hr25_unit.py`, its tests, `run.sh`, and `hr25_unit.py` for deliverable 7 only); `.github/workflows/d4-engine-linux-eval.yml`, for one new `workflow_dispatch` input that runs the S5 mode only, and its upload allowlist, which D1 authorizes here and D3 and D7 review. Nothing else: no change to the patch, the controls, the script part, `build.env`, `pins.env` or any row of D6's.
+- Expected interfaces: none changes. C13 0.3 is unchanged.
+- Deliverable: one PR from `main`:
+  1. The seven inputs of `s5-inputs`, each on UDP and on TCP, of `s5-size` octets, each with its valid baseline of the same transport and size (P R W R Q R repeated), and the capture that holds only its file header; built from D6's builders where one exists.
+  2. Each input's validity check, before any time is judged, exactly as `s5-inputs` states it: its counts must match how it was built, or the input is reported invalid and its ratio is not judged. Every UDP input passes #807's attachment check.
+  3. The metric as `s5-metric` states it: user plus system CPU time of the `zeek -r` process, less the header-only capture's, the median of `s5-runs` runs, each a fresh process, on C2A **with the shipped script loaded**; a run without that script does not count.
+  4. The report as `s5-report` states it, per input and transport: the median, the baseline's, their ratio, and the verdict against `val-ratio`; with the runner's image and the build's digest. Causes, counts and weird names only: no parser or exception text is printed or uploaded, and the upload is a single `.md` or `.txt` file.
+  5. A named control for each of items 2 and 3: an input built wrong reads invalid; a run without the shipped script is refused; a metric that skips the header-only subtraction or takes a mean is caught by a test.
+  6. After the merge, D1 dispatches the new input once on `main`, at a SHA D1 names, and the result is recorded in the decision log.
+  7. D4-132 item 8.3.4, in the unit mode: the step summary carries the table and the totals only, within GitHub's limit, with the whole report in the artifact; and the unit report gains one count line of the cells read through the completion proof and one of Zeek's exit codes over the runs not judged, within D4-132 item 5.1's limits.
+- Acceptance tests: the controls of item 5 and the builders' facts in `ci`'s `python` job, with the count of collected tests against `main`'s (self-check items 1, 2 and 7); `test_build_only.py` still passes and no step that runs an engine over a capture runs under `build_only`; the new input runs nothing from GT-PCAP or D6's cases; D1's merge check on the head that merges, with the twenty `integration-long` legs under `full-ci`.
+- Owed: if any valid input is above `val-ratio`, the bound of `val-R` (design §2.10, "The bound") is a further PR that D1 briefs on the result: A's patch pinned again, the image rebuilt, the route bound rows judged. If every valid input is within it, the bound is not added, and the record says so. Either way HR25-B3 is briefed after the result.
+- Explicit exclusions: the bound itself; any change to A's patch; the fuzz run; any run over GT-PCAP or D6's cases; any dispatch other than D1's one; any change to D6's rows or builders.
+- Uncertainty or safety risks: CPU time on a shared hosted runner is noisy, which is why the median of seven fresh processes and a header-only subtraction are pinned; a ratio near 5 is reported as it is, not rounded. An input that does not do what it was built to do would measure nothing, so its validity check runs first. Disclosure: the held-rows rule binds every text; no public text states what the inputs use or avoid, and no protocol detail is put beside the reference to the hold.
+- Scratch files: `d4-hr25s5-*`
