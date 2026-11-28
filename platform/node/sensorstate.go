@@ -42,9 +42,16 @@ type sensorFold struct {
 	raise   func(alarm, detail string)
 	apply   func(rec *audit.Record) // when set, takes each record read and parsed, in seq order
 	through c5.Seq
-	// unread is the cause standing, "" when the state was read.
+	// unread is the cause standing, "" when the state was read; bad is
+	// the seq of the record that cannot be parsed while it stands.
 	unread string
+	bad    c5.Seq
 }
+
+// foldReadSkips is a test seam, false in the node: a read that fails moves
+// the cursor to the stream's head, the records between unread
+// (TestSensorStateReadErrorRetried's control).
+var foldReadSkips bool
 
 // fold reads every record after through. A record that cannot be parsed
 // makes the state unknown: every open sensor connection closes as
@@ -62,8 +69,14 @@ func (f *sensorFold) fold(ctx context.Context) {
 		for _, l := range f.links {
 			l.CloseConn(netobs.CloseStateUnread)
 		}
+		f.bad = bad.seq
 		f.stand(StateUnreadFoldRecord, err)
 	default:
+		if foldReadSkips {
+			if last, lerr := f.last(ctx); lerr == nil {
+				f.through = last
+			}
+		}
 		f.stand(StateUnreadFoldRead, err)
 	}
 }

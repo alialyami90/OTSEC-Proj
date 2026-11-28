@@ -62,6 +62,11 @@ type HeldGap struct {
 	Gaps    uint64    `json:"gaps"`
 	Stepped bool      `json:"stepped,omitempty"`
 	Bound   bool      `json:"bound,omitempty"`
+	// Gen is the enrolment's generation at the gap's open, 0 when none was
+	// handed (enrol.go). It is in memory only: the cursor's form does not
+	// keep it, so a record written from the cursor after a start carries
+	// none.
+	Gen uint64 `json:"-"`
 	// Covered: a gap written open that closed as covered and waits for
 	// its budget or the ceiling, held in the same fields (D1's ruling on
 	// #788, option (a)); it raises nothing.
@@ -131,8 +136,12 @@ type openGap struct {
 	// and the chain's part 4 are counted.
 	wMono   time.Duration
 	stepped bool
-	written bool // its open record is committed
-	bound   bool // it starts at a bound, not at W (from_bound)
+	written bool   // its open record is committed
+	bound   bool   // it starts at a bound, not at W (from_bound)
+	gen     uint64 // the enrolment's generation at the open (enrol.go)
+	// enrolled: it starts at an enrolment's enrolled_at, so the run
+	// file's copy holds its start while no W is held (enrol.go).
+	enrolled bool
 }
 
 // waitRec is a closing record that waits: the gap held for the floor when
@@ -354,7 +363,7 @@ func (s *skew) openLocked(cause string, wall time.Time, mono time.Duration) {
 		wMono = min(wt.wMono, mono)
 	}
 	wt.obsSeen = false
-	wt.open = &openGap{from: from, cause: cause, causes: gapCauseBit(cause), openMono: mono, wMono: wMono}
+	wt.open = &openGap{from: from, cause: cause, causes: gapCauseBit(cause), openMono: mono, wMono: wMono, gen: wt.en.Generation}
 	wt.gapDue = true
 }
 
@@ -375,7 +384,7 @@ func (s *skew) closeLocked(covered bool, to time.Time) {
 	if covered {
 		if g.written {
 			if wt.wait == nil {
-				wt.wait = &waitRec{HeldGap: HeldGap{From: g.from, To: to, Cause: g.cause, Causes: g.causes, Gaps: 1, Stepped: g.stepped, Bound: g.bound}, covered: true}
+				wt.wait = &waitRec{HeldGap: HeldGap{From: g.from, To: to, Cause: g.cause, Causes: g.causes, Gaps: 1, Stepped: g.stepped, Bound: g.bound, Gen: g.gen}, covered: true}
 				// Saved in the cursor before its record, so a crash
 				// leaves its open record paired at the start (D4-123
 				// item 3.1; D1's ruling on #788).
@@ -389,12 +398,15 @@ func (s *skew) closeLocked(covered bool, to time.Time) {
 		return
 	}
 	if wt.wait == nil {
-		wt.wait = &waitRec{HeldGap: HeldGap{From: g.from, To: to, Cause: g.cause, Causes: g.causes, Gaps: 1, Stepped: g.stepped, Bound: g.bound}}
+		wt.wait = &waitRec{HeldGap: HeldGap{From: g.from, To: to, Cause: g.cause, Causes: g.causes, Gaps: 1, Stepped: g.stepped, Bound: g.bound, Gen: g.gen}}
 	} else {
 		s.mergeLocked(g, to)
 	}
 	if !gapNoFloor {
 		for _, t := range []*time.Time{&wt.w, &wt.r} {
+			if closeNoR && t == &wt.r && t.IsZero() {
+				continue // the control: no R held, since the run had no rise
+			}
 			if t.IsZero() || t.Before(to) {
 				*t = to
 			}
@@ -465,6 +477,9 @@ func gapRecord(g HeldGap, state string, covered bool) map[string]string {
 	if g.Bound {
 		d["from_bound"] = "true"
 	}
+	if g.Gen > 0 {
+		d["generation"] = strconv.FormatUint(g.Gen, 10)
+	}
 	return d
 }
 
@@ -497,7 +512,7 @@ func (s *skew) nextRecordLocked(wall time.Time, mono time.Duration, skipWait boo
 			return nil, false
 		}
 	}
-	return gapRecord(HeldGap{From: g.from, Cause: g.cause, Causes: g.causes, Stepped: g.stepped, Bound: g.bound}, "open", false), false
+	return gapRecord(HeldGap{From: g.from, Cause: g.cause, Causes: g.causes, Stepped: g.stepped, Bound: g.bound, Gen: g.gen}, "open", false), false
 }
 
 // gapAct saves the raise of an unwatched close, then writes the gap records

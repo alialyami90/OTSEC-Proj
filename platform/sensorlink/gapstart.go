@@ -19,10 +19,12 @@ import (
 //     (the sensor database lost, or a sensor never watched) it opens from
 //     the bound, the run file's copy, with from_bound; with no copy either,
 //     or with a copy later than the wall clock, which bounds nothing on the
-//     clock as it now is, from the Unix epoch, with from_bound, until
-//     P4-4-DE replaces it with enrolled_at (D1's ruling 7 on #788; D6's N8
-//     on #788, option (b), with D3's condition: the epoch is also the copy
-//     the start writes). Only the start's cursor read
+//     clock as it now is, from the Unix epoch, with from_bound (D1's
+//     ruling 7 on #788; D6's N8 on #788, option (b), with D3's condition:
+//     the epoch is also the copy the start writes). With no copy, from the
+//     enrolment's enrolled_at that the node handed (SetEnrolment), the
+//     epoch when it is later than the wall clock, and the epoch when none
+//     was handed (enrol.go; P4-4-DE PR 2). Only the start's cursor read
 //     takes W, R, G and D at W, the floor and the held gap: when it failed,
 //     a later read takes only M and the kept interfaces (ruling 6).
 //   - It is marked clock_stepped at once where W, R, the floor or the copy
@@ -155,7 +157,7 @@ func (s *skew) startGapLocked(copyAt, wall time.Time, mono, blind time.Duration)
 	if gapsOff || wt.open != nil {
 		return time.Time{}
 	}
-	from, bound, stepped := wt.earlierWR(), false, false
+	from, bound, stepped, enrolled := wt.earlierWR(), false, false, false
 	if wt.w.IsZero() {
 		// No W: the bound (CH-45), the run file's copy, never served
 		// later than the wall clock (D3's N3 on #774). A copy later than
@@ -177,10 +179,22 @@ func (s *skew) startGapLocked(copyAt, wall time.Time, mono, blind time.Duration)
 			}
 		}
 		if from.IsZero() {
-			// No copy either: the Unix epoch, the earliest the node can
-			// state, until P4-4-DE replaces it with enrolled_at (CH-45;
-			// D3's B1 on #788, D1's ruling 7).
+			// No copy either: the enrolment's enrolled_at, at or before
+			// the wall clock, and the epoch after it, marked; the epoch,
+			// the earliest the node can state, when the node handed no
+			// enrolment (CH-45; D3's B1 on #788, D1's ruling 7; P4-4-DE
+			// PR 2). The copy the start writes is the gap's start
+			// (copyLocked), so a kill before the open record commits
+			// cannot start the next gap later.
 			from = time.Unix(0, 0).UTC()
+			if !wt.en.EnrolledAt.IsZero() && !startEnrolledEpoch {
+				var st bool
+				if from, st = wt.enrolledBound(wall); st {
+					stepped, capped = true, from
+				} else {
+					enrolled = true
+				}
+			}
 			if startNoBoundNow {
 				from = wall
 			}
@@ -229,7 +243,7 @@ func (s *skew) startGapLocked(copyAt, wall time.Time, mono, blind time.Duration)
 	if from.After(wt.floor) {
 		wt.floor = from
 	}
-	wt.open = &openGap{from: from, cause: CauseNodeStart, causes: gapCauseBit(CauseNodeStart), openMono: mono, wMono: wMono, stepped: stepped, bound: bound}
+	wt.open = &openGap{from: from, cause: CauseNodeStart, causes: gapCauseBit(CauseNodeStart), openMono: mono, wMono: wMono, stepped: stepped, bound: bound, gen: wt.en.Generation, enrolled: enrolled && bound && from.Equal(wt.en.EnrolledAt)}
 	wt.gapDue = true
 	if !wt.w.IsZero() {
 		s.startChainAcrossLocked(wall, mono, blind)

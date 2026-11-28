@@ -159,6 +159,11 @@ type sensorManager struct {
 	// made at the first step (sensorenrol.go).
 	sstate *sensorState
 	sfold  *sensorFold
+	// slinks are the sensor links the manager hands each enrolment it
+	// applies, by sensor_id, and its fold closes at a record it cannot
+	// parse. Nothing in the product sets it until the wiring (F-027's
+	// gate, PR 8 of #809's split); only tests do.
+	slinks map[string]*sensorlink.Link
 }
 
 // modeCap is when a database's last mode change was recorded and to which

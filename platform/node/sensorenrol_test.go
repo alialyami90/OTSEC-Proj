@@ -664,68 +664,96 @@ func TestSensorAddressNotAsset(t *testing.T) {
 	}
 }
 
-// TestCarryOverStartGeneration (H-8 (i) at the state, SL-T10's carry-over
-// leg; section 1.3, "The generation at which the position began"):
-// generation 1 a new, 2 a rekey, 3 a renew of 2's pin. The position began
-// at generation 2, so a cursor saved under generation 1 reads as none
-// (sensorlink's acceptHello reads a cursor live only at or above Began),
-// and the same holds when sensors.json is lost and the fold derives it
+// TestCarryOverStartGeneration (H-8 (i), SL-T10's carry-over leg; section
+// 1.3, "The generation at which the position began"): generation 1 a new
+// with a hello accepted, 2 a rekey with none, 3 a renew of 2's pin. The
+// position began at generation 2, so the enrolment the manager hands the
+// link reads the generation 1 cursor as none: the first node-hello under
+// generation 3 carries no taken, and the sensor's run is accepted as new.
+// The same Began holds when sensors.json is lost and the fold derives it
 // from the chain. Control: the carry-over decided from the renew's reason
-// and pin alone, which carries the generation 1 cursor over.
+// and pin alone, which carries run 5 over, so the node-hello names it and
+// the new run closes run-regressed. Its other parts: no
+// sensor.link_refused (PR 3), the pair's proof (PR 6); the owed marks are
+// sensorlink's TestCarryOverOwedMarks.
 func TestCarryOverStartGeneration(t *testing.T) {
 	run := func() error {
 		e := newEnrolNode(t, nil)
+		h := newHandLink(t, e)
 		a, b := testPin("a"), testPin("b")
-		for i, d := range []sensorDecision{enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin),
-			enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin), enrolDecision(42, "3", b, authz.SensorEnrolRenew, e.pin)} {
+		if p := e.decide(enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin)); p.state != partDone {
+			return fmt.Errorf("enrolment 1: %+v", p)
+		}
+		if r := h.serve(e.enrolment(t), handHello(1, 5, handRun5, 1, 20, true)); r != "" {
+			return fmt.Errorf("run 5's hello under generation 1 closed %q", r)
+		}
+		for i, d := range []sensorDecision{enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin), enrolDecision(42, "3", b, authz.SensorEnrolRenew, e.pin)} {
 			if p := e.decide(d); p.state != partDone {
-				return fmt.Errorf("enrolment %d: %+v", i+1, p)
+				return fmt.Errorf("enrolment %d: %+v", i+2, p)
 			}
 		}
 		check := func(when string) error {
-			en := e.state().Sensors[sensorID]
-			if en == nil || en.Generation != 3 || en.Began != 2 || cursorLive(1, en.Began) {
-				return fmt.Errorf("%s: %+v; a generation 1 cursor must read as none", when, en)
+			en := e.enrolment(t)
+			nh, err := h.l.NodeHello(bg, en)
+			if err != nil || en.Generation != 3 || en.Began != 2 || nh.Taken != nil {
+				return fmt.Errorf("%s: handed %+v, node-hello %+v (%v): a generation 1 cursor must read as none", when, en, nh, err)
 			}
 			return nil
 		}
 		if err := check("applied"); err != nil {
 			return err
 		}
+		if r := h.serve(e.enrolment(t), handHello(3, 1, handRun6, 1, 5, true)); r != "" {
+			return fmt.Errorf("the first hello under generation 3 closed %q; want it accepted as a new run", r)
+		}
 		e.r.Close()
 		if err := os.Remove(filepath.Join(e.nc.Store.Dir, SensorsFileName)); err != nil {
 			return err
 		}
 		e.start(t)
-		return check("folded from the chain")
+		en := e.enrolment(t)
+		if en.Generation != 3 || en.Began != 2 {
+			return fmt.Errorf("folded from the chain: handed %+v", en)
+		}
+		return nil
 	}
 	withControl(t, "enrolReasonAlone", &enrolReasonAlone, run)
 }
 
-// cursorLive is sensorlink's rule for a saved position (conn.go,
-// acceptHello: live := cur.Generation >= cn.en.Began).
-func cursorLive(cursorGen, began uint64) bool { return cursorGen >= began }
-
 // TestRenewCarriesPosition (section 1.3): a renew with the pin unchanged
-// keeps the generation the position began at, so the old runs resume; a
-// rekey begins it again. Control: the position begun at every enrolment.
+// keeps the generation the position began at, so the node-hello names run
+// 5's T and the old run resumes, not run-regressed; a rekey begins it
+// again, and the node-hello then carries no taken. Control: the position
+// begun at every enrolment, which sends no taken at the renew and closes
+// the resume.
 func TestRenewCarriesPosition(t *testing.T) {
 	run := func() error {
 		e := newEnrolNode(t, nil)
+		h := newHandLink(t, e)
 		a := testPin("a")
-		for i, d := range []sensorDecision{enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin), enrolDecision(41, "2", a, authz.SensorEnrolRenew, e.pin)} {
-			if p := e.decide(d); p.state != partDone {
-				return fmt.Errorf("enrolment %d: %+v", i+1, p)
-			}
+		if p := e.decide(enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin)); p.state != partDone {
+			return fmt.Errorf("enrolment 1: %+v", p)
 		}
-		if en := e.state().Sensors[sensorID]; en.Began != 1 || !cursorLive(1, en.Began) {
-			return fmt.Errorf("after the renew: %+v; the generation 1 position carries over", en)
+		if r := h.serve(e.enrolment(t), handHello(1, 5, handRun5, 11, 20, true)); r != "" {
+			return fmt.Errorf("run 5's hello closed %q", r)
+		}
+		if p := e.decide(enrolDecision(41, "2", a, authz.SensorEnrolRenew, e.pin)); p.state != partDone {
+			return fmt.Errorf("the renew: %+v", p)
+		}
+		en := e.enrolment(t)
+		nh, err := h.l.NodeHello(bg, en)
+		if err != nil || en.Began != 1 || nh.Taken == nil || nh.Taken.RunID != handRun5 || nh.Taken.RunCounter != "5" || nh.Taken.Seq != "10" {
+			return fmt.Errorf("after the renew: handed %+v, node-hello %+v (%v): run 5 at 10 carries over", en, nh, err)
+		}
+		if r := h.serve(en, handHello(2, 5, handRun5, 11, 20, false)); r != "" {
+			return fmt.Errorf("run 5's resume under generation 2 closed %q", r)
 		}
 		if p := e.decide(enrolDecision(42, "3", testPin("b"), authz.SensorEnrolRekey, e.pin)); p.state != partDone {
 			return fmt.Errorf("the rekey: %+v", p)
 		}
-		if en := e.state().Sensors[sensorID]; en.Began != 3 {
-			return fmt.Errorf("after the rekey: %+v", en)
+		en = e.enrolment(t)
+		if nh, err := h.l.NodeHello(bg, en); err != nil || en.Began != 3 || nh.Taken != nil {
+			return fmt.Errorf("after the rekey: handed %+v, node-hello %+v (%v)", en, nh, err)
 		}
 		return nil
 	}

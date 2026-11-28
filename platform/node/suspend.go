@@ -465,6 +465,9 @@ func (s *Scheduler) settleLocked(ctx context.Context) {
 // tail does not. On an error the records
 // from there on are applied again next time.
 func (s *Scheduler) fold(ctx context.Context, announce bool) error {
+	if sensorFoldJoined && s.rt.sensorFoldBad.Load() {
+		return badRecord{0, errors.New("a record in the sensor fold cannot be parsed")} // the control (sensorenrol.go)
+	}
 	db := s.rt.Store(AuditStream)
 	if db == nil {
 		return errors.New("audit database not open")

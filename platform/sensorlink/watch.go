@@ -103,6 +103,10 @@ type ifLive struct {
 
 // watch is W, R and the step check, under the skew's leaf lock.
 type watch struct {
+	// en is the enrolment the node handed the link (enrol.go): its
+	// enrolled_at bounds a gap while no W is held, and each gap carries
+	// its generation at the open.
+	en        Enrolment
 	w, wAt, r time.Time
 	wSeq      uint64
 	// run is the run kept's values belong to.
@@ -746,6 +750,16 @@ func (s *skew) copyLocked() (c time.Time, held bool) {
 		held = !copyNoHold
 	}
 	if g := wt.open; g != nil && g.cause == CauseNodeStart && !startCopyRises {
+		held = true
+	}
+	if g := wt.open; g != nil && g.enrolled && wt.w.IsZero() && !copyNoBound {
+		// The standing never-watched gap's start, an enrolled_at, not
+		// raised while it stands, so a start after a re-enrolment opens
+		// from it and its records pair (CH-18's item for option (A);
+		// enrol.go).
+		if c.IsZero() || g.from.Before(c) {
+			c = g.from
+		}
 		held = true
 	}
 	return c, held

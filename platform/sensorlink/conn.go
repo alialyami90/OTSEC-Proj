@@ -88,6 +88,10 @@ type Enrolment struct {
 	Began uint64
 	// ConfigDigest is the expected digest, network_sensor's (CH-32).
 	ConfigDigest string
+	// EnrolledAt is the enrolment's enrolled_at, its sensor.enrolled
+	// record's time (sensors.json): the bound of a gap while the node
+	// holds no W (CH-45; enrol.go).
+	EnrolledAt time.Time
 }
 
 // CursorStore is the observation stream's source cursor (CH-18): read at
@@ -120,6 +124,10 @@ type Owed struct {
 	RunID                  string
 	Prior                  *HeldPrior
 	Spans                  []HeldSpan
+	// Tail is the node's own count of a replaced generation's unsent
+	// tail (CH-12; ReplaceTail), 0 for none: a sensor.run-loss of its own,
+	// keyed by the sensor and run_id as the tail of that run.
+	Tail uint64
 }
 
 // HeldSpan is a lost span as stated, with its cut end, fixed once, and its
@@ -883,6 +891,7 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	}
 	recv := l.now()
 	first, newest, drops := num(h.FirstSeq), num(h.NewestSeq), num(h.DropsChannel)
+	l.newestRead.Store(newest)
 	var next *Cursor
 	var cuts, opened uint64
 	if v.Accept == netobs.HelloNewRun {
@@ -1002,7 +1011,7 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 // writes them again (twice, never not at all).
 func (l *Link) writeReplaced(ctx context.Context, sensor string, cur *Cursor) string {
 	o, n := owedOf(cur)
-	if n == 0 {
+	if n == 0 || replacedDropped {
 		return ""
 	}
 	err := errors.New("no writer for the health stream")

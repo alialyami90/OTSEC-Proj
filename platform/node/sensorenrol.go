@@ -19,6 +19,7 @@ import (
 	"otsec.local/otsec/contracts/authz"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/modules/security/collectorwire"
+	"otsec.local/otsec/platform/sensorlink"
 )
 
 // The sensor enrolment state (docs/phase4/D5-sensor-node.md section 1.3,
@@ -156,6 +157,17 @@ var sensorsConsumerEverywhere, sensorsConsumerOff, sensorsFileFatal, sensorOldFi
 var enrolNoLookup, enrolApplyFirst, enrolDenyNoKey, enrolReasonAlone, enrolBeganAlways, enrolCheckOrder bool
 var addrNoUnmap, addrHostsOnly, addrCheckOff bool
 
+// Controls of the fold's tests, each false in the node:
+// sensorCursorHeldAtFill holds the fold's cursor at a record it cannot
+// parse whatever the audit class holds (TestSensorCursorMovesAtFill);
+// sensorFoldJoined makes such a record stop the suspension fold too, as a
+// sensor fold inside the scheduler's would (TestSensorFoldErrorKeepsCollection).
+var sensorCursorHeldAtFill, sensorFoldJoined bool
+
+// enrolNoHand is a test seam, false in the node: the manager hands the
+// sensor's link no enrolment it applies (TestSensorEnrolHandsLink).
+var enrolNoHand bool
+
 // enrolKill, set by a test, ends a decision after its sensor.enrolled is
 // appended and before anything is applied or marked, as a kill there
 // would (TestSensorEnrolOnceAcrossKill).
@@ -246,6 +258,10 @@ func (r *Runtime) stepSensorState(ctx context.Context) {
 		}
 	}
 	st, f := m.sstate, m.sfold
+	f.links = f.links[:0]
+	for _, l := range m.slinks {
+		f.links = append(f.links, l)
+	}
 	if !st.loaded {
 		if err := r.loadSensorState(ctx, st); err != nil {
 			f.stand(StateUnreadFoldRead, err)
@@ -254,6 +270,17 @@ func (r *Runtime) stepSensorState(ctx context.Context) {
 	}
 	f.fold(ctx)
 	st.byRecord = f.unread == StateUnreadFoldRecord
+	if st.byRecord && !sensorCursorHeldAtFill && r.auditPastFill(ctx) && r.saveSensorState(ctx, st, true) {
+		// F8: the cursor never holds the audit class past three quarters
+		// of its quota. Every revoked pin read is in sensors.json first
+		// (the write above); the state is then unknown, and the fold goes
+		// on past the record (section 1.3).
+		st.markUnknown()
+		f.through, f.unread, st.byRecord = f.bad, "", false
+		f.fold(ctx)
+		st.byRecord = f.unread == StateUnreadFoldRecord
+	}
+	r.sensorFoldBad.Store(st.byRecord)
 	if f.unread == "" {
 		st.read = true
 	}
@@ -388,25 +415,26 @@ func (st *sensorState) revoke(pin string) {
 // saveSensorState writes sensors.json when its sensor content changed, or
 // when only through_seq moved and a minute has passed (section 1.3: at
 // most once a minute, outside any loop over records), then moves
-// SensorsConsumer to the previous file's through_seq.
-func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed bool) {
+// SensorsConsumer to the previous file's through_seq. It reports whether
+// the file holds the state in memory.
+func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed bool) bool {
 	if !st.loaded {
-		return
+		return false
 	}
 	st.file.ThroughSeq = uint64(r.smgr.sfold.through)
 	b, err := json.MarshalIndent(st.file, "", "  ")
 	if err != nil {
-		return
+		return false
 	}
 	if bytes.Equal(b, st.saved) {
-		return
+		return true
 	}
 	if !changed && st.saved != nil && sameSensorContent(b, st.saved) && r.opt.Mono()-st.savedAt < time.Minute {
-		return
+		return true
 	}
 	if err := writeFileAtomic(r.sensorsPath(), ".sensors-*", b); err != nil {
 		r.raiseOnceSensor(AlarmSensorStateNotDurable, fmt.Sprintf("%s not written; the state in memory stands, and the write is tried again: %v", SensorsFileName, err))
-		return
+		return false
 	}
 	prev := st.prev
 	st.prev, st.saved, st.savedAt = st.file.ThroughSeq, b, r.opt.Mono()
@@ -414,6 +442,60 @@ func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed 
 		if err := db.SaveCursor(ctx, c5.Cursor{Consumer: SensorsConsumer, Stream: AuditStream, Through: c5.Seq(prev)}); err != nil {
 			r.raiseOnceSensor(AlarmSensorStateNotDurable, "the node-sensors cursor was not saved; the audit stream is pruned less: "+err.Error())
 		}
+	}
+	return true
+}
+
+// auditPastFill reports whether the audit class holds more than three
+// quarters of its quota (F8; section 1.3).
+func (r *Runtime) auditPastFill(ctx context.Context) bool {
+	q := r.cfg.Store.Quotas[string(c5.ClassAudit)]
+	db := r.Store(AuditStream)
+	if q <= 0 || db == nil {
+		return false
+	}
+	used, err := db.ClassBytes(ctx, c5.ClassAudit)
+	return err == nil && used*4 > q*3
+}
+
+// linkEnrolment is the enrolment the node hands sensor id's link (section
+// 1.3, "Enrolment" step 6; section 1.9 item 5): its generation, the
+// generation its position began at, and enrolled_at. The expected
+// config_digest (CH-32) is the wiring's, with the dialer. ok is false
+// while the state is unread or unknown for id, or id has no live
+// enrolment.
+func (st *sensorState) linkEnrolment(id string) (sensorlink.Enrolment, bool) {
+	if st == nil || !st.loaded || !st.read || st.unknownFor(id) {
+		return sensorlink.Enrolment{}, false
+	}
+	e := st.file.Sensors[id]
+	if e == nil || e.State != sensorLive {
+		return sensorlink.Enrolment{}, false
+	}
+	at, err := time.Parse(time.RFC3339Nano, e.EnrolledAt)
+	if err != nil {
+		return sensorlink.Enrolment{}, false
+	}
+	return sensorlink.Enrolment{SensorID: id, Generation: e.Generation, Began: e.Began, EnrolledAt: at.UTC()}, true
+}
+
+// handEnrolment hands the enrolment just applied to the sensor's link, when
+// the manager holds one (section 1.3, "Enrolment" step 6): a replace first
+// writes the old generation's unsent tail from the cursor (CH-12), then
+// the link takes the enrolment, which opens the never-watched gap when no
+// W is held.
+func (r *Runtime) handEnrolment(ctx context.Context, st *sensorState, b authz.NodeSensorEnrolBody) {
+	l := r.smgr.slinks[b.SensorID]
+	if l == nil || enrolNoHand {
+		return
+	}
+	if b.Reason == authz.SensorEnrolReplace {
+		if err := l.ReplaceTail(ctx); err != nil {
+			r.opt.Status.Raise("", sensorlink.AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the replaced generation's unsent tail was not written: %v", b.SensorID, err))
+		}
+	}
+	if en, ok := st.linkEnrolment(b.SensorID); ok {
+		l.Enrol(ctx, en)
 	}
 }
 
@@ -615,6 +697,7 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 		return adminPart{state: partPending, detail: "not applied: " + err.Error()}
 	}
 	r.saveSensorState(ctx, st, true)
+	r.handEnrolment(ctx, st, d.Body)
 	return adminPart{state: partDone}
 }
 
