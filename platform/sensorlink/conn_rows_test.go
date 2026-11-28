@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"reflect"
@@ -963,7 +964,7 @@ func TestPriorDurableUntilEvent(t *testing.T) {
 
 // R-5's cursor leg: a stored cursor of MaxLinkCursorBytes is within the
 // bound and one byte over is refused, on encode and on read; at the bound
-// the store saves it. Section 1.4's form is at most 2,032 bytes, so no
+// the store saves it. Section 1.4's form is at most 2,534 bytes, so no
 // cursor the intake builds reaches it. Control: the cap off by one.
 func TestCursorAtMaxLinkCursorBytes(t *testing.T) {
 	at := bytes.Repeat([]byte("x"), MaxLinkCursorBytes)
@@ -973,7 +974,7 @@ func TestCursorAtMaxLinkCursorBytes(t *testing.T) {
 	if err := checkCursorBytes(append(at, 'x')); err == nil {
 		t.Fatalf("%d bytes accepted", len(at)+1)
 	}
-	over := append([]byte("sp2"), bytes.Repeat([]byte(" -"), MaxLinkCursorBytes)...)
+	over := append([]byte(cursorFormTag), bytes.Repeat([]byte(" -"), MaxLinkCursorBytes)...)
 	if _, err := decodeCursor(over); err == nil {
 		t.Fatal("a cursor over the bound was read")
 	}
@@ -983,18 +984,74 @@ func TestCursorAtMaxLinkCursorBytes(t *testing.T) {
 	}
 }
 
-// TestCursorLargestForm (D1's ruling 8 on #788): the largest cursor the
-// encoder can write, every field at its largest (every decimal 20 digits,
-// every time 2262's, 8 interfaces, a held gap with every mark, 8 spans
-// and 8 prior spans, unclean and enrolment, and G and D at W's heartbeat),
-// reads back as written and is within the 2,026 bytes D1's ruling names,
-// section 1.4's count of 2,068 (each time counted at 20 digits; Unix
-// nanoseconds to 2262 take 19) and MaxLinkCursorBytes. The negative is
+// cursorWidths is section 1.4's table under option (c): each of the 120
+// fields' widest form (D6's N1 on #809).
+func cursorWidths() []int {
+	w := []int{3, 20, 20, 36, 20, 20, 20, 20, 20, 20, 71, 20, 20, 20, 20, 20, 20, 1, 19, 20, 19, 3, 19, 1}
+	for range netobs.MaxInterfaces {
+		w = append(w, 20, 19)
+	}
+	w = append(w, 19, 19, 1, 3, 20, 1, 19, 1)
+	spans := func() {
+		for range netobs.MaxLostSpans {
+			w = append(w, 30, 30, 30, 1)
+		}
+	}
+	spans()
+	w = append(w, 20, 20, 1, 9, 1, 1)
+	spans()
+	return append(w, 20, 20)
+}
+
+// spanTimeFields is the 48 span time fields' places in the form.
+func spanTimeFields() []int {
+	var out []int
+	for _, base := range []int{48, 86} {
+		for k := range netobs.MaxLostSpans {
+			out = append(out, base+4*k, base+4*k+1, base+4*k+2)
+		}
+	}
+	return out
+}
+
+// widthFaults is every field of b not at want's width, and its length
+// against the sum of want and 119 separators.
+func widthFaults(b []byte, want []int) []string {
+	f := strings.Split(string(b), " ")
+	if len(f) != len(want) {
+		return []string{fmt.Sprintf("%d fields", len(f))}
+	}
+	var out []string
+	sum := len(want) - 1
+	for i, n := range want {
+		sum += n
+		if len(f[i]) != n {
+			out = append(out, fmt.Sprintf("field %d %q is %d octets, want %d", i, f[i], len(f[i]), n))
+		}
+	}
+	if len(b) != sum {
+		out = append(out, fmt.Sprintf("%d bytes, want %d", len(b), sum))
+	}
+	return out
+}
+
+// TestCursorLargestForm (D1's ruling 8 on #788, restated on #811 as 2,534
+// bytes): the largest cursor the encoder can write, every field at its
+// largest (every decimal 20 digits, every Unix-nanosecond time 2262's, 8
+// interfaces, a held gap with every mark, 8 spans and 8 prior spans with
+// every span time the last instant of 9999, unclean and enrolment, and G
+// and D at W's heartbeat), reads back as written, has each field at
+// exactly section 1.4's width, and is exactly 2,534 bytes, the table's sum
+// and 119 separators, within MaxLinkCursorBytes (D6's N1 on #809).
+// Controls: the test's cursor with one span time at 20 octets
+// (9999-12-31T23:59:59Z), which the width check refuses as not the
+// largest; and an encoder that writes a span time with +00:00 for Z (35
+// octets), which fails the widths and the sum. The negative is
 // TestCursorAtMaxLinkCursorBytes.
 func TestCursorLargestForm(t *testing.T) {
 	const top = uint64(18446744073709551615)
 	end := time.Unix(0, math.MaxInt64).UTC()
-	e := canonUTC(end)
+	e := "9999-12-31T23:59:59.999999999Z"
 	var spans []HeldSpan
 	for range netobs.MaxLostSpans {
 		spans = append(spans, HeldSpan{FromUTC: e, ToUTC: e, CutUTC: e, Owed: true, Marked: true})
@@ -1011,22 +1068,48 @@ func TestCursorLargestForm(t *testing.T) {
 		Held: &HeldGap{From: end, To: end, Cause: CauseSensorFailed, Causes: all, Gaps: top, Stepped: true, Bound: true, Covered: true},
 		M:    end, Spans: spans,
 		Prior: &HeldPrior{RunsSkipped: top, RecordsLost: top, PreviousEnd: "unclean", StartedBy: "enrolment", Owed: true, Spans: spans}}
+	const largest = 2534 // section 1.4's table; D1's restatement on #811
 	b, err := encodeCursor(c)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if bad := widthFaults(b, cursorWidths()); len(bad) != 0 {
+		t.Fatalf("not section 1.4's largest form: %v", bad)
 	}
 	got, err := decodeCursor(b)
 	if err != nil || !reflect.DeepEqual(got, c) {
 		t.Fatalf("read back %+v (%v), wrote %+v", got, err, c)
 	}
-	f := strings.Split(string(b), " ")
-	if len(f[118]) != 20 || len(f[119]) != 20 {
-		t.Fatalf("G and D at W %q %q, want 20 digits each", f[118], f[119])
+	t.Logf("the largest cursor: %d bytes (D1's restatement %d, MaxLinkCursorBytes %d)", len(b), largest, MaxLinkCursorBytes)
+	if len(b) != largest || len(b) > MaxLinkCursorBytes {
+		t.Fatalf("%d bytes, want %d", len(b), largest)
 	}
-	t.Logf("the largest cursor: %d bytes (D1's ruling 2,026, section 1.4's count 2,068, MaxLinkCursorBytes %d)", len(b), MaxLinkCursorBytes)
-	if len(b) > 2026 || len(b) > 2068 || len(b) > MaxLinkCursorBytes {
-		t.Fatalf("%d bytes", len(b))
-	}
+	t.Run("control: one span time at 20 octets", func(t *testing.T) {
+		short := *c
+		short.Spans = slices.Clone(spans)
+		short.Spans[0].FromUTC = "9999-12-31T23:59:59Z"
+		b, err := encodeCursor(&short)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := widthFaults(b, cursorWidths()); len(bad) == 0 {
+			t.Fatal("the width check passed a cursor that is not the largest")
+		} else {
+			t.Logf("refused: %v", bad)
+		}
+	})
+	t.Run("control: a span time written with +00:00", func(t *testing.T) {
+		withSeam(t, &spanWideForm)
+		b, err := encodeCursor(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad := widthFaults(b, cursorWidths()); len(bad) == 0 || len(b) == largest {
+			t.Fatalf("the width check passed the wider form, %d bytes", len(b))
+		} else {
+			t.Logf("refused: %d faults, the last %s", len(bad), bad[len(bad)-1])
+		}
+	})
 }
 
 // The cursor's text form (section 1.4, CH-18): every field it fills reads
@@ -1035,9 +1118,16 @@ func TestCursorLargestForm(t *testing.T) {
 // (2e-2) and G and D at W's heartbeat (2e-3) included, with drops_driver
 // absent (unknown); W's causes or a held gap's out of the set, a held gap
 // partly filled, W without its seq, at_utc, G or D, G and D without W, an interface count out of range or an interface slot past
-// it, M not a decimal, a span slot past the count, a mark out of range,
-// or a time that Unix nanoseconds cannot hold, is refused. Control: a
-// decoder that reads the gap's fields loosely.
+// it, M not a decimal, a span slot past the count, or a mark out of range,
+// is refused. Control: a decoder that reads the gap's fields loosely.
+// Option (c)'s span legs (D6's B5 and D3's N1 and N4 on #809) replace its
+// decimal ones: a span time not in canonical form, or outside C13's form,
+// is refused (control: a decoder without the form and canonical check); a
+// span's from after its to, and a cut end after its to, are refused, and
+// a whole second to that second plus 0.5 is read (control: the text
+// comparison, which reads the first two and refuses the third); a cursor
+// under the old sp2 tag is refused, and its hello closes state-unread
+// (control: a decoder that reads the old tag).
 func TestCursorTextForm(t *testing.T) {
 	c := &Cursor{Generation: 2, RunCounter: 5, RunID: testRun, Taken: 9, G: 3, D: 1, Refused: 4, Dropped: 6, Ds: 1,
 		NewestSeq: 20, Digest: testDigest, WriteNo: 7, FramesOutgoing: ptr(uint64(0)), DropsHolder: ptr(uint64(3)),
@@ -1122,18 +1212,13 @@ func TestCursorTextForm(t *testing.T) {
 			t.Errorf("field %d of an absent prior, or of G and D with no W, filled: read", i)
 		}
 	}
-	// The digest in its one form, and a span in CH-40's order (D3's N1,
-	// D6's N2 on #742). The span is 09:00:00 to 09:00:05.5.
-	to := f[49]
-	after := strconv.FormatUint(num(to)+1, 10)
 	for _, k := range []struct {
 		name string
 		i    int
 		v    string
 	}{
 		{"an empty digest", 10, ""}, {"a digest of another form", 10, "x\x00\x01<script>"},
-		{"a digest in upper case", 10, strings.ToUpper(testDigest)}, {"a span's from after its to", 48, after},
-		{"a span's cut end after its to", 50, after},
+		{"a digest in upper case", 10, strings.ToUpper(testDigest)},
 	} {
 		g := slices.Clone(f)
 		g[k.i] = k.v
@@ -1141,13 +1226,96 @@ func TestCursorTextForm(t *testing.T) {
 			t.Errorf("%s: read", k.name)
 		}
 	}
+	// Option (c)'s span legs. The span is 09:00:00 to 09:00:05.5 (fields
+	// 48 to 50); each leg sets from, to and the cut end.
+	spanForm := func(from, to, cut string) error {
+		g := slices.Clone(f)
+		g[48], g[49], g[50] = "2026-11-07T"+from, "2026-11-07T"+to, "2026-11-07T"+cut
+		_, err := decodeCursor([]byte(strings.Join(g, " ")))
+		return err
+	}
+	formLegs := map[string][3]string{
+		"a span time not canonical":      {"09:00:00Z", "09:00:05.50Z", "09:00:05.5Z"},
+		"a span time outside C13's form": {"09:00:00Z", "09:00:05.5+00:00", "09:00:05.5Z"},
+	}
+	orderLegs := map[string][3]string{
+		"a span's from after its to":    {"09:00:05.5Z", "09:00:05Z", "09:00:05Z"},
+		"a span's cut end after its to": {"09:00:00Z", "09:00:05Z", "09:00:05.5Z"},
+	}
+	half := [3]string{"09:00:00Z", "09:00:00.5Z", "09:00:00.5Z"} // D3's N1
+	for name, s := range formLegs {
+		if spanForm(s[0], s[1], s[2]) == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+	for name, s := range orderLegs {
+		if spanForm(s[0], s[1], s[2]) == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+	if err := spanForm(half[0], half[1], half[2]); err != nil {
+		t.Errorf("a whole second to that second plus 0.5: %v", err)
+	}
+	t.Run("control: no form or canonical check", func(t *testing.T) {
+		withSeam(t, &spanLoose)
+		for name, s := range formLegs {
+			if err := spanForm(s[0], s[1], s[2]); err != nil {
+				t.Errorf("%s: the control refused it: %v", name, err)
+			}
+		}
+	})
+	t.Run("control: the text comparison", func(t *testing.T) {
+		withSeam(t, &spanTextOrder)
+		for name, s := range orderLegs {
+			if err := spanForm(s[0], s[1], s[2]); err != nil {
+				t.Errorf("%s: the control refused it: %v", name, err)
+			}
+		}
+		if spanForm(half[0], half[1], half[2]) == nil {
+			t.Error("the control read a whole second to that second plus 0.5")
+		}
+	})
+	// A cursor under the old tag (D3's N4): the form before option (c),
+	// here with no span, so its fields are this form's but for the tag.
+	old := append([]byte("sp2"), b2[len(cursorFormTag):]...)
+	oldTag := func(t *testing.T) (error, string) {
+		_, err := decodeCursor(old)
+		r := newRig(t, nil)
+		if err := r.cs.SaveSourceCursor(bg, old); err != nil {
+			t.Fatal(err)
+		}
+		p := r.dial(enrolment())
+		p.send(resume(1, 20))
+		select {
+		case reason := <-p.done:
+			return err, reason
+		case a := <-p.acks:
+			p.end()
+			return err, "acked " + a.Seq
+		case <-time.After(waitBound(t)):
+			t.Fatal("no close and no ack")
+			return nil, ""
+		}
+	}
+	if err, reason := oldTag(t); err == nil || reason != netobs.CloseStateUnread {
+		t.Errorf("an sp2 cursor: read %v, the hello %q; want refused and state-unread", err, reason)
+	}
+	t.Run("control: a decoder that reads the old tag", func(t *testing.T) {
+		withSeam(t, &cursorOldTag)
+		if err, reason := oldTag(t); err != nil || reason == netobs.CloseStateUnread {
+			t.Errorf("the control: read %v, the hello %q", err, reason)
+		}
+	})
 	// What the decoder refuses is never encoded.
 	for name, mut := range map[string]func(*Cursor){
-		"a time past 2262": func(c *Cursor) {
-			c.Spans = []HeldSpan{{FromUTC: "2300-01-01T00:00:00Z", ToUTC: "2300-01-01T00:00:01Z", CutUTC: "2300-01-01T00:00:01Z"}}
+		"a span time not canonical": func(c *Cursor) {
+			c.Spans = []HeldSpan{{FromUTC: "2026-11-07T09:00:00.0Z", ToUTC: "2026-11-07T09:00:01Z", CutUTC: "2026-11-07T09:00:01Z"}}
 		},
-		"a time before 1970": func(c *Cursor) {
-			c.Spans = []HeldSpan{{FromUTC: "1969-12-31T23:59:59Z", ToUTC: "1970-01-01T00:00:01Z", CutUTC: "1970-01-01T00:00:01Z"}}
+		"a span time outside C13's form": func(c *Cursor) {
+			c.Spans = []HeldSpan{{FromUTC: "2026-11-07T09:00:00+00:00", ToUTC: "2026-11-07T09:00:01Z", CutUTC: "2026-11-07T09:00:01Z"}}
+		},
+		"a span's from after its to": func(c *Cursor) {
+			c.Spans = []HeldSpan{{FromUTC: "2026-11-07T09:00:00.5Z", ToUTC: "2026-11-07T09:00:00Z", CutUTC: "2026-11-07T09:00:00Z"}}
 		},
 		"a run_id that is not a UUID": func(c *Cursor) { c.RunID = strings.Repeat("a", 3000) },
 		"a digest of another form":    func(c *Cursor) { c.Digest = "sha256:x" },

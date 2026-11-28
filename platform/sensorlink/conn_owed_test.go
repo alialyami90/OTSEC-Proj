@@ -3,6 +3,7 @@ package sensorlink
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -336,14 +337,54 @@ func TestOwedFailsInRunRaises(t *testing.T) {
 // hold, built through admit and markLost (8 spans and 8 prior spans, both
 // marks set, unclean and enrolment, every number at 20 digits, write_no
 // and the baselines of part 2b filled), committed
-// with a record through Record.SourceCursor, is at most the form's 2,032
-// bytes, under MaxLinkCursorBytes. Control: the JSON form of part 1, which
-// costs more than the form's bound for the same cursor.
+// with a record through Record.SourceCursor, has each of its 48 span time
+// fields at 30 octets and is exactly the form's 2,068 bytes (section 1.4's
+// table, restated by D1 on #811), under MaxLinkCursorBytes. Controls: the
+// JSON form of part 1, which costs more than the form's bound for the
+// same cursor; and spans stated with a short fraction (.5Z), which the
+// 30-octet check refuses as not the worst case (D6's N1 on #809).
 func TestCursorWorstCaseFits(t *testing.T) {
+	b, got := worstCase(t, time.Date(2026, 11, 7, 0, 0, 0, 123456789, time.UTC))
+	const formMax = 2068 // section 1.4's table; D1's restatement on #811
+	if bad := shortSpanTimes(b); len(bad) != 0 {
+		t.Fatalf("not the worst case: span time fields %v", bad)
+	}
+	t.Logf("worst-case cursor %d bytes (the form's bound %d, MaxLinkCursorBytes %d)", len(b), formMax, MaxLinkCursorBytes)
+	if len(b) != formMax {
+		t.Fatalf("%d bytes, want %d", len(b), formMax)
+	}
+	// The control: part 1's JSON form of the same cursor.
+	if n := len(mustJSON(t, got)); n <= formMax {
+		t.Fatalf("the JSON form is %d bytes, within the form's bound", n)
+	} else {
+		t.Logf("the JSON form (part 1) %d bytes", n)
+	}
+	t.Run("control: spans with a short fraction", func(t *testing.T) {
+		b, _ := worstCase(t, time.Date(2026, 11, 7, 0, 0, 0, 500000000, time.UTC))
+		if bad := shortSpanTimes(b); len(bad) != netobs.MaxLostSpans*2*3 {
+			t.Fatalf("%d span time fields refused, want 48: %v", len(bad), bad)
+		}
+	})
+}
+
+// shortSpanTimes is each of b's span time fields not at 30 octets.
+func shortSpanTimes(b []byte) []string {
+	f := strings.Split(string(b), " ")
+	var out []string
+	for _, i := range spanTimeFields() {
+		if len(f[i]) != 30 {
+			out = append(out, fmt.Sprintf("%d %q", i, f[i]))
+		}
+	}
+	return out
+}
+
+// worstCase builds R-5's worst-case cursor with the spans' times from
+// base, and returns it as committed.
+func worstCase(t *testing.T, base time.Time) ([]byte, *Cursor) {
+	t.Helper()
 	const top = uint64(18446744073709551615)
-	const formMax = 2032 // section 1.4, with unclean in full
-	base := time.Date(2026, 11, 7, 0, 0, 0, 123456789, time.UTC)
-	f := func(t time.Time) string { return t.Format("2006-01-02T15:04:05.000000000Z") }
+	f := canonUTC
 	var spans []netobs.Span
 	for i := range netobs.MaxLostSpans {
 		a := base.Add(time.Duration(i) * time.Hour)
@@ -392,14 +433,5 @@ func TestCursorWorstCaseFits(t *testing.T) {
 		got.WriteNo != top || got.DropsDriver == nil || *got.DropsDriver != top {
 		t.Fatalf("not the worst case: %s", b)
 	}
-	t.Logf("worst-case cursor %d bytes (the form's bound %d, MaxLinkCursorBytes %d)", len(b), formMax, MaxLinkCursorBytes)
-	if len(b) > formMax {
-		t.Fatalf("%d bytes", len(b))
-	}
-	// The control: part 1's JSON form of the same cursor.
-	if n := len(mustJSON(t, got)); n <= formMax {
-		t.Fatalf("the JSON form is %d bytes, within the form's bound", n)
-	} else {
-		t.Logf("the JSON form (part 1) %d bytes", n)
-	}
+	return b, got
 }

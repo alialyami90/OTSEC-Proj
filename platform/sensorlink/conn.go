@@ -149,7 +149,7 @@ type HeldPrior struct {
 // digest, the heartbeat baselines, and its spans and prior. It holds one run: what an earlier run owed is
 // written before row 6's save replaces it (D1's ruling on #732). Its
 // stored form is section 1.4's text form (cursorform.go); the JSON tags
-// serve clone only.
+// serve only the tests' JSON form of a cursor (jsonClone, mustJSON).
 type Cursor struct {
 	Generation uint64 `json:"generation"`
 	RunCounter uint64 `json:"run_counter"`
@@ -206,14 +206,50 @@ func checkCursorBytes(b []byte) error {
 	return nil
 }
 
+// clone is a deep copy of c, the same as a JSON round trip gave before
+// option (c): times without a monotonic reading, and an empty Spans or
+// Ifaces as none. It copies field by field, because JSON cannot hold a
+// time past year 9999, and a span stated to the end of 9999 raises the
+// capture floor, and so M, past it; the round trip then gave an empty
+// cursor (found under D4-120 item 3.5's tests, #811).
 func (c *Cursor) clone() *Cursor {
 	if c == nil {
 		return nil
 	}
-	b, _ := json.Marshal(c)
-	var out Cursor
-	_ = json.Unmarshal(b, &out)
+	out := *c
+	for _, p := range []**uint64{&out.FramesOutgoing, &out.DropsHolder, &out.FramesOverlong, &out.DropsDriver} {
+		if *p != nil {
+			v := **p
+			*p = &v
+		}
+	}
+	out.Spans = cloneSpans(c.Spans, true)
+	if c.Prior != nil {
+		p := *c.Prior
+		p.Spans = cloneSpans(c.Prior.Spans, false)
+		out.Prior = &p
+	}
+	out.M, out.W, out.WAtUTC, out.R = c.M.Round(0), c.W.Round(0), c.WAtUTC.Round(0), c.R.Round(0)
+	out.Ifaces = nil
+	for _, m := range c.Ifaces {
+		out.Ifaces = append(out.Ifaces, IfaceMark{Packets: m.Packets, RiseUTC: m.RiseUTC.Round(0)})
+	}
+	if c.Held != nil {
+		g := *c.Held
+		g.From, g.To = g.From.Round(0), g.To.Round(0)
+		out.Held = &g
+	}
 	return &out
+}
+
+// cloneSpans copies s; an empty s is none when emptyNone, as the run's
+// spans were under the JSON round trip, and kept as it is otherwise, as
+// prior's were.
+func cloneSpans(s []HeldSpan, emptyNone bool) []HeldSpan {
+	if len(s) == 0 && (emptyNone || s == nil) {
+		return nil
+	}
+	return slices.Clone(s)
 }
 
 // stated is the run's spans as stated, for netobs's widening check.

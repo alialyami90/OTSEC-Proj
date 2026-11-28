@@ -405,15 +405,19 @@ func TestReleasePositionUnreadBeginsNothing(t *testing.T) {
 	}
 }
 
-// D6's N4 item 5 on #742: a tick whose span Unix nanoseconds cannot hold
-// closes store with sensor-position-not-saved raised, as the hello does.
-// Control: the raise removed.
+// D6's N4 item 5 on #742: a tick whose span cannot be saved closes store
+// with sensor-position-not-saved raised, as the hello does. Since option
+// (c) (D4-120 item 3.5, #811) a span past 2262 is saved, so the save is
+// made to fail at the store. Control: the raise removed.
 func TestTickSpanUnsavedRaised(t *testing.T) {
 	r := newRig(t, nil)
 	p := r.accepted(hello02())
 	tk := tick02(20, 0, 1)
 	tk.Lost = []netobs.Span{{FromUTC: "2300-01-01T00:00:00Z", ToUTC: "2300-01-01T00:00:01Z"}}
-	r.tickAfter(p, tk)
+	p.taken()
+	r.pass(netobs.TickMinSpacing + time.Second) // wall and monotonic together: no step, so the span's save is the tick's first
+	r.cs.failNext(1)
+	p.send(r.agreeTick(tk))
 	if got := p.closed(); got != netobs.CloseStore || r.al.count(AlarmPositionNotSaved) != 1 {
 		t.Fatalf("close %q, raises %v", got, r.al.list)
 	}

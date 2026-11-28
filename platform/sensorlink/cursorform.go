@@ -14,9 +14,12 @@ import (
 )
 
 // The cursor's stored form (docs/phase4/D5-sensor-node.md section 1.4;
-// C13 CH-18): "sp2" and 119 fields after it, space-separated, every
-// decimal and every time (Unix nanoseconds) at most 20 digits, the digest
-// at most 71 characters, and "-" for an absent field. In order:
+// C13 CH-18): "sp3" and 119 fields after it, space-separated, every
+// decimal at most 20 digits, every span time canonical UTC text (canonUTC)
+// of at most 30 octets, any year C13 admits (D4-120 item 3.5, option (c)),
+// every other time Unix nanoseconds clamped to 1970 to 2262 (at most 19
+// digits), the digest at most 71 characters, and "-" for an absent field.
+// In order:
 //
 //	the position: generation, run counter, run_id, T, G, D, the run's
 //	  refused and dropped totals (8)
@@ -44,10 +47,10 @@ import (
 // budget, D1's ruling on #788). W and its seq and at_utc, and G and D at
 // its heartbeat (D1's ruling 8 on #788), are written together or not at
 // all; the interface count is "-" when none is held, and its slots past
-// the count "-". Its largest is 2,068 bytes as section 1.4 counts it,
-// within MaxLinkCursorBytes by construction.
+// the count "-". Its largest is 2,534 bytes, from section 1.4's table of
+// each field's widest form, within MaxLinkCursorBytes by construction.
 const (
-	cursorFormTag    = "sp2"
+	cursorFormTag    = "sp3"
 	cursorFields     = 120
 	cursorAbsent     = "-"
 	cursorSpanFields = 4
@@ -70,9 +73,10 @@ var cursorDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // cursorEncodeFault is a test seam: nil in the node.
 var cursorEncodeFault func(*Cursor) error
 
-// encodeCursor is the cursor's stored form. It fails only for a time that
-// Unix nanoseconds cannot hold (before 1970 or after 2262), which closes
-// the connection position-not-saved, and never above MaxLinkCursorBytes.
+// encodeCursor is the cursor's stored form. It fails only for a value the
+// decoder refuses (a span time not in canonical form, or out of CH-40's
+// order), which closes the connection position-not-saved, and never above
+// MaxLinkCursorBytes.
 func encodeCursor(c *Cursor) ([]byte, error) {
 	if cursorEncodeFault != nil {
 		if err := cursorEncodeFault(c); err != nil {
@@ -172,16 +176,19 @@ func appendSpans(f []string, spans []HeldSpan) ([]string, error) {
 			continue
 		}
 		s := spans[i]
-		var t [3]int64
+		var t [3]time.Time
 		for j, v := range []string{s.FromUTC, s.ToUTC, s.CutUTC} {
-			n, err := unixNano(v)
-			if err != nil {
+			tm, ok := spanTime(v)
+			if !ok {
+				return nil, fmt.Errorf("sensorlink: the span time %q cannot be saved", v)
+			}
+			if err := spanSaveControl(&v, tm); err != nil {
 				return nil, err
 			}
-			t[j] = n
-			f = append(f, strconv.FormatInt(n, 10))
+			t[j] = tm
+			f = append(f, v)
 		}
-		if !spanOrdered(t) {
+		if !spanOrdered(t, [3]string{s.FromUTC, s.ToUTC, s.CutUTC}) {
 			return nil, fmt.Errorf("sensorlink: a span from %s to %s cut at %s cannot be saved", s.FromUTC, s.ToUTC, s.CutUTC)
 		}
 		m := 0
@@ -194,6 +201,49 @@ func appendSpans(f []string, spans []HeldSpan) ([]string, error) {
 		f = append(f, strconv.Itoa(m))
 	}
 	return f, nil
+}
+
+// spanTimeForm is C13's form of a UTC time (contracts/netobs utcForm,
+// CH-40): RFC 3339 with Z and at most nine fraction digits, years 0000 to
+// 9999.
+var spanTimeForm = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$`)
+
+// spanTime reads a span time in its stored form: C13's form, and canonical
+// (canonUTC: no trailing zero in the fraction, and none when it is zero),
+// so a time has one form and an owed event written again is the same
+// bytes (section 1.4; D4's note on #809).
+func spanTime(s string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	switch {
+	case spanLoose:
+		return t, err == nil
+	case err != nil || !spanTimeForm.MatchString(s) || canonUTC(t) != s:
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// Test seams, false in the node: the controls of option (c)'s tests.
+// spanNanoRange is the save on main at dc917f77, which refused a span time
+// that Unix nanoseconds cannot hold; spanClamp clamps a span time to that
+// range at the save; spanTextOrder compares span times as text; spanLoose
+// reads a span time with no form or canonical check; spanWideForm writes
+// a span time with +00:00 for Z; cursorOldTag reads the sp2 tag as this
+// form's.
+var spanNanoRange, spanClamp, spanTextOrder, spanLoose, spanWideForm, cursorOldTag bool
+
+// spanSaveControl applies the save's controls to v, a span time at tm.
+func spanSaveControl(v *string, tm time.Time) error {
+	switch {
+	case spanNanoRange:
+		_, err := unixNano(*v)
+		return err
+	case spanClamp:
+		*v = canonUTC(time.Unix(0, clampNano(tm)))
+	case spanWideForm:
+		*v = strings.TrimSuffix(*v, "Z") + "+00:00"
+	}
+	return nil
 }
 
 func unixNano(s string) (int64, error) {
@@ -227,8 +277,15 @@ func mNano(m time.Time) (int64, error) {
 
 // spanOrdered is CH-40's from at or before to, and a cut end never past
 // to (cutEnd); a cut end before from is a window cut to nothing (D3's N1
-// on #742).
-func spanOrdered(t [3]int64) bool { return t[0] <= t[1] && t[2] <= t[1] }
+// on #742). It compares times, never text (D3's N1 on #809): RFC 3339
+// text sorts 09:00:00Z after 09:00:00.5Z. s holds the same times as text,
+// which only the control reads.
+func spanOrdered(t [3]time.Time, s [3]string) bool {
+	if spanTextOrder {
+		return s[0] <= s[1] && s[2] <= s[1]
+	}
+	return !t[0].After(t[1]) && !t[2].After(t[1])
+}
 
 func mark01(b bool) string {
 	if b {
@@ -256,7 +313,7 @@ func decodeCursor(b []byte) (*Cursor, error) {
 		return nil, errCursorForm
 	}
 	f := strings.Split(string(b), " ")
-	if len(f) != cursorFields || f[0] != cursorFormTag {
+	if len(f) != cursorFields || (f[0] != cursorFormTag && !(cursorOldTag && f[0] == "sp2")) {
 		return nil, errCursorForm
 	}
 	bad := false
@@ -352,17 +409,15 @@ func readSpans(f []string, i int) ([]HeldSpan, error) {
 			continue
 		}
 		var t [3]string
-		var v [3]int64
+		var v [3]time.Time
 		for j := range 3 {
-			if !cursorDecimal.MatchString(s[j]) {
+			var ok bool
+			if v[j], ok = spanTime(s[j]); !ok {
 				return nil, errCursorForm
 			}
-			if v[j], err = strconv.ParseInt(s[j], 10, 64); err != nil {
-				return nil, errCursorForm
-			}
-			t[j] = canonUTC(time.Unix(0, v[j]))
+			t[j] = s[j]
 		}
-		if !spanOrdered(v) {
+		if !spanOrdered(v, t) {
 			return nil, errCursorForm
 		}
 		m, err := strconv.Atoi(s[3])
