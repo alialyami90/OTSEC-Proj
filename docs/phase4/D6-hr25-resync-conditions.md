@@ -221,22 +221,67 @@ Rows `fuzz-*` and `cov-*`, on the design's section 5.
 ## 8. S5's measurement
 
 Rows `s5-*`.
-- **The metric:**
-  - the `zeek -r` process's user plus system CPU time, minus that of a run on a capture that holds only its file header;
-  - the median of 7 runs, on the counted run's runner image;
-  - with the shipped script loaded (D3's N1).
-- **The inputs:** 16 MiB each, against valid DNP3 of the same transport and size:
-  1. the smallest throwing fragment;
-  2. pairs that remake an interpreter without an exception;
+- **The metric** (`s5-metric`):
+  - the `zeek -r` process's user plus system CPU time, on the counted run's runner image, with the shipped script loaded (D3's N1);
+  - every timed run, of an input, a baseline or the capture that holds only its file header, loads the same scripts: the shipped script (`cfg-c2a`: `probe.zeek` with A's script part `zeek-patch/resync.zeek`), `zeek-patch/viol.zeek` for the violations, and Zeek's `misc/loaded-scripts`. The proof that the shipped script was loaded is the run's own `loaded_scripts.log`, which is written on every run, the header-only run's included, where the shipped script writes nothing. A run without it does not count (D4's B3 on #810);
+  - validity is read from every timed run's own output: each cause's count and `scanned_octets` from each end's last `resync` row in `otsec_probe.log` (an end with none reads every count 0), a fragment parsed as an `fc` row, a `dnp3_` weird from `weird.log`, a violation from `otsec_viol.log`;
+  - each input, each baseline and the header-only capture take the median of their own 7 runs, each on a fresh process;
+  - the header-only median is subtracted from the input's median and from the baseline's, never run by run, and an input's ratio is its net median over that of its transport's baseline (D6's B3 (d) on #808);
+  - every net median that a ratio or the leg uses must be above 0, or no ratio of that dispatch is judged (D3's B4 on #810);
+  - every run must end with exit 0. A run of an input that crashes, is killed, runs out of memory or overruns the time the harness gives each run is not a missing measurement but the input's worst cost: the input is judged above `val-ratio`, reported with that run's exit status and duration, and named as a crash or overload finding for HR-25 (design 2.11). On a baseline or the header-only capture it is a harness fault, and no ratio of that dispatch is judged (D3's B5 on #810).
+- **The size and the packing** (`s5-size`; D4's B1 and B2 on #810):
+  - each input is the largest whole number of its units within 16 MiB, counted after its P R; a baseline is the largest whole number of its 148-octet sessions. The row gives each count;
+  - on UDP a datagram holds whole units only, as many as fit in 1,472 octets, so that no datagram ends in part of a unit, which `truncated` would count: (4) can read valid only so. On TCP each end's octets are cut into 1,460-octet segments;
+  - a baseline's two ends each send their own fragments in order, and each response goes once its request has been sent. One fragment per packet, which the order P R W R Q R gives, would give a baseline about 60 times an input's packets, and the per-packet cost in the denominator would lean every ratio low. Packed so, a baseline has no more packets than any input of its transport on TCP, and at most 1 % more on UDP;
+  - each input and each baseline is one connection, its packets 1 ms apart, so that the capture lies within one report interval and no packet starts a fresh, unconfirmed flow.
+- **The inputs:** each against its baseline, valid DNP3 of the same transport and size. Every input but (4) comes after confirmation, so that the budget before it cannot end it (D6's B3 (a) on #808):
+  1. after one P R, the smallest throwing fragment;
+  2. after one P R, pairs that remake an interpreter without an exception;
   3. frames without FIR after confirmation;
   4. the same before confirmation (D6's B7);
-  5. `05 64` repeated;
-  6. a chain of the solved length-4 header, in which every header's CRC octets start the next;
-  7. the embedded-header check at its densest, with a candidate in every frame (D3's N1 on #698; row `builder-s5-7`). Each frame has link length 255, and every octet from its offset 10 to 289 is from `05 64` repeated, so every chunk CRC fails and the check computes a header CRC at every even offset. `05 64` repeated alone gives no candidate, because the CRC of `05 64 05 64 05 64 05 64` is `82 E4` (D3). So each frame's last two octets are `82 E4`, which makes offset 282 a candidate, the last offset at which a whole one fits in the frame. That costs one header CRC: 140 per frame instead of 141. Its counts must show `chunk_crc` and `embedded_header` each equal to its frames.
-- **Each input is valid only if its counts match how it was built.**
+  5. after one P R, `05 64` repeated;
+  6. after one P R, a chain of the solved length-4 header, in which every header's CRC octets start the next;
+  7. after one P R, the embedded-header check at its densest, with a candidate in every frame (D3's N1 on #698; row `builder-s5-7`), five frames (1,460 octets) to a datagram. Each frame has link length 255, and every octet from its offset 10 to 289 is from `05 64` repeated, so every chunk CRC fails and the check computes a header CRC at each `05 64` it finds. `05 64` repeated alone gives no candidate, because the CRC of `05 64 05 64 05 64 05 64` is `82 E4` (D3). So each frame's last two octets are `82 E4`, which makes offset 282 a candidate, the last offset at which a whole one fits in the frame. Its header CRCs per frame: 137 on the build, whose check stops at its first candidate, 282; 140 for a check that does not stop; 141 for `05 64` alone (D4's N3 on #810);
+  8. option (a)'s remake, as design 2.10 states it: after one P R, pairs of a 13-octet FIR frame without FIN and a 13-octet frame without FIR, whose transport number is the FIR frame's plus 2 mod 64, 56 pairs to a datagram or in a TCP stream; measured after confirmation only.
+- **Each input is valid only if its counts match how it was built, and each names a count it must reach**, so that an input no analyzer read cannot pass:
+  - (1): `app_parse` equal to its fragments;
+  - (2): `chunk_crc` equal to its pairs, every other count 0, and no fragment parsed after the P R (D3's B1 on #810). With `chunk_crc` alone, a pair whose first frame starts no fragment, or ends one, reads valid while costing CRC checks only;
+  - (3) and (4): `first_chunk_missing` equal to its frames, with no `budget` row;
+  - (5): `header_crc` equal to its scan runs, one per datagram on UDP and one on TCP (design 2.1; D6's B3 (b) on #808), every other count 0, no `budget` row, and `scanned_octets` equal to its octets after the P R less 9 per scan run (D3's B2 and D4's N1 on #810). A run counts once whatever it carried, so on TCP only `scanned_octets` tells 16 MiB from a few KiB, and it also shows that no candidate ended a run early;
+  - (6): the same with `link_length` (B3 (c));
+  - (7): `chunk_crc` and `embedded_header` each equal to its frames, and every frame read from its capture is `builder-s5-7`'s (D3's B3 on #810). Its density is in its bytes: zeros over offsets 10 to 281 with the same last 10 octets give the same counts at 4 header CRCs a frame;
+  - (8): `transport_seq` equal to its pairs, and every other count 0.
+- **A baseline is valid only if** every cause of the closed set is 0, no `dnp3_` weird is in `weird.log` for its flow, there is no analyzer violation, and the fragments it parses, read as its flow's `fc` rows on each end, equal how it was built (D6's B1 on #808; D4's N2 on #810). An input or a baseline that reads invalid is reported so, and no ratio that uses it is judged.
+- **The sensitivity leg** (`s5-sensitivity`). On each transport, in the same dispatch, the valid baseline of twice the sessions, packed and measured the same way, must read a net median at least 1.5 times the baseline's. If it fails on either transport, no ratio of that dispatch is judged (D3's N1 on #810). It shows that the metric reads the engine's work (D6's B2 and N7 on #808).
+- **The conclusion** (`s5-conclusion`). S5 concludes only when, on both transports, each of the eight inputs reads valid or is judged above `val-ratio` for a run that did not end, the baseline reads valid, the leg passes, and every net median used is above 0. Otherwise S5 stays open: the record names what did not, a further PR rebuilds it or fixes the harness, and D1 dispatches again. An input judged above `val-ratio` for a run that did not end adds the bound of `val-R` even while S5 stays open. The bound is left out only when S5 has concluded with every input within `val-ratio` (D6's B1 and N7 on #808; D3's B5 on #810).
+- **The report** (`s5-report`), per input and transport:
+  - its net median, the baseline's, their ratio and the verdict against `val-ratio`;
+  - each input's and each baseline's validity;
+  - the sensitivity leg;
+  - each capture's SHA-256, its octets and its packets, so that the bytes measured can be rebuilt and compared (D3's B3, D4's B1 and B2 on #810);
+  - for each run that did not end with exit 0, its exit status and duration;
+  - the runner's `ImageOS` and `ImageVersion`, beside the build's digest.
 - **The ratio is at most 5.** Above it on any input, the bound R = 16 is added before the image is fixed, and its four cases are judged.
+- **What a count shows of a remake** (D3's B1 on #810). (8)'s `transport_seq` implies a remake by design 2.6, because a `transport_seq` drop always has a fragment in progress. (2)'s `chunk_crc` implies one by design 2.2 and 2.6, given its zeros and no fragment parsed: each then follows an accepted FIR frame, which reached binpac (`desk`). That the remake path runs is shown by the fuzz run's coverage condition (section 7, `cov-drop`), not by a count or by the sensitivity leg, which shows only that the timer reads the engine's work on valid traffic.
 
 Why 5: valid DNP3 also costs a parse per fragment, so a well-behaved A should stay within a small factor of it. The number is D6's choice and rests on no measurement.
+
+**What `test_resync_conditions.py` checks for these rows** (P4-D6-S5ROWS):
+- eight inputs, each with a validity clause that names a count of the closed set to reach, and none counted per datagram;
+- every input but (4) after confirmation;
+- (2)'s zeros and its parse, (5)'s and (6)'s zeros and `scanned_octets`, and (7)'s layout read from the capture;
+- the bytes of the inputs:
+  - (2)'s pair: two whole headers, and no candidate inside the failed frame;
+  - no candidate in either chain of (5) and (6), the cause that starts each one's scan run, and the octets a run steps: L − 9 a datagram, the stream less 9 on TCP, and fewer where a candidate ends the run;
+  - (7)'s layout against zeros with the same last 10 octets, whose counts match it; and its 137 header CRCs a frame on the build, from the builder's frame and from the row;
+  - (8)'s 13-octet frames, with a number that is neither the next nor a repeat, and 56 pairs, the most that fit in 1,472 octets;
+- `s5-size`'s counts, from the units' own octets read from the builder, and the packets of each input and baseline, with a baseline packed one fragment a packet as the control of the claim;
+- the metric's scripts, which exist, its proof, its readings, its median form, its medians above 0 and its runs that do not end;
+- the leg's threshold, its doubled sessions, and "fails on either transport";
+- the conclusion's count against the inputs;
+- the report's contents.
+
+Each check fails its named controls, among them the rows as they stood at `dc917f77` and at `806c78db`.
 
 ## 9. The static checks on the patch
 

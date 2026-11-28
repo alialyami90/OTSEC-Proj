@@ -16,12 +16,13 @@ import os
 import re
 
 import dnp3
+import resync_cases as rc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = os.path.join(HERE, "resync-cases.tsv")
 CONDITIONS = os.path.join(HERE, "resync-conditions.tsv")
 CASES_SHA256 = "5801290f39a6aeb3f44b511ef34d2d18fd2bbe2fcd1ca9b800bd3f041ad1da40"
-CONDITIONS_SHA256 = "3fc04079a19793967ddcaa12a2539d38f50631f16cf0395a59e3a63cecabc651"
+CONDITIONS_SHA256 = "9f96144e0d4fe0b25bd773fdc98bc72e25171cd8f64607547d2f0cb982997d76"
 
 # The closed set of causes and their weirds (design section 2.8).
 WEIRDS = {
@@ -145,7 +146,8 @@ def test_the_conditions_are_whole_and_hold_the_values():
     v = {r["id"]: r["value"] for r in rs}
     assert int(v["val-F"]) == 8 and int(v["val-O"]) == 2048 and int(v["val-K"]) == 100
     assert int(v["val-interval"]) == 60 and int(v["val-limit"]) == 102400
-    # -max_len holds O and a session (P R W R Q R: 18 + 14 + 35 + 14 + 24 + 14 octets).
+    # -max_len holds O and a session: P R W R Q R as the builder makes them is 18 + 17 + 35 + 37 + 24 + 17 = 148
+    # octets, above the 119 checked here.
     assert int(v["fuzz-max-len"]) >= int(v["val-O"]) + 119
     # F failures fit in FuzzBuffer's 64 chunks.
     assert int(v["val-F"]) <= 64
@@ -417,3 +419,528 @@ def test_the_ruling_checks_fail_their_controls():
     item5 = dict(item5, a=item5["a"].replace("I=absent; ", ""), ctl="W=absent")
     assert fails(check_inserted_middles, [item5 if r["case"] == item5["case"] else r for r in rs])
     assert fails(check_viol_default, dict(c, **{"judge-viol": c["judge-viol"].split(" The default's")[0]}))
+
+
+# P4-D6-S5ROWS (D4-132; D6's B1, B3 and N7 on #808; D3's 7242883892 and D4's 7242918155 on #810): S5's rows
+# made measurable. Each check has named controls below, which it must fail: a row as it stood at dc917f77 or at
+# 806c78db, or one fact of it undone.
+S5_UNITS = {"fragments", "pairs", "frames", "scan runs"}
+NUMBERS = {"seven": 7, "eight": 8}
+SCANNED = "scanned_octets equal to its octets after the P R less 9 per scan run"
+UDP_MAX, TCP_MAX = 1472, 1460   # s5-size's packing: one datagram, one segment
+ENGINE = os.path.join(HERE, "..", "..", "..", "modules", "telemetry", "experiments", "engine-linux")
+
+
+def s5_inputs(rule):
+    """s5-inputs read as ({n: how input n is built}, {n: its validity clause}, the baseline's validity)."""
+    m = re.fullmatch(r".*?: (\(1\) .*?)\. Each input is valid only if [^:]*: (\(1\) .*?)\. "
+                     r"A baseline is valid only if (.*?)\. .*", rule)
+    assert m, rule
+
+    def numbered(part):
+        out = {}
+        for piece in re.split(r"; (?=\(\d\) )", part):
+            head = re.match(r"\((\d)\)(?: and \((\d)\))? ", piece)
+            assert head, piece
+            for n in filter(None, head.groups()):
+                assert int(n) not in out, piece
+                out[int(n)] = piece[head.end():]
+        return out
+
+    return numbered(m.group(1)), numbered(m.group(2)), m.group(3)
+
+
+def reach(clause):
+    """The counts a validity clause says its input must reach: [(count, unit)]."""
+    out = []
+    for a, b, unit in re.findall(r"\b([a-z_]+)(?: and ([a-z_]+))?(?: each)? equal to its (scan runs|\w+)", clause):
+        out += [(a, unit)] + ([(b, unit)] if b else [])
+    return out
+
+
+def check_s5_inputs(rule):
+    build, valid, base = s5_inputs(rule)
+    # Design 2.10's input (8) joins the seven: eight inputs, each with its validity clause.
+    assert sorted(build) == list(range(1, 9)) and sorted(valid) == sorted(build), (sorted(build), sorted(valid))
+    assert "each sized and packed as s5-size states" in rule
+    # B3 (a) on #808: every input but (4), built never to confirm, starts after confirmation, so that the budget
+    # before it (val-F, val-O, design 2.7) cannot end it; each but (3) says "after one P R" first.
+    for n, text in build.items():
+        assert ("never confirms" in text) if n == 4 else ("after one P R" in text or "after confirmation" in text), n
+    for n in (1, 2, 5, 6, 7, 8):
+        assert re.search(r"(^|: )after one P R, ", build[n]), (n, build[n])
+    # B3 (b) and the brief's risk: each validity names a count of the closed set that the input must reach, so an
+    # input that no analyzer read cannot meet it. B3 (c): no count is per datagram, which has no reading on TCP.
+    for n, clause in valid.items():
+        counts = [(c, u) for c, u in reach(clause) if c != "scanned_octets"]
+        assert counts, (n, clause)
+        assert all(cause in WEIRDS and unit in S5_UNITS for cause, unit in counts), (n, counts)
+    # D3's B1 on #810: (2)'s chunk_crc alone also reads valid on a pair whose first frame starts no fragment, or
+    # ends one; its zeros and no fragment parsed leave each chunk_crc on an end with a fragment in progress.
+    assert reach(valid[2]) == [("chunk_crc", "pairs")], valid[2]
+    for fact in (", every other count 0,", "no fragment parsed after the P R"):
+        assert fact in valid[2], fact
+    # (5) and (6): one count a scan run (design 2.1), and, since a run counts once whatever it carried, the octets
+    # it stepped (D3's B2 and D4's N1 on #810), with every other count 0.
+    assert reach(valid[5]) == [("header_crc", "scan runs"), ("scanned_octets", "octets")], valid[5]
+    assert "one per datagram on UDP and one on TCP (design 2.1)" in valid[5]
+    assert reach(valid[6]) == [("link_length", "scan runs"), ("scanned_octets", "octets")], valid[6]
+    assert "counted the same way" in valid[6]
+    for n in (5, 6):
+        for fact in ("every other count 0", "no budget row", SCANNED):
+            assert fact in valid[n], (n, fact)
+    # (7): D3's B3 on #810, its density is in its bytes, which no count shows, so its layout is read from the capture.
+    assert reach(valid[7]) == [("chunk_crc", "frames"), ("embedded_header", "frames")], valid[7]
+    for fact in ("each datagram's on UDP and the stream's on TCP, cut every 292 octets, are each builder-s5-7's frame",
+                 "read from the capture itself, not from how it was planned"):
+        assert fact in valid[7], fact
+    assert "five (1,460 octets) to a datagram" in build[7]   # D4's B1 on #810: 1,460 octets, not 1,472
+    # Input (8), as design 2.10 states it.
+    assert valid[8] == "transport_seq equal to its pairs and every other count 0", valid[8]
+    for fact in ("a 13-octet FIR frame without FIN (user data: its transport octet alone)", "a 13-octet frame without "
+                 "FIR, with valid CRCs", "the FIR frame's plus 2 mod 64", "56 pairs (1,456 octets) to a datagram",
+                 "measured after confirmation only"):
+        assert fact in build[8], fact
+    # B1 on #808: a baseline reads valid only on a zero of every cause and the fragments it was built with, read as
+    # its fc rows (D4's N2 on #810).
+    for fact in ("every cause of the closed set is 0", "no dnp3_ weird", "no analyzer violation",
+                 "the fragments it parses, read as its flow's fc rows in otsec_probe.log on each end (one per request "
+                 "header and one per response header), equal how it was built"):
+        assert fact in base, fact
+    assert "An input or a baseline that reads invalid is reported so, and no ratio that uses it is judged" in rule
+
+
+def test_s5s_inputs_each_name_a_count_to_reach_after_confirmation():
+    check_s5_inputs(conds()["s5-inputs"])
+
+
+def test_s5_inputs_5_6_and_8_are_built_as_their_counts_read():
+    v = {r["id"]: r["value"] for r in rows(CONDITIONS)}
+    # (5): the first header has the magic and fails its CRC, so header_crc starts the scan run, and no offset holds a
+    # candidate, so the run ends only at the datagram's end (UDP) or the connection's (TCP): one header_crc a run.
+    d = b"\x05\x64" * 736
+    assert len(d) == 1472 and dnp3.crc(d[:8]) != d[8:10]
+    assert not any(candidate(d, i) for i in range(len(d)))
+    # (6): the first header has the magic, a passing CRC and link length 4, so link_length starts the run; every
+    # 05 64 is such a header, none a candidate, so it is counted the same way.
+    h = bytes.fromhex(v["builder-c1-udp-4"])
+    d = h * 184
+    assert len(d) == 1472 and dnp3.crc(d[:8]) == d[8:10] and d[2] == 4
+    assert [i for i in range(len(d)) if d[i:i + 2] == b"\x05\x64"] == list(range(0, 1472, 8))
+    assert not any(candidate(d, i) for i in range(len(d)))
+    # (8): 13-octet frames, a number neither the next nor a repeat at every number and across the wrap, and 56 pairs
+    # are the most that fit a 1,472-octet datagram.
+    for src in (5, 1):  # m's link address over UDP and over TCP (builder-msgs)
+        for n in range(64):
+            fir = dnp3.link(10, src, True, bytes([0x40 | n]))       # FIR, no FIN
+            other = dnp3.link(10, src, True, bytes([(n + 2) % 64]))  # no FIR
+            assert len(fir) == len(other) == frame_len(1) == 13
+            assert candidate(fir, 0) and candidate(other, 0)
+            assert (n + 2) % 64 not in ((n + 1) % 64, n)
+    assert 56 * 26 == 1456 <= 1472 < 57 * 26
+
+
+def scanned(d):
+    """The octets one scan run steps over d (design 2.1; D4's N1 on #810): the failed header's octet, then one an
+    offset judged, up to the first candidate, or until 9 octets are left, which go with the run at its end."""
+    assert not candidate(d, 0)
+    i = 1
+    while len(d) - i >= 10 and not candidate(d, i):
+        i += 1
+    return i
+
+
+def test_s5_inputs_5_and_6_scan_every_octet_they_carry():
+    # D3's B2 on #810: a scan run counts once, so a TCP stream of a few KiB reads the same header_crc (or
+    # link_length) of 1 as one of 16 MiB. scanned_octets tells them apart: L - 9 a datagram on UDP, and the stream
+    # less 9 on TCP (D4's N1), as s5-size sizes and packs them.
+    v = {r["id"]: r["value"] for r in rows(CONDITIONS)}
+    size = int(v["s5-size"])
+    frame = dnp3.link(10, 5, True, bytes([0x40]))   # a candidate: a 13-octet frame with valid CRCs
+    for unit in (b"\x05\x64", bytes.fromhex(v["builder-c1-udp-4"])):
+        units, per = size // len(unit), UDP_MAX // len(unit)
+        assert units * len(unit) == size and per * len(unit) == UDP_MAX
+        full, last = unit * per, unit * (units % per)
+        assert scanned(full) == len(full) - 9 and scanned(last) == len(last) - 9
+        datagrams = -(-units // per)
+        assert (units // per) * (len(full) - 9) + len(last) - 9 == size - 9 * datagrams
+        # On TCP a run crosses every segment's end and ends at the connection's: the stream less 9.
+        stream = unit * (3 * TCP_MAX // len(unit) + 7)
+        assert scanned(stream) == len(stream) - 9
+        # Controls: a candidate inside the run ends it early, and a stream that carried less reads less, with the
+        # same count of 1 run.
+        hit = full[:600] + frame + full[600 + len(frame):]
+        assert len(hit) == len(full) and scanned(hit) == 600 < len(hit) - 9
+        assert scanned(stream) != size - 9
+
+
+def test_s5_input_2s_pair_can_meet_every_other_count_0():
+    # D3's B1 on #810: (2) reads valid only with chunk_crc equal to its pairs and every other count 0, so its pair
+    # must give no other count: two whole 13-octet headers, and no candidate inside the frame whose chunk CRC fails,
+    # its 9 octets past the frame's end included (design 2.2's embedded-header check).
+    for src in (5, 1):
+        for n in (0, 1, 62, 63):
+            fir = dnp3.link(10, src, True, bytes([0x40 | n]))   # FIR, no FIN: its transport octet alone
+            ok = dnp3.link(10, src, True, bytes([(n + 1) % 64]))
+            bad = ok[:11] + bytes([ok[11] ^ 0xFF]) + ok[12:]       # its chunk CRC's first octet inverted
+            assert len(fir) == len(bad) == 13 and fir[10] & 0xC0 == 0x40
+            assert candidate(fir, 0) and candidate(bad, 0)
+            assert dnp3.crc(fir[10:11]) == fir[11:] and dnp3.crc(bad[10:11]) != bad[11:]
+            d = (fir + bad) * 56
+            assert len(d) == 1456 and [i for i in range(len(d)) if candidate(d, i)] == list(range(0, 1456, 13))
+
+
+def s5_7_layout(octets, frame):
+    """(7)'s validity read from its capture (D3's B3 on #810): its octets after the P R, cut every 292, each the
+    frame."""
+    return len(octets) % 292 == 0 and all(octets[i:i + 292] == frame for i in range(0, len(octets), 292))
+
+
+def test_s5_input_7s_layout_is_read_from_the_capture():
+    # D3's B3 on #810: zeros over offsets 10 to 281, with builder-s5-7's 10 octets kept, still fail the frame's
+    # chunk CRCs (all but the last, whose leading zeros leave its CRC 82 E4) and leave the one candidate at 282, so
+    # its counts read as (7)'s, at 4 header CRCs a frame. Only the layout read from the capture tells it apart.
+    tail = bytes.fromhex({r["id"]: r["value"] for r in rows(CONDITIONS)}["builder-s5-7"])
+    for l4 in ("udp", "tcp"):
+        f = rc.s5_7_frame(l4)
+        assert s5_7_layout(f * 5, f) and s5_7_layout(f * 57456, f)
+        z = f[:10] + bytes(272) + tail
+        assert len(z) == 292 and [dnp3.crc(d) == c for d, c in chunks(z)] == [False] * 15 + [True]
+        assert [i for i in range(1, 292) if candidate(z + z, i)] == [282]
+        assert [i for i in range(1, 291) if z[i:i + 2] == b"\x05\x64"] == [282, 284, 286, 288]
+        assert not s5_7_layout(z * 5, f) and not s5_7_layout(f * 4 + z, f) and not s5_7_layout(f * 5 + f[:10], f)
+
+
+def test_s5_input_7_costs_137_header_crcs_a_frame_on_the_build():
+    # D4's N3 on #810: the check computes a header CRC at each 05 64 it finds, and the build's stops at its first
+    # candidate, 282: 137 a frame. One that does not stop computes 140, and 05 64 alone would cost 141. Read from
+    # the builder's frame and from builder-s5-7's row.
+    tail = bytes.fromhex({r["id"]: r["value"] for r in rows(CONDITIONS)}["builder-s5-7"])
+    for l4, src in (("udp", 5), ("tcp", 1)):
+        hdr = b"\x05\x64" + bytes([255, 0xC4, 10, 0, src, 0])
+        for f in (rc.s5_7_frame(l4), hdr + dnp3.crc(hdr) + b"\x05\x64" * 136 + tail):
+            at = [i for i in range(1, len(f) - 1) if f[i:i + 2] == b"\x05\x64"]
+            first = next(i for i in at if candidate(f + f, i))
+            assert (first, at.index(first) + 1, len(at)) == (282, 137, 140)
+        alone = f[:10] + b"\x05\x64" * 141
+        assert len([i for i in range(1, 291) if alone[i:i + 2] == b"\x05\x64"]) == 141
+
+
+def builder_session(l4):
+    """P R W R Q R from the builder (resync_cases, builder-msgs): m's fragments and o's, one frame each."""
+    f = rc.Flow(rc.Capture("s5", None, l4, 0, 41100))
+    m, o = [], []
+    for name in ("P", "W", "Q"):
+        q = f.request(name)
+        r = f.response(q)
+        assert len(q.frames) == len(r.frames) == 1, name
+        m.append(len(q.frames[0]))
+        o.append(len(r.frames[0]))
+    (throw,) = f.request("throw").frames
+    return m, o, len(throw)
+
+
+def end_packets(frags, limit, whole):
+    """The packets of one end's octets (s5-size): whole fragments, as many as fit (UDP), or cut every limit."""
+    if not whole:
+        return -(-sum(frags) // limit)
+    n, fill = 1, 0
+    for f in frags:
+        if fill + f > limit:
+            n, fill = n + 1, 0
+        fill += f
+    return n
+
+
+def check_s5_size(rs, in_step=False):
+    """s5-size's arithmetic, from the units' own octets (D4's B1 and B2 on #810). in_step packs a baseline one
+    fragment a packet, as the order P R W R Q R does: the control of the claim on packets."""
+    r = rs["s5-size"]
+    size = int(r["value"])
+    assert r["op"] == "<=" and size == 16777216, r
+    rule = r["rule"]
+    m, o, throw = builder_session("udp")
+    assert builder_session("tcp") == (m, o, throw)
+    sess = sum(m) + sum(o)
+    pair, short, c1, s57 = 2 * frame_len(1), frame_len(1), len(bytes.fromhex(rs["builder-c1-udp-4"]["value"])), 292
+    unit = {1: throw, 2: pair, 3: short, 4: short, 5: 2, 6: c1, 7: s57, 8: pair}
+    for fact in ("An input's octets are those of its units, after its P R where it has one",
+                 f"a baseline's are those of its sessions, P R W R Q R of {sess} octets",
+                 "Each input and each baseline is the largest whole number of its units within this size",
+                 f"(1) {size // throw:,} throws of {throw} octets, (5) {size // 2:,} of 05 64 and (6) {size // c1:,} of "
+                 f"builder-c1-udp-4's {c1} octets, each exactly this size",
+                 f"(2) and (8) {size // pair:,} pairs of {pair} octets ({size // pair * pair:,})",
+                 f"(3) and (4) {size // short:,} frames of {short} ({size // short * short:,})",
+                 f"(7) {size // s57:,} frames of {s57} ({size // s57 * s57:,})",
+                 f"a baseline {size // sess:,} sessions ({size // sess * sess:,})",
+                 f"On UDP a datagram holds whole units only, as many as fit in {UDP_MAX:,} octets: (1) {UDP_MAX // throw}, "
+                 f"(2) and (8) {UDP_MAX // pair} pairs, (3) and (4) {UDP_MAX // short} frames, (5) {UDP_MAX // 2}, (6) "
+                 f"{UDP_MAX // c1}, (7) {UDP_MAX // s57} frames, and a baseline's whole fragments of one end",
+                 f"On TCP each end's octets are cut into segments of {TCP_MAX:,}, whatever the units",
+                 "Every packet is full but its end's last, except an input's P and R, each a packet of its own",
+                 "A baseline's ends each send their own fragments in their order (m: P, W and Q; o: their R), and o's "
+                 "next packet goes as soon as m has sent the whole of every request it answers, m's otherwise",
+                 "So a baseline carries its octets in no more packets than any input of its transport on TCP, and in "
+                 "at most 1 % more on UDP", "about 60 times an input's packets",
+                 "Each input and each baseline is one connection: one 5-tuple, its P R first where it has one, and "
+                 "consecutive packets 1 ms apart in packet time", "so that the capture lies within val-interval"):
+        assert fact in rule, fact
+    for n in (1, 5, 6):
+        assert size % unit[n] == 0, n
+    # The claim on packets, computed: the inputs' and the baseline's packets that carry DNP3 octets.
+    nses, data = size // sess, []
+    for l4, limit in (("udp", UDP_MAX), ("tcp", TCP_MAX)):
+        ins = []
+        for n, u in unit.items():
+            k = size // u
+            ins.append((-(-k // (limit // u)) if l4 == "udp" else -(-(k * u) // limit)) + (0 if n == 4 else 2))
+        for s in (nses, 2 * nses):   # the baseline, and the leg's (s5-sensitivity)
+            base = (6 * s if in_step else end_packets(m * s, limit, l4 == "udp") + end_packets(o * s, limit, l4 == "udp"))
+            data.append(base)
+        base = data[-2]
+        assert (base <= min(ins)) if l4 == "tcp" else (min(ins) < base <= 1.01 * min(ins)), (l4, base, ins)
+        assert 59 < 6 * nses / min(ins) < 61, l4
+        data += ins
+    # 1 ms apart, a data packet and a bare ACK each on TCP, the handshake and the FIN exchange: under val-interval.
+    assert 2 * max(data) + 10 < int(rs["val-interval"]["value"]) * 1000, max(data)
+
+
+def test_s5s_size_is_whole_units_and_its_packing_holds_its_packets():
+    check_s5_size({r["id"]: r for r in rows(CONDITIONS)})
+
+
+def check_s5_metric(rule):
+    # B3 (d) on #808: one form. The input, the baseline and the header-only capture each take the median of their
+    # own s5-runs runs, and the header-only median is subtracted from the other two medians, not run by run.
+    for fact in ("Each input, each baseline and the header-only capture take the median of their own s5-runs runs, "
+                 "each on a fresh process", "The header-only median is subtracted from the input's median and from "
+                 "the baseline's, never run by run", "an input's ratio is its net median over that of the baseline of "
+                 "its transport"):
+        assert fact in rule, fact
+    # What the row keeps: the process, the runner image and the shipped script (D3's N1).
+    for fact in ("User plus system CPU time of the zeek -r process", "on the counted run's runner image",
+                 "with the shipped script loaded (D3's N1)", "A run without that proof does not count"):
+        assert fact in rule, fact
+    # D4's B3 on #810: the same scripts in every timed run, the proof read from each run's own output, the
+    # header-only run's included, and where each validity count is read.
+    for fact in ("Every timed run, of an input, a baseline or the capture that holds only its file header, loads the "
+                 "same scripts", "probe.zeek and A's script part zeek-patch/resync.zeek, as the unit mode loads them",
+                 "zeek-patch/viol.zeek, for the violations (judge-viol)", "Zeek's misc/loaded-scripts",
+                 "its loaded_scripts.log, which misc/loaded-scripts writes at the start of every run, the header-only "
+                 "run's included, names probe.zeek and resync.zeek",
+                 "Validity (s5-inputs) is read from each timed run's own output, and holds only if it holds on every run",
+                 "a cause's count and scanned_octets from that end's last resync row in otsec_probe.log, an end with "
+                 "no resync row reading every count 0", "a budget row as a resync row whose why is budget",
+                 "a fragment parsed as an fc row in otsec_probe.log", "a dnp3_ weird from weird.log",
+                 "a violation from otsec_viol.log"):
+        assert fact in rule, fact
+    # D3's B4 on #810: a median at or below 0 passes both the leg and val-ratio.
+    assert "Every net median that a ratio or s5-sensitivity uses must be above 0, or no ratio of that dispatch is " \
+           "judged" in rule
+    # D3's B5 on #810: a run that does not end is the input's worst cost, not a missing measurement.
+    for fact in ("Every run must end with exit 0", "crashes, is killed, runs out of memory or does not end within the "
+                 "time the harness gives each run, short of the job's","is not invalid: it is judged above val-ratio whatever its other runs or the leg read",
+                 "reported with that run's exit status and duration", "named in the record as a crash or overload "
+                 "finding for HR-25 (design 2.11)", "The same on a baseline, the leg's included, or on the header-only "
+                 "capture is a harness fault, and no ratio of that dispatch is judged"):
+        assert fact in rule, fact
+
+
+def test_s5s_metric_subtracts_the_header_only_median():
+    check_s5_metric(conds()["s5-metric"])
+
+
+def test_s5s_metric_names_scripts_that_exist():
+    for path in ("probe.zeek", os.path.join("zeek-patch", "resync.zeek"), os.path.join("zeek-patch", "viol.zeek")):
+        assert os.path.isfile(os.path.join(ENGINE, path)), path
+
+
+def check_s5_sensitivity(rs):
+    # N7 (B2's leg) on #808: the dispatch shows that its metric reads the engine's work, or judges no ratio.
+    assert "s5-sensitivity" in rs
+    r = rs["s5-sensitivity"]
+    assert r["op"] == ">=" and float(r["value"]) == 1.5, r
+    m, o, _ = builder_session("udp")
+    sess = sum(m) + sum(o)
+    n = 2 * (int(rs["s5-size"]["value"]) // sess)
+    for fact in ("On each transport, in the same dispatch as the inputs",
+                 f"the baseline of twice the sessions of the baseline at s5-size ({n:,} sessions, {n * sess:,} octets)",
+                 "packed as s5-size states", "valid by s5-inputs' rule for a baseline and measured as s5-metric states",
+                 f"reads a net median at least {r['value']} times that of the baseline at s5-size",
+                 "If it fails on either transport, or its baseline reads invalid, no ratio of that dispatch is judged"):
+        assert fact in r["rule"], fact
+
+
+def test_s5s_sensitivity_leg_gates_every_ratio():
+    check_s5_sensitivity({r["id"]: r for r in rows(CONDITIONS)})
+
+
+def check_s5_conclusion(c):
+    # N7 (B1's rule) on #808: S5 concludes only on what it measured, and on medians above 0 (D3's B4 on #810); a
+    # run that did not end judges its input, not S5's measurement (D3's B5).
+    assert "s5-conclusion" in c
+    rule = c["s5-conclusion"]
+    m = re.match(r"S5 concludes only when, on both transports: each of the (\w+) inputs of s5-inputs reads valid, or "
+                 r"is judged above val-ratio for a run that did not end \(s5-metric\); the baseline at s5-size reads "
+                 r"valid; s5-sensitivity passes; and every net median that a ratio or the leg uses is above 0 "
+                 r"\(s5-metric\)\. Otherwise S5 stays open: ", rule)
+    assert m and NUMBERS.get(m.group(1)) == len(s5_inputs(c["s5-inputs"])[0]), rule
+    assert "the record names each input, baseline, median or leg that did not" in rule
+    assert "An input judged above val-ratio for a run that did not end adds the bound of val-R even while S5 stays " \
+           "open" in rule
+    assert "The bound of val-R is left out only when S5 has concluded with every input within val-ratio" in rule
+
+
+def test_s5_concludes_only_on_every_input_baseline_and_leg():
+    check_s5_conclusion(conds())
+
+
+def check_s5_report(rule):
+    # HR25-S5 deliverable 5: the report carries what S5 is judged by, not only its ratios.
+    for fact in ("Per input and transport: its net median (s5-metric), the baseline's, their ratio, and the verdict "
+                 "against val-ratio", "each input's and each baseline's validity (s5-inputs)", "the sensitivity leg on "
+                 "each transport, with its baseline's validity and both net medians (s5-sensitivity)",
+                 # D3's B3, D4's B1 and B2 on #810: the bytes measured, their size and their packets.
+                 "each capture's SHA-256, its octets (the file's, and those s5-size counts) and its packets",
+                 "for each run that did not end with exit 0, its exit status and duration (s5-metric)",
+                 "the runner's ImageOS and ImageVersion beside the build's digest", "The measurement comes before the "
+                 "image the counted run measures is fixed (design 2.10)"):
+        assert fact in rule, fact
+
+
+def test_s5s_report_states_validity_the_leg_and_the_image():
+    check_s5_report(conds()["s5-report"])
+
+
+def test_the_s5_checks_fail_their_controls():
+    c = conds()
+    rs = {r["id"]: r for r in rows(CONDITIONS)}
+    i = c["s5-inputs"]
+
+    def cut(text, old, new=""):
+        assert old in text, old
+        return text.replace(old, new)
+
+    def row(rid, **kw):
+        return dict(rs, **{rid: dict(rs[rid], **kw)})
+
+    # s5-inputs: B3 (a) on #808, each of (1), (2), (5), (6), (7) and (8) without "after one P R" ((2), (5), (6) as at
+    # dc917f77); and the inputs not tied to s5-size's packing.
+    for n in (1, 2, 5, 6, 7, 8):
+        assert fails(check_s5_inputs, re.sub(r"\(%d\) (.*?)after one P R, " % n, r"(%d) \1" % n, i, count=1))
+    assert fails(check_s5_inputs, cut(i, ", each sized and packed as s5-size states"))
+    # B3 (b) on #808: (5) valid on a zero count alone, as at dc917f77.
+    v5 = ("(5) header_crc equal to its scan runs, one per datagram on UDP and one on TCP (design 2.1), every other "
+          "count 0, no budget row, and scanned_octets equal to its octets after the P R less 9 per scan run, which "
+          "also shows that no candidate ended a run (D3's B2 and D4's N1 on #810)")
+    assert fails(check_s5_inputs, cut(i, v5, "(5) no candidate"))
+    # B3 (c) on #808: (6) counted per datagram, as at dc917f77.
+    assert fails(check_s5_inputs, cut(i, "(6) link_length equal to its scan runs, counted the same way",
+                                      "(6) link_length equal to its datagrams"))
+    # D3's B2 and D4's N1 on #810: (5) and (6) as at 806c78db, and each without its scanned_octets clause or its zeros.
+    assert fails(check_s5_inputs, cut(i, v5, "(5) no candidate, no budget row, and header_crc equal to its scan runs, "
+                                             "one per datagram on UDP and one on TCP (design 2.1)"))
+    v6 = ("(6) link_length equal to its scan runs, counted the same way, every other count 0, no budget row, and "
+          "scanned_octets equal to its octets after the P R less 9 per scan run")
+    assert fails(check_s5_inputs, cut(i, v6, "(6) link_length equal to its scan runs, counted the same way"))
+    for clause in (v5, v6):
+        assert fails(check_s5_inputs, cut(i, clause, clause.replace(", and " + SCANNED, "")))
+        assert fails(check_s5_inputs, cut(i, clause, clause.replace(" every other count 0,", "")))
+    # D3's B1 on #810: (2) as at 806c78db, and without its zeros or its parse.
+    v2 = ("(2) chunk_crc equal to its pairs, every other count 0, and no fragment parsed after the P R, so that each "
+          "chunk_crc follows an accepted FIR frame (D3's B1 on #810)")
+    assert fails(check_s5_inputs, cut(i, v2, "(2) chunk_crc equal to its pairs"))
+    assert fails(check_s5_inputs, cut(i, v2, v2.replace(", every other count 0,", ",")))
+    assert fails(check_s5_inputs, cut(i, v2, v2.replace("no fragment parsed after the P R", "its pairs whole")))
+    # D3's B3 on #810: (7) without its layout read from the capture; and D4's B1, (7) packed as at 806c78db.
+    assert fails(check_s5_inputs, re.sub(r", and its capture's octets after the P R.*?\(D3's B3 on #810\)", "", i))
+    assert fails(check_s5_inputs, cut(i, "read from the capture itself, not from how it was planned",
+                                      "as the build plan states it"))
+    assert fails(check_s5_inputs, cut(i, "five (1,460 octets) to a datagram", "five to a 1,472-octet datagram or in a "
+                                                                             "TCP stream"))
+    # Input (8) absent, as at dc917f77; and (8) valid without its zeros.
+    no8 = re.sub(r"; \(8\) transport_seq[^.]*", "", re.sub(r"; \(8\) .*?(?=\. Each input)", "", i, count=1))
+    assert fails(check_s5_inputs, no8)
+    assert fails(check_s5_inputs, cut(i, " and every other count 0"))
+    # B1 on #808: a baseline valid with a violation, or with fragments that differ from its build; D4's N2 on #810,
+    # its fragments with no reading named.
+    assert fails(check_s5_inputs, cut(i, ", there is no analyzer violation"))
+    assert fails(check_s5_inputs, re.sub(r", and the fragments it parses, read as .*?, equal how it was built", "", i))
+    assert fails(check_s5_inputs, cut(i, ", read as its flow's fc rows in otsec_probe.log on each end (one per request "
+                                         "header and one per response header),"))
+    # s5-size: as at 806c78db; a count one off; UDP's datagram without its whole units; TCP's rule, P and R's own
+    # packets, the baseline's order, or the one connection cut; and the claim on packets on a baseline packed in step.
+    old_size = dict(rs["s5-size"], op="=", rule="Of DNP3 link-layer octets, within one frame, for each input and for "
+                                                "each transport's valid baseline.")
+    assert fails(check_s5_size, dict(rs, **{"s5-size": old_size}))
+    sz = rs["s5-size"]["rule"]
+    for old, new in (("645,277 pairs", "645,278 pairs"), ("113,359 sessions", "113,360 sessions"),
+                     ("holds whole units only, as many as fit", "holds as many octets as fit"),
+                     ("(7) 5 frames", "(7) 6 frames"),
+                     ("On TCP each end's octets are cut into segments of 1,460, whatever the units. ", ""),
+                     (", except an input's P and R, each a packet of its own", ""),
+                     ("and o's next packet goes as soon as m has sent the whole of every request it answers, m's "
+                      "otherwise", "in turn"),
+                     ("consecutive packets 1 ms apart in packet time", "its packets in time order")):
+        assert fails(check_s5_size, row("s5-size", rule=cut(sz, old, new)))
+    assert fails(check_s5_size, dict(rs, **{"s5-size": dict(rs["s5-size"], op="=")}))
+    assert fails(check_s5_size, rs, True)
+    # s5-metric: as at dc917f77 and at 806c78db; subtracted run by run; D4's B3 on #810, its scripts, the proof or
+    # the reading cut; D3's B4, medians at or below 0 judged; D3's B5, a run that does not end left out.
+    old_metric = ("User plus system CPU time of the zeek -r process, minus that of a run on a capture that holds only its"
+                  " file header, as the median of s5-runs runs, on the counted run's runner image, with the shipped "
+                  "script loaded (D3's N1). A run without that script does not count.")
+    assert fails(check_s5_metric, old_metric)
+    m806 = ("User plus system CPU time of the zeek -r process, on the counted run's runner image, with the shipped "
+            "script loaded (D3's N1). Each input, each baseline and the capture that holds only its file header take "
+            "the median of their own s5-runs runs, each on a fresh process. The header-only median is subtracted from "
+            "the input's median and from the baseline's, never run by run, and an input's ratio is its net median over "
+            "that of the baseline of its transport (D6's B3 (d) on #808). A run without that script does not count.")
+    assert fails(check_s5_metric, m806)
+    mt = c["s5-metric"]
+    assert fails(check_s5_metric, cut(mt, ", never run by run", ", run by run"))
+    for part in (r" Every timed run, of an input,.*?Zeek's misc/loaded-scripts\.",
+                 r" The proof that the shipped script was loaded is.*?\(D4's B3 on #810\)\.",
+                 r" Validity \(s5-inputs\) is read.*?a violation from otsec_viol\.log\.",
+                 r" Every net median that a ratio.*?\(D3's B4 on #810\)\.",
+                 r" Every run must end with exit 0\..*?\(D3's B5 on #810\)\.",
+                 r" The same on a baseline, the leg's included.*?\(D3's B5 on #810\)\."):
+        assert re.search(part, mt), part
+        assert fails(check_s5_metric, re.sub(part, "", mt, count=1))
+    assert fails(check_s5_metric, cut(mt, "is not invalid: it is judged above val-ratio", "is invalid"))
+    # s5-sensitivity: absent, as at dc917f77; a threshold that is not 1.5 or not a floor; the size not doubled; an
+    # invalid baseline left out; and D3's N1 on #810, as at 806c78db.
+    assert fails(check_s5_sensitivity, {k: r for k, r in rs.items() if k != "s5-sensitivity"})
+    sens = rs["s5-sensitivity"]["rule"]
+    for field, value in (("op", "<="), ("value", "1"),
+                         ("rule", cut(sens, "226,718 sessions, 33,554,264 octets", "113,359 sessions, 16,777,132 octets")),
+                         ("rule", cut(sens, ", or its baseline reads invalid")),
+                         ("rule", cut(sens, "If it fails on either transport", "If it does not on either transport"))):
+        assert fails(check_s5_sensitivity, row("s5-sensitivity", **{field: value}))
+    # s5-conclusion: absent, as at dc917f77; seven inputs (s5-inputs without (8)); as at 806c78db; the leg, the
+    # medians above 0 or the run that did not end dropped; the bound left out on an open S5.
+    assert fails(check_s5_conclusion, {k: r for k, r in c.items() if k != "s5-conclusion"})
+    assert fails(check_s5_conclusion, dict(c, **{"s5-inputs": no8}))
+    c806 = ("S5 concludes only when, on both transports, all eight inputs of s5-inputs and the baseline at s5-size read "
+            "valid and s5-sensitivity passes. Otherwise S5 stays open: the record names each input, baseline or leg "
+            "that did not, a further PR rebuilds it, and D1 dispatches again. The bound of val-R is left out only when "
+            "S5 has concluded with every input within val-ratio (D6's B1 and N7 on #808).")
+    assert fails(check_s5_conclusion, dict(c, **{"s5-conclusion": c806}))
+    cc = c["s5-conclusion"]
+    for old in (" s5-sensitivity passes;", " and every net median that a ratio or the leg uses is above 0 (s5-metric)",
+                ", or is judged above val-ratio for a run that did not end (s5-metric)",
+                " An input judged above val-ratio for a run that did not end adds the bound of val-R even while S5 "
+                "stays open (D3's B5 on #810).", " The bound of val-R is left out only when S5 has concluded with "
+                "every input within val-ratio (D6's B1 and N7 on #808)."):
+        assert fails(check_s5_conclusion, dict(c, **{"s5-conclusion": cut(cc, old)}))
+    # s5-report: as at dc917f77; and without the validity, the leg, the captures, a run that did not end, or the image
+    # and digest.
+    assert fails(check_s5_report, "Each input's median, the baseline's, and their ratio, per transport, judged against "
+                                  "val-ratio. The measurement comes before the image the counted run measures is fixed "
+                                  "(design 2.10).")
+    for fact in ("; each input's and each baseline's validity (s5-inputs)", "; the sensitivity leg on each transport, "
+                 "with its baseline's validity and both net medians (s5-sensitivity)", "; each capture's SHA-256, its "
+                 "octets (the file's, and those s5-size counts) and its packets",
+                 "; for each run that did not end with exit 0, its exit status and duration (s5-metric)",
+                 "; and the runner's ImageOS and ImageVersion beside the build's digest"):
+        assert fails(check_s5_report, cut(c["s5-report"], fact))
