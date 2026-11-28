@@ -39,6 +39,12 @@
 # - `hr25_unit` builds the images and runs only D4's unit tests of A's
 #   patch (run.sh hr25-unit) on D4's own synthetic inputs, under C2A and
 #   its controls; no capture of GT-PCAP or of D6's cases is read.
+# - `hr25_s5` (HR25-S5, D4-132) builds the images and runs only S5's
+#   measurement of the cost per fragment (run.sh hr25-s5) on C2A, over S5's
+#   own captures from D6's builders, in this job, whose runs-on label
+#   (ubuntu-24.04) is every job's here; it uploads one report file. Its step and
+#   upload are skipped under every other input, and every other step but
+#   the build's under it. The time limit of one run is hr25_s5.py's.
 name: d4-engine-linux-eval
 on:
   workflow_dispatch:
@@ -55,11 +61,15 @@ on:
         description: "Build the images and run only D4's unit tests of HR-25 option A's patch (no capture of GT-PCAP or of D6's cases)"
         type: boolean
         default: false
+      hr25_s5:
+        description: "Build the images and run only HR-25's S5 measurement on C2A (S5's own captures; no capture of GT-PCAP or of D6's cases)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   dnp3-public:
-    if: ${{ !inputs.build_only && !inputs.hr25_unit }}
+    if: ${{ !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -80,7 +90,7 @@ jobs:
             ${{ runner.temp }}/e-d4-03/versions.txt
           if-no-files-found: warn
   prp:
-    if: ${{ !inputs.build_only && !inputs.hr25_unit }}
+    if: ${{ !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -104,7 +114,7 @@ jobs:
             ${{ runner.temp }}/e-d4-03/versions.txt
           if-no-files-found: warn
   hr23:
-    if: ${{ inputs.hr23_build || inputs.build_only || inputs.hr25_unit }}
+    if: ${{ inputs.hr23_build || inputs.build_only || inputs.hr25_unit || inputs.hr25_s5 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -124,30 +134,33 @@ jobs:
           df -h /
           docker system df
       - name: D4's unit and negative tests of the patch, on both builds
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/engine-linux/run.sh hr23-unit "$RUNNER_TEMP/e-d4-03"
       - name: Install tshark (the labeller prp_check.py pins)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: |
           sudo apt-get update -q
           echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tshark
           tshark -v | head -1
       - name: Fetch the public captures (pinned SHA-256s)
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps" || echo "one or more captures did not match; run.sh checks each again and drops it, its rows read not run (not fetched), and on refs/heads/main the public step then fails"
       - name: GT-PCAP cases under every configuration, the two builds included
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/engine-linux/run.sh dnp3 "$RUNNER_TEMP/e-d4-03" "$RUNNER_TEMP/caps"
       - name: Public and extra captures under every configuration, the two builds included
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/engine-linux/run.sh public "$RUNNER_TEMP/e-d4-03" "$RUNNER_TEMP/caps"
       - name: PRP pairs under every configuration, the two builds included
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && !inputs.build_only && !inputs.hr25_unit && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/engine-linux/run.sh prp "$RUNNER_TEMP/e-d4-03" "$RUNNER_TEMP/caps"
       - name: D4's unit tests of HR-25 option A's patch, on C2A and its controls
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.hr25_unit && !inputs.build_only }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.hr25_unit && !inputs.build_only && !inputs.hr25_s5 }}
         run: sh modules/telemetry/experiments/engine-linux/run.sh hr25-unit "$RUNNER_TEMP/e-d4-03"
+      - name: HR-25's S5, the cost per fragment, on C2A
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.hr25_s5 && !inputs.build_only && !inputs.hr25_unit && !inputs.hr23_build }}
+        run: sh modules/telemetry/experiments/engine-linux/run.sh hr25-s5 "$RUNNER_TEMP/e-d4-03"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && inputs.build_only }}
         with:
@@ -156,7 +169,7 @@ jobs:
             ${{ runner.temp }}/e-d4-03/zeek-build.txt
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && !inputs.build_only }}
+        if: ${{ !cancelled() && !inputs.build_only && !inputs.hr25_s5 }}
         with:
           name: d4-engine-linux-eval-hr23
           path: |
@@ -168,4 +181,11 @@ jobs:
             ${{ runner.temp }}/e-d4-03/public.md
             ${{ runner.temp }}/e-d4-03/prp.md
             ${{ runner.temp }}/e-d4-03/versions.txt
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && inputs.hr25_s5 && !inputs.build_only && !inputs.hr25_unit && !inputs.hr23_build }}
+        with:
+          name: d4-engine-linux-eval-hr25-s5
+          path: |
+            ${{ runner.temp }}/e-d4-03/hr25-s5.md
           if-no-files-found: warn
