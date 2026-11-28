@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = os.path.join(HERE, "resync-cases.tsv")
 CONDITIONS = os.path.join(HERE, "resync-conditions.tsv")
 CASES_SHA256 = "5801290f39a6aeb3f44b511ef34d2d18fd2bbe2fcd1ca9b800bd3f041ad1da40"
-CONDITIONS_SHA256 = "6a82873d977e7fdb88e3f15142563a9ba5f07d375776ea4c2efe32d5d0c18823"
+CONDITIONS_SHA256 = "1a61f2f598ba9e13b6650844b83d6330b4db266863a3258ec1bdfe921aac86fd"
 
 # The closed set of causes and their weirds (design section 2.8).
 WEIRDS = {
@@ -564,6 +564,20 @@ def test_s5_concludes_only_on_every_input_baseline_and_leg():
     check_s5_conclusion(conds())
 
 
+def check_s5_report(rule):
+    # HR25-S5 deliverable 5: the report carries what S5 is judged by, not only its ratios.
+    for fact in ("Per input and transport: its net median (s5-metric), the baseline's, their ratio, and the verdict "
+                 "against val-ratio", "each input's and each baseline's validity (s5-inputs)", "the sensitivity leg on "
+                 "each transport, with its baseline's validity and both net medians (s5-sensitivity)", "the runner's "
+                 "ImageOS and ImageVersion beside the build's digest", "The measurement comes before the image the "
+                 "counted run measures is fixed (design 2.10)"):
+        assert fact in rule, fact
+
+
+def test_s5s_report_states_validity_the_leg_and_the_image():
+    check_s5_report(conds()["s5-report"])
+
+
 def test_the_s5_checks_fail_their_controls():
     c = conds()
     rs = {r["id"]: r for r in rows(CONDITIONS)}
@@ -608,3 +622,11 @@ def test_the_s5_checks_fail_their_controls():
     assert fails(check_s5_conclusion, dict(c, **{"s5-inputs": no8}))
     assert fails(check_s5_conclusion, dict(c, **{"s5-conclusion": cut(c["s5-conclusion"], " and s5-sensitivity passes")}))
     assert fails(check_s5_conclusion, dict(c, **{"s5-conclusion": c["s5-conclusion"].split(" The bound of val-R")[0]}))
+    # s5-report: as at dc917f77; and without the validity, the leg, or the image and digest.
+    assert fails(check_s5_report, "Each input's median, the baseline's, and their ratio, per transport, judged against "
+                                  "val-ratio. The measurement comes before the image the counted run measures is fixed "
+                                  "(design 2.10).")
+    for fact in ("; each input's and each baseline's validity (s5-inputs)", "; the sensitivity leg on each transport, "
+                 "with its baseline's validity and both net medians (s5-sensitivity)", "; and the runner's ImageOS and "
+                 "ImageVersion beside the build's digest"):
+        assert fails(check_s5_report, cut(c["s5-report"], fact))

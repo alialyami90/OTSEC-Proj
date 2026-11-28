@@ -221,22 +221,53 @@ Rows `fuzz-*` and `cov-*`, on the design's section 5.
 ## 8. S5's measurement
 
 Rows `s5-*`.
-- **The metric:**
-  - the `zeek -r` process's user plus system CPU time, minus that of a run on a capture that holds only its file header;
-  - the median of 7 runs, on the counted run's runner image;
-  - with the shipped script loaded (D3's N1).
-- **The inputs:** 16 MiB each, against valid DNP3 of the same transport and size:
-  1. the smallest throwing fragment;
-  2. pairs that remake an interpreter without an exception;
+- **The metric** (`s5-metric`):
+  - the `zeek -r` process's user plus system CPU time, on the counted run's runner image, with the shipped script loaded (D3's N1);
+  - each input, each baseline and the capture that holds only its file header take the median of their own 7 runs, each on a fresh process;
+  - the header-only median is subtracted from the input's median and from the baseline's, never run by run, and an input's ratio is its net median over that of its transport's baseline (D6's B3 (d) on #808).
+- **The inputs:** 16 MiB each, against valid DNP3 of the same transport and size, its baseline. Every input but (4) comes after confirmation, so that the budget before it cannot end it (D6's B3 (a) on #808):
+  1. the smallest throwing fragment, after one P R;
+  2. after one P R, pairs that remake an interpreter without an exception;
   3. frames without FIR after confirmation;
   4. the same before confirmation (D6's B7);
-  5. `05 64` repeated;
-  6. a chain of the solved length-4 header, in which every header's CRC octets start the next;
-  7. the embedded-header check at its densest, with a candidate in every frame (D3's N1 on #698; row `builder-s5-7`). Each frame has link length 255, and every octet from its offset 10 to 289 is from `05 64` repeated, so every chunk CRC fails and the check computes a header CRC at every even offset. `05 64` repeated alone gives no candidate, because the CRC of `05 64 05 64 05 64 05 64` is `82 E4` (D3). So each frame's last two octets are `82 E4`, which makes offset 282 a candidate, the last offset at which a whole one fits in the frame. That costs one header CRC: 140 per frame instead of 141. Its counts must show `chunk_crc` and `embedded_header` each equal to its frames.
-- **Each input is valid only if its counts match how it was built.**
+  5. after one P R, `05 64` repeated;
+  6. after one P R, a chain of the solved length-4 header, in which every header's CRC octets start the next;
+  7. after one P R, the embedded-header check at its densest, with a candidate in every frame (D3's N1 on #698; row `builder-s5-7`). Each frame has link length 255, and every octet from its offset 10 to 289 is from `05 64` repeated, so every chunk CRC fails and the check computes a header CRC at every even offset. `05 64` repeated alone gives no candidate, because the CRC of `05 64 05 64 05 64 05 64` is `82 E4` (D3). So each frame's last two octets are `82 E4`, which makes offset 282 a candidate, the last offset at which a whole one fits in the frame. That costs one header CRC: 140 per frame instead of 141. Its counts must show `chunk_crc` and `embedded_header` each equal to its frames;
+  8. option (a)'s remake, as design 2.10 states it: after one P R, pairs of a 13-octet FIR frame without FIN and a 13-octet frame without FIR, whose transport number is the FIR frame's plus 2 mod 64, 56 pairs to a datagram or in a TCP stream; measured after confirmation only.
+- **Each input is valid only if its counts match how it was built, and each names a count it must reach**, so that an input no analyzer read cannot pass:
+  - (1): `app_parse` equal to its fragments;
+  - (2): `chunk_crc` equal to its pairs;
+  - (3) and (4): `first_chunk_missing` equal to its frames, with no `budget` row;
+  - (5): no candidate, no `budget` row, and `header_crc` equal to its scan runs, one per datagram on UDP and one on TCP (design 2.1; D6's B3 (b) on #808);
+  - (6): `link_length` counted the same way (B3 (c));
+  - (7): `chunk_crc` and `embedded_header` each equal to its frames;
+  - (8): `transport_seq` equal to its pairs, and every other count 0.
+- **A baseline is valid only if** every cause of the closed set is 0, no `dnp3_` weird is in `weird.log` for its flow, there is no analyzer violation, and the fragments it parses equal how it was built (D6's B1 on #808). An input or a baseline that reads invalid is reported so, and no ratio that uses it is judged.
+- **The sensitivity leg** (`s5-sensitivity`). On each transport, in the same dispatch, the valid baseline at twice `s5-size`, measured the same way, must read a net median at least 1.5 times the baseline's. If it does not, no ratio of that dispatch is judged. It shows that the metric reads the engine's work (D6's B2 and N7 on #808).
+- **The conclusion** (`s5-conclusion`). S5 concludes only when, on both transports, all eight inputs and the baseline read valid and the leg passes. Otherwise S5 stays open: the record names what did not, a further PR rebuilds it, and D1 dispatches again. The bound of `val-R` is left out only when S5 has concluded with every input within `val-ratio` (D6's B1 and N7 on #808).
+- **The report** (`s5-report`), per input and transport:
+  - its net median, the baseline's, their ratio and the verdict against `val-ratio`;
+  - each input's and each baseline's validity;
+  - the sensitivity leg;
+  - the runner's `ImageOS` and `ImageVersion`, beside the build's digest.
 - **The ratio is at most 5.** Above it on any input, the bound R = 16 is added before the image is fixed, and its four cases are judged.
+- **No count shows a remake.** (2) and (8) are valid on their drop counts. Design 2.6 makes a remake follow such a drop on an end with a fragment in progress, and the ratio under the sensitivity leg is what measures the cost.
 
 Why 5: valid DNP3 also costs a parse per fragment, so a well-behaved A should stay within a small factor of it. The number is D6's choice and rests on no measurement.
+
+**What `test_resync_conditions.py` checks for these rows** (P4-D6-S5ROWS):
+- eight inputs, each with a validity clause that names a count of the closed set to reach, and none counted per datagram;
+- every input but (4) after confirmation;
+- the bytes of (5), (6) and (8):
+  - no candidate in either chain, and the cause that starts each one's scan run;
+  - (8)'s 13-octet frames, with a number that is neither the next nor a repeat;
+  - 56 pairs, the most that fit in 1,472 octets;
+- the metric's median form;
+- the leg's threshold and its doubled size;
+- the conclusion's count against the inputs;
+- the report's contents.
+
+Each check fails its named controls, among them the rows as they stood at `dc917f77`.
 
 ## 9. The static checks on the patch
 
