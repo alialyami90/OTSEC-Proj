@@ -52,7 +52,8 @@
 # HR-25 option A's patch and script part (zeek-patch/hr25_unit.py) on C2A
 # (HR25_C2A_IMAGE) and its mutant controls (HR25_M_*_IMAGE, and C2A with
 # each script control), with C2 run beside them and printed as ran or exit
-# N only.
+# N only. A sixth, `hr25-s5 WORK` (HR25-S5, D4-132), runs S5's measurement
+# of the cost per fragment (zeek-patch/hr25_s5.py) on C2A only.
 #
 # The script-hash check (docs/release.md section 8.4 item 3; D4-115 item 5):
 # every Zeek container that has a mount is made, checked, run and removed
@@ -119,6 +120,7 @@ mc_counts() {
   [ "$mode" != hr23-unit ] || mc_count=--no-count
   # hr25-unit's mount summary prints no per-folder counts, as hr23-unit's does.
   [ "$mode" != hr25-unit ] || mc_count=--no-count
+  [ "$mode" != hr25-s5 ] || mc_count=--no-count
   [ "$mode" != dnp3 ] || [ -z "$hr23" ] || mc_count=--no-count
 }
 mc_record() {
@@ -254,7 +256,100 @@ if [ "$mode" = hr25-unit ]; then
   mc_stop
   mc_record "$work/hr25-unit.md"
   cat "$work/hr25-unit.md"
-  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-unit.md" >> "$GITHUB_STEP_SUMMARY"
+  # The step summary leaves out the record's per-container lines, which the
+  # artifact keeps, so it stays within GitHub's limit (D4-132 item 8.3.4).
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || python3 -I "$here/zeek-patch/hr25_unit.py" summary "$work/hr25-unit.md" >> "$GITHUB_STEP_SUMMARY"
+  exit $rc
+fi
+# HR25-S5 (D4-132 item 8.5; design section 2.10): S5's measurement of the
+# cost per fragment, on C2A with the shipped script, over the captures that
+# zeek-patch/hr25_s5.py writes from D6's builders, as D6's s5- rows state.
+# Every timed run loads the same scripts, those s5-metric names: probe.zeek,
+# zeek-patch/viol.zeek, A's script part zeek-patch/resync.zeek, and
+# misc/loaded-scripts by its absolute path in the image. Its configuration
+# s5-r<k> makes in-container.sh read the zeek -r process's CPU time after it
+# exits (s5cpu; D1's ruling 7244660844 on #812, item 1). The report copies
+# C2A's lines of WORK/zeek-build.txt, which build.sh wrote in this job, and
+# the mount check's search-path and hash-set lines over every run.
+# Each run is one fresh Zeek process in its own container under
+# mountcheck.py's rules, rounds of every capture s5-runs times. A watchdog
+# kills a run's container at hr25_s5.py's time limit; a capture's later runs
+# are skipped after its first run that did not end with exit 0. Each run's
+# mount record is read (mountcheck.py summary, output-unchanged included)
+# right after its container exits and before its output is read; its
+# reading (causes, counts, weird names, the proof and the CPU time) is then
+# kept and its logs deleted, which bounds the disk the runs use. Nothing of
+# an engine's own output is printed or uploaded: in-container.sh's lines go
+# to WORK/hr25-s5/engine.log.
+if [ "$mode" = hr25-s5 ]; then
+  case ${HR25_C2A_IMAGE:-} in sha256:*) ;; *) echo "hr25-s5 needs HR25_C2A_IMAGE, an image ID" >&2; exit 1 ;; esac
+  s5py=$here/zeek-patch/hr25_s5.py
+  u=$work/hr25-s5
+  rm -rf "$u"
+  python3 -I "$s5py" write "$u/pcaps"
+  mkdir -p "$u/out" "$u/meta" "$u/readings"
+  docker pull -q "$ZEEK_IMAGE" > /dev/null
+  mc_selftest
+  # D3's N3 on #812: misc/loaded-scripts must be in C2A's image at the path
+  # every timed run loads. Without it every run would fail, and each input
+  # would read above val-ratio, so the mode stops first as a harness fault.
+  ls_zeek=/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek
+  if ! docker run --rm --network none "$HR25_C2A_IMAGE" test -f "$ls_zeek"; then
+    { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
+      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image."
+      echo "No run was made and no input is judged."; echo
+      echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
+    cat "$work/hr25-s5.md"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
+    exit 1
+  fi
+  limit=$(python3 -I "$s5py" limit)
+  for k in $(seq 1 "$(python3 -I "$s5py" runs)"); do
+    for c in $(python3 -I "$s5py" names); do
+      [ ! -e "$u/meta/$c/stop" ] || continue
+      cfg=s5-r$k
+      m=$u/meta/$c/$cfg
+      mkdir -p "$m"
+      mc=$u/mc/$c-$cfg
+      t0=$(date +%s%N)
+      ( sleep "$limit"; touch "$m/killed"; ids=$(docker ps -q); [ -z "$ids" ] || docker kill $ids > /dev/null 2>&1 ) &
+      dog=$!
+      rc=0
+      mc_run --network none -v "$u/pcaps/$c:/pcaps:ro" -v "$u/out:/out" -v "$here:/exp:ro" \
+        "$HR25_C2A_IMAGE" sh /exp/in-container.sh zeek "$cfg" "/pcaps/$c.pcap" \
+        /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \
+        "$ls_zeek" \
+        >> "$u/engine.log" || rc=$?
+      kill "$dog" 2> /dev/null || true
+      wait "$dog" 2> /dev/null || true
+      echo $(( ($(date +%s%N) - t0) / 1000000 )) > "$m/wall-ms"
+      echo "$rc" > "$m/container-exit"
+      python3 -I "$here/mountcheck.py" summary "$mc" --no-count > "$m/mount.txt" || {
+        cat "$m/mount.txt" >&9
+        echo "the script-hash check (docs/release.md section 8.4 item 3) failed; the run stops" >&9
+        exit 1
+      }
+      python3 -I "$s5py" reduce "$u/out/$c/$cfg" "$m" > "$u/readings/$c-$cfg.json"
+      rm -rf "$u/out/$c/$cfg"
+      python3 -I "$s5py" ended "$u/readings/$c-$cfg.json" || touch "$u/meta/$c/stop"
+    done
+  done
+  rc=0
+  { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
+    echo "S5's captures, written by zeek-patch/hr25_s5.py from D6's builders; no GT-PCAP capture and no D6 case."
+    echo "Causes, counts, weird names and CPU times only (D4-132 items 3 and 5.1)."; echo
+    python3 -I "$s5py" build "$work/zeek-build.txt" || rc=1
+    echo
+    python3 -I "$s5py" check "$u/pcaps" "$u/readings" || rc=1
+    echo; cat "$work/mountcheck-$mode.md"
+    echo "mount check: $(cat "$u"/meta/*/*/mount.txt | grep -c 'container(s) checked; every rule held') run(s), each"
+    echo "checked by its own record right after its container exited, before its output was read"
+    python3 -I "$s5py" mounts "$u/meta"
+    echo; echo "The check's record, one line per container:"; echo; echo '```'
+    cat "$u"/meta/*/*/mount.txt | sed -n '/^```$/,/^```$/p' | grep -v '^```$'
+    echo '```'; } > "$work/hr25-s5.md"
+  cat "$work/hr25-s5.md"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || python3 -I "$here/zeek-patch/hr25_unit.py" summary "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
   exit $rc
 fi
 docker pull -q "$ZEEK_IMAGE" > /dev/null

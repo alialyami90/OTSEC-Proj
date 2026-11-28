@@ -41,6 +41,7 @@ result, once a run that D1 rules reads these, is `simulated` (CI-Linux).
 Usage: python -I hr25_unit.py write OUT
        python -I hr25_unit.py check OUT
        python -I hr25_unit.py script-controls   the script controls' names
+       python -I hr25_unit.py summary REPORT    the step summary of a report
 """
 import json
 import os
@@ -1004,9 +1005,47 @@ def verdict(c2a, ctl):
     return "FAIL (" + "; ".join(bad) + ")" if bad else "pass"
 
 
+def through_proof(d):
+    """Whether a cell is read through the completion proof: it left no
+    probe log and is shown to have completed, so it reads as no rows."""
+    p = os.path.join(d, "exit-code")
+    code = open(p, encoding="utf-8").read().strip() if os.path.exists(p) else None
+    return rows(os.path.join(d, "otsec_probe.log")) is None and completed(d, code)
+
+
+def unjudged_codes(out, judged):
+    """Zeek's exit codes over the runs not judged, as {code: count}. A run
+    not judged is every output folder out/<input>/<configuration> that is
+    not a judged cell: C2 beside each row, and each control over an input
+    whose row does not name it. A folder with no exit code counts as
+    `none`."""
+    codes = {}
+    for case in sorted(os.listdir(out)) if os.path.isdir(out) else []:
+        for cfg in sorted(os.listdir(os.path.join(out, case))):
+            d = os.path.join(out, case, cfg)
+            if not os.path.isdir(d) or (case, cfg) in judged:
+                continue
+            p = os.path.join(d, "exit-code")
+            c = open(p, encoding="utf-8").read().strip() if os.path.exists(p) else "none"
+            codes[c] = codes.get(c, 0) + 1
+    return codes
+
+
+def count_lines(out, judged):
+    """The report's two count lines (D4-132 item 8.3.4): the judged cells
+    read through the completion proof, and Zeek's exit codes over the runs
+    not judged, each code with its count."""
+    proof = sum(1 for case, cfg in judged if through_proof(os.path.join(out, case, cfg)))
+    codes = unjudged_codes(out, judged)
+    order = sorted(codes, key=lambda c: (not c.isdigit(), int(c) if c.isdigit() else 0, c))
+    return [f"cells read through the completion proof: {proof}",
+            "exit codes, runs not judged: " + (", ".join(f"{c} \u00d7{codes[c]}" for c in order) or "none")]
+
+
 def check(out):
     rc = 0
     flows = cases()
+    judged = set()
     print("| input | rule | C2A | controls (each must be killed: not met) | C2 | result |")
     print("| --- | --- | --- | --- | --- | --- |")
     for row in EXPECT:
@@ -1015,17 +1054,56 @@ def check(out):
         f = flows[case]
         c2a = state(os.path.join(base, C2A), row, f)
         ctl = [(m, state(os.path.join(base, "zeek-hr25-m-" + m), row, f)) for m in ctl_names]
+        judged |= {(case, C2A)} | {(case, "zeek-hr25-m-" + m) for m in ctl_names}
         v = verdict(c2a, ctl)
         if v != "pass":
             rc = 1
         cs = "; ".join(f"{m}: {s}" for m, s in ctl) or "none"
         print(f"| {case} | {rule} | {c2a} | {cs} | {ran(os.path.join(base, C2))} | {v} |")
+    print()
+    for ln in count_lines(out, judged):
+        print(ln)
     return rc
+
+
+# GitHub's limit on one step's summary (D4-132 item 7.4: `upload aborted`
+# at 3,202k against 1,024k).
+SUMMARY_LIMIT = 1024 * 1024
+RECORD = "The check's record, one line per container:"
+
+
+def step_summary(text, limit=SUMMARY_LIMIT):
+    """The step's summary (D4-132 item 8.3.4): the report without the fenced
+    block of per-container lines that the mount check's record appends;
+    every other line, each table row and count line among them, stays. If
+    that is still over the limit, one line says so instead, and the
+    artifact holds the report."""
+    out, lines, i = [], text.split("\n"), 0
+    while i < len(lines):
+        if lines[i] == RECORD:
+            j = i + 1
+            while j < len(lines) and lines[j] == "":
+                j += 1
+            if j < len(lines) and lines[j] == "```":
+                k = next((x for x in range(j + 1, len(lines)) if lines[x] == "```"), len(lines) - 1)
+                out.append("The mount check's per-container lines are in the artifact.")
+                i = k + 1
+                continue
+        out.append(lines[i])
+        i += 1
+    s = "\n".join(out)
+    n = len(s.encode("utf-8"))
+    if n > limit:
+        return f"The summary would be {n} bytes, over GitHub's limit; the artifact holds the report.\n"
+    return s
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["script-controls"]:
         print(" ".join(script_controls()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "summary":
+        with open(sys.argv[2], encoding="utf-8") as fh:
+            sys.stdout.write(step_summary(fh.read()))
     elif len(sys.argv) != 3 or sys.argv[1] not in ("write", "check"):
         sys.exit(__doc__)
     elif sys.argv[1] == "write":
