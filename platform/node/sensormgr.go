@@ -155,6 +155,10 @@ type sensorManager struct {
 	// when none stands (linkkey.go).
 	linkKey   *sensorlink.LinkKey
 	linkFault string
+	// sstate is the sensor state and sfold its fold of the audit stream,
+	// made at the first step (sensorenrol.go).
+	sstate *sensorState
+	sfold  *sensorFold
 }
 
 // modeCap is when a database's last mode change was recorded and to which
@@ -170,12 +174,12 @@ type modeCap struct {
 // detail.
 const SensorFailedDetailBytes = 2048
 
-// newSensorManager makes the manager when there is a sensor database. Its
-// goroutine starts with startSensorManager.
+// newSensorManager makes the manager. Its goroutine starts with
+// startSensorManager, only on a node with the network_sensor section.
 func (r *Runtime) newSensorManager() {
 	m := &sensorManager{first: make(chan struct{}), more: make(chan struct{}, 1), stepped: make(chan struct{}), notOpen: map[c5.DatabaseID]bool{},
 		raised: map[c5.DatabaseID]map[c5.AlarmCode]bool{}, modes: map[c5.DatabaseID]*modeCap{}}
-	if len(r.sdbs) == 0 {
+	if r.cfg.NetworkSensor == nil {
 		close(m.first)
 	}
 	r.smgr = m
@@ -190,10 +194,12 @@ func (r *Runtime) SensorFirstStep() <-chan struct{} { return r.smgr.first }
 
 // startSensorManager starts the manager's goroutine, after Start's own
 // work, and kicks it once, so that its first step does not wait for the
-// first tick. Without a sensor database there is none.
+// first tick. Without the network_sensor section there is none, whatever
+// is on disk (D6's N4 on #809): a network database an earlier
+// configuration left starts nothing.
 func (r *Runtime) startSensorManager() {
 	m := r.smgr
-	if len(r.sdbs) == 0 {
+	if r.cfg.NetworkSensor == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -352,6 +358,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	}
 	r.startIntake(ctx)
 	r.stepLinkKey()
+	r.stepSensorState(ctx)
 	r.flushModeChanges(ctx)
 	r.tickRetention(ctx)
 	r.pruneSensorStores(ctx)

@@ -169,7 +169,10 @@ func Start(ctx context.Context, cfg *Config, opt RuntimeOptions) (*Runtime, erro
 	if err != nil {
 		return nil, err
 	}
-	consumers = pruneConsumers(consumers)
+	consumers = sensorConsumers(cfg, pruneConsumers(consumers))
+	if err := checkSensorsFileAtStart(cfg); err != nil {
+		return nil, err
+	}
 	if consumers, err = eventBaselineConsumers(cfg, consumers); err != nil {
 		return nil, err
 	}

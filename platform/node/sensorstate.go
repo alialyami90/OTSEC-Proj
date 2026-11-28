@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"otsec.local/otsec/contracts/audit"
 	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 )
@@ -14,9 +15,10 @@ import (
 // section 1.3, "Where the state lives"; C13 CH-11 and CH-45; M-10): pages
 // of 64, each under a 1 s deadline, run by the sensor manager, never by the
 // scheduler's fold. This build judges only whether each record can be read
-// and parsed; what the records enrol, revoke or refuse is P4-4-DE's
-// (enrolment), so it names no sensor action. Not wired (F-027's gate):
-// nothing outside the tests makes a sensorFold.
+// and parsed, and hands each parsed record to apply, which folds the
+// sensor records into the state (sensorenrol.go, P4-4-DE PR 2). Not wired
+// (F-027's gate): only the sensor manager makes a sensorFold, and the
+// manager runs only on a node with the network_sensor section.
 const (
 	sensorFoldPage     = 64
 	sensorFoldDeadline = time.Second
@@ -38,6 +40,7 @@ type sensorFold struct {
 	last    func(ctx context.Context) (c5.Seq, error)
 	links   []sensorCloser
 	raise   func(alarm, detail string)
+	apply   func(rec *audit.Record) // when set, takes each record read and parsed, in seq order
 	through c5.Seq
 	// unread is the cause standing, "" when the state was read.
 	unread string
@@ -95,8 +98,12 @@ func (f *sensorFold) readThrough(ctx context.Context) error {
 			return fmt.Errorf("audit stream ends at %d, before its last committed seq %d", f.through, last)
 		}
 		for _, st := range got {
-			if _, err := parseAuditRecord(st.Event); err != nil {
+			rec, err := parseAuditRecord(st.Event)
+			if err != nil {
 				return badRecord{st.Key.Seq, err}
+			}
+			if f.apply != nil {
+				f.apply(rec)
 			}
 			f.through = st.Key.Seq
 		}
