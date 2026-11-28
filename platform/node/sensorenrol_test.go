@@ -552,10 +552,13 @@ func TestSensorEnrolOnceAcrossKill(t *testing.T) {
 // unreadable record before that append when the node starts again. While
 // that record stands the fold has not read the decision's own record, so
 // the decision stays pending, nothing is written, and no link is handed
-// an enrolment (D6's B1 on #813, M-m); once the record reads the
-// decision is found: one record of it, the part done, the chain verified
-// from the acceptance. Controls: enrolNoLookup, and the source mutant
-// that decides while the record stands (the PR's comment).
+// an enrolment; once the record reads the decision is found: one record
+// of it, the part done. A later record that cannot be parsed, after a
+// full read, again hands no link an enrolment and holds a new decision
+// (D6's B1 on #813, M-m). The chain verifies from the acceptance.
+// Controls: enrolNoLookup, and the source mutants that decide while the
+// record stands and that leave byRecord out of unknownFor (the PR's
+// comment).
 func enrolOnceFoldRecord(t *testing.T) {
 	run := func() error {
 		e := newEnrolNode(t, nil)
@@ -580,12 +583,15 @@ func enrolOnceFoldRecord(t *testing.T) {
 		if p.state != partPending || of() != 1 {
 			return fmt.Errorf("the killed decision: %+v, %d records", p, of())
 		}
-		parseAuditRecord = func(b []byte) (*audit.Record, error) {
-			if bytes.Contains(b, []byte(bad)) {
-				return nil, errors.New("test: unparseable")
+		unparseable := func(pin string) {
+			parseAuditRecord = func(b []byte) (*audit.Record, error) {
+				if bytes.Contains(b, []byte(pin)) {
+					return nil, errors.New("test: unparseable")
+				}
+				return audit.ParseRecord(b)
 			}
-			return audit.ParseRecord(b)
 		}
+		unparseable(bad)
 		defer func() { parseAuditRecord = audit.ParseRecord }()
 		e.restart(t)
 		var handed bool
@@ -601,6 +607,17 @@ func enrolOnceFoldRecord(t *testing.T) {
 		if en := e.state().Sensors[sensorID]; en == nil || en.Generation != 2 || en.State != sensorLive {
 			return fmt.Errorf("the enrolment %+v", en)
 		}
+		// A record that cannot be parsed after a full read: while it stands
+		// the enrolment held is handed to no link, and a new decision waits
+		// (D6's B1 on #813, M-m).
+		unparseable(testPin("unparseable later"))
+		revokedRecord(t, e.r, testPin("unparseable later"))
+		sensorStep(t, e.r)
+		heldManager(e.r, func() { _, handed = e.r.smgr.sstate.linkEnrolment(sensorID) })
+		if p := e.decide(enrolDecision(42, "3", testPin("c"), authz.SensorEnrolRekey, e.pin)); p.state != partPending || handed {
+			return fmt.Errorf("with a later record unreadable: %+v, an enrolment handed %v", p, handed)
+		}
+		parseAuditRecord = audit.ParseRecord
 		var view []*audit.Record
 		for _, rec := range auditRecords(t, e.r) {
 			if rec.Seq >= uint64(acc) {
