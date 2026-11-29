@@ -3192,12 +3192,12 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Scratch files: `d4-c13text2-*`
 
 ### P4-SL9-TEXT (D3; D2 and D6 review; records-auditor first): SL-9's field set
-- Objective and rationale: D4-133 items 4.1 and 8.3. SL-9's asset-address check covers the fields D2 set on #809 (7242382407), with device-reported values excluded because SL-9 fails closed, and D3's growth condition (7242642041). `docs/phase4/D3-sensor-link.md` still says "any identity field".
+- Objective and rationale: D4-133 items 4.1 and 8.3. SL-9's asset-address check covers the fields D2 set on #809 (7242382407), with device-reported values excluded because SL-9 fails closed, and D3's growth condition (7242642041). SL-9 in `docs/phase4/D3-sensor-link.md` says only "the address of no asset", and D5's design said "any identity field" (#628).
 - Owner, and the reviewers: D3. D2 reviews for the asset fields, D6 for testability against #813's SL-9 legs; they start together. `records-auditor` reads it first.
 - Required inputs and dependencies: D2's 7242382407 and D3's 7242642041 on #809; #813's `TestSensorAddressNotAsset`; `contracts/asset` (`Asset.Endpoints[].Host`, the `ip_address` attribute, `Observation.Value`); `docs/phase4/D3-sensor-link.md` SL-9 and C8-2's `asset-address` row.
 - Files or modules each role may modify: `docs/phase4/D3-sensor-link.md`. Nothing else.
 - Expected interfaces: C8 0.13 and C1, unchanged.
-- Deliverable: one records PR from `main`: SL-9 and C8-2's `asset-address` row state the field set (each `Endpoints[].Host` except serial, the `ip_address` attribute's value and every observation's value, compared after unmapping and zone removal, on the IP only), what is excluded and why, and that any administrator- or operator-set field that parses as an address joins the set when C1 adds one.
+- Deliverable: one records PR from `main`: SL-9 and C8-2's `asset-address` row state the field set (each `Endpoints[].Host` except serial, and the `ip_address` attribute's value and each of that attribute's observations' values, as `assetAddrs` in `platform/node/sensorenrol.go` reads them, compared after unmapping and zone removal, on the IP only), what is excluded and why, and that any administrator- or operator-set field that parses as an address joins the set when C1 adds one.
 - Acceptance tests: the text matches `TestSensorAddressNotAsset`'s legs by name, which D6 confirms; `records-auditor` finds no contradiction.
 - Owed: none.
 - Explicit exclusions: any code; any contract change.
