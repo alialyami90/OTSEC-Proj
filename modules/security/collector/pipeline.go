@@ -459,11 +459,18 @@ func (p *Pipeline) decideAdmin(req *authz.CollectorRequest, a *authz.AdminReques
 		// sensor, both digests and the accepted document after this
 		// acceptance (docs/phase4/D3-c7-0.10-c8-0.12.md §1.2).
 		return nil
+	case a.NodeSensorEnrol != nil, a.NodeSensorRevoke != nil:
+		// The node's own action (C7 0.11, C7-5). The collector does not
+		// know the node's sensors: it checks no body field, opens no
+		// connection to a sensor host, and keeps nothing about sensors but
+		// the spent nonce and the kept decision. The acceptance names the
+		// payload's hash and no sensor field; the node reads the body it
+		// relayed once the acceptance names it, and makes C7-4's and C8-2's
+		// checks itself, SL-9's among them.
+		return nil
 	}
 	// VerifyAdminRequest refuses a body that does not match its kind before
-	// this. C7 0.11's two sensor kinds pass it and have no case above, so
-	// they are refused here: no product path accepts
-	// either kind until C7-5's brief (D4-103 ruling 2.3).
+	// this, so no verified request reaches it.
 	return &authz.Refusal{Code: authz.RefuseInvalid, Detail: "body does not match kind"}
 }
 
