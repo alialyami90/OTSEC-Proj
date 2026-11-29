@@ -285,13 +285,6 @@ func (r *Runtime) WaitSensorStep(ctx context.Context) error {
 	return r.waitSettled(ctx, r.kickSensorManager())
 }
 
-// nextStep is the count the next step Tick asks for will begin as.
-func (m *sensorManager) nextStep() uint64 {
-	m.stepMu.Lock()
-	defer m.stepMu.Unlock()
-	return m.begun + 1
-}
-
 // waitSettled waits until the steps Tick asked for up to want have ended
 // and the drives they left have caught up, or the manager has stopped.
 func (r *Runtime) waitSettled(ctx context.Context, want uint64) error {

@@ -40,6 +40,16 @@ func TestGapNeverWatchedEnrolledLater(t *testing.T) {
 	if ms, err := strconv.ParseInt(steps[0]["step_back_ms"], 10, 64); err != nil || ms < int64(59*time.Minute/time.Millisecond) {
 		t.Fatalf("time.node-stepped %v: want a step of about an hour", steps[0])
 	}
+	// The copy of the earlier of W and R is not lowered to the epoch: the
+	// stepped gap is not an enrolled_at's (D6's N3 on #820; control M10b,
+	// copyLocked taking any never-watched gap's start, a source mutant).
+	s := &r.l.skew
+	s.mu.Lock()
+	c, _ := s.copyLocked()
+	s.mu.Unlock()
+	if c.Equal(time.Unix(0, 0).UTC()) {
+		t.Fatalf("the copy is the epoch %s; want it not lowered by the stepped gap", c)
+	}
 }
 
 // TestReplaceTailAfterRunLoss (M9's leg; CH-12, CH-16): in one process, a
