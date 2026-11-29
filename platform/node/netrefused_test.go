@@ -43,7 +43,7 @@ func storeAfterCheckpoint(t *testing.T, build func(r *Runtime, base []byte) [][]
 	t.Helper()
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -292,7 +292,7 @@ func TestObservationRefusedOncePerReason(t *testing.T) {
 func TestDetectorNotRestoredOnceStarted(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)

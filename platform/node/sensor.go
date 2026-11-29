@@ -390,12 +390,19 @@ func (a liveAppender) LastCommitted(ctx context.Context) (uint64, error) {
 }
 
 // ServeSensor reads one connection of the sensor's channel until it ends
-// (sensorlink.Link.Serve). The caller authenticates the stream's peer as
-// the configured sensor (ADR-0009, TB6); the records' sensor_id only
-// refuses a misrouted stream. It returns an error when the configuration has
-// no network_sensor section, or while the intake is not started. Status
-// shows the link connected while it runs.
-func (r *Runtime) ServeSensor(ctx context.Context, rd io.Reader) error {
+// (sensorlink.Link.Serve). peer is the sensor the dialer's handshake
+// authenticated (ADR-0009, TB6; CH-25): a sensorlink.Peer is made only by a
+// finished handshake, and the link that serves conn is chosen from it,
+// never from a record (SL-10), so the records' sensor_id only refuses a
+// misrouted stream. It returns an error for a peer that is not the
+// configured sensor, when the configuration has no network_sensor section,
+// or while the intake is not started. Status shows the link connected while
+// it runs.
+func (r *Runtime) ServeSensor(ctx context.Context, peer sensorlink.Peer, conn io.ReadWriter) error {
+	if !peer.Valid() || peer.SensorID() != r.sensorID() {
+		return errors.New("node: the peer is not an authenticated handshake of the configured sensor")
+	}
+	rd := conn
 	in := r.sensor.Load()
 	if in == nil || r.sensorFailed.Load() {
 		if r.cfg.NetworkSensor != nil {

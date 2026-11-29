@@ -110,7 +110,7 @@ func TestHoldRecordUnreadableNodeStarts(t *testing.T) {
 	if n := countAlarms(st, AlarmSensorIntakeNotStarted); n != 1 {
 		t.Fatalf("%d %s alarms", n, AlarmSensorIntakeNotStarted)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID))); err == nil {
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err == nil {
 		t.Fatal("the sensor was served with the intake not started")
 	}
 	var seq uint64

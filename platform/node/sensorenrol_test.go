@@ -77,14 +77,22 @@ func enrolConfig(t *testing.T, mod func(nc *nodeconfigtest.Config)) (*nodeconfig
 // own and reads it as the node does, through sensorlink.ReadLinkKey.
 func testLinkKey(t *testing.T, nodeID string) *sensorlink.LinkKey {
 	t.Helper()
-	dir := t.TempDir()
-	k, err := nodekey.LabFiles{Dir: dir}.Create(nodekey.KeyName(linkRef, 1))
+	lk, err := makeLinkKey(t.TempDir(), nodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return lk
+}
+
+// makeLinkKey is testLinkKey in dir.
+func makeLinkKey(dir, nodeID string) (*sensorlink.LinkKey, error) {
+	k, err := nodekey.LabFiles{Dir: dir}.Create(nodekey.KeyName(linkRef, 1))
+	if err != nil {
+		return nil, err
+	}
 	pub, err := x509.MarshalPKIXPublicKey(k.Public())
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	h := sha256.Sum256(pub)
 	f := linkkey.File{Format: linkkey.Format, NodeID: nodeID, Entries: []linkkey.Entry{{
@@ -92,18 +100,15 @@ func testLinkKey(t *testing.T, nodeID string) *sensorlink.LinkKey {
 		PublicKey: pub, Fingerprint: hex.EncodeToString(h[:]), InstalledBy: nodeconfigtest.KeyAdmin, InstalledAt: time.Now().UTC().Format(time.RFC3339)}}}
 	b, err := f.Marshal()
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	path := filepath.Join(dir, LinkKeyFileName)
 	if err := os.WriteFile(path, b, 0o600); err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	lk := sensorlink.ReadLinkKey(func(p string, _ int64) ([]byte, error) { return os.ReadFile(p) }, path, nodeID, linkRef,
 		(&keyStore{lab: dir}).provider, sensorlink.RegisterView{})
-	if err := lk.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return lk
+	return lk, lk.Err()
 }
 
 func newEnrolNode(t *testing.T, mod func(nc *nodeconfigtest.Config)) *enrolNode {

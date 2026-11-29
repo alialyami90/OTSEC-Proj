@@ -68,7 +68,7 @@ func (g *countsRig) start() (*Runtime, *Status) {
 func (g *countsRig) first() (*Runtime, *Status) {
 	g.t.Helper()
 	r, st := g.start()
-	if err := r.ServeSensor(bg, sensorChannel(g.t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(g.t, ownFlow(1))); err != nil {
 		g.t.Fatal(err)
 	}
 	tick(g.t, r)

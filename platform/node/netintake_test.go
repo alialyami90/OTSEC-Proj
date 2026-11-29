@@ -119,7 +119,7 @@ func TestIntakeRunSession(t *testing.T) {
 	result, transcript := figureOrderFrom(t, ok09Result)
 	var seq uint64
 	client := wireCollectorResult(t, result, transcript, func(req *authz.CollectorRequest) {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 			t.Error(err)
 		}
 		if n := len(observations(t, r)); n != 0 {
@@ -251,12 +251,12 @@ func crashAfterRelease(t *testing.T, r *Runtime, outcome audit.Outcome, dial boo
 	if dial {
 		d := ownFlow(seq)
 		*d.IP.Sport = 49151
-		if err := r.ServeSensor(bg, sensorChannel(t, d)); err != nil {
+		if err := serveSensor(r, sensorChannel(t, d)); err != nil {
 			t.Fatal(err)
 		}
 		seq++
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(seq))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(seq))); err != nil {
 		t.Fatal(err)
 	}
 	seq++
@@ -274,7 +274,7 @@ func crashAfterRelease(t *testing.T, r *Runtime, outcome audit.Outcome, dial boo
 	// head at the repair, is not the release's (D6's mutant).
 	other := ownFlow(seq)
 	other.IP.Src = "192.0.2.99" // not the node's, to the relay
-	if err := r.ServeSensor(bg, sensorChannel(t, other)); err != nil {
+	if err := serveSensor(r, sensorChannel(t, other)); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -371,7 +371,7 @@ func TestIntakeNoResultAbandons(t *testing.T) {
 	r, _, _ := start(t, c, dir)
 	defer r.Close()
 	s := newScheduler(t, r, &fakeCollector{answer: func(req *authz.CollectorRequest) (collectorclient.Response, error) {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 			t.Error(err)
 		}
 		return collectorclient.Response{Reply: authz.CollectorReply{Contract: authz.ContractID, RequestID: req.RequestID, Status: authz.ReplyRefused,
@@ -400,7 +400,7 @@ func TestIntakeDeadlinePassedWhileDown(t *testing.T) {
 	if s.dispatchHold(bg, c.Schedule[0], s.newID()) == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(observations(t, r)); n != 0 {
@@ -426,7 +426,7 @@ func TestIntakeRecoversRelease(t *testing.T) {
 	if s.dispatchHold(bg, c.Schedule[0], s.newID()) == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	_, docs := intakeDocs(t, r)
@@ -468,7 +468,7 @@ func TestIntakeCeilingRefuses(t *testing.T) {
 	if h := s.dispatchHold(bg, c.Schedule[0], s.newID()); h != nil {
 		t.Fatal("a dispatch whose record was refused holds the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -615,7 +615,7 @@ func TestIntakeResultNotStoredKeeps(t *testing.T) {
 	result, transcript := figureOrderFrom(t, ok09Result)
 	var seq uint64
 	client := wireCollectorResult(t, result, transcript, func(*authz.CollectorRequest) {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 			t.Error(err)
 		}
 	}, &seq)
@@ -656,7 +656,7 @@ func TestIntakeRepairPastMissed(t *testing.T) {
 	client := wireCollectorResult(t, result, transcript, func(*authz.CollectorRequest) {
 		if !served {
 			served = true
-			if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 				t.Error(err)
 			}
 		}
@@ -761,7 +761,7 @@ func TestIntakeQuarantinedAfterRelease(t *testing.T) {
 	}
 	res.Error = &adapter.Error{Code: adapter.FailedTimeout, Detail: "read timed out"}
 	f := &fakeCollector{answer: func(req *authz.CollectorRequest) (collectorclient.Response, error) {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 			t.Error(err)
 		}
 		return collectorclient.Response{Reply: accepted(req, 1),

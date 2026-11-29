@@ -57,7 +57,7 @@ func interruptRelease(t *testing.T, r *Runtime, seq int) {
 	if s.dispatchHold(bg, r.cfg.Schedule[0], s.newID()) == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(seq))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(seq))); err != nil {
 		t.Fatal(err)
 	}
 	_, docs := intakeDocs(t, r)

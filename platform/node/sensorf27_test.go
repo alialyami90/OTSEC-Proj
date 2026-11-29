@@ -91,7 +91,7 @@ func TestPlatformFloorShortNodeStarts(t *testing.T) {
 	defer r.Close()
 	runSent(t, r)
 	sensorStep(t, r)
-	if r.sensor.Load() != nil || r.ServeSensor(bg, sensorChannel(t, ownFlow(1))) == nil {
+	if r.sensor.Load() != nil || serveSensor(r, sensorChannel(t, ownFlow(1))) == nil {
 		t.Fatal("the sensor started below its platform floor")
 	}
 	var detail string
@@ -234,7 +234,7 @@ func TestDetectorLagAlarm(t *testing.T) {
 	heldManager(r, func() {
 		r.alertAppend = func([]c5.Record) error { return errors.New("node test: the alert class refuses") }
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -272,7 +272,7 @@ func TestDetectorLagStretchKept(t *testing.T) {
 	heldManager(r, func() {
 		r.alertAppend = func([]c5.Record) error { return errors.New("node test: the alert class refuses") }
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -324,7 +324,7 @@ func TestDriveSlowBeforeFirstTake(t *testing.T) {
 	heldManager(r, func() {
 		slow.Store(true)
 		defer slow.Store(false)
-		if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2), relayFlow(3))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2), relayFlow(3))); err != nil {
 			t.Fatal(err)
 		}
 		nd := r.detector
@@ -367,7 +367,7 @@ func TestStepBeforeNextDrive(t *testing.T) {
 		}
 	}})
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	r.kickSensorManager()
@@ -402,7 +402,7 @@ func TestTickReturnsWithSlowDetector(t *testing.T) {
 	}})
 	defer r.Close()
 	defer close(release)
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	r.kickSensorManager()
@@ -506,7 +506,7 @@ func TestStopInStepStillFinal(t *testing.T) {
 	r, _ := startClocked(t, g, seam)
 	serve := func(recs ...any) {
 		t.Helper()
-		if err := r.ServeSensor(bg, sensorChannel(t, recs...)); err != nil {
+		if err := serveSensor(r, sensorChannel(t, recs...)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -600,12 +600,12 @@ func TestResultTimeoutUntiedJudged(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	block.Store(true)
 	served := make(chan error, 1)
-	go func() { served <- r.ServeSensor(bg, sensorChannel(t, relayFlow(2))) }()
+	go func() { served <- serveSensor(r, sensorChannel(t, relayFlow(2))) }()
 	<-entered
 	go func() { time.Sleep(3 * sensorlink.HoldLockWait); release() }() // so a control ends
 	from := time.Now()
@@ -653,7 +653,7 @@ func TestSchedulerPanicTakenAsTimeoutUntied(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	boom.Store(true)
@@ -662,7 +662,7 @@ func TestSchedulerPanicTakenAsTimeoutUntied(t *testing.T) {
 	}
 	boom.Store(false)
 	s.recordedRun(bg, h)
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(2))); err != nil {
 		t.Fatalf("the sensor's work stopped: %v", err)
 	}
 	g.advance(sensorlink.HoldRunLimit + netobs.DefaultTieGraceS*time.Second + time.Second)
@@ -692,7 +692,7 @@ func TestLiveAppenderDrainOnlyDrops(t *testing.T) {
 		d.report.Mode = c5.ModeDrainOnly
 		r.smu.Unlock()
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	st := r.sensor.Load().link.Stats()
@@ -733,7 +733,7 @@ func TestLiveAppenderSensorFailedDrops(t *testing.T) {
 	var r *Runtime
 	r, _ = startSeams(t, c, dir, SensorSeams{Append: func(context.Context) { r.sensorFailed.Store(true) }})
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	if st := r.sensor.Load().link.Stats(); st.Committed != 0 || st.Dropped[sensorlink.DropStore] != 1 {
@@ -782,7 +782,7 @@ func TestResultWhileNetworkSwappedOut(t *testing.T) {
 	defer r.Close()
 	s := newScheduler(t, r, &fakeCollector{})
 	h := s.dispatchHold(bg, c.Schedule[0], s.newID())
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	d := r.find(NetworkDB)
@@ -845,7 +845,7 @@ func TestSchedulerPanicAfterBatchHandedOn(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	boom.Store(true)

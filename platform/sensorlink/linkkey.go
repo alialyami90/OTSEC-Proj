@@ -11,7 +11,7 @@ import (
 // TestOnlySensorlinkImports). The node's sensor manager reads the file
 // through ReadLinkKey after the node's start has returned (NK-5), and keeps
 // the handle it gets back. The signer stays in the handle's unexported
-// field, for the dialer's handshake, which is not built (D4-96): no
+// field, for the dialer's handshake (dial.go, NewDialer): no
 // exported declaration of this package hands it out
 // (TestSensorlinkKeepsSigner).
 
