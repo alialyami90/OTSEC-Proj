@@ -854,7 +854,7 @@ Independent findings, newest first. Each entry: date, what was tested, how, resu
   - **Limits.**
     - Today two things keep the sensor kinds off the collector: `relayKinds`, and the writer's 0.11 stamp. A writer of the `sensor.*` records must stamp 0.13, because those actions are new in 0.13. Once the node's writer does, `relayKinds` is the only one. The status check does not depend on the stamp: it reads the detail that `readAdminFile` sets when `relayKinds` refuses a kind, before `relayOne` runs, so this kill holds at 0.13 too (D3's N1, 6900797086; `desk` reading). The collector check has not yet been seen to fail under any mutant, but in the same runs the control's `h.seen(credential.revoke)` held, which shows that the check sees a request the node relays.
     - One mutant was run, with both kinds at once. A mutant with one kind alone was not run. The test checks each file on its own.
-    - The probe tests the node's relay list only. The collector's refusal is the collector leg's, `TestD6SensorKindsRefusedByCollector`, whose probes D6 ran on #699 (6896855897).
+    - The probe tests the node's relay list only. The collector's part is the collector leg's, `TestD6SensorKindsAcceptedByCollector`: since C7-5 (P4-4-DE PR 5) the collector accepts the two kinds after verification, while `TestD6SensorKindsRefusedAtKeyCheck` keeps the refusal at the key check. D6's probes on #699 (6896855897) were of its earlier, refusing form, `TestD6SensorKindsRefusedByCollector`.
 - **Not closed.**
   - The owed tests of F1, F3 and F4, and §1.9 item 9's, are under step (3) above. #696's O1 is under #696's closing there.
   - F11's owed legs are under step (4) above.

@@ -12,11 +12,13 @@ import (
 // stays AdminRequestFormat, so an older reader refuses either body as a
 // payload error.
 //
-// No product path accepts, relays or applies either kind yet (D4-103 ruling
-// 3, F-027's gate): the node does not relay them, and the collector's
-// pipeline refuses a verified one. C7-4 (the reason against the pin) is the
-// node's and the link agent's, C7-5 the collector's, and C7-6 the sensor's
-// own verifier; each is owed by a later brief.
+// No product path relays or applies either kind yet (D4-103 ruling 3,
+// F-027's gate): the node does not relay them. The collector's pipeline
+// accepts a verified one and keeps nothing of its body but the payload's
+// hash in the kept decision, as for every admin kind (C7-5). C7-4 (the
+// reason against the pin) is the node's and the link agent's: no product
+// path reaches the node's check, and the agent's is not built. C7-6, the
+// sensor's own verifier, is not built.
 const (
 	// KindNodeSensorEnrol pins one sensor and this node to each other.
 	KindNodeSensorEnrol RequestKind = "node.sensor_enrol"
