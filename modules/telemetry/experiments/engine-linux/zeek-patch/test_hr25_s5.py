@@ -843,9 +843,22 @@ docker() {
   case $1 in
     ps) [ ! -e "$work/running" ] || echo c1 ;;
     kill) echo "$2" >> "$work/killed" ;;
-    # The check of misc/loaded-scripts in C2A: docker run --rm --network none IMAGE test -f PATH.
+    # The check of misc/loaded-scripts in C2A, as the runs' user: docker run --rm --network none --user U IMAGE ...
     run) shift 4; echo "$@" > "$work/checked"; [ ! -e "$work/no-loaded-scripts" ] ;;
   esac
+}
+# A file is deleted only by the user that wrote it: a container with no --user writes as the image's user, root,
+# whose files the runner's user cannot delete (run 46190201054). S5_FAIL=rm makes every delete of a run's logs fail.
+rm() {
+  for a; do :; done
+  case $a in
+    "$u"/out/*)
+      if [ "${S5_FAIL:-}" = rm ] || [ "$(cat "$work/owner/${a#"$u"/out/}" 2> /dev/null)" != "$(id -u):$(id -g)" ]; then
+        echo "rm: cannot remove '$a/conn.log': Permission denied" >&2
+        return 1
+      fi ;;
+  esac
+  command rm "$@"
 }
 mc_selftest() { echo "selftest table" > "$work/mountcheck-$mode.md"; }
 # One container: the run's output as Zeek leaves it, and its check record.
@@ -853,7 +866,10 @@ mc_run() {
   cfg=$(echo "$@" | sed 's/.* zeek \(s5-r[0-9]*\) .*/\1/')
   c=$(echo "$@" | sed 's|.*/pcaps/\([a-z0-9-]*\)\.pcap.*|\1|')
   d=$u/out/$c/$cfg
-  mkdir -p "$d" "$mc/1"
+  mkdir -p "$d" "$mc/1" "$work/owner/$c"
+  owner=root
+  case " $* " in *" --user "*) owner=$(echo "$@" | sed 's/.* --user \([^ ]*\) .*/\1/') ;; esac
+  echo "$owner" > "$work/owner/$c/$cfg"
   printf '%s\n' '{"help":"  $ZEEKPATH | file search path (.:/usr/local/zeek/share/zeek)\n  $ZEEK_PLUGIN_PATH | plugin search path (/usr/local/zeek/lib/zeek/plugins)"}' > "$mc/image-c2a-zeek.json"
   printf '%s\n' '{"/exp":["aa  probe.zeek"],"/pcaps":["'"$c"'"]}' > "$mc/1/before.json"
   echo '["--network","none"]' > "$mc/1/create.json"
@@ -885,6 +901,16 @@ zeek binary sha256: 55
 """
 
 
+def runner_user():
+    """The user `id -u`:`id -g` gives under SH, as run.sh's S5 block reads it."""
+    if SH is None:
+        return None
+    return subprocess.run([SH, "-c", 'echo "$(id -u):$(id -g)"'], capture_output=True, text=True).stdout.strip()
+
+
+USER = runner_user()
+
+
 @pytest.mark.skipif(SH is None, reason="no sh on PATH")
 def test_run_sh_s5_block_stops_as_a_harness_fault_without_loaded_scripts(tmp_path):
     # D3's N3 on #812: the stubbed check finds no misc/loaded-scripts in C2A, so no run is made, no input is
@@ -892,14 +918,16 @@ def test_run_sh_s5_block_stops_as_a_harness_fault_without_loaded_scripts(tmp_pat
     p, work = s5_block(tmp_path, missing=True)
     rep = (work / "hr25-s5.md").read_text()
     assert p.returncode == 1 and (work / "checked").read_text().split() == [
-        "sha256:00", "test", "-f", "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"]
+        "--user", USER, "sha256:00", "sh", "-c", 'test', '-r', '"$1"', '&&', 'zeek', '--version', '>', '/dev/null',
+        "sh", "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"]
     assert not os.listdir(work / "hr25-s5" / "readings")
     assert "A harness fault: /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek" in rep
     assert "S5 stays open" in rep and "val-ratio" not in rep and "| (" not in rep
 
 
-def s5_block(tmp_path, missing=False):
-    """run.sh's S5 block under sh with Docker and the engine stubbed: (the process, WORK)."""
+def s5_block(tmp_path, missing=False, fail=None):
+    """run.sh's S5 block under sh with Docker and the engine stubbed: (the process, WORK). FAIL names a step
+    after a run that is made to fail: rm (the delete of its logs), reduce, or summary (its mount record)."""
     with open(os.path.join(HERE, "..", "run.sh"), encoding="utf-8") as fh:
         t = fh.read().replace("\r", "")
     block = t[t.index('if [ "$mode" = hr25-s5 ]; then'):]
@@ -915,10 +943,10 @@ def s5_block(tmp_path, missing=False):
     if missing:
         (work / "no-loaded-scripts").write_text("")
     py = sys.executable.replace("\\", "/")
-    script = (STUBS + f'python3() {{ "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
+    script = (STUBS + f'python3() {{ [ "${{S5_FAIL:-}}" != "${{3:-}}" ] || return 1; "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
               f'here="{str(exp).replace(chr(92), "/")}"\nHR25_C2A_IMAGE=sha256:00\nZEEK_IMAGE=z\n' + block)
     (tmp_path / "s5.sh").write_text(script, newline="\n")
-    env = dict(os.environ, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"))
+    env = dict(os.environ, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"), S5_FAIL=fail or "")
     return subprocess.run([SH, str(tmp_path / "s5.sh")], capture_output=True, text=True, env=env, timeout=600), work
 
 
@@ -954,6 +982,40 @@ def test_run_sh_s5_block_runs_each_capture_and_cuts_a_run_at_the_limit(tmp_path)
     assert pc.count("hash set ") == 21 and pc.count(" in 7 container(s)") == 20, pc
     assert (tmp_path / "summary.md").read_text() == u.step_summary(rep)
     assert p.returncode == 1, p.stderr[-2000:]   # S5 does not conclude on these made-up readings
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+def test_run_sh_s5_block_deletes_each_runs_logs_its_container_wrote(tmp_path):
+    # Run 46190201054: the containers ran as the image's user (root), so the runner's user could not delete a
+    # run's logs, and set -eu ended the mode before hr25-s5.md was written. Every S5 container runs as the
+    # runner's user, so each run's logs are deleted and the report is written.
+    p, work = s5_block(tmp_path)
+    owners = {(work / "owner" / c / f).read_text().strip()
+              for c in os.listdir(work / "owner") for f in os.listdir(work / "owner" / c)}
+    assert owners == {USER}, owners
+    assert "Permission denied" not in p.stderr, p.stderr[-2000:]
+    assert not any(os.listdir(work / "hr25-s5" / "out" / c) for c in os.listdir(work / "hr25-s5" / "out"))
+    rep = (work / "hr25-s5.md").read_text()
+    assert "A harness fault" not in rep and "mount check: 142 run(s), each" in rep
+
+
+@pytest.mark.skipif(SH is None, reason="no sh on PATH")
+@pytest.mark.parametrize("fail,step", [
+    ("rm", "the delete of the run's logs"),
+    ("reduce", "the reading of the run (hr25_s5.py reduce)"),
+    ("summary", "the run's mount record (mountcheck.py summary)"),
+])
+def test_run_sh_s5_block_a_step_after_a_run_that_fails_still_writes_the_report(tmp_path, fail, step):
+    # A step after a run that fails is a harness fault: the mode ends there, non-zero, and its report, which
+    # names the fault and judges no input, is still written and reaches the step summary.
+    p, work = s5_block(tmp_path, fail=fail)
+    assert p.returncode != 0
+    rep = (work / "hr25-s5.md").read_text()
+    assert f"A harness fault: {step} failed (exit 1), after {s5.names()[0]} run 1 (s5-r1)." in rep, rep
+    assert "No input is judged." in rep and "S5 stays open (s5-conclusion)." in rep
+    assert "val-ratio" not in rep and "| (" not in rep
+    assert (tmp_path / "summary.md").read_text() == rep
+    assert len(os.listdir(work / "hr25-s5" / "meta")) == 1, "the mode went on after the fault"
 
 
 # --- hr25_unit.py, deliverable 7 -------------------------------------------------------
