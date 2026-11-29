@@ -105,6 +105,13 @@ type Health struct {
 	// link holds none (watch.go).
 	watched  func() (time.Time, time.Duration, bool)
 	copyFile time.Time
+	// C8-5's cap's part (refused.go): the last record time of each key,
+	// as the run file holds it; refusedHold, that the file could not be
+	// used at the start, which refusedStart, on the monotonic clock, holds
+	// from.
+	refusedAt    map[string]string
+	refusedHold  bool
+	refusedStart time.Duration
 	// Status.
 	possiblyLost []string
 	runFile      string
@@ -540,6 +547,9 @@ func (h *Health) entry() runFileSensor {
 	if !c.IsZero() {
 		e.Copy = canonUTC(c)
 	}
+	if len(h.refusedAt) > 0 {
+		e.Refused = maps.Clone(h.refusedAt)
+	}
 	return e
 }
 
@@ -642,6 +652,10 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.cfg.Now()
+	h.refusedStart, h.refusedHold = h.cfg.Monotonic(), !usable
+	if usable && e != nil && len(e.Refused) > 0 {
+		h.refusedAt = maps.Clone(e.Refused)
+	}
 	if e != nil && e.Copy != "" {
 		// A file that is behind only moves a reach-back earlier.
 		h.copyFile = parseUTC(e.Copy)

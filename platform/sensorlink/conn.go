@@ -314,6 +314,10 @@ type conn struct {
 	held bool
 	// tickFrame: the frame being acted on is a tick.
 	tickFrame bool
+	// verdict is the typed verdict that closes the connection, when one
+	// does: the close's sensor.link_refused is mapped from it, never from
+	// the close reason alone (refused.go; C8 0.13's F1).
+	verdict verdict
 }
 
 // connGuard is the link's one live connection (CH-3) and the close a
@@ -322,6 +326,23 @@ type connGuard struct {
 	mu      sync.Mutex
 	live    Conn
 	request string
+	// done is closed once the live connection's read loop has returned
+	// (CloseWait).
+	done chan struct{}
+	// gen is the live connection's generation, and served the highest a
+	// connection was served under in this process. The generations the
+	// link refuses (D3's B1 on #821; revoke.go): at or below revoked, the
+	// generation a revocation ended, and below enrolled, the generation of
+	// the enrolment the link holds. Both are in memory only: PR 6 hands
+	// the link its enrolment from linkEnrolment, which refuses a revoked
+	// pin, so a start reopens nothing.
+	gen, served, revoked, enrolled uint64
+}
+
+// refusedLocked reports whether the link refuses a connection under gen.
+// The caller holds g.mu.
+func (g *connGuard) refusedLocked(gen uint64) bool {
+	return g.revoked > 0 && gen <= g.revoked || gen < g.enrolled
 }
 
 // ServeConn serves one connection of the 0.2 or 0.3 channel until it
@@ -337,7 +358,17 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 		l.countClose(netobs.CloseSecondConnection)
 		return netobs.CloseSecondConnection
 	}
-	g.live, g.request = c, ""
+	if g.refusedLocked(en.Generation) {
+		// A revoked or replaced enrolment: closed before any hello is
+		// read, and no sensor.link_refused (C8-7).
+		g.mu.Unlock()
+		l.countClose(netobs.CloseEnrolment)
+		return netobs.CloseEnrolment
+	}
+	g.live, g.request, g.gen = c, "", en.Generation
+	g.served = max(g.served, en.Generation)
+	done := make(chan struct{})
+	g.done = done
 	l.mu.Lock()
 	l.conn.Connected = 1
 	l.mu.Unlock()
@@ -349,11 +380,12 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 		stop()
 		l.closeCursor()
 		g.mu.Lock()
-		g.live = nil
+		g.live, g.done = nil, nil
 		g.mu.Unlock()
 		l.mu.Lock()
 		l.conn.Connected = 0
 		l.mu.Unlock()
+		close(done)
 	}()
 	cn := &conn{c: c, en: en}
 	reason := l.serveConn(ctx, cn)
@@ -362,6 +394,7 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 	l.connEnded(ctx, cn.hello != nil)
 	if reason != "" {
 		l.countClose(reason)
+		l.refused(ctx, cn.verdict, reason, en.Generation)
 	}
 	return reason
 }
@@ -374,6 +407,11 @@ func (l *Link) CloseConn(reason string) {
 	g := &l.guard
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.closeLocked(reason)
+}
+
+// closeLocked is CloseConn under g.mu.
+func (g *connGuard) closeLocked(reason string) {
 	if g.live == nil {
 		return
 	}
@@ -382,6 +420,43 @@ func (l *Link) CloseConn(reason string) {
 	}
 	_ = g.live.SetReadDeadline(time.Now())
 	_ = g.live.SetWriteDeadline(time.Now())
+}
+
+// CloseWait is CloseConn, then a wait until the live connection's read
+// loop has returned and its end is acted on, so no record of it is in
+// commit (CH-37 step 3; section 1.3, "Revocation" step 2). It reports
+// whether a connection was open; ctx bounds the wait.
+func (l *Link) CloseWait(ctx context.Context, reason string) (ended bool, err error) {
+	return l.closeWaitIf(ctx, reason, nil)
+}
+
+// Superseded is an enrolment applied (section 1.3, "Enrolment" step 5;
+// M-9): from now on the link refuses a connection under a generation
+// below gen, then the live connection closes with enrolment, as CloseWait.
+func (l *Link) Superseded(ctx context.Context, gen uint64) (ended bool, err error) {
+	return l.closeWaitIf(ctx, netobs.CloseEnrolment, func(g *connGuard) { g.enrolled = max(g.enrolled, gen) })
+}
+
+// closeWaitIf is CloseWait, with set applied under g.mu first.
+func (l *Link) closeWaitIf(ctx context.Context, reason string, set func(*connGuard)) (ended bool, err error) {
+	g := &l.guard
+	g.mu.Lock()
+	if set != nil {
+		set(g)
+	}
+	done := g.done
+	if done == nil {
+		g.mu.Unlock()
+		return false, nil
+	}
+	g.closeLocked(reason)
+	g.mu.Unlock()
+	select {
+	case <-done:
+		return true, nil
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
 }
 
 func (l *Link) requested() string {
@@ -886,7 +961,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 			l.mu.Lock()
 			l.conn.ForkHeld = true
 			l.mu.Unlock()
+			l.Hold(ctx) // the fork hold is a held gap (CH-45; V-11)
 		}
+		cn.verdict = verdictHello
 		return v.Close
 	}
 	recv := l.now()
@@ -965,7 +1042,8 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 			return netobs.ClosePositionNotSaved
 		}
 	}
-	// Accepted.
+	// Accepted: C8-5's stretch ends (refused.go).
+	l.stretchEnd()
 	l.mu.Lock()
 	l.conn.SpansCut += cuts
 	l.mu.Unlock()
@@ -1256,6 +1334,7 @@ func (l *Link) frame(ctx context.Context, cn *conn, b []byte) string {
 	switch {
 	case pl.Place == netobs.PlaceSensorID:
 		l.takeRefused(cn, n, RefusedSensorID)
+		l.refused(ctx, verdictPlaceSensorID, "", cn.en.Generation)
 		return ""
 	case pl.Place == netobs.PlaceDuplicate:
 		l.mu.Lock()
@@ -1579,6 +1658,7 @@ func (l *Link) tick(ctx context.Context, cn *conn, t *netobs.Tick) string {
 	switch {
 	case v.SensorID:
 		l.refuse(RefusedSensorID)
+		cn.verdict = verdictTickSensorID
 		return netobs.CloseTick
 	case v.Close != "":
 		return v.Close

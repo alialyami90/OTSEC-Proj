@@ -125,7 +125,10 @@ type sensorManager struct {
 	// counts the steps Tick asked for that have begun; settled is begun as
 	// it was when the manager last ended a step with no drive asked for;
 	// stepped is closed and replaced at each step's end.
-	stepMu  sync.Mutex
+	stepMu sync.Mutex
+	// asked counts the kicks sent, the start's first: the asked-th full
+	// step serves the asked-th kick (D4-133 item 7.3).
+	asked   uint64
 	begun   uint64
 	settled uint64
 	stepped chan struct{}
@@ -164,6 +167,11 @@ type sensorManager struct {
 	// parse. Nothing in the product sets it until the wiring (F-027's
 	// gate, PR 8 of #809's split); only tests do.
 	slinks map[string]*sensorlink.Link
+	// fastAt is when the fast path last read admin_dir, on the monotonic
+	// clock, and revokeRefused the revocation requests the collector
+	// refused, by payload hash (sensorrevoke.go).
+	fastAt        time.Duration
+	revokeRefused map[string]bool
 }
 
 // modeCap is when a database's last mode change was recorded and to which
@@ -210,6 +218,7 @@ func (r *Runtime) startSensorManager() {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.kick, m.cancel, m.done = make(chan struct{}, 1), cancel, make(chan struct{})
 	m.kick <- struct{}{}
+	m.asked = 1
 	go func() {
 		defer close(m.done)
 		drive, stop := nodeClock.NewTicker(SensorDriveEvery)
@@ -270,16 +279,10 @@ func (r *Runtime) WaitSensorStep(ctx context.Context) error {
 	if m == nil || m.kick == nil {
 		return nil
 	}
-	want := m.nextStep()
-	r.kickSensorManager()
-	return r.waitSettled(ctx, want)
-}
-
-// nextStep is the count the next step Tick asks for will begin as.
-func (m *sensorManager) nextStep() uint64 {
-	m.stepMu.Lock()
-	defer m.stepMu.Unlock()
-	return m.begun + 1
+	// The step that serves this ask, not begun+1 read before the kick: a
+	// kick the manager has taken and not yet counted would make that the
+	// step before (D4-133 item 7.3).
+	return r.waitSettled(ctx, r.kickSensorManager())
 }
 
 // waitSettled waits until the steps Tick asked for up to want have ended
@@ -303,14 +306,23 @@ func (r *Runtime) waitSettled(ctx context.Context, want uint64) error {
 	}
 }
 
-// kickSensorManager asks the manager for a step, and never waits.
-func (r *Runtime) kickSensorManager() {
-	if m := r.smgr; m != nil && m.kick != nil {
-		select {
-		case m.kick <- struct{}{}:
-		default:
-		}
+// kickSensorManager asks the manager for a step, and never waits: stepMu
+// is held only for the send that never blocks. It returns the number of
+// the full step that serves the ask: its own kick's, or, when a kick is
+// pending and this one is dropped, the pending kick's.
+func (r *Runtime) kickSensorManager() uint64 {
+	m := r.smgr
+	if m == nil || m.kick == nil {
+		return 0
 	}
+	m.stepMu.Lock()
+	defer m.stepMu.Unlock()
+	select {
+	case m.kick <- struct{}{}:
+		m.asked++
+	default:
+	}
+	return m.asked
 }
 
 // managerStep is one step of the manager's loop. A full step, which Tick
@@ -344,6 +356,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 		return false
 	}
 	if !full {
+		r.stepRevokeFastPath(ctx)
 		more = r.driveSensor(ctx)
 		r.askDrive(more)
 		return true
@@ -364,6 +377,8 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	r.startIntake(ctx)
 	r.stepLinkKey()
 	r.stepSensorState(ctx)
+	r.stepRevokeFastPath(ctx)
+	r.stepRevocations(ctx)
 	r.flushModeChanges(ctx)
 	r.tickRetention(ctx)
 	r.pruneSensorStores(ctx)

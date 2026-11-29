@@ -55,6 +55,7 @@ var enrolNoGap, enrolGapReopen, startEnrolledEpoch, startEnrolledAny, copyNoBoun
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.
 func (l *Link) SetEnrolment(en Enrolment) {
+	l.enrolledGen(en.Generation)
 	s := &l.skew
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -65,10 +66,12 @@ func (l *Link) SetEnrolment(en Enrolment) {
 // the never-watched gap from its enrolled_at when the node holds no W and
 // no gap stands.
 func (l *Link) Enrol(ctx context.Context, en Enrolment) {
+	l.enrolledCap()
 	if !l.skewOn() {
 		l.SetEnrolment(en)
 		return
 	}
+	l.enrolledGen(en.Generation)
 	l.gmu.Lock()
 	defer l.gmu.Unlock()
 	wall, mono := l.now(), l.opt.Monotonic()
@@ -157,4 +160,13 @@ func (l *Link) ReplaceTail(ctx context.Context, gen uint64) error {
 		return errors.New("sensorlink: no writer for the health stream")
 	}
 	return l.opt.Owed(ctx, Owed{Generation: cur.Generation, RunCounter: cur.RunCounter, RunID: cur.RunID, Tail: newest - cur.Taken})
+}
+
+// enrolledGen: from now on the link refuses a connection under a
+// generation below gen, the handed enrolment's (D3's B1 on #821).
+func (l *Link) enrolledGen(gen uint64) {
+	g := &l.guard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.enrolled = max(g.enrolled, gen)
 }

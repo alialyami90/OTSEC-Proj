@@ -95,6 +95,11 @@ type handLink struct {
 	owed []handOwed
 	// owedErr fails each Owed write, as the health stream down does.
 	owedErr error
+	// refused: the link writes sensor.link_refused through the node's
+	// writer (sensorrevoke.go).
+	refused bool
+	// opts, when set, changes the link's options at each make.
+	opts func(*sensorlink.Options)
 }
 
 const (
@@ -109,17 +114,32 @@ func newHandLink(t *testing.T, e *enrolNode) *handLink {
 	return h
 }
 
+// newHandLinkRefused is newHandLink whose link writes sensor.link_refused
+// through the node's writer (P4-4-DE PR 3).
+func newHandLinkRefused(t *testing.T, e *enrolNode) *handLink {
+	h := &handLink{t: t, e: e, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}}, refused: true}
+	h.make()
+	return h
+}
+
 // make makes the link over the node's current runtime and the kept cursor
 // and pins, and gives it to the manager.
 func (h *handLink) make() {
 	h.t.Helper()
 	r := h.e.r
 	stream := NetObservationStream(sensorID)
+	var refused func(context.Context, sensorlink.Refusal) error
+	if h.refused {
+		refused = r.writeLinkRefused
+	}
+	o := sensorlink.Options{Assets: r.cfg.assets, Store: liveAppender{r, stream}, Monotonic: r.opt.Mono, Received: r.received, Now: func() time.Time { return time.Now().UTC() },
+		Cursor: h.cs, Pins: h.pins, Raise: func(string, string) {}, Owed: h.write,
+		Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}, Refused: refused}
+	if h.opts != nil {
+		h.opts(&o)
+	}
 	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: sensorID, EvidenceClass: asset.Simulated, OutageHours: 1,
-		ObservationQuota: 64 << 20, Stream: stream},
-		sensorlink.Options{Store: liveAppender{r, stream}, Monotonic: r.opt.Mono, Received: r.received, Now: func() time.Time { return time.Now().UTC() },
-			Cursor: h.cs, Pins: h.pins, Raise: func(string, string) {}, Owed: h.write,
-			Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}})
+		ObservationQuota: 64 << 20, Stream: stream}, o)
 	if err != nil {
 		h.t.Fatal(err)
 	}
