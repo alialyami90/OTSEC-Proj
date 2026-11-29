@@ -578,27 +578,20 @@ func (r *Runtime) Mode(id c5.DatabaseID) c5.Mode {
 // database the manager is still in a call on after SensorStopTimeout is
 // left to the process's exit.
 func (r *Runtime) Close() error {
-	tw := closeTraceStart() // d5-closewin: temporary
 	r.closeSensorStores()
-	tw.mark("sensor-stop")
 	if len(r.dbs) > 0 {
 		r.audit(context.Background(), audit.ActionServiceStop, audit.OutcomeInfo, "", "otsec node stopping")
 	}
-	tw.mark("audit-stop")
 	r.state.Lock()
 	defer r.state.Unlock()
-	tw.mark("state-lock")
-	defer tw.print()
 	var errs []error
 	for _, d := range r.dbs {
 		if d.db != nil {
 			errs = append(errs, d.db.Close())
 		}
-		tw.mark("close:" + string(d.spec.ID))
 		if d.report.Unlock != nil {
 			d.report.Unlock()
 		}
-		tw.mark("unlock:" + string(d.spec.ID))
 	}
 	r.dbs = nil
 	return errors.Join(errs...)

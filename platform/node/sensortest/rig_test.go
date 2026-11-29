@@ -41,6 +41,9 @@ type rig struct {
 	mu   sync.Mutex
 	wall time.Time
 	mono time.Duration
+
+	// oslog, when set, is the status's OS log hook (node.NewStatus).
+	oslog func(string)
 }
 
 func newRig(t *testing.T, change ...func(*nodeconfigtest.Config)) *rig {
@@ -82,7 +85,7 @@ func (g *rig) advanceWall(d time.Duration) { g.mu.Lock(); g.wall = g.wall.Add(d)
 func (g *rig) advanceMono(d time.Duration) { g.mu.Lock(); g.mono += d; g.mu.Unlock() }
 
 func (g *rig) options(s node.SensorSeams) node.RuntimeOptions {
-	return node.RuntimeOptions{Status: node.NewStatus("", nil, g.now), Now: g.now, Mono: g.monoNow, SensorSeams: s,
+	return node.RuntimeOptions{Status: node.NewStatus("", g.oslog, g.now), Now: g.now, Mono: g.monoNow, SensorSeams: s,
 		Group: c5.GroupOptions{MaxEvents: 10, MaxWait: 5 * time.Millisecond}}
 }
 
