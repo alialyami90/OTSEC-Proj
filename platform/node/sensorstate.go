@@ -46,6 +46,9 @@ type sensorFold struct {
 	// the seq of the record that cannot be parsed while it stands.
 	unread string
 	bad    c5.Seq
+	// gap, when set, is told of a record read whose seq is above through
+	// plus one: the records between were pruned unread (D6's B1 on #813).
+	gap func()
 }
 
 // foldReadSkips is a test seam, false in the node: a read that fails moves
@@ -111,6 +114,9 @@ func (f *sensorFold) readThrough(ctx context.Context) error {
 			return fmt.Errorf("audit stream ends at %d, before its last committed seq %d", f.through, last)
 		}
 		for _, st := range got {
+			if st.Key.Seq > f.through+1 && f.gap != nil {
+				f.gap()
+			}
 			rec, err := parseAuditRecord(st.Event)
 			if err != nil {
 				return badRecord{st.Key.Seq, err}

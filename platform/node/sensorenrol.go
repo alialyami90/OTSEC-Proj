@@ -150,7 +150,8 @@ func newSensorsFile() sensorsFile {
 // Controls of this file's tests, each false in the node. sensorsConsumerEverywhere
 // adds SensorsConsumer on every node; sensorsFileFatal reads sensors.json
 // in Start and fails the start on a read error; sensorOldFileFolded folds a
-// file below the stream's first record as if nothing were missing;
+// file below the stream's first record, and reads across any gap the fold
+// meets, as if nothing were missing;
 // enrolNoLookup decides a decision found in the chain again; enrolApplyFirst
 // applies an enrolment before its audit write; enrolDenyNoKey denies
 // node-key with no link key loaded; enrolReasonAlone decides check 5 and
@@ -262,6 +263,14 @@ func (r *Runtime) stepSensorState(ctx context.Context) {
 			},
 			raise: func(alarm, detail string) { r.opt.Status.Raise("", alarm, detail) },
 			apply: st.apply,
+			// The old-file rule wherever the fold meets a gap, at the load
+			// or at any later read: the records pruned unread may hold a
+			// revocation, so the state is unknown (D6's B1 on #813).
+			gap: func() {
+				if !sensorOldFileFolded {
+					st.markUnknown()
+				}
+			},
 		}
 	}
 	st, f := m.sstate, m.sfold
@@ -484,7 +493,8 @@ func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed 
 // stream's head, so the other consumers alone bound the prune. Nothing is
 // written over sensors.json and nothing is decided; when the state reads
 // again, the old-file rule makes it unknown if the stream was pruned past
-// it, and its revoked pins stay in force (section 1.3).
+// it, at the load or at any later read (the fold's gap), and its revoked
+// pins stay in force (section 1.3).
 func (r *Runtime) releaseAtFill(ctx context.Context, st *sensorState) {
 	db := r.Store(AuditStream)
 	if db == nil {
