@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -250,13 +251,43 @@ func TestSensorModeChangeCapped(t *testing.T) {
 }
 
 // Section 1.9 item 10: a sensor database whose Resume never returns, not
-// even on its context's end, does not hold the node's stop. Close returns
-// within SensorStopTimeout and a little more, and the node's own databases
-// are closed and their locks released: a new start opens the evidence
-// database collecting. Control: Close waits for the manager without a
-// bound.
+// even on its context's end, does not hold the node's stop. Two checks,
+// timed from one start taken just before Close is called (D1's ruling
+// 7254786057 on #824, option (b)):
+//
+//  1. The stop gives up on time: the "did not stop within" sensor-failed
+//     alarm is raised once, between SensorStopTimeout and SensorStopTimeout
+//     + 1 s after the start, read through the status's OS log hook. It
+//     depends on a timer, not on the disk. It is not fatal, so a Close that
+//     never returns fails both checks in one run.
+//  2. Close returns within closeBound, 2 × SensorStopTimeout. The store
+//     work after the give-up is the store's (F-016, D4-22); a second wait of
+//     SensorStopTimeout on the manager fails it. The bound stays below the
+//     30 s WaitHint that platform/winsvc reports to the service manager.
+//
+// The node's own databases are closed and their locks released: a new
+// start opens the evidence database collecting. Controls, scratch mutants
+// of closeSensorStores, each shown failing on #824: no timer (both checks
+// fail), the timer 2 s late, the timer at half, the alarm removed, the
+// manager waited for inline after the alarm, and a second SensorStopTimeout
+// wait after the alarm.
 func TestCloseWithStuckSensorResume(t *testing.T) {
+	const closeBound = 2 * node.SensorStopTimeout
+	if closeBound >= 30*time.Second {
+		t.Fatalf("Close's bound %s reaches the service's 30 s WaitHint", closeBound)
+	}
 	g := newRig(t)
+	var (
+		mu     sync.Mutex
+		raised []time.Time
+	)
+	g.oslog = func(line string) {
+		if strings.Contains(line, node.AlarmSensorFailed) && strings.Contains(line, "did not stop within") {
+			mu.Lock()
+			raised = append(raised, time.Now())
+			mu.Unlock()
+		}
+	}
 	stuck := newGate()
 	t.Cleanup(stuck.open)
 	r, _ := g.start(node.SensorSeams{Startup: drainOnly,
@@ -266,7 +297,40 @@ func TestCloseWithStuckSensorResume(t *testing.T) {
 		}})
 	r.Tick(bg)
 	stuck.entered(t, "the sensor database's Resume")
-	within(t, node.SensorStopTimeout+5*time.Second, "Close", func() error { return r.Close() })
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- r.Close() }()
+	var (
+		err    error
+		closed bool
+	)
+	select {
+	case err = <-done:
+		closed = true
+	case <-time.After(closeBound):
+	}
+	took := time.Since(start)
+	mu.Lock()
+	at := slices.Clone(raised)
+	mu.Unlock()
+	switch {
+	case len(at) == 0:
+		t.Errorf("check 1: no \"did not stop within\" alarm (Close returned: %t, after %s)", closed, took)
+	case len(at) > 1:
+		t.Errorf("check 1: %d \"did not stop within\" alarms, want 1", len(at))
+	default:
+		if off := at[0].Sub(start); off < node.SensorStopTimeout || off > node.SensorStopTimeout+time.Second {
+			t.Errorf("check 1: the alarm came %s after Close's start, want %s to %s (Close returned: %t, after %s)",
+				off, node.SensorStopTimeout, node.SensorStopTimeout+time.Second, closed, took)
+		}
+	}
+	if !closed {
+		t.Fatalf("check 2: Close did not return within %s", closeBound)
+	}
+	if err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	t.Logf("Close took %s", took)
 	r2, _ := g.start(node.SensorSeams{})
 	m := r2.Mode(node.EvidenceDB)
 	r2.Close()
