@@ -15,6 +15,7 @@ import csv
 import ctypes
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -887,12 +888,11 @@ def synthetic_dnp3cc(judge):
     return "\n".join(lines) + "\n"
 
 
-def lcov_text(judge, hit=(), skip=(), reach_not=(), both=True, skip_false=()):
-    """An lcov file for DNP3.cc in which every site is met, except the
-    sites named in `skip` (their line or arm not met) and the `both` sites
-    named in `skip_false` (their false arm not taken); `reach_not` names
-    cov-not sites that ran."""
-    da, br = {}, {}
+def lcov_text(judge, hit=(), skip=(), reach_not=()):
+    """An lcov file for DNP3.cc in which every line site is met, except the
+    sites named in `skip` (their line or arm not met); `reach_not` names
+    cov-not sites that ran. The `both` sites are in json_text."""
+    da = {}
     for s in judge.SITES:
         line = s[6]
         if s[2] == "not":
@@ -903,22 +903,42 @@ def lcov_text(judge, hit=(), skip=(), reach_not=(), both=True, skip_false=()):
             other = s[-1]
             da[line] = 2 if s[1] in skip else 5
             da[other] = max(da.get(other, 0), 2)
-        elif s[2] == "both":
-            c = s[7]
-            br[(line, 2 * c)] = 0 if s[1] in skip else 1
-            br[(line, 2 * c + 1)] = 0 if s[1] in skip_false else 1
     # A `more` site's other line may also be a `hit` site's own line.
     for s in judge.SITES:
         if s[2] == "hit" and s[1] not in skip:
             da[s[6]] = max(da[s[6]], 3)
     out = ["SF:/w/c2a/zeek-9.0.1/src/analyzer/protocol/dnp3/DNP3.cc"]
     out += [f"DA:{k},{v}" for k, v in sorted(da.items())]
-    out += [f"BRDA:{k[0]},0,{k[1]},{v}" for k, v in sorted(br.items())]
     out += ["end_of_record", "SF:/w/c2a/zeek-9.0.1/src/Conn.cc"] + [f"DA:{k},9" for k in sorted(da)] + ["end_of_record"]
     return "\n".join(out) + "\n"
 
 
-def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None):
+def json_text(judge, skip=(), skip_false=(), entries=None):
+    """An llvm-cov JSON export for DNP3.cc whose `both` sites are met, except
+    those named in `skip` (true arm not taken) or `skip_false` (false arm not
+    taken). Each such line has three entries, one per condition of the line,
+    the named one not second, and the others with counts that would not
+    read as met; `entries` replaces the named one's [(column shift, true,
+    false)], so that it can be absent or ambiguous."""
+    br = []
+    for s in judge.SITES:
+        if s[2] != "both":
+            continue
+        line, text = s[6], "    " + s[4]
+        col = text.index(s[7]) + 1
+        mine = entries if entries is not None else [(0, 0 if s[1] in skip else 1, 0 if s[1] in skip_false else 1)]
+        others = [(text.index("SameSegment") + 1, 0, 3), (text.index("n == tseq") + 1, 5, 0)]
+        br += [[line, c, line, c + 3, t, f, 0, 0, 4] for c, t, f in others]
+        br += [[line, col + d, line, col + d + 10, t, f, 0, 0, 4] for d, t, f in mine]
+    other = {"filename": "/w/c2a/zeek-9.0.1/src/Conn.cc", "branches": [[b[0], b[1], 0, 0, 9, 9, 0, 0, 4] for b in br]}
+    return json.dumps({"data": [{"files": [
+        {"filename": "/w/c2a/zeek-9.0.1/src/analyzer/protocol/dnp3/DNP3.cc", "branches": br}, other]}],
+        "type": "llvm.coverage.json.export", "version": "2.0.1"})
+
+
+def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None, js=None):
+    """The coverage step's table. `js` maps a target to its JSON export's
+    text, or to None for no file; by default every `both` site is met."""
     judge = judge or load(JUDGE, "hr25_judge_cov", edit)
     tmp_path.mkdir(parents=True, exist_ok=True)
     cc = tmp_path / "DNP3.cc"
@@ -927,6 +947,9 @@ def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None):
         p = tmp_path / "private" / f"cov-{t}" / "lcov.info"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text((per or {}).get(t) or lcov_text(judge))
+        j = (js or {}).get(t, json_text(judge))
+        if j is not None:
+            (p.parent / "branches.json").write_text(j)
     d = tmp_path / "private" / "delete.tsv"
     if not d.exists():
         d.write_text("".join(f"{t}\ts{k}\t0\n" for t in judge.TARGETS
@@ -957,6 +980,7 @@ def test_site_map_is_pinned_and_at_as_patch():
 def test_coverage_all_met(tmp_path):
     got = coverage_of(tmp_path)
     assert got[("site map",)] == "ok" and got[("cov-not sites reached",)] == "0"
+    assert got[("retry-check branch entries",)] == "2"
     judge = load(JUDGE, "j")
     assert all(got[(r, t)] == "yes" for r in judge.CONDITIONS for t in judge.ROWS[r])
 
@@ -967,8 +991,8 @@ def test_coverage_all_met(tmp_path):
                                       ("truncated", "cov-udp"), ("retry-discarded-after-fin", "cov-seq")])
 def test_coverage_one_site_not_met(tmp_path, site, row):
     judge = load(JUDGE, "j")
-    text = lcov_text(judge, skip={site})
-    got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS})
+    text, js = lcov_text(judge, skip={site}), json_text(judge, skip={site})
+    got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS}, js={t: js for t in judge.TARGETS})
     for t in judge.ROWS[row]:
         assert got[(row, t)] == "no", (site, t)
 
@@ -996,8 +1020,8 @@ def check_both_ways_false_arm(judge, tmp_path):
     """D6's N2 on #823: the both-ways check needs the false arm too (an
     identical repeat that is not a retry); with it alone not taken, cov-seq
     is not met."""
-    text = lcov_text(judge, skip_false={"retry-check-both-ways"})
-    got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS})
+    js = json_text(judge, skip_false={"retry-check-both-ways"})
+    got = coverage_of(tmp_path, judge, js={t: js for t in judge.TARGETS})
     for t in judge.ROWS["cov-seq"]:
         assert got[("cov-seq", t)] == "no", t
 
@@ -1007,17 +1031,72 @@ def test_coverage_both_ways_false_arm_not_met(tmp_path):
 
 
 def test_coverage_both_ways_control_retry_arm_only_fails(tmp_path):
-    judge = load(JUDGE, "hr25_judge_bw", ('        return br.get((line, 2 * extra), 0) > 0 and br.get((line, 2 * extra + 1), 0) > 0',
-                                          '        return br.get((line, 2 * extra), 0) > 0'))
+    judge = load(JUDGE, "hr25_judge_bw", ("        return m[0][2] > 0 and m[0][3] > 0", "        return m[0][2] > 0"))
     with pytest.raises(AssertionError):
         check_both_ways_false_arm(judge, tmp_path)
+
+
+def check_branch_by_column(judge, tmp_path):
+    """D1's ruling on D6's B2 on #823, option (i): the retry check is read
+    from the entry at link_retry's column, whatever the entries' order (here
+    it is third, after two entries that would read as not met); an entry
+    that is ambiguous or absent, or no export, reads `unknown`."""
+    got = coverage_of(tmp_path / "order", judge)
+    assert all(got[("cov-seq", t)] == "yes" for t in judge.ROWS["cov-seq"]), got
+    cases = {"ambiguous": json_text(judge, entries=[(0, 1, 1), (0, 1, 1)]),
+             "absent": json_text(judge, entries=[(2, 1, 1)]),
+             "no-export": None, "not-json": "{"}
+    for name, js in cases.items():
+        got = coverage_of(tmp_path / name, judge, js={t: js for t in judge.TARGETS})
+        assert all(got[("cov-seq", t)] == "unknown" for t in judge.ROWS["cov-seq"]), (name, got)
+        assert got[("retry-check branch entries",)] == ("4" if name == "ambiguous" else "0"), (name, got)
+
+
+def test_coverage_retry_check_by_column(tmp_path):
+    check_branch_by_column(load(JUDGE, "j"), tmp_path)
+
+
+BY_COLUMN_CONTROLS = [
+    # The judge at 3928c2a4 read the line's second pair: by index.
+    ("by-index", ('    return [e for e in entries or () if col > 0 and e[0] == line and e[1] == col]',
+                  '    return [e for e in entries or () if e[0] == line][1:2]')),
+    ("ambiguous-read-first", ("        if entries is None or len(m) != 1:", "        if entries is None or not m:")),
+    ("absent-read-no", ("        if entries is None or len(m) != 1:\n            return None",
+                        "        if entries is None or len(m) != 1:\n            return False")),
+]
+
+
+@pytest.mark.parametrize("name,edit", BY_COLUMN_CONTROLS, ids=[c[0] for c in BY_COLUMN_CONTROLS])
+def test_coverage_retry_check_by_column_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_col_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_branch_by_column(judge, tmp_path)
+
+
+def check_unknown_condition_in_summary(judge, f):
+    """A condition that reads `unknown` makes the verdict `unknown`, and the
+    table shows it as `unknown`."""
+    run_judge(f)
+    text = (f / "coverage.tsv").read_text().replace("cov-seq\tdnp3_udp\tyes", "cov-seq\tdnp3_udp\tunknown")
+    (f / "coverage.tsv").write_text(text)
+    out = summary_of(judge, f)
+    assert "Verdict: **unknown**" in out and "| cov-seq | dnp3_udp | unknown |" in out, out
+
+
+def test_summary_unknown_condition(tmp_path):
+    check_unknown_condition_in_summary(load(JUDGE, "j"), tmp_path)
+
+
+def test_summary_unknown_condition_control_fails(tmp_path):
+    judge = load(JUDGE, "hr25_judge_uc", ('cov.get((r, t)) == "yes" for r', 'cov.get((r, t)) != "no" for r'))
+    with pytest.raises(AssertionError):
+        check_unknown_condition_in_summary(judge, tmp_path)
 
 
 COV_CONTROLS = [
     ("more-read-as-hit", ('        return da.get(line, 0) > da.get(other, 0)', '        return da.get(line, 0) > 0'),
      "keep"),
-    ("both-one-way", ('        return br.get((line, 2 * extra), 0) > 0 and br.get((line, 2 * extra + 1), 0) > 0',
-                      '        return br.get((line, 2 * extra + 1), 0) > 0'), "retry-check-both-ways"),
+    ("both-one-way", ("        return m[0][2] > 0 and m[0][3] > 0", "        return m[0][3] > 0"), "retry-check-both-ways"),
     ("any-source-file", ('cur = x[3:].endswith("analyzer/protocol/dnp3/DNP3.cc")', "cur = True"), "transport_seq"),
 ]
 
@@ -1025,9 +1104,9 @@ COV_CONTROLS = [
 @pytest.mark.parametrize("name,edit,site", COV_CONTROLS, ids=[c[0] for c in COV_CONTROLS])
 def test_coverage_control_fails(tmp_path, name, edit, site):
     judge = load(JUDGE, "hr25_judge_covctl", edit)
-    text = lcov_text(judge, skip={site})
+    text, js = lcov_text(judge, skip={site}), json_text(judge, skip={site})
     with pytest.raises(AssertionError):
-        got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS})
+        got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS}, js={t: js for t in judge.TARGETS})
         row = next(s[0] for s in judge.SITES if s[1] == site)
         assert got[(row, "dnp3_tcp")] == "no"
 
@@ -1383,6 +1462,12 @@ def check_script(src):
     tool = 'timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n               llvm-'
     assert src.count("      if ! { " + tool + "profdata-$V merge ") == 1
     assert src.count(" &&\n             " + tool + "cov-$V export ") == 1
+    # The JSON export for the branch columns (D1's ruling on D6's B2 on
+    # #823): under the tool limit, DNP3.cc only, into the private folder.
+    assert src.count('      if ! timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n'
+                     '             llvm-cov-$V export -format=text ') == 1
+    assert ('             "$s/src/analyzer/protocol/dnp3/DNP3.cc" > "$d/branches.json" 2>> "$d/tools.log"; then\n'
+            '        rm -f "$d/branches.json"\n') in src
     assert ('  python3 -I "$here/hr25_judge.py" coverage "$f" "$s/src/analyzer/protocol/dnp3/DNP3.cc" '
             '"$HR25_PATCH_SHA256"\n  pad $((step0 + HR25_FUZZ_COVERAGE_PAD_SECONDS))\n') in src
     assert src.count("./configure") == 1 and '(cd "$s" && nonet env CC=clang-$V ' in src
@@ -1426,6 +1511,10 @@ SCRIPT_CONTROLS = [
     ("replay-default-prefix", (' -artifact_prefix="$priv/replay-" "$a" ', ' "$a" ')),
     ("delete-default-prefix", (' -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" ', ' "$f/seeds/$t/$sd" ')),
     ("lsan-default-prefix", (' -detect_leaks=0 -artifact_prefix="$priv/lsan-" ', ' -detect_leaks=0 ')),
+    ("json-export-unbounded", ('      if ! timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n'
+                               '             llvm-cov-$V export -format=text', '      if ! llvm-cov-$V export -format=text')),
+    ("json-export-every-file", (' \\\n             "$s/src/analyzer/protocol/dnp3/DNP3.cc" > "$d/branches.json"',
+                                ' > "$d/branches.json"')),
     ("bit7-control-any-refusal", ('hr25_judge.py" bit7-control "$f/bit7-control"', 'hr25_judge.py" bit7 "$f/bit7-control"')),
     ("campaign-without-bit7", ('  [ "$(cat "$f/bit7" 2> /dev/null)" = ok ] || fail "the bit-7 check has not passed"\n',
                                "")),
@@ -1552,7 +1641,7 @@ def check_time(env, wf):
     margin = v["HR25_FUZZ_PAD_MARGIN_SECONDS"]
     assert margin >= 60
     for pad, bound in ((v["HR25_FUZZ_REPLAY_PAD_SECONDS"], replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill)),
-                       (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 2 * (
+                       (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 3 * (
                            v["HR25_FUZZ_TOOL_LIMIT"] + kill)))):
         assert pad > bound and pad - bound >= margin, (pad, bound, margin)
     minutes = (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_SETUP_MINUTES"]
@@ -1564,13 +1653,15 @@ def check_time(env, wf):
 
 
 def test_pads_and_the_job_fit_360_minutes():
-    assert check_time(env_file(), read(WORKFLOW)) < 300
+    assert check_time(env_file(), read(WORKFLOW)) < 310
 
 
 TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
                  # D3's N1: the pads as they were, equal to their bounds.
                  ("replay-pad-at-its-bound", "HR25_FUZZ_REPLAY_PAD_SECONDS", "2100"),
-                 ("coverage-pad-at-its-bound", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "2460"),
+                 ("coverage-pad-at-its-bound", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "3080"),
+                 # The pad before the JSON export (D1's ruling on D6's B2).
+                 ("coverage-pad-for-two-tools", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "2580"),
                  ("no-margin", "HR25_FUZZ_PAD_MARGIN_SECONDS", "0"),
                  ("replay-pad-for-two-builds", "HR25_FUZZ_REPLAY_PAD_SECONDS", "1260"),
                  ("coverage-pad-short", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "600"),

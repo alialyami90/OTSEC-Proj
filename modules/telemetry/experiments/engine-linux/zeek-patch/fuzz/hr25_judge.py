@@ -31,7 +31,8 @@ so that the refusal is shown on Zeek's seeds and not only on the
 dnp3-resync-* inputs whose labels no longer match (D6's N3 on #823).
 
 `coverage F DNP3CC PATCHSHA` (rows cov-*): reads F/private/cov-<target>/
-lcov.info, written by llvm-cov from C2A's final corpus of each target, and
+lcov.info and branches.json, written by llvm-cov from C2A's final corpus of
+each target (the lcov export, and the JSON export limited to DNP3.cc), and
 DNP3CC, the DNP3.cc C2A compiled; checks the site map below against them;
 writes F/coverage.tsv and prints nothing. The site map (row cov-where) names
 each site by function and by the text of its line (and, where a site is an
@@ -45,8 +46,12 @@ to its number in DNP3CC, gives `unknown`. Kinds of site:
 - `more`: the line ran more often than the line it is weighed against: an
   arm with no line of its own (an `if` with no `else`, or a call made from
   more places than the one named);
-- `both`: the named condition of the line's branch was taken both ways
-  (lcov's BRDA entries 2c and 2c + 1, in llvm-cov's order);
+- `both`: the named condition was taken both ways: the JSON export's
+  branch entry whose line is the site's and whose column is where the
+  condition's text starts in that line (D1's ruling on D6's B2 on #823,
+  option (i); no order of entries is assumed). Unless exactly one entry
+  matches, or when the export is missing or unreadable, the site reads
+  `unknown`, and so does its condition when no other site of it is `no`;
 - `not` (row cov-not): the line did not run. A reach fails the run.
 Each condition is judged on each target its row names. Row cov-delete is
 judged from the replays of its seeds on C2A (F/private/delete.tsv): each
@@ -117,7 +122,7 @@ MASTER_IP = {"tcp": "192.0.2.10", "udp": "192.0.2.14"}
 # The coverage site map (row cov-where), at A's patch below. Each site:
 # (row, site, kind, function, line text, occurrence, line number), and for
 # `more` the line it is weighed against (text, occurrence, number), for
-# `both` the condition's index. The text is the line's whole text, stripped;
+# `both` the condition's text, found by its column in the line. The text is the line's whole text, stripped;
 # the occurrence counts from 0 among the function's lines with that text.
 SITEMAP_PATCH = "bf8fc9e8a4a5dfcce88cde8bb9cc70d03eb79c00c731e6a8840213811c359455"
 SITES = [
@@ -184,7 +189,7 @@ SITES = [
     ("cov-seq", "retry-discarded-after-fin", "hit", "DNP3_Base::TransportRule", "return;", 1, 471),
     ("cov-seq", "transport_seq", "hit", "DNP3_Base::TransportRule", "Drop(orig, TRANSPORT_SEQ, flen);", 0, 464),
     ("cov-seq", "retry-check-both-ways", "both", "DNP3_Base::TransportRule",
-     "else if ( n == tseq && link_retry && SameSegment(endp, seg, seg_len) )", 0, 460, 1),
+     "else if ( n == tseq && link_retry && SameSegment(endp, seg, seg_len) )", 0, 460, "link_retry"),
     # cov-not: must not be reached; a reach fails the run.
     ("cov-not", "addtobuffer-negative-length", "not", "DNP3_Base::AddToBuffer",
      'reporter->AnalyzerError(analyzer, "dnp3 negative input length: %d", *len);', 0, 302),
@@ -353,11 +358,11 @@ def resolve(src, fns, fn, text, occ):
 
 
 def lcov_counts(path):
-    """({line: count}, {(line, index): count}) of DNP3.cc in one lcov file,
-    or None if the file is missing."""
+    """{line: count} of DNP3.cc in one lcov file, or None if the file is
+    missing."""
     if not os.path.exists(path):
         return None
-    da, br, cur = {}, {}, False
+    da, cur = {}, False
     with open(path, encoding="utf-8", errors="replace") as fh:
         for raw in fh:
             x = raw.rstrip("\n")
@@ -367,12 +372,27 @@ def lcov_counts(path):
                 p = x[3:].split(",")
                 if len(p) >= 2 and p[0].isdigit() and p[1].isdigit():
                     da[int(p[0])] = da.get(int(p[0]), 0) + int(p[1])
-            elif cur and x.startswith("BRDA:"):
-                p = x[5:].split(",")
-                if len(p) == 4 and p[0].isdigit() and p[2].isdigit():
-                    k = (int(p[0]), int(p[2]))
-                    br[k] = br.get(k, 0) + (int(p[3]) if p[3].isdigit() else 0)
-    return da, br
+    return da
+
+
+def json_branches(path):
+    """[(line, column, true count, false count)] of DNP3.cc's branch
+    entries in one llvm-cov JSON export (each file's `branches`: start line,
+    start column, end line, end column, true count, false count, ...), or
+    None if the file is missing or not in that form."""
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            doc = json.load(fh)
+        out = []
+        for d in doc["data"]:
+            for fl in d["files"]:
+                if fl["filename"].replace("\\", "/").endswith("analyzer/protocol/dnp3/DNP3.cc"):
+                    out += [(int(b[0]), int(b[1]), int(b[4]), int(b[5])) for b in fl.get("branches", [])]
+        return out
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None
 
 
 def site_lines(src):
@@ -394,14 +414,25 @@ def site_lines(src):
     return out
 
 
-def judge_site(kind, line, other, extra, counts):
-    da, br = counts
+def both_entries(src, line, cond, entries):
+    """The branch entries at the column where cond starts in the line."""
+    col = src.split("\n")[line - 1].find(cond) + 1
+    return [e for e in entries or () if col > 0 and e[0] == line and e[1] == col]
+
+
+def judge_site(kind, line, other, extra, counts, src=""):
+    """True or False, or None (`unknown`) for a `both` site whose entry is
+    absent or ambiguous."""
+    da, entries = counts
     if kind == "hit":
         return da.get(line, 0) > 0
     if kind == "more":
         return da.get(line, 0) > da.get(other, 0)
     if kind == "both":
-        return br.get((line, 2 * extra), 0) > 0 and br.get((line, 2 * extra + 1), 0) > 0
+        m = both_entries(src, line, extra, entries)
+        if entries is None or len(m) != 1:
+            return None
+        return m[0][2] > 0 and m[0][3] > 0
     if kind == "not":
         return line in da and da[line] == 0
     raise ValueError(kind)
@@ -439,9 +470,10 @@ def coverage(f, dnp3cc, patch_sha):
     else:
         state = "ok"
     per = {t: lcov_counts(os.path.join(f, "private", "cov-" + t, "lcov.info")) for t in TARGETS}
+    jb = {t: json_branches(os.path.join(f, "private", "cov-" + t, "branches.json")) for t in TARGETS}
     want = int(env().get("HR25_FUZZ_DELETE_SEEDS", "0"))
     dele = delete_results(f)
-    res, reached = {}, 0
+    res, reached, found = {}, 0, 0
     for row in CONDITIONS:
         for t in ROWS[row]:
             if row == "cov-delete":
@@ -451,13 +483,17 @@ def coverage(f, dnp3cc, patch_sha):
                 res[(row, t)] = False
                 continue
             sites = [(s, ln, o) for s, ln, o in resolved if s[0] == row]
-            ok = [judge_site(s[2], ln, o, s[7] if s[2] == "both" else None, per[t]) for s, ln, o in sites]
-            res[(row, t)] = bool(sites) and all(ok)
+            ok = [judge_site(s[2], ln, o, s[7] if s[2] == "both" else None, (per[t], jb[t]), src)
+                  for s, ln, o in sites]
+            res[(row, t)] = False if not sites or False in ok else (None if None in ok else True)
+            found += sum(len(both_entries(src, ln, s[7], jb[t])) for s, ln, o in sites if s[2] == "both")
             if row == "cov-not":
-                reached += sum(1 for s, ln, o in sites if ln in per[t][0] and per[t][0][ln] > 0)
-    out = "condition\ttarget\tmet\n" + "".join(f"{r}\t{t}\t{'yes' if res[(r, t)] else 'no'}\n"
+                reached += sum(1 for s, ln, o in sites if ln in per[t] and per[t][ln] > 0)
+    word = {True: "yes", False: "no", None: "unknown"}
+    out = "condition\ttarget\tmet\n" + "".join(f"{r}\t{t}\t{word[res[(r, t)]]}\n"
                                               for r in CONDITIONS for t in ROWS[r])
     out += f"site map\t{state}\n" + f"cov-not sites reached\t{reached}\n"
+    out += f"retry-check branch entries\t{found}\n"
     with open(os.path.join(f, "coverage.tsv"), "w", encoding="ascii") as fh:
         fh.write(out)
     return 0
@@ -521,19 +557,21 @@ def summary(f):
                 classes[k] += 1
                 a_c1p += k == "against-a" and r["c1p"]
     total = sum(int(r[5]) for r in rows)
-    cov, site, reached = {}, None, None
+    cov, site, reached, entries = {}, None, None, None
     cp = os.path.join(f, "coverage.tsv")
     if os.path.exists(cp):
         with open(cp, encoding="ascii", errors="replace") as fh:
             for x in fh:
                 p = x.rstrip("\n").split("\t")
                 if len(p) == 3 and p[0] in CONDITIONS and p[1] in TARGETS:
-                    cov[(p[0], p[1])] = p[2] == "yes"
+                    cov[(p[0], p[1])] = p[2]
                 elif len(p) == 2 and p[0] == "site map":
                     site = p[1]
                 elif len(p) == 2 and p[0] == "cov-not sites reached" and p[1].isdigit():
                     reached = int(p[1])
-    cov_ok = all(cov.get((r, t), False) for r in CONDITIONS for t in ROWS[r])
+                elif len(p) == 2 and p[0] == "retry-check branch entries" and p[1].isdigit():
+                    entries = int(p[1])
+    cov_ok = all(cov.get((r, t)) == "yes" for r in CONDITIONS for t in ROWS[r])
     cov_bad = sum(1 for t in TARGETS if fuzz_judge.read_int(os.path.join(priv, "cov-" + t, "exit-code")) != 0)
     del_bad = 0
     dp = os.path.join(priv, "delete.tsv")
@@ -589,6 +627,8 @@ def summary(f):
             f"C2A with a non-zero exit: {del_bad}.",
             f"- Coverage site map: {site or 'missing'}; `cov-not` sites reached: "
             f"{'-' if reached is None else reached}.",
+            f"- Branch entries found for `cov-seq`'s retry check, summed over both targets (one per target "
+            f"is read; any other number reads `unknown`): {'-' if entries is None else entries}.",
             "- Left to its stage-2 case, never counted as reached: `fragment_limit` (row `cov-left`).",
             ""]
     if cov_bad or withheld:
@@ -596,7 +636,7 @@ def summary(f):
                 "code, or the campaigns' rows are withheld, and a condition would show a target."]
     else:
         out += ["| coverage condition (C2A's final corpus) | target | met |", "| --- | --- | --- |"]
-        out += [f"| {r} | {t} | {'-' if (r, t) not in cov else ('yes' if cov[(r, t)] else 'no')} |"
+        out += [f"| {r} | {t} | {cov.get((r, t), '-')} |"
                 for r in CONDITIONS for t in ROWS[r]]
     out += ["", "No input, trace or log leaves the runner (HR-23 design section 4.6, Disclosure)."]
     sys.stdout.write("\n".join(out) + "\n")

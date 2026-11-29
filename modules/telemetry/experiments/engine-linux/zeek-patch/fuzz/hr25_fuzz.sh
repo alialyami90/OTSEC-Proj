@@ -321,6 +321,15 @@ coverage)
                "$s/build/src/fuzzers/zeek-$t-fuzzer" -object "$s/build/$lib" > "$d/lcov.info" 2>> "$d/tools.log"; }; then
         rm -f "$d/lcov.info"
       fi
+      # The branch entries with their columns, DNP3.cc only (row cov-seq's
+      # retry check; D1's ruling on D6's B2 on #823). A failed export leaves
+      # no file, and the check reads unknown.
+      if ! timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \
+             llvm-cov-$V export -format=text -instr-profile="$d/merged.profdata" \
+             "$s/build/src/fuzzers/zeek-$t-fuzzer" -object "$s/build/$lib" \
+             "$s/src/analyzer/protocol/dnp3/DNP3.cc" > "$d/branches.json" 2>> "$d/tools.log"; then
+        rm -f "$d/branches.json"
+      fi
     fi
   done
   python3 -I "$here/hr25_judge.py" coverage "$f" "$s/src/analyzer/protocol/dnp3/DNP3.cc" "$HR25_PATCH_SHA256"
