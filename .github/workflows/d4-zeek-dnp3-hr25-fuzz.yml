@@ -24,8 +24,8 @@
 # checks this file and hr25_fuzz.sh for that). The campaign, replay and
 # coverage steps each end a fixed time after they began (hr25_fuzz.env's
 # pads), whatever their runs did. The time: about 134 minutes of builds, 70
-# of campaigns, 35 of replay and 41 of coverage, with the steps before and
-# between them about 290, against timeout-minutes 340 and GitHub's 360. The
+# of campaigns, 37 of replay and 43 of coverage, with the steps before and
+# between them about 294, against timeout-minutes 340 and GitHub's 360. The
 # job fails unless the verdict is `pass`. Evidence class: CI-Linux.
 name: d4-zeek-dnp3-hr25-fuzz
 on:

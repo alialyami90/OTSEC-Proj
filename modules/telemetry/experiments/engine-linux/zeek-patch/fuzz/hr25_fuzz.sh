@@ -38,14 +38,18 @@
 #        hr25_fuzz.sh lsan-control WORK
 #                                  replays the cov-delete seeds on that
 #                                  build, under HR-25's options and under
-#                                  detect_leaks=0, and prints the counts
+#                                  detect_leaks=0, and prints the counts,
+#                                  summed over both targets (D3's B1 on #823)
 #        hr25_fuzz.sh bit7-control WORK
 #                                  runs the bit-7 check with a harness that
-#                                  reads bit 1, which must refuse
+#                                  reads bit 1, which must refuse, Zeek's
+#                                  corpus among what it refuses
 #
 # Disclosure (HR-23 design section 4.6; owner items 18 and 20). Everything a
 # fuzzer, a replay or a sanitizer writes goes to WORK/fuzz/private, which no
-# step prints or uploads. Only `summary` prints results, and it prints only
+# step prints or uploads; every fuzzer call names an artifact prefix there,
+# since libFuzzer writes a crashing input to its prefix even when it runs one
+# file (D3's N2 on #823). Only `summary` prints results, and it prints only
 # what hr25_judge.py writes: fixed words, counts and pinned hashes
 # (test_hr25_fuzz.py). Every build, campaign and replay runs with no network
 # (`nonet`). Nothing here captures traffic or contacts a device.
@@ -217,10 +221,9 @@ seeds)
 bit7-control)
   sed 's/rval\.gap = begin\[0\] & 0x80;/rval.gap = begin[0] \& 0x02;/' "$here/hr25-fuzz-harness.patch" > "$f/bit1-harness.patch"
   mkdir -p "$f/bit7-control"
-  if python3 -I "$here/hr25_judge.py" bit7 "$f/bit7-control" "$f/seeds" "$f/caps/resync" "$f/bit1-harness.patch"; then
-    fail "bit7-control: a harness reading bit 1 was not refused"
-  fi
-  echo "hr25_fuzz.sh: bit7-control: a harness reading bit 1 is refused"
+  python3 -I "$here/hr25_judge.py" bit7-control "$f/bit7-control" "$f/seeds" "$f/caps/resync" "$f/bit1-harness.patch" \
+    || fail "bit7-control: a harness reading bit 1 was not refused on Zeek's corpus"
+  echo "hr25_fuzz.sh: bit7-control: a harness reading bit 1 is refused, on Zeek's corpus among the rest"
   ;;
 campaign)
   step0=$(date +%s)
@@ -258,7 +261,7 @@ replay)
         line="$t	$b"
         for rb in $BUILDS; do
           rc=0
-          fuzzer $rb $t "$HR25_FUZZ_RUN_LIMIT" "$a" > "$priv/replay.log" 2>&1 || rc=$?
+          fuzzer $rb $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$a" > "$priv/replay.log" 2>&1 || rc=$?
           line="$line	$rc"
         done
         echo "$line" >> "$priv/replay.tsv"
@@ -269,7 +272,7 @@ replay)
   for t in $TARGETS; do
     for sd in $(python3 -I "$here/hr25_judge.py" delete-seeds "$f/seeds/$t"); do
       rc=0
-      fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" "$f/seeds/$t/$sd" > "$priv/replay.log" 2>&1 || rc=$?
+      fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" > "$priv/replay.log" 2>&1 || rc=$?
       echo "$t	$sd	$rc" >> "$priv/delete.tsv"
     done
   done
@@ -278,23 +281,25 @@ replay)
   echo "hr25_fuzz.sh: replay done"
   ;;
 lsan-control)
+  # Sums over both targets only: a line per target would name the target
+  # of a report (D3's B1 on #823).
+  n=0 own=0 off=0
   for t in $TARGETS; do
-    n=0 own=0 off=0
     for sd in $(python3 -I "$here/hr25_judge.py" delete-seeds "$f/seeds/$t"); do
       n=$((n + 1))
       rc=0
-      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
+      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/lsan-" "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
       [ $rc = 0 ] || own=$((own + 1))
       rc=0
       # sh may keep an assignment made before a function call, so ASAN is
       # set and unset around the one call.
       ASAN=$(printf '%s' "$HR25_FUZZ_ASAN_OPTIONS" | sed 's/detect_leaks=1/detect_leaks=0/')
-      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
+      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$priv/lsan-" "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
       unset ASAN
       [ $rc = 0 ] || off=$((off + 1))
     done
-    echo "hr25_fuzz.sh: lsan-control $t: $n seeds; reported under HR-25's options: $own; with detect_leaks=0: $off"
   done
+  echo "hr25_fuzz.sh: lsan-control, both targets: $n seeds; reported under HR-25's options: $own; with detect_leaks=0: $off"
   rm -f "$priv/lsan.log"
   ;;
 coverage)

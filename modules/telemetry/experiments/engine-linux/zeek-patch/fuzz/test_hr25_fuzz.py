@@ -42,6 +42,7 @@ JUDGE = os.path.join(HERE, "hr25_judge.py")
 SCRIPT = os.path.join(HERE, "hr25_fuzz.sh")
 ENVF = os.path.join(HERE, "hr25_fuzz.env")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz.yml")
+SMOKE = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz-smoke.yml")
 CXX = next((c for c in ("c++", "clang++", "g++") if shutil.which(c)), None)
 
 
@@ -350,6 +351,53 @@ def test_mutator_control_fails(tmp_path, name, edit, which):
             check_seq_share(fix, p)
 
 
+def check_seq_first_on_its_end(fix, p):
+    """D6's N1 on #823: an end's first frame lacks FIR and comes after the
+    other end's first frame. It follows no frame on its own end, so it keeps
+    its number on every seed."""
+    data = fb((0, frame(0x40 | 60, USER, 10, 1)), (1, frame(0x00 | 30, USER)))
+    for seed in range(1, 201):
+        (_, c), (_, d) = chunks_of(fix(data, seed, 0.0, p))
+        assert frames_in(d)[0][10] == 30, seed
+
+
+def check_seq_after_a_split_frame(fix, p):
+    """D2's N4 on #823: a frame whose transport octet lies past its chunk's
+    end leaves its end with no number, so the next frame without FIR on that
+    end keeps its number on every seed, not the split frame's own one."""
+    head = frame(0x40 | 5, USER)[:10]  # a header that announces user data, and nothing after it
+    data = fb((1, frame(0x40 | 5, USER)), (1, head), (1, frame(0x00 | 30, USER)))
+    for seed in range(1, 201):
+        got = chunks_of(fix(data, seed, 0.0, p))
+        assert frames_in(got[2][1])[0][10] == 30, seed
+
+
+def test_mutator_leaves_an_ends_first_frame_without_fir(tmp_path):
+    check_seq_first_on_its_end(build_mutator(tmp_path), pinned_shares()[1])
+
+
+def test_mutator_leaves_the_frame_after_a_split_one(tmp_path):
+    check_seq_after_a_split_frame(build_mutator(tmp_path), pinned_shares()[1])
+
+
+SEQ_END_CONTROLS = [
+    # D6's N1: the surviving mutant of CI python job 141293721622, and the
+    # condition dropped.
+    ("seq-one-end", ("ends.prev[end] >= 0 && ! r.chance", "ends.prev[0] >= 0 && ! r.chance"), check_seq_first_on_its_end),
+    ("seq-no-previous-frame", ("ends.prev[end] >= 0 && ! r.chance", "! r.chance"), check_seq_first_on_its_end),
+    # D2's N4: the split frame's end keeps the older number.
+    ("split-frame-keeps-number", ("        else if ( user > 0 )\n            ends.prev[end] = -1;\n", ""),
+     check_seq_after_a_split_frame),
+]
+
+
+@pytest.mark.parametrize("name,edit,check", SEQ_END_CONTROLS, ids=[c[0] for c in SEQ_END_CONTROLS])
+def test_mutator_seq_end_control_fails(tmp_path, name, edit, check):
+    fix = build_mutator(tmp_path, edit)
+    with pytest.raises(AssertionError):
+        check(fix, pinned_shares()[1])
+
+
 def test_mutator_takes_libfuzzers_seed_and_the_pinned_shares():
     src = read(MUTATOR)
     body = src[src.index("LLVMFuzzerCustomMutator(uint8_t*"):]
@@ -382,6 +430,28 @@ def test_harness_patch_gap_flag_and_targets():
     check_harness(read(HARNESS))
 
 
+def check_zero_length_gap(text):
+    """D3's N3 on #823: no gap of length 0 reaches NextUndelivered, because
+    FuzzBuffer::Next returns no chunk of size 0 and the patch removes no line
+    of Zeek's harness; the header states it."""
+    assert "No gap of length 0 reaches NextUndelivered" in text.split("\n--- a/", 1)[0]
+    assert "its `if ( rval.size )`" in text
+    removed = [x for x in text.split("\n") if x.startswith("-") and not x.startswith("---")]
+    assert removed == ["-        analyzer->NextStream(chunk.size, chunk.data.get(), chunk.is_orig);"], removed
+
+
+def test_harness_patch_no_zero_length_gap():
+    check_zero_length_gap(read(HARNESS))
+
+
+def test_harness_patch_zero_length_gap_control_fails():
+    # The control: a patch that also removes FuzzBuffer::Next's size check.
+    text = read(HARNESS).replace(
+        "     begin += 1;\n", "     begin += 1;\n-    if ( rval.size ) {\n")
+    with pytest.raises(AssertionError):
+        check_zero_length_gap(text)
+
+
 def zeek_like_seeds(d):
     """Seeds set as D6 reads Zeek's dnp3_tcp corpus: 0x00 on originator
     chunks and 0x02 on responder chunks."""
@@ -409,6 +479,32 @@ def test_gap_flag_control_reading_bit_1_fails_on_zeek_like_seeds(tmp_path, capsy
     assert (tmp_path / "bit7").read_text() == "failed\n"
     with pytest.raises(AssertionError):
         check_harness(read(HARNESS).replace("& 0x80; // OTSEC", "& 0x02; // OTSEC"))
+
+
+def check_bit7_control(judge, tmp_path, capsys):
+    """D6's N3 on #823: the smoke run's bit-1 control passes only when its
+    refusals include inputs from Zeek's corpus, counted on their own."""
+    zeek_like_seeds(tmp_path / "s")
+    bit1 = tmp_path / "bit1.patch"
+    bit1.write_text(read(HARNESS).replace("rval.gap = begin[0] & 0x80;", "rval.gap = begin[0] & 0x02;"))
+    capsys.readouterr()
+    assert judge.bit7_control(str(tmp_path), str(tmp_path / "s"), str(tmp_path), str(bit1)) == 0
+    assert capsys.readouterr().out == "bit7-control: inputs checked 2, inputs refused 2, of them from Zeek's corpus 2\n"
+    # The harness as pinned is not refused, so its control does not pass.
+    assert judge.bit7_control(str(tmp_path), str(tmp_path / "s"), str(tmp_path), HARNESS) == 1
+    # The bit-7 check's own line carries the same count.
+    judge.bit7(str(tmp_path), str(tmp_path / "s"), str(tmp_path), str(bit1))
+    assert "of them from Zeek's corpus 2\n" in capsys.readouterr().out
+
+
+def test_bit7_control_counts_zeeks_corpus(tmp_path, capsys):
+    check_bit7_control(load(JUDGE, "hr25_judge_b7k"), tmp_path, capsys)
+
+
+def test_bit7_control_without_zeeks_count_fails(tmp_path, capsys):
+    judge = load(JUDGE, "hr25_judge_b7k_ctl", ('zeek += bool(flagged) and stem.startswith("zeek-")', "zeek += 0"))
+    with pytest.raises(AssertionError):
+        check_bit7_control(judge, tmp_path, capsys)
 
 
 # --- The seed conversion ---------------------------------------------------
@@ -498,6 +594,114 @@ def test_seeds_never_cut_an_input(tmp_path):
     check_not_cut(load(SEEDS, "s"))
 
 
+def reason(seeds, path, name=None):
+    """The reason a capture's one input (or the input `name`) is not
+    converted, or None if it is."""
+    out = seeds.convert(str(path), 4096)
+    got = out[name] if name else next(iter(out.values()))
+    return str(got) if isinstance(got, seeds.NotConverted) else None
+
+
+SERVER = synth.Host("02:00:00:00:00:14", "192.0.2.20", 20000)
+CLIENT = synth.Host("02:00:00:00:00:0e", "192.0.2.14", 41019)
+
+
+def check_zeek_roles(seeds, tmp_path):
+    """D2's B1 on #823, option (b): a 5-tuple whose roles Zeek swaps when it
+    creates the connection is listed, not converted; one it does not swap
+    is converted."""
+    flip = "Zeek makes the first packet's receiver the originator"
+    # UDP: the first sender on 20000, the receiver on a port not in the set.
+    conv = synth.UDPConv(SERVER, CLIENT, synth.Clock())
+    conv.send(True, MSGS[1][1])
+    conv.send(False, MSGS[0][1])
+    pcapfile.write(str(tmp_path / "u.pcap"), conv.frames)
+    assert reason(seeds, tmp_path / "u.pcap") == flip
+    # TCP with no SYN seen, the first segment from 20000: swapped.
+    conv = synth.TCPConv(SERVER, CLIENT, synth.Clock())
+    conv.send(True, MSGS[1][1])
+    conv.send(False, MSGS[0][1])
+    pcapfile.write(str(tmp_path / "t.pcap"), conv.frames)
+    assert reason(seeds, tmp_path / "t.pcap") == flip
+    # TCP from a SYN on 20000: the SYN's sender is the originator.
+    conv = synth.TCPConv(SERVER, CLIENT, synth.Clock())
+    conv.handshake()
+    conv.send(True, MSGS[1][1])
+    pcapfile.write(str(tmp_path / "s.pcap"), conv.frames)
+    assert reason(seeds, tmp_path / "s.pcap") is None
+    # TCP whose first packet seen is the SYN-ACK from 20000: swapped.
+    conv = synth.TCPConv(CLIENT, SERVER, synth.Clock())
+    conv.handshake()
+    conv.send(True, MSGS[0][1])
+    pcapfile.write(str(tmp_path / "sa.pcap"), conv.frames[1:])
+    assert reason(seeds, tmp_path / "sa.pcap") == flip
+    # The master first, to 20000: not swapped (check_udp's capture).
+    udp_capture(tmp_path / "m.pcap", MSGS)
+    assert reason(seeds, tmp_path / "m.pcap") is None
+
+
+def check_whole_captures(seeds, tmp_path):
+    """D2's N1 on #823: a frame that is not IPv4 TCP or UDP, or an IP
+    fragment, lists the capture whole under its own name."""
+    conv = synth.UDPConv(M, O, synth.Clock())
+    conv.send(True, MSGS[0][1])
+    arp = pcapfile.Frame(conv.clock.tick(), synth.eth("ff:ff:ff:ff:ff:ff", M.mac, 0x0806, b"\x00" * 28))
+    pcapfile.write(str(tmp_path / "arp.pcap"), conv.frames + [arp])
+    assert seeds.convert(str(tmp_path / "arp.pcap"), 4096).keys() == {"arp"}
+    assert reason(seeds, tmp_path / "arp.pcap") == "a frame that is not IPv4"
+    fr = bytearray(conv.frames[0].data)
+    fr[14 + 6] |= 0x20  # MF
+    pcapfile.write(str(tmp_path / "frag.pcap"), [pcapfile.Frame(conv.frames[0].ns, bytes(fr))])
+    assert reason(seeds, tmp_path / "frag.pcap") == "an IP fragment"
+
+
+def check_zeek_entries(seeds, tmp_path):
+    """D2's N2 on #823: a Zeek corpus entry over the chunk limit is listed,
+    and two entries with one name stop the run."""
+    z = tmp_path / "c.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("a/x.pkt", fb(*[(1, b"\x05\x64")] * 65))
+        zf.writestr("a/y.pkt", fb(*[(1, b"\x05\x64")] * 64))
+    caps = tmp_path / "caps"
+    caps.mkdir(exist_ok=True)
+    assert seeds.main(["--max-len", "4096", "--zeek-corpus", str(z), str(tmp_path / "o"), str(caps)]) == 0
+    assert (tmp_path / "o" / "not-converted.txt").read_text() == "zeek-x\t65 chunks, above 64\n"
+    with zipfile.ZipFile(z, "a") as zf:
+        zf.writestr("b/y.pkt", fb((1, b"\x05\x64")))
+    try:
+        seeds.main(["--max-len", "4096", "--zeek-corpus", str(z), str(tmp_path / "o2"), str(caps)])
+    except ValueError as e:
+        assert str(e) == "two inputs named zeek-y", e
+    else:
+        raise AssertionError("two entries named zeek-y were both taken")
+
+
+def check_hole_bound(seeds, tmp_path):
+    """D2's N3 on #823: a hole longer than --max-len is refused before its
+    octets are made."""
+    msgs = [MSGS[0], (True, frame(0x01, b"\xA5" * 60)), (True, frame(0xC2, b"\xA5\xA5"))]
+    tcp_capture(tmp_path / "h.pcap", msgs, lost=(1,))
+    out = seeds.convert(str(tmp_path / "h.pcap"), 40)
+    (got,) = out.values()
+    assert isinstance(got, seeds.NotConverted) and str(got).startswith("a hole of "), got
+
+
+def test_seeds_zeeks_roles(tmp_path):
+    check_zeek_roles(load(SEEDS, "s"), tmp_path)
+
+
+def test_seeds_whole_captures(tmp_path):
+    check_whole_captures(load(SEEDS, "s"), tmp_path)
+
+
+def test_seeds_zeek_entries(tmp_path):
+    check_zeek_entries(load(SEEDS, "s"), tmp_path)
+
+
+def test_seeds_hole_bound(tmp_path):
+    check_hole_bound(load(SEEDS, "s"), tmp_path)
+
+
 SEEDS_CONTROLS = [
     ("is-orig-inverted", ("[(p[\"src\"] == first, False, p[\"payload\"])", "[(p[\"src\"] != first, False, p[\"payload\"])"),
      check_udp),
@@ -507,6 +711,20 @@ SEEDS_CONTROLS = [
     ("chunks-65", ("if len(chunks) > MAX_CHUNKS:", "if len(chunks) > MAX_CHUNKS + 1:"), None),
     ("chunks-64-refused", ("if len(chunks) > MAX_CHUNKS:", "if len(chunks) >= MAX_CHUNKS:"), None),
     ("max-len-refused", ("    if len(out) > max_len:", "    if len(out) >= max_len:"), None),
+    # D2's B1, N1, N2 and N3 on #823.
+    ("zeeks-roles-ignored", ("            if flipped(flow[0]):", "            if False:"), check_zeek_roles),
+    ("tcp-syn-ack-read-as-syn", ("    if p[\"flags\"] & SYN and not p[\"flags\"] & ACK:", "    if p[\"flags\"] & SYN:"),
+     check_zeek_roles),
+    ("other-frames-skipped", ("            raise NotConverted(\"a frame that is not IPv4\")", "            return []"),
+     check_whole_captures),
+    ("fragments-read", ("            raise NotConverted(\"an IP fragment\")", "            pass"), check_whole_captures),
+    ("zeek-chunks-unchecked", ("            elif chunk_count(data) > MAX_CHUNKS:", "            elif False:"),
+     check_zeek_entries),
+    ("zeek-names-overwrite", ("            if n in seeds or n in missed:\n                raise ValueError(f\"two inputs "
+                              "named {n}\")\n            if len(data) > a.max_len:",
+                              "            if len(data) > a.max_len:"), check_zeek_entries),
+    ("hole-made-first", ("        if n > max_len:\n            raise NotConverted", "        if False:\n            raise "
+                                                                                    "NotConverted"), check_hole_bound),
 ]
 
 
@@ -669,9 +887,10 @@ def synthetic_dnp3cc(judge):
     return "\n".join(lines) + "\n"
 
 
-def lcov_text(judge, hit=(), skip=(), reach_not=(), both=True):
+def lcov_text(judge, hit=(), skip=(), reach_not=(), both=True, skip_false=()):
     """An lcov file for DNP3.cc in which every site is met, except the
-    sites named in `skip` (their line or arm not met); `reach_not` names
+    sites named in `skip` (their line or arm not met) and the `both` sites
+    named in `skip_false` (their false arm not taken); `reach_not` names
     cov-not sites that ran."""
     da, br = {}, {}
     for s in judge.SITES:
@@ -687,7 +906,7 @@ def lcov_text(judge, hit=(), skip=(), reach_not=(), both=True):
         elif s[2] == "both":
             c = s[7]
             br[(line, 2 * c)] = 0 if s[1] in skip else 1
-            br[(line, 2 * c + 1)] = 1
+            br[(line, 2 * c + 1)] = 0 if s[1] in skip_false else 1
     # A `more` site's other line may also be a `hit` site's own line.
     for s in judge.SITES:
         if s[2] == "hit" and s[1] not in skip:
@@ -771,6 +990,27 @@ def test_coverage_site_map_not_reviewed_or_elsewhere_is_unknown(tmp_path):
                                 '("cov-causes", "magic", "hit", "DNP3_Base::HeaderCause", "return MAGIC;", 0, 336)'))
     got = coverage_of(tmp_path / "b", judge2)
     assert got[("site map",)] == "not-reviewed"
+
+
+def check_both_ways_false_arm(judge, tmp_path):
+    """D6's N2 on #823: the both-ways check needs the false arm too (an
+    identical repeat that is not a retry); with it alone not taken, cov-seq
+    is not met."""
+    text = lcov_text(judge, skip_false={"retry-check-both-ways"})
+    got = coverage_of(tmp_path, judge, per={t: text for t in judge.TARGETS})
+    for t in judge.ROWS["cov-seq"]:
+        assert got[("cov-seq", t)] == "no", t
+
+
+def test_coverage_both_ways_false_arm_not_met(tmp_path):
+    check_both_ways_false_arm(load(JUDGE, "j"), tmp_path)
+
+
+def test_coverage_both_ways_control_retry_arm_only_fails(tmp_path):
+    judge = load(JUDGE, "hr25_judge_bw", ('        return br.get((line, 2 * extra), 0) > 0 and br.get((line, 2 * extra + 1), 0) > 0',
+                                          '        return br.get((line, 2 * extra), 0) > 0'))
+    with pytest.raises(AssertionError):
+        check_both_ways_false_arm(judge, tmp_path)
 
 
 COV_CONTROLS = [
@@ -892,9 +1132,11 @@ def test_summary_disclosure_control_fails(tmp_path, name, edit):
 REPORT = {"rc": 77, "secs": 1800, "artifacts": (ART,)}
 BRANCHES = {
     "a-against-a": ([("c2a", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2a", "0", "0", "77")], "fail",
-                    "- Against A (reproduces on C2A, not on C2): 1."),
+                    "- Against A (reproduces on C2A, not on C2): 1; of them, reproducing on C1p too (stock Zeek "
+                    "9.0.1's source; held for the owner's disclosure decision): 0."),
     "a-against-a-and-stock": ([("c2a", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2a", "77", "0", "77")], "fail",
-                              "- Against A (reproduces on C2A, not on C2): 1."),
+                              "- Against A (reproduces on C2A, not on C2): 1; of them, reproducing on C1p too "
+                              "(stock Zeek 9.0.1's source; held for the owner's disclosure decision): 1."),
     "b-against-i": ([("c2", "dnp3_udp", REPORT)], [("dnp3_udp", "c2", "0", "77", "77")], "fail",
                     "also a finding against HR-23's patch): 1."),
     "b-against-i-not-a": ([("c2", "dnp3_udp", REPORT)], [("dnp3_udp", "c2", "0", "77", "0")], "fail",
@@ -935,6 +1177,7 @@ def test_summary_branch(tmp_path, name):
 
 BRANCH_CONTROLS = [
     ("a-against-a", ('    if r["c2a"] and not r["c2"]:\n        return "against-a"\n', "")),
+    ("a-against-a-and-stock", ('                a_c1p += k == "against-a" and r["c1p"]\n', "")),
     ("b-against-i", ('classes["against-a"] or classes["against-i"] or reached', 'classes["against-a"] or reached')),
     ("c-stock", ('    if r["c1p"] and r["c2"] and r["c2a"]:\n        return "stock"\n', "")),
     ("c-stock-not-a", ('    if r["c1p"] and r["c2"]:\n        return "stock-not-a"\n', "")),
@@ -1048,12 +1291,20 @@ def check_rows_withheld(judge, f):
         "none": ([("c2a", "dnp3_udp", REPORT)], [("dnp3_udp", "c2a", "0", "0", "0")]),
         "not-replayed": ([("c2a", "dnp3_tcp", REPORT)], []),
         "killed": ([("c2a", "dnp3_tcp", no_result)], []),
+        # D6's B1 on #823: against A, and on C1p too, so on stock Zeek's
+        # source; not against A alone.
+        "against-a-and-c1p": ([("c2a", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2a", "77", "0", "77")]),
+        # D3's B2 on #823: clean campaigns, and a cov-delete seed that gave a
+        # report on C2A on one target.
+        "delete-report": ([], []),
     }
     for name, (specs, replay) in cases.items():
         g = f / name
         run_judge(g, *specs)
         if replay:
             write_replay(g, *replay)
+        if name == "delete-report":
+            (g / "private" / "delete.tsv").write_text("dnp3_tcp\ts0\t0\ndnp3_udp\ts0\t1\n")
         out = summary_of(judge, g)
         assert not [t for t in judge.TARGETS if t in out], (name, out)
         assert "| target | build |" not in out and "Each campaign's row is withheld" in out, name
@@ -1073,12 +1324,18 @@ def test_summary_withholds_rows_unless_every_report_is_against_a(tmp_path):
     check_rows_withheld(load(JUDGE, "j"), tmp_path)
 
 
-ROWS_RULE = '    withheld = unknown or replayed != total or classes["against-a"] != total\n'
+ROWS_RULE = '    withheld = unknown or del_bad or replayed != total or classes["against-a"] - a_c1p != total\n'
 WITHHELD_CONTROLS = [
     ("rows-always", ("    if withheld:\n", "    if False:\n")),
-    ("against-term-dropped", (' or classes["against-a"] != total\n', "\n")),
-    ("against-or-i", (ROWS_RULE, '    withheld = unknown or replayed != total or '
-                                 'classes["against-a"] + classes["against-i"] != total\n')),
+    ("against-term-dropped", (' or classes["against-a"] - a_c1p != total\n', "\n")),
+    ("against-or-i", (ROWS_RULE, '    withheld = unknown or del_bad or replayed != total or '
+                                 'classes["against-a"] + classes["against-i"] - a_c1p != total\n')),
+    # D6's B1 on #823: the rule as it was, against A whatever C1p does.
+    ("against-a-with-c1p", (ROWS_RULE, '    withheld = unknown or del_bad or replayed != total or '
+                                       'classes["against-a"] != total\n')),
+    # D3's B2 on #823: the cov-delete replays not counted.
+    ("delete-reports-dropped", (ROWS_RULE, '    withheld = unknown or replayed != total or '
+                                           'classes["against-a"] - a_c1p != total\n')),
     ("conditions-without-rows", ("    if cov_bad or withheld:\n", "    if cov_bad:\n")),
 ]
 
@@ -1103,6 +1360,11 @@ def check_script(src):
     assert len(corpus) == 2
     for x in corpus:
         assert re.search(r'-artifact_prefix="\$d/[^"]*" ', x), x
+    # D3's N2 on #823: libFuzzer writes a crashing input to its prefix even
+    # when it runs one file, so every call names a prefix in the private
+    # folder.
+    for x in calls:
+        assert re.search(r' -artifact_prefix="\$(d|priv)/[^"]*" ', x), x
     assert all(x.strip().startswith("d=$priv/") for x in lines if re.match(r"\s*d=", x))
     for x in lines:
         if x.lstrip().startswith("#"):
@@ -1114,8 +1376,8 @@ def check_script(src):
     assert re.search(r"^\s*nonet env ZEEKPATH=", body, re.M)
     assert re.search(r'^    timeout -k "\$HR25_FUZZ_KILL_SECONDS" "\$fz_lim" \\\n    "\$f/\$fz_b/zeek-9\.0\.1/', body, re.M)
     for want in ('fuzzer $b $t $((HR25_FUZZ_SECONDS + HR25_FUZZ_PAD_SECONDS / 2)) -max_total_time=',
-                 'fuzzer $rb $t "$HR25_FUZZ_RUN_LIMIT" "$a" ',
-                 'fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" "$f/seeds/$t/$sd" ',
+                 'fuzzer $rb $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$a" ',
+                 'fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" ',
                  'fuzzer c2a $t "$HR25_FUZZ_COVERAGE_LIMIT" -runs=0 '):
         assert sum(want in x for x in calls) == 1, want
     tool = 'timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n               llvm-'
@@ -1131,6 +1393,10 @@ def check_script(src):
     # campaign refuses to run without it.
     assert '"$here/hr25-fuzz-harness.patch" \\\n    || fail "the bit-7 check failed; no campaign runs"' in src
     assert '[ "$(cat "$f/bit7" 2> /dev/null)" = ok ] || fail' in src
+    # The smoke run's bit-1 control passes only through the judge's own mode,
+    # which needs refusals from Zeek's corpus (D6's N3 on #823).
+    assert ('  python3 -I "$here/hr25_judge.py" bit7-control "$f/bit7-control" "$f/seeds" "$f/caps/resync" '
+            '"$f/bit1-harness.patch" \\\n    || fail "bit7-control: ') in src
     # The patches, in their order, per build.
     assert "case $b in c2|c2a|leak) patch" in src and "case $b in c2a|leak) patch" in src
 
@@ -1157,6 +1423,10 @@ SCRIPT_CONTROLS = [
       '  pad $((step0 + HR25_FUZZ_COVERAGE_PAD_SECONDS))\n'
       '  python3 -I "$here/hr25_judge.py" coverage "$f" "$s/src/analyzer/protocol/dnp3/DNP3.cc" "$HR25_PATCH_SHA256"\n')),
     ("bit7-not-stopping", ('    || fail "the bit-7 check failed; no campaign runs"', '    || true')),
+    ("replay-default-prefix", (' -artifact_prefix="$priv/replay-" "$a" ', ' "$a" ')),
+    ("delete-default-prefix", (' -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" ', ' "$f/seeds/$t/$sd" ')),
+    ("lsan-default-prefix", (' -detect_leaks=0 -artifact_prefix="$priv/lsan-" ', ' -detect_leaks=0 ')),
+    ("bit7-control-any-refusal", ('hr25_judge.py" bit7-control "$f/bit7-control"', 'hr25_judge.py" bit7 "$f/bit7-control"')),
     ("campaign-without-bit7", ('  [ "$(cat "$f/bit7" 2> /dev/null)" = ok ] || fail "the bit-7 check has not passed"\n',
                                "")),
 ]
@@ -1211,6 +1481,57 @@ def test_workflow_control_fails(name, edit):
         check_workflow(wf.replace(*edit))
 
 
+def check_smoke_workflow(wf):
+    """D1's ruling 7253799891 on #823: the temporary smoke workflow runs on
+    a push to smoke/hr25-b3 only, and is held to the campaign's disclosure
+    rule (D3)."""
+    assert "upload-artifact" not in wf and "actions/cache" not in wf
+    assert re.search(r"^on:\n  push:\n    branches:\n      - smoke/hr25-b3\npermissions:", wf, re.M)
+    for trigger in ("pull_request", "workflow_dispatch", "schedule:", "inputs:", "tags:", "workflow_run",
+                    "branches-ignore"):
+        assert trigger not in wf, trigger
+    assert "private" not in wf and "secrets." not in wf and "GITHUB_TOKEN" not in wf
+    assert re.search(r"^permissions:\n  contents: read\njobs:", wf, re.M)
+    uses = re.findall(r"uses: (\S+)", wf)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses
+    assert len(re.findall(r"^  [\w-]+:\n    runs-on:", wf, re.M)) == 1
+    assert wf.count("campaign \"$RUNNER_TEMP/hr25-fuzz\" ") == 2
+    # Only the summary prints results; every other step runs the script.
+    runs = re.findall(r"^        run: (.*)$", wf, re.M)
+    assert all(r.startswith('sh "$FUZZ" ') or r == "|" for r in runs), runs
+
+
+def test_smoke_workflow_runs_on_its_branch_only_and_uploads_nothing():
+    check_smoke_workflow(read(SMOKE))
+
+
+SMOKE_CONTROLS = [
+    ("upload-artifact", ("      - name: Summary (smoke)\n",
+                         "      - uses: actions/upload-artifact@v4\n        with:\n          path: x\n"
+                         "      - name: Summary (smoke)\n")),
+    ("pr-branch", ("      - smoke/hr25-b3\n", "      - agent/telemetry-hr25-b3\n")),
+    ("any-branch", ("    branches:\n      - smoke/hr25-b3\n", "")),
+    ("pull-request", ("on:\n  push:\n", "on:\n  pull_request:\n  push:\n")),
+    ("dispatch", ("on:\n  push:\n", "on:\n  workflow_dispatch:\n  push:\n")),
+    ("contents-write", ("  contents: read\n", "  contents: write\n")),
+    ("a-secret", ("        run: sh \"$FUZZ\" replay ", "        env:\n          K: ${{ secrets.K }}\n"
+                                                    "        run: sh \"$FUZZ\" replay ")),
+    ("action-by-tag", ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7")),
+    ("a-job-per-target", ("      - name: dnp3_udp, smoke\n",
+                          "  udp:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: dnp3_udp, smoke\n")),
+    ("log-printed", ("        run: sh \"$FUZZ\" lsan-control ", "        run: cat \"$RUNNER_TEMP/hr25-fuzz/fuzz/x\"; sh "
+                                                                "\"$FUZZ\" lsan-control ")),
+]
+
+
+@pytest.mark.parametrize("name,edit", SMOKE_CONTROLS, ids=[c[0] for c in SMOKE_CONTROLS])
+def test_smoke_workflow_control_fails(name, edit):
+    wf = read(SMOKE)
+    assert wf.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_smoke_workflow(wf.replace(*edit))
+
+
 # --- The pads and the job's time -------------------------------------------
 
 def check_time(env, wf):
@@ -1225,9 +1546,15 @@ def check_time(env, wf):
     # At most one input per campaign (2 targets x 3 builds), each on 3
     # builds, and the cov-delete seeds of both targets on C2A.
     replays = 2 * 3 * 3 + 2 * v["HR25_FUZZ_DELETE_SEEDS"]
-    assert v["HR25_FUZZ_REPLAY_PAD_SECONDS"] >= replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill)
-    assert v["HR25_FUZZ_COVERAGE_PAD_SECONDS"] >= 2 * (
-        v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 2 * (v["HR25_FUZZ_TOOL_LIMIT"] + kill))
+    # D3's N1 on #823: strictly above the bound, by at least the margin for
+    # what no limit bounds (sudo, unshare and setpriv per run, the
+    # delete-seeds calls, the coverage judge), which is itself at least 60 s.
+    margin = v["HR25_FUZZ_PAD_MARGIN_SECONDS"]
+    assert margin >= 60
+    for pad, bound in ((v["HR25_FUZZ_REPLAY_PAD_SECONDS"], replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill)),
+                       (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 2 * (
+                           v["HR25_FUZZ_TOOL_LIMIT"] + kill)))):
+        assert pad > bound and pad - bound >= margin, (pad, bound, margin)
     minutes = (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_SETUP_MINUTES"]
                + (2 * (v["HR25_FUZZ_SECONDS"] + v["HR25_FUZZ_PAD_SECONDS"]) + v["HR25_FUZZ_REPLAY_PAD_SECONDS"]
                   + v["HR25_FUZZ_COVERAGE_PAD_SECONDS"]) / 60)
@@ -1241,6 +1568,10 @@ def test_pads_and_the_job_fit_360_minutes():
 
 
 TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
+                 # D3's N1: the pads as they were, equal to their bounds.
+                 ("replay-pad-at-its-bound", "HR25_FUZZ_REPLAY_PAD_SECONDS", "2100"),
+                 ("coverage-pad-at-its-bound", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "2460"),
+                 ("no-margin", "HR25_FUZZ_PAD_MARGIN_SECONDS", "0"),
                  ("replay-pad-for-two-builds", "HR25_FUZZ_REPLAY_PAD_SECONDS", "1260"),
                  ("coverage-pad-short", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "600"),
                  ("builds-longer", "HR25_FUZZ_BUILD_MINUTES", "200")]
@@ -1259,12 +1590,13 @@ def test_time_control_timeout_at_360_fails():
 
 # --- The script's steps, run with stand-in tools ---------------------------
 
-def step_rig(src, tmp_path, fuzzer_body, env=None):
-    """A WORK folder with fake fuzzers of the three builds and both targets,
-    one seed each, a passed bit-7 check, and stand-ins on PATH: `date`
-    reads a clock file, `sleep` prints its argument and refuses a negative
-    one, `sudo`, `unshare` and `setpriv` run the command, `python3` does
-    nothing."""
+def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
+    """A WORK folder with fake fuzzers of the three builds (and of the
+    fuzz-lsan control's) and both targets, one seed each, a passed bit-7
+    check, and stand-ins on PATH: `date` reads a clock file, `sleep` prints
+    its argument and refuses a negative one, `sudo`, `unshare` and `setpriv`
+    run the command, `python3` runs python3_body (by default it does
+    nothing)."""
     work, clock, bin_ = tmp_path / "w", tmp_path / "clock", tmp_path / "bin"
     f = work / "fuzz"
     clock.write_text("1000\n")
@@ -1279,9 +1611,9 @@ def step_rig(src, tmp_path, fuzzer_body, env=None):
     tool(bin_ / "setpriv", drop)
     tool(bin_ / "sudo", 'shift\nexec "$@"')
     tool(bin_ / "date", f"cat '{clock.as_posix()}'")
-    tool(bin_ / "python3", "exit 0")
+    tool(bin_ / "python3", python3_body)
     tool(bin_ / "sleep", 'case $1 in -*) echo "negative sleep $1" >&2; exit 1 ;; esac\necho "slept $1"')
-    for b in ("c1p", "c2", "c2a"):
+    for b in ("c1p", "c2", "c2a", "leak"):
         d = f / b / "zeek-9.0.1" / "build" / "src" / "fuzzers"
         d.mkdir(parents=True)
         for t in ("dnp3_tcp", "dnp3_udp"):
@@ -1412,6 +1744,38 @@ def test_script_hung_fuzzer_control_no_timeout_fails(tmp_path):
     src = read(SCRIPT).replace('    timeout -k "$HR25_FUZZ_KILL_SECONDS" "$fz_lim" \\\n', "")
     with pytest.raises(AssertionError):
         check_hung_fuzzer_stopped(src, tmp_path)
+
+
+def check_lsan_control_sums(src, tmp_path):
+    """D3's B1 on #823: lsan-control prints its counts summed over both
+    targets, so no printed line names a target, here with a fuzzer that
+    reports on one target only."""
+    run, _ = step_rig(src, tmp_path, 'case $0 in *dnp3_tcp*) exit 1 ;; esac\nexit 0',
+                      python3_body='[ "$3" = delete-seeds ] && echo s1\nexit 0')
+    rc, out, err = run("lsan-control")
+    assert rc == 0, err
+    for t in ("dnp3_tcp", "dnp3_udp"):
+        assert t not in out and t not in err, (out, err)
+    assert out == ("hr25_fuzz.sh: lsan-control, both targets: 2 seeds; reported under HR-25's options: 1; "
+                   "with detect_leaks=0: 1\n"), out
+
+
+@needs_sh
+def test_script_lsan_control_prints_sums_only(tmp_path):
+    check_lsan_control_sums(read(SCRIPT), tmp_path)
+
+
+@needs_sh
+def test_script_lsan_control_per_target_control_fails(tmp_path):
+    # The control: the per-target line as it was at 456e6ae1.
+    src = read(SCRIPT).replace(
+        '      [ $rc = 0 ] || off=$((off + 1))\n    done\n  done\n',
+        '      [ $rc = 0 ] || off=$((off + 1))\n    done\n'
+        '    echo "hr25_fuzz.sh: lsan-control $t: $n seeds; reported under HR-25\'s options: $own; with '
+        'detect_leaks=0: $off"\n  done\n')
+    assert src != read(SCRIPT)
+    with pytest.raises(AssertionError):
+        check_lsan_control_sums(src, tmp_path)
 
 
 # --- The pins move together ------------------------------------------------

@@ -1,14 +1,20 @@
-# TEMPORARY, for HR25-B3's PR only, and removed before review ends: the PR
-# smoke run (an acceptance test of brief HR25-B3), not the campaign. It runs
+# TEMPORARY, for HR25-B3's PR only, and removed with the smoke/hr25-b3
+# branch before merge: the PR smoke run (an acceptance test of brief
+# HR25-B3), not the campaign. By D1's ruling 7253799891 on #823 it runs on a
+# push to smoke/hr25-b3 only, never on the PR's branch or any other, and D1
+# pushes there once D3 confirms the disclosure fixes. It runs
 # hr25_fuzz.sh as d4-zeek-dnp3-hr25-fuzz.yml does, with 120 seconds per
 # target per build in place of 1800 (set in the runner's copy of
 # hr25_fuzz.env, never committed), and adds the smoke-only acceptance tests:
 # the fuzz-lsan control build and its replays, and the bit-7 control on
 # Zeek's own corpus. The same disclosure rule: nothing uploaded, every run's
-# output in the private folder, counts only. Evidence class: CI-Linux.
+# output in a folder no step prints, counts only (test_hr25_fuzz.py checks this
+# file as it checks the campaign's). Evidence class: CI-Linux.
 name: d4-zeek-dnp3-hr25-fuzz-smoke
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - smoke/hr25-b3
 permissions:
   contents: read
 jobs:

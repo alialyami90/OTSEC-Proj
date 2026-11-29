@@ -20,7 +20,9 @@
 // Every draw comes from libFuzzer's Seed argument, through one generator
 // seeded with it, in that order. A frame is numbered on its end only when
 // its transport octet is in the chunk; link-only frames have none and are
-// passed over. Chunks are treated alike whatever their gap flag (bit 7,
+// passed over. A frame whose transport octet lies past its chunk's end
+// leaves its end with no number, so the next frame without FIR on that end
+// is left as mutated, not renumbered after an older frame (D2's N4 on #823). Chunks are treated alike whatever their gap flag (bit 7,
 // the harness's), since the UDP target delivers them and the TCP target
 // drops their octets.
 //
@@ -89,6 +91,8 @@ size_t fix_octets(uint8_t* d, size_t n, int end, Ends& ends, Draw& r, double bad
                 d[j] = (uint8_t)((t & 0xC0) | ((ends.prev[end] + 1) & 0x3F));
             ends.prev[end] = d[j] & 0x3F;
         }
+        else if ( user > 0 )
+            ends.prev[end] = -1;
         while ( user > 0 ) {
             size_t b = user < 16 ? user : 16;
             if ( j + b + 2 > n )

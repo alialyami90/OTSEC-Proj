@@ -10,6 +10,12 @@ content gap of the chunk's length at its direction's running offset, and
 the UDP target ignores. HR-23's harness patch (hr23-fuzz-harness.patch) is a
 separate file and unchanged.
 
+No gap of length 0 reaches NextUndelivered (D3's N3 on #823): Zeek 9.0.1's
+FuzzBuffer::Next, which this patch leaves as it is, returns no chunk for a
+chunk of size 0 (its `if ( rval.size )`), and Process stops at the first
+chunk it does not get. So a flagged chunk of size 0 ends the input, as an
+unflagged one does, and NextChunk never sees it.
+
 Against: Zeek 9.0.1, zeek-9.0.1.tar.gz (its SHA-256 is in ../build.env).
 Applied from the top of the unpacked tree with `patch -p1 --fuzz=0`, after
 option (i)'s patch in C2 and after option (i)'s and A's in C2A.

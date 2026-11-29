@@ -21,7 +21,14 @@ malformed set or the HR-23 cases sets the mask on any chunk; and in each
 dnp3-resync-* input the chunks that set it are exactly the holes that the
 case's own label file in RESYNC (resync_cases.py's, the gap rows) gives for
 that flow, by end and length. Writes F/bit7 (`ok` or `failed`), prints one
-line of counts, and exits 1 on a failure, which stops the job.
+line of counts, the inputs refused from Zeek's corpus among them, and exits
+1 on a failure, which stops the job.
+
+`bit7-control F SEEDS RESYNC HARNESS` (the smoke run's control, design 5,
+T12): the same check with a harness that reads another bit; exits 0 only
+when it refuses and some of the inputs it refuses are from Zeek's corpus,
+so that the refusal is shown on Zeek's seeds and not only on the
+dnp3-resync-* inputs whose labels no longer match (D6's N3 on #823).
 
 `coverage F DNP3CC PATCHSHA` (rows cov-*): reads F/private/cov-<target>/
 lcov.info, written by llvm-cov from C2A's final corpus of each target, and
@@ -55,18 +62,24 @@ exited 0. Row cov-left (fragment_limit) is stated, never counted.
   cov-not site was reached (item (d));
 - `unknown` when a campaign left no result, stopped on a report before its
   pinned time (item (e)), a report left no input or was not replayed, an
-  input does not reproduce on its own build, a coverage replay exited
-  non-zero or left no exit code, the site map is not reviewed or does not
-  resolve (item (f)), or any coverage condition is `no`;
+  input does not reproduce on its own build, a coverage replay or a
+  cov-delete seed's replay on C2A exited non-zero or left no exit code, the
+  site map is not reviewed or does not resolve (item (f)), or any coverage
+  condition is `no`;
 - `pass` otherwise.
 The classes of a replayed input, by which builds it reproduces on (its own
 first): `unknown` (not on its own build; on none of the three among them);
 `against-a` (C2A and not C2); `against-i` (C2 and not C1p, and not
 against-a); `stock` (all three); `stock-not-a` (C1p and C2, not C2A);
 `c1p-only`. The last three are counted, never netted out, and held for the
-owner's disclosure decision (item (c)). The campaigns' rows are printed only
-when every campaign has a result, every report was replayed alone on the
-three builds, and every report is against A; otherwise every row is
+owner's disclosure decision (item (c)). A report against A that also
+reproduces on C1p is held likewise, and counted on its own line (D6's B1 on
+#823). The campaigns' rows are printed only when every campaign has a
+result, every cov-delete seed's replay on C2A exited 0 (D3's B2 on #823:
+such a replay that exits non-zero is a report, and the coverage conditions
+would show its target), every report was replayed alone on the three
+builds, and every report is against A alone: on C2A and on neither C2 nor
+C1p (HR-23 design 4.6, "against the patch alone"); otherwise every row is
 withheld and the totals printed. The coverage conditions are printed only
 when the rows are and every coverage replay exited 0. Nothing printed names
 the target that found a report.
@@ -74,6 +87,7 @@ the target that found a report.
 `flags NINJA SANITIZERS UBCHECKS`: fuzz_judge.py's check, unchanged.
 
 Usage: python -I hr25_judge.py bit7 F SEEDS RESYNC HARNESS
+       python -I hr25_judge.py bit7-control F SEEDS RESYNC HARNESS
        python -I hr25_judge.py coverage F DNP3CC PATCHSHA
        python -I hr25_judge.py summary F
        python -I hr25_judge.py flags NINJA SANITIZERS UBCHECKS
@@ -108,6 +122,11 @@ MASTER_IP = {"tcp": "192.0.2.10", "udp": "192.0.2.14"}
 SITEMAP_PATCH = "bf8fc9e8a4a5dfcce88cde8bb9cc70d03eb79c00c731e6a8840213811c359455"
 SITES = [
     # cov-causes: the branch that counts each cause.
+    # The three header causes are read at HeaderCause's returns (D6's
+    # reading 2 on #823). ProcessData's header stage and both embedded
+    # checks (EmbeddedCheck, EmbeddedPeek) call HeaderCause, and one
+    # Count(orig, cause) counts every header cause; so these lines show each
+    # cause found, not that the header stage counted it.
     ("cov-causes", "magic", "hit", "DNP3_Base::HeaderCause", "return MAGIC;", 0, 335),
     ("cov-causes", "header_crc", "hit", "DNP3_Base::HeaderCause", "return HEADER_CRC;", 0, 338),
     ("cov-causes", "link_length", "hit", "DNP3_Base::HeaderCause", "return LINK_LENGTH;", 0, 341),
@@ -132,17 +151,32 @@ SITES = [
     ("cov-paths", "catch-in-loop", "hit", "DNP3_Base::TransportRule", "thrown = true;", 0, 504),
     # cov-udp. The reset with a fragment open is read as the truncated
     # drop, the one reset that A makes at a datagram's end with octets held.
+    # Its limit (D6's reading 1 on #823): that drop resets the end, its
+    # fragment in progress included (design 2.4), but neither it nor the
+    # scan run's reset below shows by coverage that a fragment was open:
+    # Drop's remake arm is shared by every cause, and the scan run's reset
+    # reads no fragment state.
     ("cov-udp", "truncated", "hit", "DNP3_Base::DatagramEnd", "Drop(orig, TRUNCATED, endp->buffer_len);", 0, 756),
     ("cov-udp", "scan-ends-at-datagram-end", "hit", "DNP3_Base::DatagramEnd", "ResetFrame(endp);", 0, 750),
     ("cov-udp", "scan-in-datagram", "hit", "DNP3_Base::ProcessData",
      "memmove(endp->buffer, endp->buffer + 1, HEADER_LEN - 1);", 0, 239),
-    # cov-tcp.
+    # cov-tcp. "The scan holding a partial candidate across chunks" is read
+    # as header-held-across-chunks, ProcessData's return after the header's
+    # AddToBuffer. Its limit (D6's reading 5 on #823): a scan step leaves 9
+    # octets with input still to read, so the next AddToBuffer always
+    # completes the header, and a scan run carried across a chunk's end
+    # leaves through the loop's end, a line every clean delivery shares. So
+    # this site shows a partial header of fewer than 10 octets held across a
+    # chunk's end, not a scan run carried across it.
     ("cov-tcp", "gap", "hit", "DNP3_Base::Gap", "Drop(orig, GAP, 0);", 0, 767),
     ("cov-tcp", "header-held-across-chunks", "hit", "DNP3_Base::ProcessData", "return true;", 1, 218),
     ("cov-tcp", "embedded-held-across-chunks", "more", "DNP3_Base::EmbeddedPeek",
      "int take = min(len, static_cast<int>(sizeof(endp->emb)) - endp->emb_len);", 0, 572,
      "@DNP3_Base::EmbeddedCheck", "return EmbeddedPeek(endp, rest, rest_len);", 0, 568),
-    # cov-seq (design 3.3): section 2.3's arms.
+    # cov-seq (design 3.3): section 2.3's arms. The retry check both ways is
+    # read on the condition inside a fragment only (D6's reading 3 on #823);
+    # after FIN the window is judged by its discard arm,
+    # retry-discarded-after-fin.
     ("cov-seq", "append", "more", "DNP3_Base::TransportRule", "if ( n == (tseq + 1) % 64 ) {", 0, 457,
      "else if ( n == tseq && link_retry && SameSegment(endp, seg, seg_len) )", 0, 460),
     ("cov-seq", "retry-discarded-in-fragment", "hit", "DNP3_Base::TransportRule",
@@ -247,10 +281,11 @@ def master_is_orig(resync, capture, ports):
     raise ValueError(f"{capture}: no packet on {ports}")
 
 
-def bit7(f, seeds, resync, harness):
+def bit7_counts(seeds, resync, harness):
+    """(inputs, labelled holes, inputs refused, of them from Zeek's corpus)."""
     sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "..", "..", "..", "tests", "integration", "gt_pcap"))
     mask = gap_mask(harness)
-    bad, inputs, holes = 0, 0, 0
+    bad, inputs, holes, zeek = 0, 0, 0, 0
     for t in TARGETS:
         d = os.path.join(seeds, t)
         for name in sorted(os.listdir(d)):
@@ -261,6 +296,7 @@ def bit7(f, seeds, resync, harness):
             stem = name[:-len(".pkt")]
             if not stem.startswith("dnp3-resync-"):
                 bad += bool(flagged)
+                zeek += bool(flagged) and stem.startswith("zeek-")
                 continue
             capture, _, pp = stem.partition("@")
             ports = tuple(int(x) for x in pp.split("-"))
@@ -268,12 +304,26 @@ def bit7(f, seeds, resync, harness):
             want = sorted((m_orig if end == "m" else not m_orig, n) for end, n in label_holes(resync, capture, ports))
             holes += len(want)
             bad += flagged != want
+    return inputs, holes, bad, zeek
+
+
+def bit7(f, seeds, resync, harness):
+    inputs, holes, bad, zeek = bit7_counts(seeds, resync, harness)
     ok = bad == 0 and inputs > 0
     with open(os.path.join(f, "bit7"), "w", encoding="ascii") as fh:
         fh.write("ok\n" if ok else "failed\n")
     sys.stdout.write(f"bit7: {'ok' if ok else 'failed'}; inputs checked {inputs}, labelled holes {holes}, "
-                     f"inputs refused {bad}\n")
+                     f"inputs refused {bad}, of them from Zeek's corpus {zeek}\n")
     return 0 if ok else 1
+
+
+def bit7_control(f, seeds, resync, harness):
+    """0 only when a harness reading another bit is refused on Zeek's
+    corpus itself."""
+    inputs, holes, bad, zeek = bit7_counts(seeds, resync, harness)
+    sys.stdout.write(f"bit7-control: inputs checked {inputs}, inputs refused {bad}, of them from Zeek's corpus "
+                     f"{zeek}\n")
+    return 0 if inputs > 0 and bad > 0 and zeek > 0 else 1
 
 
 # --- the coverage condition (rows cov-*) ------------------------------------
@@ -457,7 +507,7 @@ def summary(f):
                 early += 1
             rows.append((t, b, state, "-" if secs is None else str(secs), "-" if ex is None else str(ex), str(reps)))
     classes = {k: 0 for k in ("against-a", "against-i", "stock", "stock-not-a", "c1p-only", "unknown")}
-    replayed = 0
+    replayed, a_c1p = 0, 0
     rp = os.path.join(priv, "replay.tsv")
     if os.path.exists(rp):
         with open(rp, encoding="ascii", errors="replace") as fh:
@@ -466,7 +516,10 @@ def summary(f):
                 if len(p) != 5 or p[1] not in BUILDS:
                     continue
                 replayed += 1
-                classes[classify(p[1], {b: p[2 + i] != "0" for i, b in enumerate(BUILDS)})] += 1
+                r = {b: p[2 + i] != "0" for i, b in enumerate(BUILDS)}
+                k = classify(p[1], r)
+                classes[k] += 1
+                a_c1p += k == "against-a" and r["c1p"]
     total = sum(int(r[5]) for r in rows)
     cov, site, reached = {}, None, None
     cp = os.path.join(f, "coverage.tsv")
@@ -482,6 +535,11 @@ def summary(f):
                     reached = int(p[1])
     cov_ok = all(cov.get((r, t), False) for r in CONDITIONS for t in ROWS[r])
     cov_bad = sum(1 for t in TARGETS if fuzz_judge.read_int(os.path.join(priv, "cov-" + t, "exit-code")) != 0)
+    del_bad = 0
+    dp = os.path.join(priv, "delete.tsv")
+    if os.path.exists(dp):
+        with open(dp, encoding="ascii", errors="replace") as fh:
+            del_bad = sum(1 for x in fh if x.rstrip("\n").split("\t")[-1] != "0")
     b7 = None
     if os.path.exists(os.path.join(f, "bit7")):
         with open(os.path.join(f, "bit7"), encoding="ascii", errors="replace") as fh:
@@ -490,7 +548,7 @@ def summary(f):
         verdict = "unknown"
     elif classes["against-a"] or classes["against-i"] or reached:
         verdict = "fail"
-    elif (unknown or early or cov_bad or classes["unknown"] or no_input or not cov_ok or site != "ok"
+    elif (unknown or early or cov_bad or del_bad or classes["unknown"] or no_input or not cov_ok or site != "ok"
           or reached is None or replayed + no_input < total):
         verdict = "unknown"
     else:
@@ -505,11 +563,11 @@ def summary(f):
            f"Corpus SHA-256: `{corpus}`", "",
            "- Bit-7 check before the campaigns: " + {"ok": "passed.", "failed": "failed; no campaign ran."}.get(
                b7, "did not run; no campaign ran."), ""]
-    withheld = unknown or replayed != total or classes["against-a"] != total
+    withheld = unknown or del_bad or replayed != total or classes["against-a"] - a_c1p != total
     if withheld:
-        out += ["Each campaign's row is withheld: a campaign left no result, or a report is not against A "
-                "alone (it reproduces on C2 or C1p, or on no build alone, or has no replay), and the rows "
-                "would show its target. The totals follow."]
+        out += ["Each campaign's row is withheld: a campaign left no result, a cov-delete seed's replay on C2A "
+                "exited non-zero, or a report is not against A alone (it reproduces on C2 or C1p, or on no "
+                "build alone, or has no replay), and the rows would show its target. The totals follow."]
     else:
         out += ["| target | build | state | seconds | executions | reports |",
                 "| --- | --- | --- | --- | --- | --- |"]
@@ -517,7 +575,8 @@ def summary(f):
     out += ["",
             f"- Reports: {total}; replayed alone on the three builds: {replayed}; reports that left no input: "
             f"{no_input}.",
-            f"- Against A (reproduces on C2A, not on C2): {classes['against-a']}.",
+            f"- Against A (reproduces on C2A, not on C2): {classes['against-a']}; of them, reproducing on C1p "
+            f"too (stock Zeek 9.0.1's source; held for the owner's disclosure decision): {a_c1p}.",
             f"- Against option (i) (reproduces on C2, not on C1p; also a finding against HR-23's patch): "
             f"{classes['against-i']}.",
             f"- Reproduces on all three builds (stock Zeek 9.0.1's source; held for the owner's disclosure "
@@ -526,7 +585,8 @@ def summary(f):
             f"- Reproduces on C1p only (held likewise): {classes['c1p-only']}.",
             f"- Does not reproduce on its own build (`unknown`, counted): {classes['unknown']}.",
             f"- Campaigns ended by a report before their time: {early}; campaigns with no result: {unknown}.",
-            f"- Coverage replays with no exit code or a non-zero one: {cov_bad}.",
+            f"- Coverage replays with no exit code or a non-zero one: {cov_bad}; cov-delete seeds' replays on "
+            f"C2A with a non-zero exit: {del_bad}.",
             f"- Coverage site map: {site or 'missing'}; `cov-not` sites reached: "
             f"{'-' if reached is None else reached}.",
             "- Left to its stage-2 case, never counted as reached: `fragment_limit` (row `cov-left`).",
@@ -546,6 +606,8 @@ def summary(f):
 def main(argv):
     if len(argv) == 5 and argv[0] == "bit7":
         return bit7(*argv[1:])
+    if len(argv) == 5 and argv[0] == "bit7-control":
+        return bit7_control(*argv[1:])
     if len(argv) == 4 and argv[0] == "coverage":
         return coverage(*argv[1:])
     if len(argv) == 2 and argv[0] == "summary":

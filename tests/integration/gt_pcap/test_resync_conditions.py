@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CASES = os.path.join(HERE, "resync-cases.tsv")
 CONDITIONS = os.path.join(HERE, "resync-conditions.tsv")
 CASES_SHA256 = "5801290f39a6aeb3f44b511ef34d2d18fd2bbe2fcd1ca9b800bd3f041ad1da40"
-CONDITIONS_SHA256 = "47be683ee476e1dcb5b3e28be9e4d84daa807198c19f1bd04bb885dd209b96c5"
+CONDITIONS_SHA256 = "ba218ee126bc3611feed2fc4ab20d796f03444c1c102e05a00ab8df707211dc4"
 
 # The closed set of causes and their weirds (design section 2.8).
 WEIRDS = {
