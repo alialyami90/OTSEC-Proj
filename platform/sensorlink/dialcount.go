@@ -56,7 +56,7 @@ type rearmSet struct {
 
 func pairKey(a netip.AddrPort, pin string) string { return a.String() + " " + pin }
 
-// noRun is the run of a first cursor (Link.SaveFirstCursor): a fixed UUID
+// noRun is the run of a first cursor (RunFile.SaveFirstCursor): a fixed UUID
 // of the form the cursor admits, at generation 0, below every enrolment's
 // Began, so no hello reads it as a position and it proves no pair.
 const noRun = "00000000-0000-4000-8000-000000000000"
@@ -65,12 +65,21 @@ const noRun = "00000000-0000-4000-8000-000000000000"
 // cursor a hello saves holds, and noRun.
 func firstCursor(c *Cursor) bool { return c.Generation == 0 && c.RunID == noRun }
 
-// Test seams, each false in the node: dialCountAfter counts the dial after
-// the connect is allowed and saves nothing first; dialUnlistedFresh reads a
-// pair the file does not list as three dials left; dialSaveErrIgnored
-// dials when the file's write fails; dialAnyCursorProves takes a cursor of
-// any generation as proof.
-var dialCountAfter, dialUnlistedFresh, dialSaveErrIgnored, dialAnyCursorProves bool
+// Test seams, each false in the node: dialCountAfter allows the dial with
+// no count taken and nothing saved; dialUnlistedFresh reads a pair the file
+// does not list as three dials left; dialSaveErrIgnored dials when the
+// file's write fails, and dialCommitErrIgnored when the write number's
+// commit in the sensor's database fails; dialAnyCursorProves takes a
+// cursor of any generation as proof; proofNeedsListing reads the listing
+// before the proof, so a pair the file does not list is spent even when a
+// cursor of the live generation proves it; firstCursorBeforeFile commits a
+// first cursor at the link's write number with no write of the file first.
+var dialCountAfter, dialUnlistedFresh, dialSaveErrIgnored, dialCommitErrIgnored, dialAnyCursorProves bool
+var proofNeedsListing, firstCursorBeforeFile bool
+
+// firstCursorOwes is a test seam, false in the node: a new run's hello
+// over a first cursor reads it as a run replaced (acceptHello).
+var firstCursorOwes bool
 
 // Test seams of Start's judgement, each false in the node: rearmStartFresh
 // keeps the spent set of a file that is unreadable, lost or behind;
@@ -137,10 +146,13 @@ func (f *RunFile) RegisterPair(ctx context.Context, sensorID string, a netip.Add
 }
 
 // BeforeDial is SL-30 before one dial of t to link l's sensor: a pair a
-// cursor of t's generation proves dials at the ordinary rule; any other
-// takes one of its three, written and synced, with the write number then
-// committed in l's own database. ErrDialLimit, or the save's error,
-// forbids the dial. Only one BeforeDial runs at a time.
+// cursor of t's generation proves dials at the ordinary rule, whether or
+// not the file lists it, and is then listed as proven (section 1.1: the
+// count is spent "unless a cursor of the live generation proves the
+// pair"; D6's B1 on #830); any other takes one of its three, written and
+// synced, with the write number then committed in l's own database.
+// ErrDialLimit, or the save's error, forbids the dial. Only one BeforeDial
+// runs at a time.
 func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 	f.dmu.Lock()
 	defer f.dmu.Unlock()
@@ -149,10 +161,10 @@ func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 		return fmt.Errorf("%w: the sensor's cursor cannot be read: %v", ErrDialLimit, err)
 	}
 	if cur == nil {
-		// A database created again after a loss: Start has written its
-		// pairs' spent marks already, so its first cursor comes after
-		// them (section 1.1, "Spent holds across any number of restarts").
-		if err := l.SaveFirstCursor(ctx); err != nil {
+		// A database created again after a loss: its first cursor comes
+		// after the file's write that holds its pairs' spent marks
+		// (section 1.1, "Spent holds across any number of restarts").
+		if err := f.SaveFirstCursor(ctx, l); err != nil {
 			return fmt.Errorf("%w: the sensor's first cursor was not saved: %v", ErrDialLimit, err)
 		}
 		if cur, err = l.readCursor(ctx); err != nil || cur == nil {
@@ -160,9 +172,10 @@ func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 		}
 	}
 	k := pairKey(t.Addr, t.Pin)
+	proves := !firstCursor(cur) && (cur.Generation == t.Generation || dialAnyCursorProves)
 	f.mu.Lock()
 	p := f.doc.Pairs[k]
-	if p == nil && dialUnlistedFresh {
+	if p == nil && (proves && !proofNeedsListing || dialUnlistedFresh) {
 		p = &pairCount{Sensors: []string{t.SensorID}}
 		f.doc.Pairs[k] = p
 	}
@@ -170,7 +183,6 @@ func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 		f.mu.Unlock()
 		return fmt.Errorf("%w: sensorrun.json does not list %s", ErrDialLimit, k)
 	}
-	proves := !firstCursor(cur) && (cur.Generation == t.Generation || dialAnyCursorProves)
 	switch {
 	case p.Proven || proves:
 		changed := !p.Proven
@@ -199,10 +211,34 @@ func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 	f.mu.Lock()
 	n := f.doc.WriteNo
 	f.mu.Unlock()
-	if err := l.saveWriteNoNow(ctx, n); err != nil && !dialSaveErrIgnored {
+	if err := l.saveWriteNoNow(ctx, n); err != nil && !dialCommitErrIgnored {
 		return fmt.Errorf("sensorlink: the dial's write number was not committed in the sensor's database: %w", err)
 	}
 	return nil
+}
+
+// SaveFirstCursor is the first cursor of l's sensor database when it holds
+// none (enrolment step 3, section 1.3; SL-30): the file is written first,
+// synced, with whatever spent marks Start gave l's pairs, and only then is
+// the first cursor committed, carrying that write's number, so a copy of
+// the file from before that write reads as behind (section 1.1, "Spent
+// holds across any number of restarts"; D6's B2 on #830). A failed write
+// saves no cursor. A database that holds a cursor is left as it is.
+func (f *RunFile) SaveFirstCursor(ctx context.Context, l *Link) error {
+	cur, err := l.readCursor(ctx)
+	if err != nil || cur != nil {
+		return err
+	}
+	var n uint64
+	if !firstCursorBeforeFile {
+		if err := f.write(ctx); err != nil {
+			return fmt.Errorf("sensorrun.json was not written before the first cursor: %w", err)
+		}
+		f.mu.Lock()
+		n = f.doc.WriteNo
+		f.mu.Unlock()
+	}
+	return l.saveFirstCursor(ctx, n)
 }
 
 // Dials is the count of the pair a and pin, and whether the file lists it

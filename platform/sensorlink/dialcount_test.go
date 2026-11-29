@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -86,12 +87,30 @@ func (lr *limitRig) target(gen uint64, a netip.AddrPort, pin string) {
 func (lr *limitRig) enrol(create bool) {
 	lr.t.Helper()
 	t := lr.tgt.Load()
-	if err := lr.l.SaveFirstCursor(bg); err != nil {
+	if err := lr.file.SaveFirstCursor(bg, lr.l); err != nil {
 		lr.t.Fatal(err)
 	}
 	if err := lr.file.RegisterPair(bg, testSensor, t.Addr, t.Pin, create); err != nil {
 		lr.t.Fatal(err)
 	}
+}
+
+// answered saves a cursor of generation gen, as a hello accepted under the
+// target's enrolment does.
+func (lr *limitRig) answered(gen uint64) {
+	lr.t.Helper()
+	if err := lr.l.saveStart(bg, &Cursor{Generation: gen, RunCounter: 5, RunID: testRun}); err != nil {
+		lr.t.Fatal(err)
+	}
+}
+
+// unreadableRestart makes sensorrun.json unreadable, then restarts the node.
+func (lr *limitRig) unreadableRestart() {
+	lr.t.Helper()
+	if err := os.WriteFile(lr.path, []byte("{not json"), 0o600); err != nil {
+		lr.t.Fatal(err)
+	}
+	lr.restartNode()
 }
 
 // dials makes n dials and returns how many reached a TCP connect (the
@@ -146,20 +165,35 @@ func expect(what string, made, want int) error {
 //   - (h) sensorrun.json unreadable at a start: no SYN. Control: a pair
 //     the file does not list read as three dials left (dialUnlistedFresh);
 //   - (i) the count's write made to fail: no SYN. Control: a dial made
-//     when the save failed (dialSaveErrIgnored);
+//     when the save failed (dialSaveErrIgnored). Its second case, the
+//     write number's commit in the sensor's database made to fail after
+//     the file's write: no SYN. Control: a dial made when the commit failed
+//     (dialCommitErrIgnored) (D6's N3 on #830);
 //   - (k) the same address and pin enrolled under another sensor_id: one
 //     count, so no SYN after three. Control: dialUnlistedFresh, with the
 //     pair keyed apart for the second sensor_id as a count per sensor_id is;
-//   - (m) a cursor of the live generation proves the pair, which dials past
-//     three; a cursor of an earlier generation proves nothing. Control: a
-//     cursor of any generation taken as proof (dialAnyCursorProves);
+//   - (m), each case with sensorrun.json unreadable at a start (SL-T23 (m);
+//     D6's B1 and N4 on #830): with the cursor of the live generation, the
+//     pair dials at the ordinary rule, past three, and the proof is in the
+//     file as reopened. Control: the listing read before the proof
+//     (proofNeedsListing), which dials nothing. After a replace naming
+//     another address, with the previous generation's cursor: no SYN to the
+//     new address; and after a rekey at the same address (a revocation's
+//     sequel), with the earlier generation's cursor: no SYN. Control of
+//     both: a cursor of any generation taken as proof (dialAnyCursorProves);
 //   - (o) a run file that is behind (its copy from before the second dial
 //     put back): no SYN. Control: the pairs of a file that is behind kept
-//     (pairsKeptBehind), which dials twice more;
+//     (pairsKeptBehind), which dials twice more. The same with the file
+//     deleted after two dials. Control: a pair the file does not list read
+//     as three dials left (dialUnlistedFresh);
 //   - (p) the sensor's database lost after two dials, with sensorrun.json
 //     kept: no SYN, and a second restart keeps it spent (q). Control: a
 //     lost database's pairs not marked spent (lostDBTrusted), which dials
-//     once more.
+//     once more. Its case with the start's write failing (D6's B2 on #830):
+//     a dial attempt then commits no first cursor, so the file's copy from
+//     before the second dial, put back, reads as behind at the next start:
+//     no SYN. Control: a first cursor committed with no write of the file
+//     first (firstCursorBeforeFile), which dials twice more.
 func TestDialLimit(t *testing.T) {
 	legs := []struct {
 		name    string
@@ -232,6 +266,19 @@ func TestDialLimit(t *testing.T) {
 			}
 			return expect("(i)", made, 0)
 		}},
+		{"(i) the commit fails", &dialCommitErrIgnored, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			// The file's write saves the number too, and ignores a failure;
+			// the commit's own save then fails.
+			lr.cs.failNext(2)
+			made, _ := lr.dials(1)
+			if a := lr.accepted(); a != 0 {
+				return fmt.Errorf("(i) commit: %d SYNs at the sensor's end", a)
+			}
+			return expect("(i) commit", made, 0)
+		}},
 		{"(k) another sensor_id, the same pair", &dialUnlistedFresh, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
 			lr := newLimitRig(t, s)
@@ -250,28 +297,44 @@ func TestDialLimit(t *testing.T) {
 			more, _ := lr.dials(1)
 			return expect("(k)", made+more, 3)
 		}},
-		{"(m) the live generation's cursor proves", &dialAnyCursorProves, func(t *testing.T) error {
+		{"(m) the live generation's cursor, the file unreadable", &proofNeedsListing, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
 			lr := newLimitRig(t, s)
 			lr.enrol(true)
-			c := &Cursor{Generation: 2, RunCounter: 5, RunID: testRun}
-			if err := lr.l.saveStart(bg, c); err != nil {
-				t.Fatal(err)
-			}
-			made, _ := lr.dials(5)
-			if err := expect("(m) live", made, 5); err != nil {
+			lr.answered(2)
+			made, _ := lr.dials(1)
+			lr.unreadableRestart()
+			more, _ := lr.dials(4)
+			if err := expect("(m) live", made+more, 5); err != nil {
 				return err
 			}
-			if _, _, proven := lr.file.Dials(s.addr(), s.pin); !proven {
-				return errors.New("(m): the proof is not kept in the file")
+			if _, listed, proven := OpenRunFile(lr.path).Dials(s.addr(), s.pin); !listed || !proven {
+				return errors.New("(m): the proof is not in sensorrun.json as reopened")
 			}
-			// An earlier generation's cursor proves nothing: a new pair whose
-			// cursor still holds generation 2.
-			s2 := newSensorSide(t, nil)
+			return nil
+		}},
+		{"(m) a replace, the previous generation's cursor", &dialAnyCursorProves, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.answered(2)
+			s2 := newSensorSide(t, nil) // the replace's address and key
 			lr.target(3, s2.addr(), s2.pin)
 			lr.enrol(true)
-			more, _ := lr.dials(4)
-			return expect("(m) earlier generation", more, 3)
+			lr.unreadableRestart()
+			made, _ := lr.dials(4)
+			return expect("(m) replace", made, 0)
+		}},
+		{"(m) a rekey at the same address, the earlier generation's cursor", &dialAnyCursorProves, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.answered(2)
+			lr.target(3, s.addr(), "sha256:"+strings.Repeat("ab", 32)) // the rekey's key
+			lr.enrol(true)
+			lr.unreadableRestart()
+			made, _ := lr.dials(4)
+			return expect("(m) rekey", made, 0)
 		}},
 		{"(o) behind", &pairsKeptBehind, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
@@ -290,6 +353,18 @@ func TestDialLimit(t *testing.T) {
 			more, _ := lr.dials(3)
 			return expect("(o)", more, 0)
 		}},
+		{"(o) deleted", &dialUnlistedFresh, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.dials(2)
+			if err := os.Remove(lr.path); err != nil {
+				t.Fatal(err)
+			}
+			lr.restartNode()
+			more, _ := lr.dials(3)
+			return expect("(o) deleted", more, 0)
+		}},
 		{"(p) the database lost, (q) across restarts", &lostDBTrusted, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
 			lr := newLimitRig(t, s)
@@ -306,6 +381,33 @@ func TestDialLimit(t *testing.T) {
 			lr.restartNode()
 			again, _ := lr.dials(2)
 			return expect("(q)", again, 0)
+		}},
+		{"(p) the database lost, the start's write failing", &firstCursorBeforeFile, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.dials(1)
+			old, err := os.ReadFile(lr.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lr.dials(1)
+			lr.rig.s = openNet(t, 64<<20)
+			lr.cs = &cursorStore{s: lr.rig.s}
+			runFileFault = func() error { return errors.New("test: the disk is full") }
+			defer func() { runFileFault = nil }()
+			lr.restartNode()
+			made, limited := lr.dials(1)
+			runFileFault = nil
+			if made != 0 || limited != 1 {
+				return fmt.Errorf("(p) write failing: %d dials made, %d refused by the limit, want 0 and 1", made, limited)
+			}
+			if err := os.WriteFile(lr.path, old, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lr.restartNode()
+			more, _ := lr.dials(3)
+			return expect("(p) write failing, then the copy put back", more, 0)
 		}},
 	}
 	for _, leg := range legs {
@@ -429,7 +531,10 @@ func (c *stuckConn) Close() error {
 // buffer to a sensor end that has stopped reading holds them, ends within
 // CloseBound plus a margin, and the dial returns. Control: the close as
 // tls.Conn.Close makes it (dialCloseUnbounded), which waits out
-// close_notify's own 5 s write deadline.
+// close_notify's own 5 s write deadline. Its second leg (D6's N5 on #830):
+// the close of the connection Serve is handed, which Serve makes itself,
+// as the node's closeLive and ServeConn's defer do, is bounded the same.
+// Control: Serve handed the TLS connection itself (dialServeBare).
 func TestDialCloseBounded(t *testing.T) {
 	var cur atomic.Pointer[stuckConn]
 	rawConnSeam = func(c net.Conn) net.Conn {
@@ -438,13 +543,21 @@ func TestDialCloseBounded(t *testing.T) {
 		return s
 	}
 	defer func() { rawConnSeam = nil }()
-	run := func() (time.Duration, error) {
+	// run times the dial's own deferred close, or, with inServe, the close
+	// Serve makes of the connection it is handed.
+	run := func(inServe bool) (time.Duration, error) {
 		s := newSensorSide(t, nil)
 		filled := make(chan time.Time, 1)
+		closed := make(chan time.Duration, 1)
 		d, _ := dialFor(t, s, nil, func(c *DialConfig) {
-			c.Serve = func(_ context.Context, _ Peer, _ io.ReadWriter) error {
+			c.Serve = func(_ context.Context, _ Peer, conn io.ReadWriter) error {
 				cur.Load().stuck.Store(true)
-				filled <- time.Now()
+				from := time.Now()
+				filled <- from
+				if inServe {
+					_ = conn.(io.Closer).Close()
+					closed <- time.Since(from)
+				}
 				return errors.New("test: served")
 			}
 		})
@@ -456,6 +569,15 @@ func TestDialCloseBounded(t *testing.T) {
 		case <-time.After(time.Minute):
 			return 0, errors.New("the send buffer did not fill")
 		}
+		if inServe {
+			select {
+			case took := <-closed:
+				<-done
+				return took, nil
+			case <-time.After(time.Minute):
+				return 0, errors.New("Serve's close did not return")
+			}
+		}
 		select {
 		case <-done:
 			return time.Since(from), nil
@@ -464,24 +586,88 @@ func TestDialCloseBounded(t *testing.T) {
 		}
 	}
 	const margin = 2 * time.Second
-	took, err := run()
-	if err != nil {
+	for _, leg := range []struct {
+		name    string
+		inServe bool
+		control *bool
+	}{{"the dial's close", false, &dialCloseUnbounded}, {"Serve's close", true, &dialServeBare}} {
+		t.Run(leg.name, func(t *testing.T) {
+			took, err := run(leg.inServe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took > CloseBound+margin {
+				t.Fatalf("the close took %s, past %s", took, CloseBound+margin)
+			}
+			t.Logf("the close took %s", took)
+			*leg.control = true
+			defer func() { *leg.control = false }()
+			took, err = run(leg.inServe)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took <= CloseBound+margin {
+				t.Fatalf("the control's close took %s, within %s: the leg does not reach close_notify's wait", took, CloseBound+margin)
+			}
+			t.Logf("the control's close took %s", took)
+		})
+	}
+}
+
+// TestFirstCursorNewRunOwesNothing (D6's N6 on #830): a new run's hello
+// over a first cursor (RunFile.SaveFirstCursor) is accepted, and nothing is
+// owed for the first cursor's run: no gap alarm, no owed event, no
+// health event and no state in sensorrun.json names noRun. Control: the
+// first cursor read as a run replaced (firstCursorOwes).
+func TestFirstCursorNewRunOwesNothing(t *testing.T) {
+	run := func() error {
+		s := newSensorSide(t, nil)
+		lr := newLimitRig(t, s)
+		lr.enrol(true)
+		p := lr.dial(enrolment())
+		p.send(hello02())
+		p.ack(0)
+		if c := cursorNow(t, lr.cs); c.RunID != testRun {
+			return fmt.Errorf("the hello's cursor %+v", c)
+		}
+		lr.al.mu.Lock()
+		al := strings.Join(lr.al.list, "\n")
+		lr.al.mu.Unlock()
+		if strings.Contains(al, noRun) {
+			return fmt.Errorf("an alarm names the first cursor's run: %s", al)
+		}
+		lr.mu.Lock()
+		owed := 0
+		for _, w := range lr.owed {
+			if w.RunID == noRun {
+				owed++
+			}
+		}
+		lr.mu.Unlock()
+		if owed != 0 {
+			return fmt.Errorf("%d owed events written for the first cursor's run", owed)
+		}
+		lr.sink.mu.Lock()
+		ev := fmt.Sprint(lr.sink.events)
+		lr.sink.mu.Unlock()
+		if strings.Contains(ev, noRun) {
+			return fmt.Errorf("a health event names the first cursor's run: %.300s", ev)
+		}
+		if b, err := os.ReadFile(lr.path); err != nil || strings.Contains(string(b), noRun) {
+			return fmt.Errorf("sensorrun.json names the first cursor's run (%v)", err)
+		}
+		return nil
+	}
+	if err := run(); err != nil {
 		t.Fatal(err)
 	}
-	if took > CloseBound+margin {
-		t.Fatalf("the close took %s, past %s", took, CloseBound+margin)
+	firstCursorOwes = true
+	defer func() { firstCursorOwes = false }()
+	if err := run(); err == nil {
+		t.Fatal("the control passed")
+	} else {
+		t.Logf("the control fails as it should: %v", err)
 	}
-	t.Logf("the close took %s", took)
-	dialCloseUnbounded = true
-	defer func() { dialCloseUnbounded = false }()
-	took, err = run()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if took <= CloseBound+margin {
-		t.Fatalf("the control's close took %s, within %s: the leg does not reach close_notify's wait", took, CloseBound+margin)
-	}
-	t.Logf("the control's close took %s", took)
 }
 
 // TestCloseBoundedHelper: closeBounded returns once close does, and, when

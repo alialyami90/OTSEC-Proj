@@ -704,7 +704,8 @@ func TestRedialAfterRunComplete(t *testing.T) {
 }
 
 // TestPeerOnlyFromHandshake (D3's B4 on #809; D3's N1 and D6's B2 (b) on
-// #828): no exported function or method of this package has a result that
+// #828; D3's N2 and D6's N11 on #830): no exported function or method of
+// this package, whatever the method's receiver, has a result that
 // holds a Peer, read by holdsPeer, so a chan Peer or a func returning one
 // is refused as a bare Peer is (D4-135 item 7.1.1; D3's N2 on #828, whose
 // mutant, an unexported struct holding a chan Peer and an exported
@@ -721,7 +722,10 @@ func TestRedialAfterRunComplete(t *testing.T) {
 // exported variable set to the handshake's Peer in Dial (D6's N8); an
 // exported struct field of a map of *Peer; an exported channel of Peer; an
 // exported func-typed variable set in Dial to a closure that returns the
-// handshake's Peer; the same in an unexported variable.
+// handshake's Peer; the same in an unexported variable; an exported method
+// returning a Peer on an unexported type that an exported function returns
+// (D3's zzpbox on #830), and the same returning a chan Peer from a field
+// (D6's d6box on #830).
 //
 // What this source check does not cover: a Peer passed out through an
 // interface value (an any, an error or another interface type), through
@@ -740,9 +744,6 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || !fd.Name.IsExported() || fd.Type.Results == nil {
-					continue
-				}
-				if fd.Recv != nil && !ast.IsExported(recvName(fd.Recv.List[0].Type)) {
 					continue
 				}
 				funcs++
@@ -823,7 +824,10 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 				if fd.Recv != nil {
 					in = recvName(fd.Recv.List[0].Type) + "." + in
 				}
-				if fd.Name.IsExported() && fd.Type.Results != nil && (fd.Recv == nil || ast.IsExported(recvName(fd.Recv.List[0].Type))) {
+				// Every exported method, whatever its receiver: one on an
+			// unexported type is called through an exported function that
+			// returns that type (D3's N2 and D6's N11 on #830).
+			if fd.Name.IsExported() && fd.Type.Results != nil {
 					for _, r := range fd.Type.Results.List {
 						if holdsPeer(info.TypeOf(r.Type), peerT, map[types.Type]bool{}) {
 							results = append(results, in)

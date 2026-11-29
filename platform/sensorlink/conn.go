@@ -869,12 +869,14 @@ func (l *Link) saveWriteNoNow(ctx context.Context, n uint64) error {
 	return nil
 }
 
-// SaveFirstCursor is enrolment step 3's first cursor (section 1.3; SL-30):
-// for a sensor whose database holds none, a cursor with no generation and
-// no run, carrying the run file's write number, so that a live enrolment
-// has always had a database with a cursor. It proves no pair and is no
-// position. A database that holds a cursor is left as it is.
-func (l *Link) SaveFirstCursor(ctx context.Context) error {
+// saveFirstCursor is enrolment step 3's first cursor (section 1.3; SL-30),
+// for RunFile.SaveFirstCursor, which writes the run file first: for a
+// sensor whose database holds none, a cursor with no generation and no
+// run, carrying the run file's write number n, or the link's when higher,
+// so that a live enrolment has always had a database with a cursor. It
+// proves no pair and is no position. A database that holds a cursor is
+// left as it is.
+func (l *Link) saveFirstCursor(ctx context.Context, n uint64) error {
 	l.cmu.Lock()
 	defer l.cmu.Unlock()
 	if l.opt.Cursor == nil {
@@ -886,6 +888,7 @@ func (l *Link) SaveFirstCursor(ctx context.Context) error {
 	if l.pos != nil {
 		return nil
 	}
+	l.writeNo = max(l.writeNo, n)
 	c := &Cursor{RunID: noRun, WriteNo: l.writeNo}
 	b, err := l.encode(c)
 	if err != nil {
@@ -1029,8 +1032,8 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	if v.Accept == netobs.HelloNewRun {
 		// CH-15's check for the run the cursor holds runs first, before the
 		// save below overwrites G and D (D5's N9 on #634). A first cursor
-		// (SaveFirstCursor) holds no run, so it owes nothing.
-		if cur != nil && !firstCursor(cur) {
+		// (RunFile.SaveFirstCursor) holds no run, so it owes nothing.
+		if cur != nil && (!firstCursor(cur) || firstCursorOwes) {
 			l.checkGap(cur)
 			// The replaced run's last capture loss and the totals it counts
 			// up to are in the run file before the save forgets them
