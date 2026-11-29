@@ -370,7 +370,10 @@ func TestCollectorNoSensorlinkImport(t *testing.T) {
 	gobin := filepath.Join(os.Getenv("GOROOT"), "bin", "go")
 	if _, err := os.Stat(gobin); err != nil {
 		if gobin, err = exec.LookPath("go"); err != nil {
-			t.Skip("no go tool to list dependencies")
+			// Every runner of this package builds it with the go tool, so
+			// a missing tool is a broken rig, and a skip would count for
+			// nothing.
+			t.Fatal("no go tool to list dependencies")
 		}
 	}
 	deps := func(pkg string) []string {

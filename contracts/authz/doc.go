@@ -319,9 +319,10 @@
 //
 // No product path relays or applies either kind in 0.11 (D4-103 ruling 3):
 // the node's admin relay does not relay them. The collector's pipeline
-// accepts a verified one and keeps nothing of its body (C7-5). The sensor's
-// own verifier (C7-6) and the node's check of the reason (C7-4) are not
-// reached by any product path.
+// accepts a verified one and keeps nothing of its body but the payload's
+// hash in the kept decision, as for every admin kind (C7-5). No product
+// path reaches the node's check of the reason (C7-4); the link agent's
+// check and the sensor's own verifier (C7-6) are not built.
 //
 // Not covered: the approver and the person who changed the relay may be
 // the same. Nothing observes who changed a relay until engineering access

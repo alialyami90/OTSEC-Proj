@@ -462,8 +462,10 @@ func (p *Pipeline) decideAdmin(req *authz.CollectorRequest, a *authz.AdminReques
 	case a.NodeSensorEnrol != nil, a.NodeSensorRevoke != nil:
 		// The node's own action (C7 0.11, C7-5). The collector does not
 		// know the node's sensors: it checks no body field, opens no
-		// connection to a sensor host, and keeps nothing about sensors but
-		// the spent nonce and the kept decision. The acceptance names the
+		// connection to a sensor host, and changes its state only as for
+		// every admin kind: the decision's collector_seq, the spent nonce,
+		// the kept decision (which holds the payload's hash) and the admin
+		// clock. The acceptance names the
 		// payload's hash and no sensor field; the node reads the body it
 		// relayed once the acceptance names it, and makes C7-4's and C8-2's
 		// checks itself, SL-9's among them.
