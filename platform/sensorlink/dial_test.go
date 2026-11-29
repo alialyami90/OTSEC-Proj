@@ -825,9 +825,9 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 					in = recvName(fd.Recv.List[0].Type) + "." + in
 				}
 				// Every exported method, whatever its receiver: one on an
-			// unexported type is called through an exported function that
-			// returns that type (D3's N2 and D6's N11 on #830).
-			if fd.Name.IsExported() && fd.Type.Results != nil {
+				// unexported type is called through an exported function that
+				// returns that type (D3's N2 and D6's N11 on #830).
+				if fd.Name.IsExported() && fd.Type.Results != nil {
 					for _, r := range fd.Type.Results.List {
 						if holdsPeer(info.TypeOf(r.Type), peerT, map[types.Type]bool{}) {
 							results = append(results, in)
