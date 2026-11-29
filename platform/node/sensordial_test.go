@@ -488,6 +488,13 @@ func TestSensorRearm(t *testing.T) {
 	if err := waitLimit(3); err != nil {
 		t.Fatal(err)
 	}
+	// The dialer marks the stretch, then raises the alarm, on its own
+	// goroutine (#830's ubuntu job 141477943874 read between the two).
+	for deadline := time.Now().Add(10 * time.Second); countAlarms(e.st, sensorlink.AlarmDialLimit) == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %s alarm", sensorlink.AlarmDialLimit)
+		}
+	}
 	if n := countAlarms(e.st, sensorlink.AlarmDialLimit); n != 1 {
 		t.Fatalf("%d %s alarms", n, sensorlink.AlarmDialLimit)
 	}

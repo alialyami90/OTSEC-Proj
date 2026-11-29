@@ -313,7 +313,9 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its grant was not written: %v", id, name, err))
 			continue
 		}
-		sd.limit.Store(false)
+		// The stretch of sensor-dial-limit ends at the next dial allowed
+		// (beforeDial), not here: a store here could land after the three
+		// granted dials and leave the next stretch unalarmed.
 	}
 }
 
