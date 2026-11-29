@@ -3149,6 +3149,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: any other row; any builder; any harness, workflow or engine run; any other line of `pins.env`.
 - Uncertainty or safety risks: a row that reads valid on an input that measured nothing lets S5 pass unmeasured; each row's validity therefore names a count the input must reach, not only one it must avoid.
 - Scratch files: `d6-s5rows-*`
+- Result: #810, merged as `945c2c58` at `d0ef3035` (D4-133 items 2.2 and 3).
 
 ### HR25-S5 (D4; D3, D6 and D7 review): S5's measurement on the (i)+A build
 - Objective and rationale: design §2.10 (D3's S5). Option A turns one exception per flow into one per fragment, so a hostile flow can make the engine work harder per octet. D6 pins the metric, the inputs and the ratio (`val-ratio`, `s5-metric`, `s5-runs`, `s5-size`, `s5-inputs`, `builder-s5-7`, `s5-report` in `tests/integration/gt_pcap/resync-conditions.tsv`, as P4-D6-S5ROWS leaves them). D4-132 item 8.5 rules that S5 comes before HR25-B3's fuzz run, so that the fuzz run measures the patch as it will be pinned. Starts after P4-D6-S5ROWS merges.
@@ -3170,3 +3171,48 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: the bound itself; any change to A's patch; the fuzz run; any run over GT-PCAP or D6's cases; any dispatch other than D1's one; any change to D6's rows or builders.
 - Uncertainty or safety risks: CPU time on a shared hosted runner is noisy, which is why the median of seven fresh processes, a header-only subtraction and a sensitivity leg are pinned; a ratio near 5 is reported as it is, not rounded. An input that does not do what it was built to do would measure nothing, so its validity check runs first, and S5 cannot conclude on an input it did not measure. Disclosure: the held-rows rule binds every text; no public text states what the inputs use or avoid, and no protocol detail is put beside the reference to the hold.
 - Scratch files: `d4-hr25s5-*`
+- Result: #812, merged as `ad1f61e9` at `79d3736b` (D4-133 items 2.4 and 5). D1's dispatch, run 46190201054, ended in a harness fault and judged no input; the fix is #817 (D4-133 item 6).
+
+## After D4-133: C13's and SL-9's text after P4-4-DE's first PRs, and a Windows close time (issued 2026-11-29, D4-133)
+
+### P4-4-C13-TEXT2 (D4; D5, D3 and D6 review; records-auditor first): C13's text after #811 and #813
+- Objective and rationale: D4-133 item 8.2, so that C13's text says what the node now does after P4-4-DE's PRs 1 and 2 (R6.1, R6.6). Each item is text, not a minor (D4's 7242369702 on #809 and 7245766868 on #813), and no wire form changes.
+- Owner, and the reviewers: D4, as C13's owner. D5 reviews for the node's behaviour, D3 for the trust boundary, D6 for testability; they start together on the same head (D4-99). `records-auditor` reads it first.
+- Required inputs and dependencies: D4-133 items 4.1, 4.2 and 4.4; D4's comments 7242369702 (#809) and 7245766868 (#813); `docs/phase4/D4-c13-0.2-proposal.md`; `docs/phase4/D5-sensor-node.md` §1.3, §1.4 and §1.14 as merged by #811 and #813; `TestCursorLargestForm` and `TestCursorWorstCaseFits` on `main`.
+- Files or modules each role may modify: D4's C13 documents. Nothing else.
+- Expected interfaces: C13 0.3, unchanged in form. If a sentence would change what a sensor or a node may send or must accept, D4 stops and proposes it on the PR as a minor instead.
+- Deliverable: one records PR from `main`, each item named in the PR body by its source:
+  1. The cursor-size figures under option (c), in CH-18, §11, §12's `MaxLinkCursorBytes` row and §17 row 1, each with its new value and source (D6's B1 on #818): the text form's 2,068 becomes 2,548, and 2,074 with `unclean` in full becomes 2,554 (D4's count, `desk`; D1's 7242751584 item 3 and §1.4); the encoder's 2,006 becomes 2,534 (`TestCursorLargestForm`), and the Unix-nanosecond sentence goes; §11's "up to 2,068 while they are held" becomes what §1.4's "What it costs" states; and the PR says whether C13 also cites the intake's worst case, 2,068 (`TestCursorWorstCaseFits`). The 4,096-byte limit is unchanged.
+  2. Option (A): the `link` row's "`from_utc` = `enrolled_at`" names the enrolment in force when the gap opened, and CH-18's list of what the copy holds gains the standing never-watched gap's `from_utc`.
+  3. CH-45 gains `generation` (absent after a start from a held gap and on `lost` gaps, never used for pairing, absent is not 0); CH-12, CH-16 and the table's `sensor.run-loss` row gain `counted_by: node`.
+- Acceptance tests: each sentence matches the code on `main` by function, which D5 confirms; each figure equals §1.4's or the named test's, with its evidence class; `records-auditor` finds no contradiction with the decision log, `D5-sensor-node.md` or the code; no sentence changes a message's form.
+- Owed: none.
+- Explicit exclusions: any C13 or C4 minor; any code; any other contract.
+- Uncertainty or safety risks: a sentence that reads wider than the code would let a later sensor build rely on behaviour the node does not have. Where the code and a sentence differ, the code is reported, not the sentence kept.
+- Scratch files: `d4-c13text2-*`
+
+### P4-SL9-TEXT (D3; D2 and D6 review; records-auditor first): SL-9's field set
+- Objective and rationale: D4-133 items 4.1 and 8.3. SL-9's asset-address check covers the fields D2 set on #809 (7242382407), with device-reported values excluded because SL-9 fails closed, and D3's growth condition (7242642041). SL-9 in `docs/phase4/D3-sensor-link.md` says only "the address of no asset", and D5's design said "any identity field" (#628).
+- Owner, and the reviewers: D3. D2 reviews for the asset fields, D6 for testability against #813's SL-9 legs; they start together. `records-auditor` reads it first.
+- Required inputs and dependencies: D2's 7242382407 and D3's 7242642041 on #809; #813's `TestSensorAddressNotAsset`; `contracts/asset` (`Asset.Endpoints[].Host`, the `ip_address` attribute, `Observation.Value`); `docs/phase4/D3-sensor-link.md` SL-9 and C8-2's `asset-address` row.
+- Files or modules each role may modify: `docs/phase4/D3-sensor-link.md`. Nothing else.
+- Expected interfaces: C8 0.13 and C1, unchanged.
+- Deliverable: one records PR from `main`: SL-9 and C8-2's `asset-address` row state the field set (each `Endpoints[].Host` except serial, and the `ip_address` attribute's value and each of that attribute's observations' values, as `assetAddrs` in `platform/node/sensorenrol.go` reads them, compared after unmapping and zone removal, on the IP only), what is excluded and why, and that any administrator- or operator-set field that parses as an address joins the set when C1 adds one.
+- Acceptance tests: D6 confirms each stated field and each exclusion against `assetAddrs` by function, and the text or the PR body names those that no leg of `TestSensorAddressNotAsset` shows; `records-auditor` finds no contradiction.
+- Owed: by P4-4-DE PR 3 (D5; D4-133 item 8.5), a leg in which a device-reported attribute (`hostname`, or a vendor attribute) holds the sensor's address and the enrolment is applied with no alarm at load, its control `assetAddrs` reading every attribute; and a leg that shows the `ip_address` attribute's own value read apart from its observations, or, if C1 refuses an asset whose `ip_address` value has no such observation, PR 3 shows that refusal and this leg is not owed (D6's B2 and N3 on #818).
+- Explicit exclusions: any code; any contract change.
+- Uncertainty or safety risks: a field set wider than the code would read as a check the node does not make.
+- Scratch files: `d3-sl9-*`
+
+### P4-NODE-CLOSEWIN (D5; D6 and D3 review): `TestCloseWithStuckSensorResume`'s time on Windows
+- Objective and rationale: D4-133 item 7.2. On `main` at `945c2c58`, `go (windows-latest)` failed `TestCloseWithStuckSensorResume` (`platform/node/sensortest`): "Close did not return within 15s" at 17.4 s, where the named passing runs take 12.02 to 12.90 s, and `closeSensorStores` waits at most `SensorStopTimeout` (10 s). Nothing read so far explains the rest.
+- Owner, and the reviewers: D5. D6 reviews for reliability and the control, D3 only if product code changes. They start together. Starts after P4-4-DE's PR in progress, as D5 runs one task at a time.
+- Required inputs and dependencies: run 46176191130's job log (`go (windows-latest)`, job 141075331541); the baseline from passing `CI-Windows` runs (12.02 s in job 141255333054, 12.53 s in 141118961460, 12.90 s in 141084929311); `storeset_test.go`'s test; `sensormgr.go`'s `closeSensorStores` and `SensorStopTimeout`; F-016 in `docs/verification.md` (Windows store flushes held in `FlushFileBuffers` for 3 s or more); `platform/winsvc`'s stop and its 30 s `WaitHint`; D4-127 item 8.2 and P4-NODE-WINTIME's results (#805).
+- Files or modules each role may modify: `platform/node/` and `platform/node/sensortest/`; product code only if the cause is in it, after its option is agreed on the PR.
+- Expected interfaces: none changes.
+- Deliverable: one PR: where `Close` spends the time past `SensorStopTimeout` on Windows, measured by phase on `CI-Windows` from a stated number of runs, each run's URL given, and either a fix with its control or the test's bound restated from the measured cause, never raised to fit a result, and never raised to absorb an F-016 stall without an option agreed on the PR first. Any restated bound stays below the service's 30 s `WaitHint`.
+- Acceptance tests: the test passes by name in both `go` jobs on the PR's head, with its time reported against the named baseline runs; for a fix, the cause put back and shown failing; for a restated bound, the unbounded wait shown failing under the new bound.
+- Owed: none.
+- Explicit exclusions: the diagnostic's limit; any workflow.
+- Uncertainty or safety risks: a close that does not return is a node that does not stop; the bound must keep that loud.
+- Scratch files: `d5-closewin-*`
