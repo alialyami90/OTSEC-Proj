@@ -359,12 +359,11 @@ func (r *Runtime) loadSensorState(ctx context.Context, st *sensorState) error {
 
 // markUnknown makes the state unknown: the revoked pins and the pins held
 // for a fork stay in force, the enrolments held are set aside, and their
-// generations stay the floor of check 2.
+// generations stay the floor of check 2. It does so at every call, so an
+// enrolment applied while the state was already unknown is set aside by a
+// later gap too (D3's B1 of 7251815832 on #813).
 func (st *sensorState) markUnknown() {
 	f := &st.file
-	if f.Unknown {
-		return
-	}
 	f.Unknown = true
 	if f.ChainGen == nil {
 		f.ChainGen = map[string]uint64{}

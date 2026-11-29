@@ -51,6 +51,54 @@ func TestSensorFoldGapBoundary(t *testing.T) {
 	}
 }
 
+// TestSensorGapAfterRekey (D3's B1 of 7251815832 on #813): with the state
+// unknown, a rekey re-enrols the sensor at generation 2; a sensor.revoked
+// of its new pin is then lost to a gap (the fold's read drops its seq, as
+// a prune past it would). The gap sets the re-enrolment aside: no link is
+// handed it, and the sensor reads as unknown. Control: markUnknown's early
+// return once Unknown is set (the source mutant "if f.Unknown { return }"),
+// under which the revoked enrolment is handed.
+func TestSensorGapAfterRekey(t *testing.T) {
+	e := targetNode(t)
+	if p := e.decide(enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)); p.state != partDone {
+		t.Fatalf("the enrolment: %+v", p)
+	}
+	heldManager(e.r, func() { e.r.smgr.sstate.markUnknown() })
+	b := testPin("b")
+	if p := e.decide(enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin)); p.state != partDone {
+		t.Fatalf("the rekey with the state unknown: %+v", p)
+	}
+	var handed bool
+	heldManager(e.r, func() { _, handed = e.r.smgr.sstate.linkEnrolment(sensorID) })
+	if !handed {
+		t.Fatal("the rekey's enrolment is not handed before the gap")
+	}
+	lost := lastAudit(t, e.r) + 1
+	heldManager(e.r, func() {
+		f := e.r.smgr.sfold
+		read := f.read
+		f.read = func(ctx context.Context, after c5.Seq, max int) ([]c5.Stored, error) {
+			got, err := read(ctx, after, max)
+			return slices.DeleteFunc(got, func(s c5.Stored) bool { return s.Key.Seq == lost }), err
+		}
+	})
+	revokedRecord(t, e.r, b)
+	if lastAudit(t, e.r) != lost {
+		t.Fatalf("the revocation is not at seq %d", lost)
+	}
+	revokedRecord(t, e.r, testPin("after the gap"))
+	sensorStep(t, e.r)
+	var unknown bool
+	heldManager(e.r, func() {
+		_, handed = e.r.smgr.sstate.linkEnrolment(sensorID)
+		unknown = e.r.smgr.sstate.unknownFor(sensorID)
+	})
+	t.Logf("after the gap: handed %v, unknownFor %v", handed, unknown)
+	if handed || !unknown {
+		t.Fatalf("after a gap over the rekey's revocation: handed %v, unknownFor %v", handed, unknown)
+	}
+}
+
 // TestSensorGapAfterFill (D6's B1 of 7251417142 on #813): after F8 moved
 // node-sensors to the head, sensors.json reads again at its old
 // through_seq, with a sensor.revoked of the enrolled pin at a later seq
