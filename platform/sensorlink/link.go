@@ -216,6 +216,9 @@ type Link struct {
 	// lateShortDue: sensor-late-index-short is due, raised by Result
 	// once it has left the link's lock.
 	lateShortDue atomic.Bool
+	// newestRead is the last newest_seq a hello stated in this process,
+	// read only by tailMemOnly, H-11's control (enrol.go).
+	newestRead atomic.Uint64
 	// gmu orders the gap model's changes of the gap open and the record
 	// that waits with their writes (gap.go). It is taken after curMu and
 	// before cmu; the node's tick only tries it.

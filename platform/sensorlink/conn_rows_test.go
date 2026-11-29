@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -1112,6 +1113,45 @@ func TestCursorLargestForm(t *testing.T) {
 	})
 }
 
+// closeOrAck is the node's close reason on p, or "acked <seq>" for its
+// first ack. dialWrap closes p.acks when the node closes the pipe, so a
+// select can take the closed channel while p.done holds the reason; the
+// reason is then read from p.done, never from a nil ack.
+func closeOrAck(t *testing.T, p *peer) string {
+	t.Helper()
+	select {
+	case reason := <-p.done:
+		return reason
+	case a, ok := <-p.acks:
+		if !ok {
+			return p.closed()
+		}
+		p.end()
+		return "acked " + a.Seq
+	case <-time.After(waitBound(t)):
+		t.Fatal("no close and no ack")
+		return ""
+	}
+}
+
+// TestCloseOrAckClosedAcks: with p.acks closed and the reason in p.done,
+// as a close leaves them, closeOrAck returns the reason. Go's select picks
+// uniformly among the ready cases, so 200 rounds take the closed channel
+// in all but 2^-200 of runs. Control: the source mutant that reads
+// a := <-p.acks with no ok check, which panics on the nil ack.
+func TestCloseOrAckClosedAcks(t *testing.T) {
+	for range 200 {
+		c, other := net.Pipe()
+		t.Cleanup(func() { other.Close() })
+		p := &peer{t: t, c: c, acks: make(chan *netobs.Ack), done: make(chan string, 1)}
+		close(p.acks)
+		p.done <- netobs.CloseStateUnread
+		if got := closeOrAck(t, p); got != netobs.CloseStateUnread {
+			t.Fatalf("closeOrAck = %q, want %q", got, netobs.CloseStateUnread)
+		}
+	}
+}
+
 // The cursor's text form (section 1.4, CH-18): every field it fills reads
 // back as written, write_no, the baselines (2b), M (2c), and W, R and the
 // interfaces kept with W (2e-1), W's causes and the gap held for the floor
@@ -1286,16 +1326,7 @@ func TestCursorTextForm(t *testing.T) {
 		}
 		p := r.dial(enrolment())
 		p.send(resume(1, 20))
-		select {
-		case reason := <-p.done:
-			return err, reason
-		case a := <-p.acks:
-			p.end()
-			return err, "acked " + a.Seq
-		case <-time.After(waitBound(t)):
-			t.Fatal("no close and no ack")
-			return nil, ""
-		}
+		return err, closeOrAck(t, p)
 	}
 	if err, reason := oldTag(t); err == nil || reason != netobs.CloseStateUnread {
 		t.Errorf("an sp2 cursor: read %v, the hello %q; want refused and state-unread", err, reason)

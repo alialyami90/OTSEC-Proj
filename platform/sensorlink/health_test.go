@@ -97,6 +97,9 @@ type healthRig struct {
 	gen  *linkGen
 	// idle is the links' idle deadline, zero for rigIdle (conn_fixtures_test.go).
 	idle time.Duration
+	// en, when set, is handed to each new link before its start, as the
+	// node hands its enrolment (SetEnrolment; enrol_test.go).
+	en *Enrolment
 }
 
 func (r *healthRig) idleDeadline() time.Duration {
@@ -126,6 +129,9 @@ func (r *healthRig) restartNoStart() {
 		o.Timeouts.Idle = r.idleDeadline()
 	}
 	r.rig.restart()
+	if r.en != nil {
+		r.l.SetEnrolment(*r.en)
+	}
 }
 
 // linkGen is one link's life: once dead, its stores and stream refuse it.

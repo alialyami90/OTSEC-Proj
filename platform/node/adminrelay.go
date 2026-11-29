@@ -534,11 +534,25 @@ func (s *Scheduler) relayRecord(f *adminFile, req *authz.CollectorRequest, outco
 			if f.kind == authz.KindAssetClearSusp && collectorwire.DecodeStrict(f.signed.Payload, &p) == nil && p.Kind == f.kind && p.AssetClearSusp != nil {
 				rec.Detail += fmt.Sprintf("; clears asset %s suspension %s", p.AssetClearSusp.AssetID, p.AssetClearSusp.Ref)
 			}
+			if sensorRelayKind(f.kind) {
+				// From 0.12 verified names the collector's key set.
+				rec.Verified.KeysDigest = acc.KeysDigest
+				relaySensorFields(&rec, f)
+			}
 		}
 	case audit.OutcomeDenied:
 		code, check := refusalOf(reply)
 		rec.ReasonCode = code
 		rec.Detail = fmt.Sprintf("admin-signed %s refused by the collector, check %s; unverified: %s", f.kind, check, claims)
+	}
+	if relaySensorFieldsAll && sensorRelayKind(f.kind) {
+		relaySensorFields(&rec, f)
+	}
+	if sensorRelayKind(f.kind) && (rec.Claimed != nil || rec.Verified != nil) {
+		rec.Contract = auditSensorContract
+		if relayStamp011 {
+			rec.Contract = audit.ContractID
+		}
 	}
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -548,6 +562,49 @@ func (s *Scheduler) relayRecord(f *adminFile, req *authz.CollectorRequest, outco
 		return c5.Record{}, err
 	}
 	return c5.Record{Stream: AuditStream, Class: c5.ClassAudit, Event: b}, nil
+}
+
+// auditSensorContract is the C8 minor that admits a sensor kind on claimed
+// and verified, and C8-6's sensor fields (0.13). Only the collector.request
+// records of a sensor kind that carry claimed or verified are stamped with
+// it; every other record keeps audit.ContractID (D6's B1 on #809). No
+// product path relays a sensor kind yet: relayKinds lists neither (F-027's
+// gate; P4-4-DE PR 7 widens it).
+const auditSensorContract = "otsec.audit/0.13"
+
+// sensorRelayKind reports whether kind is one of C7 0.11's sensor kinds.
+func sensorRelayKind(kind authz.RequestKind) bool {
+	return kind == authz.KindNodeSensorEnrol || kind == authz.KindNodeSensorRevoke
+}
+
+// Controls of TestSensorKindRecordsStamped013 and TestRelayRecordSensorFields,
+// false in the node: relayStamp011 stamps a sensor kind's records 0.11, and
+// relaySensorFieldsAll writes C8-6's sensor fields on every record of a
+// sensor kind.
+var relayStamp011, relaySensorFieldsAll bool
+
+// relaySensorFields writes C8-6's fields on an allowed, verified
+// collector.request of a sensor kind: Target.sensor_id and a sensor object
+// with the verified body's generation and sensor_spki, and for a revocation
+// its reason and suspect_from. The collector verified these bytes, so the
+// body may be read now. They are never written on an info or denied record
+// (D5-sensor-node.md section 1.3, "Revocation"). A body that does not
+// decode leaves the fields out, and ValidatePending then refuses the record.
+func relaySensorFields(rec *audit.Record, f *adminFile) {
+	var p authz.AdminRequest
+	if collectorwire.DecodeStrict(f.signed.Payload, &p) != nil || p.Kind != f.kind {
+		return
+	}
+	switch {
+	case p.NodeSensorEnrol != nil:
+		b := p.NodeSensorEnrol
+		rec.Target = &audit.Target{SensorID: b.SensorID}
+		rec.Sensor = &audit.Sensor{Generation: b.Generation, SensorSPKI: b.SensorSPKI}
+	case p.NodeSensorRevoke != nil:
+		b := p.NodeSensorRevoke
+		rec.Target = &audit.Target{SensorID: b.SensorID}
+		rec.Sensor = &audit.Sensor{Generation: b.Generation, SensorSPKI: b.SensorSPKI, Reason: string(b.Reason), SuspectFrom: b.SuspectFrom}
+	}
 }
 
 // decided returns the collector's decision on request ID id, if the audit

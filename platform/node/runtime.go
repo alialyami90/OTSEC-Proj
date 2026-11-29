@@ -100,6 +100,9 @@ type Runtime struct {
 	// sensorFailed: the sensor's work panicked and is stopped until a
 	// restart (sensormgr.go).
 	sensorFailed atomic.Bool
+	// sensorFoldBad: a record in the sensor fold cannot be parsed
+	// (sensorenrol.go). Only sensorFoldJoined, a test's control, reads it.
+	sensorFoldBad atomic.Bool
 	// sensorHeld counts the ceiling's refusals of the sensor's health
 	// events, each try of an event once (sensorceiling.go).
 	sensorHeld atomic.Uint64
@@ -169,7 +172,10 @@ func Start(ctx context.Context, cfg *Config, opt RuntimeOptions) (*Runtime, erro
 	if err != nil {
 		return nil, err
 	}
-	consumers = pruneConsumers(consumers)
+	consumers = sensorConsumers(cfg, pruneConsumers(consumers))
+	if err := checkSensorsFileAtStart(cfg); err != nil {
+		return nil, err
+	}
 	if consumers, err = eventBaselineConsumers(cfg, consumers); err != nil {
 		return nil, err
 	}

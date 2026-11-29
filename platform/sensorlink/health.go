@@ -207,6 +207,9 @@ func (h *Health) note(k string) {
 // runLossKey and gapKey are Owed's keys (D4's N4 on #732).
 func runLossKey(run string) string { return EventRunLoss + " " + run }
 
+// tailKey is the pool key of a replace's tail of run (CH-12).
+func tailKey(run string) string { return "tail " + run }
+
 func gapKey(run string, s HeldSpan) string {
 	return strings.Join([]string{EventCoverageGap, run, s.FromUTC, s.ToUTC, s.CutUTC}, " ")
 }
@@ -239,6 +242,17 @@ func (h *Health) WriteOwed(ctx context.Context, o Owed) error {
 	}
 	if p := o.Prior; p != nil && declares(p) {
 		pending = append(pending, runLossKey(o.RunID))
+	}
+	// A replace's tail (CH-12; ReplaceTail): the node's own count, under a
+	// key of its own, so a run whose prior loss was written still has it.
+	if tk := tailKey(o.RunID); o.Tail > 0 && !h.wrote(runLossKey(tk)) && !h.pool.waiting(EventRunLoss, tk) {
+		h.pool.Due(HeldEvent{Name: EventRunLoss, Key: tk, Details: map[string]string{
+			"sensor_id": h.cfg.SensorID, "generation": strconv.FormatUint(o.Generation, 10),
+			"run_counter": strconv.FormatUint(o.RunCounter, 10), "run_id": o.RunID,
+			"records_lost": strconv.FormatUint(o.Tail, 10), "runs_skipped": "0", "counted_by": "node"}})
+	}
+	if o.Tail > 0 {
+		pending = append(pending, runLossKey(tailKey(o.RunID)))
 	}
 	var gaps []HeldSpan
 	if o.Prior != nil {
