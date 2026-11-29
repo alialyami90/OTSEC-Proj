@@ -708,11 +708,14 @@ func TestRedialAfterRunComplete(t *testing.T) {
 // and a Peer's zero value, the only one another package can make, is not
 // valid. In the package's non-test files, the one Peer literal with fields
 // is newPeer's, no statement writes a Peer's field, and newPeer is used
-// once, called by Dial. Controls: an exported constructor of a Peer; an
+// once, called by Dial; and no exported package-level variable or exported
+// struct field has a type that holds a Peer. Controls: an exported constructor of a Peer; an
 // exported variable holding a valid Peer; an exported function returning a
 // map of them; one filling a Peer through a pointer argument; an exported
 // struct with a Peer field, returned by an exported function; a method
-// that sets a Peer's field; newPeer called from a second function.
+// that sets a Peer's field; newPeer called from a second function; an
+// exported variable set to the handshake's Peer in Dial (D6's N8); an
+// exported struct field of a map of *Peer.
 func TestPeerOnlyFromHandshake(t *testing.T) {
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
@@ -745,7 +748,10 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 	if (Peer{}).Valid() {
 		t.Fatal("a zero Peer is valid")
 	}
-	lits, writes, uses, calls := peerRule(t, fset, pkgs)
+	lits, writes, uses, calls, exposed := peerRule(t, fset, pkgs)
+	if len(exposed) != 0 {
+		t.Errorf("exported variables or fields that hold a Peer: %q, want none", exposed)
+	}
 	if !slices.Equal(lits, []string{"Dialer.newPeer"}) {
 		t.Errorf("Peer literals with fields in %q, want in Dialer.newPeer alone", lits)
 	}
@@ -762,8 +768,11 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 // ("Type.method", or "" outside any): each Peer literal with fields, each
 // write to a Peer's field (an assignment, ++ or --, or its address taken),
 // and each use and each call of newPeer. A literal whose type is elided,
-// as in a map's or a slice's, has the type Peer too.
-func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls []string) {
+// as in a map's or a slice's, has the type Peer too. It also returns each
+// exported package-level variable and each exported struct field whose
+// type holds a Peer (D6's N8 on #828), so no handshake's Peer is kept where
+// another package can read it.
+func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls, exposed []string) {
 	t.Helper()
 	p, ok := pkgs["sensorlink"]
 	if !ok || len(pkgs) != 1 {
@@ -836,7 +845,61 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 			})
 		}
 	}
-	return lits, writes, uses, calls
+	sc := pkg.Scope()
+	for _, name := range sc.Names() {
+		switch o := sc.Lookup(name).(type) {
+		case *types.Var:
+			if o.Exported() && holdsPeer(o.Type(), peerT, map[types.Type]bool{}) {
+				exposed = append(exposed, "var "+name)
+			}
+		case *types.TypeName:
+			if st, ok := o.Type().Underlying().(*types.Struct); ok {
+				for f := range st.Fields() {
+					if f.Exported() && holdsPeer(f.Type(), peerT, map[types.Type]bool{}) {
+						exposed = append(exposed, name+"."+f.Name())
+					}
+				}
+			}
+		}
+	}
+	return lits, writes, uses, calls, exposed
+}
+
+// holdsPeer reports whether a value of type ty holds a Peer: is one, or
+// holds one through a pointer, a slice, an array, a map's key or value, a
+// named non-struct type's underlying type, or an unnamed struct's field. A
+// named struct type's fields are read on their own, and a function type
+// holds no Peer value.
+func holdsPeer(ty, peerT types.Type, seen map[types.Type]bool) bool {
+	if types.Identical(ty, peerT) {
+		return true
+	}
+	if seen[ty] {
+		return false
+	}
+	seen[ty] = true
+	switch x := ty.(type) {
+	case *types.Named:
+		if _, ok := x.Underlying().(*types.Struct); ok {
+			return false
+		}
+		return holdsPeer(x.Underlying(), peerT, seen)
+	case *types.Pointer:
+		return holdsPeer(x.Elem(), peerT, seen)
+	case *types.Slice:
+		return holdsPeer(x.Elem(), peerT, seen)
+	case *types.Array:
+		return holdsPeer(x.Elem(), peerT, seen)
+	case *types.Map:
+		return holdsPeer(x.Key(), peerT, seen) || holdsPeer(x.Elem(), peerT, seen)
+	case *types.Struct:
+		for f := range x.Fields() {
+			if holdsPeer(f.Type(), peerT, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func recvName(e ast.Expr) string {
