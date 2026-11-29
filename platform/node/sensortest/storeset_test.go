@@ -256,6 +256,8 @@ func TestSensorModeChangeCapped(t *testing.T) {
 // database collecting. Control: Close waits for the manager without a
 // bound.
 func TestCloseWithStuckSensorResume(t *testing.T) {
+	t0 := time.Now() // d5-closewin: temporary
+	lap := func(what string) { t.Logf("d5-closewin: %s at %dms", what, time.Since(t0).Milliseconds()) }
 	g := newRig(t)
 	stuck := newGate()
 	t.Cleanup(stuck.open)
@@ -264,12 +266,17 @@ func TestCloseWithStuckSensorResume(t *testing.T) {
 			stuck.wait()
 			return prev
 		}})
+	lap("started")
 	r.Tick(bg)
 	stuck.entered(t, "the sensor database's Resume")
+	lap("resume entered")
 	within(t, node.SensorStopTimeout+5*time.Second, "Close", func() error { return r.Close() })
+	lap("closed")
 	r2, _ := g.start(node.SensorSeams{})
 	m := r2.Mode(node.EvidenceDB)
+	lap("restarted")
 	r2.Close()
+	lap("second close")
 	if m != c5.ModeCollecting {
 		t.Fatalf("evidence database after the stop: %s", m)
 	}
@@ -277,6 +284,7 @@ func TestCloseWithStuckSensorResume(t *testing.T) {
 	// test's directory can be removed.
 	stuck.open()
 	eventually(t, "the sensor database closed once the manager stopped", func() bool { return r.Mode(node.NetworkDB) == "" })
+	lap("sensor database closed")
 }
 
 // Section 1.9 item 9, in the manager: a panic on the manager's goroutine
