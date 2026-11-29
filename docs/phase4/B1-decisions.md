@@ -3425,7 +3425,7 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` for the S5 dispat
 - **5. Records.**
   1. Brief HR25-B3 issued (`docs/agent-handoffs.md`, "After D4-134").
   2. D6's N1 on the S5 reading: the record states that the bound is not added (item 2.5).
-  3. P4-4-C13-TEXT2's line on `generation` is corrected: `Health.writeGaps` writes it on `lost` records, as D4 found and records-auditor confirmed on #820.
+  3. P4-4-C13-TEXT2's line on `generation` is corrected: `Health.writeGaps` writes it on `lost` records, as D4 found on #820 and D5 (7252810495) and D3 (7252811543) confirmed there.
 - **6. Next, in order:**
   1. HR25-B3 (D4), then D1's campaign dispatch and a D6 judgement; then the brief for HR-25's runs.
   2. P4-4-DE: #821 (PR 3) in its fix round, merging after D4-133 item 7.3's diagnosis; then PRs 4 to 6.
