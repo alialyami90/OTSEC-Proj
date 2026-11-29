@@ -3433,3 +3433,39 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` for the S5 dispat
   3. #820 (P4-4-C13-TEXT2), waiting on D5's confirm; P4-NODE-CLOSEWIN (D5) after #821.
   4. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-135.
+
+## D4-135: #820, #821, #824, #825, #827 and #828 merged; HR25-B3's smoke run and #823 closed for the pause; PAUSED at the owner's word (D1, 2026-11-29)
+
+Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` for the merges, each on D1's merge check, and `CI-Linux` for HR25-B3's smoke run. Times are UTC. Nothing was run against a device. It follows D4-134.
+
+- **1. The owner's words.** "Pause at a safe check point where all open PRs are closed. Then update handoff. Md" (2026-11-29). D1 started no new work, finished #828, let #823's smoke run end, closed #823 unmerged with its branch kept (item 5), and writes this checkpoint. No PR is open when this entry merges, other than the records PR that carries it.
+- **2. Merged** (each by D1, after D1's merge check on the reviewed head: every check run completed, none failed, was cancelled or timed out in its latest attempt, each expected name has a `success` that GitHub Actions posted, and a skipped run counted for nothing; the twenty `integration-long` legs under `full-ci` for each PR that is not doc-only):
+  1. **#820 (P4-4-C13-TEXT2, D4) as `d258bbe6` at `3c2742ce`,** doc-only, on review: D5 (7253852058), D3 (7253987611) and D6 (7253853283) accept that head; `records-auditor` read it first.
+  2. **#821 (P4-4-DE PR 3, D5) as `7505a219` at `a51357f3`.** D3 (7254053444) and D6 (7254109950) accept that head. It carries D4-133 item 7.3's fix: `WaitSensorStep` waits for the step that serves its own kick (a race from #676), with a control that fails on `main`'s form.
+  3. **#824 (P4-NODE-CLOSEWIN, D5) as `df4337eb` at `d8b3f03f`.** D6 accepts that head (7255433878). Test files only.
+  4. **#825 (P4-4-DE PR 5, D3, with two D6 commits) as `b08841c8` at `556b88d3`.** D6 (7255653805), D2 (7255650172) and D5 (7255650898) accept that head; `c2-old-reader` and `c2-netns` among the successes. D1 authorized the second D6 commit, which touches `docs/verification.md` only to name the renamed test.
+  5. **#827 (P4-4-DE PR 4, a D6 writing instance) as `71ada9af` at `4ab31c00`.** D3 (7256040556) and D5 (7256035934) accept that head.
+  6. **#828 (P4-4-DE PR 6a, D5, with one D6 commit) as `00a6b5c1` at `abd02866`.** D3 (7257718617) and D6 (7257725521) accept that head.
+  7. **`main` after each:** `ci` `success` on every merge above, and `ci-long` `success` on `7505a219`, `b08841c8`, `71ada9af` and `00a6b5c1`. On `df4337eb`, `ci-long` failed in one leg (run 46262448550, job 141344957554): `test_slice_rsyslog_interruptions_e2e.py`, an `assert done == list(FIRST)[:vs6.COUNT]` on the interruptions' order; #824 changed only `platform/node/sensortest` test files, and the same leg passed on the three later pushes (item 7.1.4).
+- **3. P4-4-DE.** PRs 1 to 5 and 6a are merged, unwired. Rulings since D4-134, each on issue #809: #821's owed items placed in PR 6 and PR 7 (7252823737) and the refusal cap's fold in PR 8 (7253984413); **PR 6 split into 6a (the dialer) and 6b (the manager's half of the dial), with 6b's list by name** (7256295909), and one more 6b leg, a bounded close of a dialled link (7256749335). PRs 7 and 8 stay held under D4-133 item 4.1. On #828, D1 stopped the rounds on `TestPeerOnlyFromHandshake`'s source check and recorded its gaps as a risk (7257722488; item 7.1.1).
+- **4. P4-NODE-CLOSEWIN, ruled option (b) with Close's bound at 20 s** (D1's 7254786057, on D5's 7254636920 and D6's 7254780650): 34 samples on `CI-Windows` (runs 46249809806, 46251895196) showed the sensor stop taking exactly `SensorStopTimeout` and Close's own work 77 to 609 ms; the test now checks the stop's give-up by its alarm's time (independent of the disk) and Close within 20 s, failing if the bound reaches the 30 s `WaitHint`. The failure on `945c2c58` is recorded as an F-016-shaped stall, inferred from six tests in four other packages running 15 to 28 s longer in that job, not traced inside Close. This closes D4-133 item 7.2.
+- **5. HR25-B3 (#823), closed unmerged for the pause.**
+  1. Rulings: the smoke workflow triggers only on a push to `smoke/hr25-b3` (7253799891); D6's B2, `cov-seq`'s branch read by its column, `unknown` unless exactly one entry matches (7254367684); D6's rulings on (b), (c), (g) and the site map (7254058885). D2, D3, D6 and D7 accept `68871aed` for their items, D6 subject to the smoke run.
+  2. **The smoke run, 46253557550 at `68871aed`, job `success`, verdict `unknown`** (D1's 7258624730): the three builds took 161.9 minutes (D6's limit 150) and the leak build 54 more; **all 6 campaigns left no result**, so every row and the coverage conditions were withheld as the disclosure rule requires; `lsan-control` reported 8 of 12 seeds under HR-25's options (want 12) and 0 with leaks off; the bit-7 check, the bit-1 control (8 refusals from Zeek's corpus), the site map, `cov-not`, the cov-delete replays and the 2 branch entries for `cov-seq` all met. 0 reports.
+  3. #823 was closed unmerged with `agent/telemetry-hr25-b3` kept at `68871aed`, and `smoke/hr25-b3` was deleted so nothing triggers the smoke workflow. **On resume:** D4 diagnoses the six campaigns with no result (most likely the harness's reading of a campaign's result at 120 s) and the four LSan seeds not reported, restates the time budget from the measured builds (a layout proposed on the PR first, for example a separate build job, which names no target), the reviewers agree it, and D1 pushes the fixed head to `smoke/hr25-b3` after D3's disclosure check.
+- **6. A slip by D1.** A D6 writing instance opened scratch draft PR #826, carrying product-code mutants, to run P4-4-DE PR 4's controls on CI, and closed it with its branch deleted. The owner had approved scratch PRs for #813's probe only (D4-133 item 4.3), and D1's brief did not say so. From now on every brief that may need CI for its controls says that no scratch PR and no push of mutated code is made without the owner's word, asked by D1 each time; #825, #827 and #828's later controls were run locally.
+- **7. Open items.**
+  1. **Recorded as risks:**
+     1. **Owner D5:** `TestPeerOnlyFromHandshake`'s source check does not cover a `Peer` passed out through an interface value, reflection or `unsafe`, nor through an exported function's result type that holds one inside a composite such as `chan Peer` (`returnsPeer` narrower than `holdsPeer`, D3's N2 on #828); the guard it backs is `newPeer`, called only by `Dial`. PR 6b may widen `returnsPeer`.
+     2. **Owner D4, for HR-23's campaign:** `fuzz.sh`'s single-input replay passes no `-artifact_prefix`, so a crashing input would be written outside the private folder (D3's N2 on #823); HR-25's script sets it, and HR-23's files could not change under HR25-B3.
+     3. **Owner D5:** Windows `platform/node` took 687 s on #821's CI and 610 s on #824's, against the 720 s warning (D4-44).
+     4. **Owner D6:** `test_slice_rsyslog_interruptions_e2e.py` failed once on `main` (item 2.7), not reproduced since.
+  2. **Owner D6:** §7 of `docs/phase4/D6-hr25-resync-conditions.md` lags the rows #823 edits (D6's N5 on #823), with #823 on resume.
+  3. **Owner D7:** `docs/release.md` §7.1's C8 0.13 row after #813 (D4-133 item 8.4), still owed.
+  4. **Standing:** D4-133 item 8 and D4-134 item 4.
+- **8. On resume, in order:**
+  1. HR25-B3: reopen #823 and do item 5.3; then merge, D1's campaign dispatch, a D6 judgement, and the brief for HR-25's runs.
+  2. P4-4-DE PR 6b (D5), with item 7.1.1's widening.
+  3. The open items of item 7.
+  4. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-136.

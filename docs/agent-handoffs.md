@@ -3190,6 +3190,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: any C13 or C4 minor; any code; any other contract.
 - Uncertainty or safety risks: a sentence that reads wider than the code would let a later sensor build rely on behaviour the node does not have. Where the code and a sentence differ, the code is reported, not the sentence kept.
 - Scratch files: `d4-c13text2-*`
+- Result: #820, merged as `d258bbe6` at `3c2742ce` (D4-135 item 2.1).
 
 ### P4-SL9-TEXT (D3; D2 and D6 review; records-auditor first): SL-9's field set
 - Objective and rationale: D4-133 items 4.1 and 8.3. SL-9's asset-address check covers the fields D2 set on #809 (7242382407), with device-reported values excluded because SL-9 fails closed, and D3's growth condition (7242642041). SL-9 in `docs/phase4/D3-sensor-link.md` says only "the address of no asset", and D5's design said "any identity field" (#628).
@@ -3217,6 +3218,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: the diagnostic's limit; any workflow.
 - Uncertainty or safety risks: a close that does not return is a node that does not stop; the bound must keep that loud.
 - Scratch files: `d5-closewin-*`
+- Result: #824, merged as `df4337eb` at `d8b3f03f` (D4-135 items 2.3 and 4).
 
 ## After D4-134: HR-25's fuzz run (issued 2026-11-29, D4-134)
 
@@ -3240,3 +3242,4 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: the campaign itself; any change to HR-23's fuzz files or settings; any change to A's patch or a control; any counted run; any detector or C13 change; any device contact.
 - Uncertainty or safety risks: a crash in a build is a potential vulnerability in the parse surface. **Disclosure (binding; HR-23 design §4.6 as on `main`; owner items 18 and 20):** a crash is brought to the owner by its counts; no input, stack or sanitizer line leaves the runner or is kept, unless the owner decides to keep inputs privately; the job publishes only fixed words, counts and pinned hashes, and no summary or step time shows which target found a report. The PR shows by test, each with a named control: the printed summary holds only those when a trace and an input are planted in the private logs, as `test_hr23_fuzz.py` checks for HR-23; the pads, and each run's bound below its pad, for three builds; the withheld rows and coverage conditions for three builds (which class lets the rows print); and that the target stays unseen. The held-rows rule binds every text; no public text states what any input or seed uses or avoids, and no protocol detail is put beside the reference to the hold.
 - Scratch files: `d4-hr25b3-*`
+- Result: #823, closed unmerged for the owner's pause with its branch kept (D4-135 item 5).
