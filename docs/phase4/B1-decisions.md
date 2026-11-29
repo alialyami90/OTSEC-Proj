@@ -3404,7 +3404,7 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
 
 Evidence class: `desk` for the rulings and reviews; `CI-Linux` for the S5 dispatch, which ran Zeek only over S5's own captures; `simulated` for what the dispatch measures. Times are UTC. Nothing was run against a device. It follows D4-133.
 
-- **1. Merged:** #818 (D4-133's records, D1), squash-merged as `3e80a462` at `d1d9b1f8`, doc-only, on D6's acceptance (7252497217); `records-auditor` read it first.
+- **1. Merged:** #818 (D4-133's records, D1), squash-merged as `3e80a462` at `d1d9b1f8`, doc-only, on D6's acceptance (7252497217); `records-auditor` read it first. #819 (P4-SL9-TEXT, D3) as `6a2a5fa5` at `751621aa`, doc-only: D2 (7252879741) and D6 (7252881796) accept that head; `records-auditor` read `7d191887`.
 - **2. S5 concludes, and the bound of `val-R` is not added.** D1's second dispatch, run 46236388974 on `main` at `d1d920df`, concluded `success` with one artifact, `hr25-s5.md` (sha256:418378931ac27f85a506edc7fc39348a0102dc419a2e8d2259e8d3ef732e97bf). A D6 instance read it independently, in a report to D1:
   1. All eight inputs, both baselines, both legs and the header-only capture read valid on both transports, by every clause of `s5-inputs`; every net median is above 0; the header-only median (0.26 s) is subtracted from each median as `s5-metric` states.
   2. **The highest ratio is input (1)'s on both transports: 1.5546 on UDP (27.92 s over 17.96 s) and 1.5965 on TCP (27.38 s over 17.15 s),** against `val-ratio`'s 5; every other input is at most 0.21. The sensitivity leg reads 1.993 on UDP and 1.982 on TCP, against 1.5.

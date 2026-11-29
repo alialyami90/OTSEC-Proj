@@ -3203,6 +3203,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: any code; any contract change.
 - Uncertainty or safety risks: a field set wider than the code would read as a check the node does not make.
 - Scratch files: `d3-sl9-*`
+- Result: #819, merged as `6a2a5fa5` at `751621aa` (D4-134 items 1 and 3.3).
 
 ### P4-NODE-CLOSEWIN (D5; D6 and D3 review): `TestCloseWithStuckSensorResume`'s time on Windows
 - Objective and rationale: D4-133 item 7.2. On `main` at `945c2c58`, `go (windows-latest)` failed `TestCloseWithStuckSensorResume` (`platform/node/sensortest`): "Close did not return within 15s" at 17.4 s, where the named passing runs take 12.02 to 12.90 s, and `closeSensorStores` waits at most `SensorStopTimeout` (10 s). Nothing read so far explains the rest.
