@@ -65,6 +65,7 @@ func (l *Link) SetEnrolment(en Enrolment) {
 // the never-watched gap from its enrolled_at when the node holds no W and
 // no gap stands.
 func (l *Link) Enrol(ctx context.Context, en Enrolment) {
+	l.enrolledCap()
 	if !l.skewOn() {
 		l.SetEnrolment(en)
 		return

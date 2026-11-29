@@ -164,6 +164,11 @@ type sensorManager struct {
 	// parse. Nothing in the product sets it until the wiring (F-027's
 	// gate, PR 8 of #809's split); only tests do.
 	slinks map[string]*sensorlink.Link
+	// fastAt is when the fast path last read admin_dir, on the monotonic
+	// clock, and revokeRefused the revocation requests the collector
+	// refused, by payload hash (sensorrevoke.go).
+	fastAt        time.Duration
+	revokeRefused map[string]bool
 }
 
 // modeCap is when a database's last mode change was recorded and to which
@@ -344,6 +349,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 		return false
 	}
 	if !full {
+		r.stepRevokeFastPath(ctx)
 		more = r.driveSensor(ctx)
 		r.askDrive(more)
 		return true
@@ -364,6 +370,8 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	r.startIntake(ctx)
 	r.stepLinkKey()
 	r.stepSensorState(ctx)
+	r.stepRevokeFastPath(ctx)
+	r.stepRevocations(ctx)
 	r.flushModeChanges(ctx)
 	r.tickRetention(ctx)
 	r.pruneSensorStores(ctx)

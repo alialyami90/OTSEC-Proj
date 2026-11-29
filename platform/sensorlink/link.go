@@ -76,6 +76,10 @@ type Options struct {
 	BacklogTie time.Duration
 	// BlindAfter is blind_after_s (CH-31); zero is DefaultBlindAfter.
 	BlindAfter time.Duration
+	// Refused writes sensor.link_refused (refused.go; C8-4): the node's
+	// audit writer. Without it the cap counts every refusal, and nothing
+	// is written.
+	Refused func(ctx context.Context, r Refusal) error
 	// Health is the sensor's health events (health.go): with it, Owed
 	// defaults to its WriteOwed, the heartbeat baselines are judged, and
 	// the pool's alarms make their event due.
@@ -226,6 +230,9 @@ type Link struct {
 	// blind is the blindness alarms' state (blind.go), under its own leaf
 	// lock.
 	blind blindState
+	// rcap is sensor.link_refused's cap (refused.go), under its own lock,
+	// held across the record's write.
+	rcap refusalCap
 }
 
 // New makes a link. The unresolved budget starts empty (D5-c5-0.9 section 4).

@@ -106,7 +106,15 @@ type watch struct {
 	// en is the enrolment the node handed the link (enrol.go): its
 	// enrolled_at bounds a gap while no W is held, and each gap carries
 	// its generation at the open.
-	en        Enrolment
+	en Enrolment
+	// revokedGen is the generation in force at the last revocation's
+	// close (revoke.go), in memory only: a revoked gap ends only under a
+	// later one.
+	revokedGen uint64
+	// connGen is the highest generation a connection was served under in
+	// this process, so a revocation's gap is held to it even when no
+	// enrolment was handed.
+	connGen   uint64
 	w, wAt, r time.Time
 	wSeq      uint64
 	// run is the run kept's values belong to.
@@ -416,6 +424,15 @@ func (l *Link) place(cn *conn, h *netobs.Heartbeat, late bool) {
 		switch {
 		case g.causes&gapCauseBit(CauseSensorFailed) != 0:
 			return // nothing closes it in this process
+		case g.causes&gapCauseBit(CauseRevoked) != 0:
+			// Only the first current heartbeat, showing capture, of a run
+			// under a later generation ends it, and always unwatched
+			// (CH-45; SL-16).
+			if cn.en.Generation <= wt.revokedGen || !capture {
+				return
+			}
+			s.closeStartCapped(g, wall)
+			s.closeLocked(revokedChainCloses, wall)
 		case g.causes&gapCauseBit(CauseSilent) != 0 && lateness >= HeartbeatGapMax && !gapSilentEndsAtCurrent:
 			return // the silence's cause has not ended
 		case g.causes&gapCauseBit(CauseBlind) != 0:
