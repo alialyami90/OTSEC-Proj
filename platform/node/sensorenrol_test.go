@@ -17,6 +17,7 @@ import (
 	"otsec.local/otsec/contracts/asset"
 	"otsec.local/otsec/contracts/audit"
 	"otsec.local/otsec/contracts/authz"
+	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/modules/security/linkkey"
 	"otsec.local/otsec/modules/security/nodekey"
@@ -45,6 +46,8 @@ type enrolNode struct {
 	st  *Status
 	// assets are added to the configuration's decoded assets at each start.
 	assets []asset.Asset
+	// seams are the sensor seams of each start.
+	seams SensorSeams
 }
 
 // enrolConfig is a node with a scheduled SER read and the network_sensor
@@ -117,7 +120,7 @@ func (e *enrolNode) start(t *testing.T) {
 	t.Helper()
 	c := parse(t, e.nc)
 	c.assets = append(c.assets, e.assets...)
-	e.r, e.st = startSeams(t, c, e.dir, SensorSeams{})
+	e.r, e.st = startSeams(t, c, e.dir, e.seams)
 	if e.key != nil {
 		heldManager(e.r, func() { e.r.smgr.linkKey = e.key })
 	}
@@ -769,13 +772,14 @@ func TestSensorAddressNotAsset(t *testing.T) {
 // The same Began holds when sensors.json is lost and the fold derives it
 // from the chain. Control: the carry-over decided from the renew's reason
 // and pin alone, which carries run 5 over, so the node-hello names it and
-// the new run closes run-regressed. Its other parts: no
-// sensor.link_refused (PR 3), the pair's proof (PR 6); the owed marks are
-// sensorlink's TestCarryOverOwedMarks.
+// the new run closes run-regressed and writes sensor.link_refused
+// (run_regressed). H-8 (ii) (PR 3): no sensor.link_refused is written, the
+// link writing through the node's writer. Its other parts: the pair's proof
+// (PR 6); the owed marks are sensorlink's TestCarryOverOwedMarks.
 func TestCarryOverStartGeneration(t *testing.T) {
 	run := func() error {
 		e := newEnrolNode(t, nil)
-		h := newHandLink(t, e)
+		h := newHandLinkRefused(t, e)
 		a, b := testPin("a"), testPin("b")
 		if p := e.decide(enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin)); p.state != partDone {
 			return fmt.Errorf("enrolment 1: %+v", p)
@@ -800,7 +804,16 @@ func TestCarryOverStartGeneration(t *testing.T) {
 			return err
 		}
 		if r := h.serve(e.enrolment(t), handHello(3, 1, handRun6, 1, 5, true)); r != "" {
-			return fmt.Errorf("the first hello under generation 3 closed %q; want it accepted as a new run", r)
+			var codes []string
+			for _, rec := range auditRecords(t, e.r) {
+				if rec.Action == audit.ActionSensorLinkRefused {
+					codes = append(codes, rec.ReasonCode)
+				}
+			}
+			return fmt.Errorf("the first hello under generation 3 closed %q, and sensor.link_refused %v was written; want it accepted as a new run", r, codes)
+		}
+		if codes := refusedCodes(t, e); len(codes) != 0 {
+			return fmt.Errorf("sensor.link_refused %v written", codes)
 		}
 		e.r.Close()
 		if err := os.Remove(filepath.Join(e.nc.Store.Dir, SensorsFileName)); err != nil {
@@ -814,6 +827,41 @@ func TestCarryOverStartGeneration(t *testing.T) {
 		return nil
 	}
 	withControl(t, "enrolReasonAlone", &enrolReasonAlone, run)
+	// H-8 (ii)'s own check under the control (D6's B5 on #821): past the
+	// handed enrolment, the first hello under generation 3 closes
+	// run-regressed and writes the record.
+	enrolReasonAlone = true
+	defer func() { enrolReasonAlone = false }()
+	e := newEnrolNode(t, nil)
+	h := newHandLinkRefused(t, e)
+	a, b := testPin("a"), testPin("b")
+	for _, d := range []sensorDecision{enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin), enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin),
+		enrolDecision(42, "3", b, authz.SensorEnrolRenew, e.pin)} {
+		if d.Body.Generation == "2" {
+			if r := h.serve(e.enrolment(t), handHello(1, 5, handRun5, 1, 20, true)); r != "" {
+				t.Fatalf("run 5's hello under generation 1 closed %q", r)
+			}
+		}
+		if p := e.decide(d); p.state != partDone {
+			t.Fatalf("enrolment %s: %+v", d.Body.Generation, p)
+		}
+	}
+	r := h.serve(e.enrolment(t), handHello(3, 1, handRun6, 1, 5, true))
+	if codes := refusedCodes(t, e); r != netobs.CloseRunRegressed || fmt.Sprint(codes) != fmt.Sprint([]string{audit.RefusedRunRegressed}) {
+		t.Fatalf("control enrolReasonAlone: the first hello under generation 3 closed %q and wrote %v; want run-regressed and the run_regressed record", r, codes)
+	}
+	t.Logf("control enrolReasonAlone fails at H-8 (ii)'s own check: closed %q, sensor.link_refused [%s]", r, audit.RefusedRunRegressed)
+}
+
+// refusedCodes are the reason codes of the chain's sensor.link_refused.
+func refusedCodes(t *testing.T, e *enrolNode) (codes []string) {
+	t.Helper()
+	for _, rec := range auditRecords(t, e.r) {
+		if rec.Action == audit.ActionSensorLinkRefused {
+			codes = append(codes, rec.ReasonCode)
+		}
+	}
+	return codes
 }
 
 // TestRenewCarriesPosition (section 1.3): a renew with the pin unchanged
@@ -1114,4 +1162,166 @@ func TestSensorStateOldFile(t *testing.T) {
 		return nil
 	}
 	withControl(t, "sensorOldFileFolded", &sensorOldFileFolded, run)
+}
+
+// slAttrAsset is slAsset with the ip_address attribute's value ip, apart
+// from its observations, which state other, and with a hostname attribute
+// whose value is hostname, reported by the device: observed simulated
+// through simulator-session, a device read on the asset's simulated telnet
+// endpoint, as sel-2731m-snmpv3.json's hostname is (D6's B6 on #821).
+func slAttrAsset(t *testing.T, id, ip, other, hostname string) asset.Asset {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "contracts", "asset", "testdata", "valid", "sel-751-address-only.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["asset_id"] = id
+	raw["endpoints"].([]any)[0].(map[string]any)["host"] = "192.0.2.21"
+	attrs := raw["attributes"].([]any)
+	for _, at := range attrs {
+		m := at.(map[string]any)
+		if m["name"] != asset.AttrIPAddress {
+			continue
+		}
+		m["value"] = ip
+		if ip != other {
+			// Two sources that disagree, neither operator-declared, and
+			// neither the value: C1's conflicting form.
+			m["confidence"] = "conflicting"
+			m["observations"] = []any{
+				map[string]any{"value": other, "evidence_class": "documented",
+					"source": map[string]any{"method": "document", "ref": "commissioning-sheet-08", "observed_at": "2026-10-25T09:00:00Z", "kind": "operator"}},
+				map[string]any{"value": "192.0.2.22", "evidence_class": "inferred",
+					"source": map[string]any{"method": "derived", "ref": "commissioning-sheet-08", "observed_at": "2026-10-25T09:05:00Z", "kind": "operator"}}}
+		}
+	}
+	if hostname != "" {
+		attrs = append(attrs, map[string]any{"name": asset.AttrHostname, "value": hostname, "confidence": "single-source",
+			"observations": []any{map[string]any{"value": hostname, "evidence_class": "simulated",
+				"source": map[string]any{"method": "simulator-session", "ref": "6f1c2b9e-3d4a-4c1e-9b7a-2f0e8d5c1a30", "observed_at": "2026-10-24T09:15:00.5Z",
+					"span": map[string]any{"offset": 260, "length": len(hostname)}, "kind": "device-read",
+					"read": map[string]any{"transport": "telnet", "operation": "sel.id"}}}}})
+		raw["attributes"] = attrs
+	}
+	nb, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := asset.Decode(nb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// TestSensorAddressAttributes (D6's B2 on #818, D4-133 item 8.5; SL-9 as
+// D2's set gives it): a device-reported attribute, hostname, that holds the
+// sensor's address is not an asset's address, so the enrolment is applied
+// and no sensor-address-is-asset is raised at load (control: every
+// attribute read); and the ip_address attribute's own value is read apart
+// from its observations, which state another address, so an enrolment at
+// that value is denied (asset_address) (control: the value left out).
+func TestSensorAddressAttributes(t *testing.T) {
+	const id = "3c8e5f21-9d40-4b6c-8f32-8d5e1e7b9c24"
+	t.Run("device-reported hostname", func(t *testing.T) {
+		withControl(t, "addrAllAttrs", &addrAllAttrs, func() error {
+			e := newEnrolNode(t, nil)
+			a := slAttrAsset(t, id, "192.0.2.21", "192.0.2.21", "192.0.2.80")
+			heldManager(e.r, func() { e.r.cfg.assets = append(e.r.cfg.assets, a) })
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.80:8443"
+			if p := e.decide(d); p.state != partDone {
+				return fmt.Errorf("the enrolment: %+v", p)
+			}
+			e.assets = []asset.Asset{a}
+			e.restart(t)
+			runSent(t, e.r)
+			if n := countAlarms(e.st, AlarmSensorAddressIsAsset); n != 0 {
+				return fmt.Errorf("%d %s alarms at load; want none", n, AlarmSensorAddressIsAsset)
+			}
+			return nil
+		})
+	})
+	t.Run("ip_address value apart from its observations", func(t *testing.T) {
+		withControl(t, "addrNoValue", &addrNoValue, func() error {
+			e := newEnrolNode(t, nil)
+			a := slAttrAsset(t, id, "192.0.2.90", "192.0.2.21", "")
+			heldManager(e.r, func() { e.r.cfg.assets = append(e.r.cfg.assets, a) })
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.90:8443"
+			p := e.decide(d)
+			if recs := e.enrolled(t); p.state != partRefused || len(recs) != 1 || recs[0].ReasonCode != audit.DeniedAssetAddress {
+				return fmt.Errorf("%+v, records %d", p, len(recs))
+			}
+			return nil
+		})
+	})
+}
+
+// TestSensorAddressSSHEndpoint (D3 on #819; SL-9): an asset whose endpoint
+// is on SSH, not telnet, and whose host is the sensor's address is the
+// asset's address: an enrolment at it is denied (asset_address), and one
+// held is alarmed at load. Control: only telnet endpoints read.
+func TestSensorAddressSSHEndpoint(t *testing.T) {
+	a := slAsset(t, "3c8e5f21-9d40-4b6c-8f32-8d5e1e7b9c24", "192.0.2.21", "192.0.2.21")
+	a.Endpoints = append(a.Endpoints, sshEndpoint(t, "192.0.2.95"))
+	t.Run("enrolment", func(t *testing.T) {
+		withControl(t, "addrTelnetOnly", &addrTelnetOnly, func() error {
+			e := newEnrolNode(t, nil)
+			heldManager(e.r, func() { e.r.cfg.assets = append(e.r.cfg.assets, a) })
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.95:8443"
+			p := e.decide(d)
+			if recs := e.enrolled(t); p.state != partRefused || len(recs) != 1 || recs[0].ReasonCode != audit.DeniedAssetAddress {
+				return fmt.Errorf("%+v, records %d", p, len(recs))
+			}
+			return nil
+		})
+	})
+	t.Run("load", func(t *testing.T) {
+		withControl(t, "addrTelnetOnly", &addrTelnetOnly, func() error {
+			e := newEnrolNode(t, nil)
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.95:8443"
+			if p := e.decide(d); p.state != partDone {
+				return fmt.Errorf("the enrolment: %+v", p)
+			}
+			e.assets = []asset.Asset{a}
+			e.restart(t)
+			runSent(t, e.r)
+			if n := countAlarms(e.st, AlarmSensorAddressIsAsset); n != 1 {
+				return fmt.Errorf("%d %s alarms; want 1", n, AlarmSensorAddressIsAsset)
+			}
+			return nil
+		})
+	})
+}
+
+// sshEndpoint is an SSH endpoint at host, decoded as C1 decodes an asset
+// that holds it.
+func sshEndpoint(t *testing.T, host string) asset.Endpoint {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "contracts", "asset", "testdata", "valid", "sel-751-address-only.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	ep := raw["endpoints"].([]any)[0].(map[string]any)
+	ep["id"], ep["transport"], ep["host"], ep["port"] = "port2-ssh", "ssh", host, 22
+	nb, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := asset.Decode(nb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Endpoints[0]
 }

@@ -45,6 +45,9 @@ type runFileSensor struct {
 	// item 5; watch.go), the bound of a start whose cursor holds no W
 	// (gapstart.go).
 	Copy string `json:"w_r_copy,omitempty"`
+	// Refused is C8-5's last record time for each generation and code
+	// (refused.go), written with each record.
+	Refused map[string]string `json:"refused,omitempty"`
 }
 
 type transmitState struct {
@@ -203,6 +206,10 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 		cause = "lost"
 	case !f.missing && f.doc.WriteNo < top:
 		cause = "behind"
+	}
+	if cause != "" && refusalFileFatal {
+		f.mu.Unlock()
+		return fmt.Errorf("sensorlink: sensorrun.json is %s", cause) // the control: the start fails
 	}
 	doc := f.doc
 	if cause != "" && cause != "behind" {

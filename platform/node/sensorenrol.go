@@ -28,8 +28,8 @@ import (
 // records, and the manager's decision on one enrolment. Not wired (F-027's
 // gate): nodeActKinds lists no sensor kind, so no product code hands the
 // manager a decision; only this package's tests call decideEnrol. Nothing
-// here dials. Revocation, the refusal records and the dialer are PRs 3 and
-// 6 of #809's split.
+// here dials. Revocation and the refusal records are sensorrevoke.go's (PR
+// 3), and the dialer is PR 6's.
 
 const (
 	// SensorsFileName is the sensor state's checkpoint, in the store
@@ -118,6 +118,12 @@ type sensorsFile struct {
 	// ChainGen is, for an unknown state, the highest generation of each
 	// sensor_id the node has seen; check 2 then needs one above it.
 	ChainGen map[string]uint64 `json:"chain_generation,omitempty"`
+	// OwedRevoked are the sensor.revoked records owed, each with its
+	// applied_at (C8-3; sensorrevoke.go), and RevokeDecided the last
+	// MaxSensorDecided revocations recorded, so that one is never written
+	// twice after a kill.
+	OwedRevoked   []owedRevoke    `json:"owed_revoked,omitempty"`
+	RevokeDecided []sensorDecided `json:"revoke_decided,omitempty"`
 }
 
 // sensorState is the manager's copy of the sensor state.
@@ -141,6 +147,13 @@ type sensorState struct {
 	at c5.Seq
 	// addrAlarm: AlarmSensorAddressIsAsset was raised at this start.
 	addrAlarm bool
+	// early are the revocations decided before sensors.json was read,
+	// joined to it at the load (sensorrevoke.go); held are the sensors the
+	// fast path holds, by sensor_id, to the pin, and heldBy the body of
+	// each admin-request file that gives a hold, by the file's name.
+	early  []owedRevoke
+	held   map[string]string
+	heldBy map[string]authz.NodeSensorRevokeBody
 }
 
 func newSensorsFile() sensorsFile {
@@ -164,6 +177,16 @@ func newSensorsFile() sensorsFile {
 var sensorsConsumerEverywhere, sensorsConsumerOff, sensorsFileFatal, sensorOldFileFolded bool
 var enrolNoLookup, enrolApplyFirst, enrolDenyNoKey, enrolReasonAlone, enrolBeganAlways, enrolCheckOrder bool
 var addrNoUnmap, addrHostsOnly, addrCheckOff bool
+
+// Controls of D6's B2 on #818 (D4-133 item 8.5), each false in the node:
+// addrAllAttrs reads every attribute's value and observations, the
+// device-reported ones included; addrNoValue leaves out the ip_address
+// attribute's own value, reading its observations alone.
+var addrAllAttrs, addrNoValue bool
+
+// addrTelnetOnly, false in the node, reads only telnet endpoints' hosts
+// (D3 on #819's control).
+var addrTelnetOnly bool
 
 // Controls of the fold's tests, each false in the node:
 // sensorCursorHeldAtFill holds the fold's cursor at a record it cannot
@@ -349,6 +372,8 @@ func (r *Runtime) loadSensorState(ctx context.Context, st *sensorState) error {
 		}
 	}
 	st.file, st.loaded, st.prev = f, true, f.ThroughSeq
+	st.joinEarly()
+	r.stepAppliedAtStep(ctx, st)
 	r.smgr.sfold.through = c5.Seq(f.ThroughSeq)
 	if len(first) == 1 && uint64(first[0].Key.Seq) > f.ThroughSeq+1 && !sensorOldFileFolded {
 		st.markUnknown()
@@ -397,6 +422,20 @@ func (st *sensorState) apply(rec *audit.Record) {
 		}
 	case audit.ActionSensorRevoked:
 		st.revoke(rec.Sensor.SensorSPKI)
+		st.revokeDecided(sensorDecided{DecisionSeq: rec.Sensor.DecisionSeq, PayloadSHA256: rec.Sensor.PayloadSHA256, Outcome: rec.Outcome})
+	}
+}
+
+func (st *sensorState) revokeDecided(d sensorDecided) {
+	f := &st.file
+	if slices.ContainsFunc(f.RevokeDecided, func(e sensorDecided) bool {
+		return e.DecisionSeq == d.DecisionSeq && e.PayloadSHA256 == d.PayloadSHA256
+	}) {
+		return
+	}
+	f.RevokeDecided = append(f.RevokeDecided, d)
+	if len(f.RevokeDecided) > MaxSensorDecided {
+		f.RevokeDecided = slices.Clone(f.RevokeDecided[len(f.RevokeDecided)-MaxSensorDecided:])
 	}
 }
 
@@ -536,7 +575,7 @@ func (st *sensorState) linkEnrolment(id string) (sensorlink.Enrolment, bool) {
 		return sensorlink.Enrolment{}, false
 	}
 	e := st.file.Sensors[id]
-	if e == nil || e.State != sensorLive {
+	if _, held := st.held[id]; e == nil || e.State != sensorLive || held || st.revokedPin(e.SensorSPKI) {
 		return sensorlink.Enrolment{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, e.EnrolledAt)
@@ -647,7 +686,7 @@ func assetAddrs(assets []asset.Asset) map[netip.Addr]string {
 	}
 	for _, a := range assets {
 		for _, ep := range a.Endpoints {
-			if ep.Transport != asset.Serial {
+			if ep.Transport != asset.Serial && (!addrTelnetOnly || ep.Transport == asset.Telnet) {
 				add(ep.Host, "asset "+a.AssetID+" endpoint "+ep.ID)
 			}
 		}
@@ -655,10 +694,12 @@ func assetAddrs(assets []asset.Asset) map[netip.Addr]string {
 			continue
 		}
 		for _, at := range a.Attributes {
-			if at.Name != asset.AttrIPAddress {
+			if at.Name != asset.AttrIPAddress && !addrAllAttrs {
 				continue
 			}
-			add(at.Value, "asset "+a.AssetID+" ip_address")
+			if !addrNoValue {
+				add(at.Value, "asset "+a.AssetID+" ip_address")
+			}
 			for _, o := range at.Observations {
 				add(o.Value, "asset "+a.AssetID+" ip_address observation")
 			}
@@ -722,8 +763,8 @@ type sensorDecision struct {
 //     that write fails, nothing is applied and the part is pending.
 //
 // Not wired: step 1 (policy.apply for a new key set) is the relay's in PR
-// 7, step 3 (the sensor's database and first cursor) and step 6's dial are
-// PR 6's, and step 5's close is PR 3's (M-9).
+// 7, and step 3 (the sensor's database and first cursor) and step 6's dial
+// are PR 6's. Step 5's close is closeForEnrolment (M-9).
 func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 	m := r.smgr
 	st := m.sstate
@@ -781,8 +822,29 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 		return adminPart{state: partPending, detail: "not applied: " + err.Error()}
 	}
 	r.saveSensorState(ctx, st, true)
+	r.closeForEnrolment(ctx, d.Body)
 	r.handEnrolment(ctx, st, d.Body)
 	return adminPart{state: partDone}
+}
+
+// Controls of M-9's enrolment legs, each false in the node: enrolKeepConn
+// keeps the old connection open; enrolClosePinOnly closes it only when the
+// pin changes.
+var enrolKeepConn, enrolClosePinOnly bool
+
+// closeForEnrolment is step 5 (CH-37; SL-6, SL-R6): the sensor's open
+// connection closes with enrolment, whatever the enrolment's reason, a
+// renew with the pin unchanged included, and its read loop is waited for,
+// so the old pin takes no record after the decision; and from then on the
+// link refuses a connection under a generation below the new one (D3's B1
+// on #821).
+func (r *Runtime) closeForEnrolment(ctx context.Context, b authz.NodeSensorEnrolBody) {
+	l := r.smgr.slinks[b.SensorID]
+	if l == nil || enrolKeepConn || enrolClosePinOnly && b.Reason == authz.SensorEnrolRenew {
+		return
+	}
+	gen, _ := strconv.ParseUint(b.Generation, 10, 64) // checked by Validate
+	_, _ = l.Superseded(ctx, gen)
 }
 
 // check makes C8-2's seven checks in its order, so one request has one
@@ -819,7 +881,7 @@ func (st *sensorState) check(d sensorDecision, nodePin string, assets map[netip.
 		return audit.DeniedGeneration
 	}
 	// (3) revoked-key, under any sensor_id.
-	if slices.Contains(f.RevokedPins, b.SensorSPKI) {
+	if st.revokedPin(b.SensorSPKI) {
 		return audit.DeniedRevokedKey
 	}
 	// (4) forked-key, the pins held for a fork kept through an unknown
