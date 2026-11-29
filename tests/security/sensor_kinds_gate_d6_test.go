@@ -343,11 +343,11 @@ func d6GateShow(recs []*audit.Record) string {
 // The node acts on its part of an accepted node.baseline_ack only on an
 // acceptance that is numbered, names the request and its signed bytes, and
 // is numbered above the high mark. Four legs answer otherwise, and in each
-// the node writes no config.baseline_acknowledged and shows no part done.
-// The fifth, a verified acceptance, shows that the test sees the act: one
-// config.baseline_acknowledged by the verified person, naming the payload
-// and the decision. Each negative leg's control is a node with that check
-// removed wherever it is made (the PR body).
+// the node writes no config.baseline_acknowledged and shows the leg's own
+// state and node part. The fifth, a verified acceptance, shows that the test
+// sees the act: one config.baseline_acknowledged by the verified person,
+// naming the payload and the decision. Each negative leg's control is a node
+// with that check removed wherever it is made (the PR body).
 func TestD6NodeActsOnlyOnVerifiedAcceptance(t *testing.T) {
 	kinds := append([]authz.RequestKind{authz.KindNodeBaselineAck}, d6SensorKinds...)
 	for _, leg := range []string{d6LegRefused, d6LegUnnamed, d6LegOther, d6LegTainted} {
@@ -361,25 +361,24 @@ func TestD6NodeActsOnlyOnVerifiedAcceptance(t *testing.T) {
 			if acts := g.acts(authz.KindNodeBaselineAck); len(acts) != 0 {
 				t.Errorf("node.baseline_ack: the node acted on a %s reply: %s", leg, d6GateShow(acts))
 			}
-			if s.NodePart == "done" || s.NodePart == "nothing" {
-				t.Errorf("node.baseline_ack: node part %q on a %s reply: %+v", s.NodePart, leg, s)
+			// Each leg's state and node part, compared for equality, so that a
+			// part state renamed or changed cannot pass unseen (D5's N1 on
+			// #827). A refusal has no node part; an acceptance that does not
+			// name the request stays pending, its alarm raised when it was
+			// recorded. The tainted leg's part is refused, which the design
+			// defines as an acceptance the node never acts on, not even after
+			// a reinstall clears the hold (AdminRequestStatus.NodePart,
+			// relayEntry.Tainted). No leg reinstalls: that is the design's
+			// meaning of refused, not something this test drives.
+			want := map[string][2]string{
+				d6LegRefused: {"refused", ""}, d6LegUnnamed: {"accepted", "pending"},
+				d6LegOther: {"accepted", "pending"}, d6LegTainted: {"accepted", "refused"},
+			}[leg]
+			if s.State != want[0] || s.NodePart != want[1] {
+				t.Errorf("node.baseline_ack: status %+v, want state %q and node part %q", s, want[0], want[1])
 			}
-			switch leg {
-			case d6LegRefused:
-				if s.State != "refused" {
-					t.Errorf("node.baseline_ack: status %+v, want refused", s)
-				}
-			case d6LegUnnamed, d6LegOther:
-				if s.State != "accepted" || !g.alarm(node.AlarmAdminAcceptanceInvalid) {
-					t.Errorf("node.baseline_ack: status %+v, alarm %s raised %t; want accepted and the alarm",
-						s, node.AlarmAdminAcceptanceInvalid, g.alarm(node.AlarmAdminAcceptanceInvalid))
-				}
-			case d6LegTainted:
-				// Never acted on, even after a reinstall clears the hold: the
-				// part is refused, not pending.
-				if s.State != "accepted" || s.NodePart != "refused" {
-					t.Errorf("node.baseline_ack: status %+v, want accepted with the node part refused", s)
-				}
+			if (leg == d6LegUnnamed || leg == d6LegOther) && !g.alarm(node.AlarmAdminAcceptanceInvalid) {
+				t.Errorf("node.baseline_ack: %s not raised; status %+v", node.AlarmAdminAcceptanceInvalid, s)
 			}
 			for _, kind := range d6SensorKinds {
 				f := g.files[kind]
@@ -412,6 +411,11 @@ func TestD6NodeActsOnlyOnVerifiedAcceptance(t *testing.T) {
 			r.Outcome != audit.OutcomeDenied || r.ReasonCode != "baseline_not_held" {
 			t.Errorf("config.baseline_acknowledged %s, want request %s by %s, payload %s, decision_seq %d, denied baseline_not_held",
 				d6GateShow(acts), s.RequestID, rptAdmin.ID, authz.AdminPayloadSHA256(ack.env), seq)
+		}
+		// A denied acknowledgement is final: its part is refused (recorded as
+		// denied; sign again), the same word the tainted leg pins.
+		if s.State != "accepted" || s.NodePart != "refused" {
+			t.Errorf("node.baseline_ack: status %+v, want state \"accepted\" and node part \"refused\"", s)
 		}
 	})
 }
