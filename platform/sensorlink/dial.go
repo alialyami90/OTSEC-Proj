@@ -370,6 +370,9 @@ func (d *Dialer) Dial(ctx context.Context) error {
 		d.fail(DialConnect)
 		return &DialError{Reason: DialConnect, Err: err}
 	}
+	if rawConnSeam != nil {
+		raw = rawConnSeam(raw)
+	}
 	c := tls.Client(raw, d.tlsConfig(&tt))
 	bc := &boundedConn{Conn: c, raw: raw}
 	defer bc.Close()
@@ -408,6 +411,10 @@ const CloseBound = time.Second
 // dialCloseUnbounded is a test seam, false in the node: the close waits as
 // tls.Conn.Close does.
 var dialCloseUnbounded bool
+
+// rawConnSeam is a test seam, nil in the node: it wraps the TCP connection
+// a dial made, so a test can hold its writes as a full send buffer does.
+var rawConnSeam func(net.Conn) net.Conn
 
 // boundedConn is the connection Serve is handed: the TLS connection, whose
 // Close is bounded by CloseBound.

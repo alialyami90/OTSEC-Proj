@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -378,26 +379,71 @@ func TestRearmSpentSet(t *testing.T) {
 	}
 }
 
+// stuckConn is a dialled TCP connection whose writes, once stuck is set,
+// block until its write deadline passes or it is closed, as a full send
+// buffer to a sensor end that has stopped reading does. A loopback send
+// buffer does not stay full for 5 s on every runner (the first form of
+// this test, on #830's Windows job 141469670958), so the test holds it.
+type stuckConn struct {
+	net.Conn
+	stuck    atomic.Bool
+	closed   chan struct{}
+	once     sync.Once
+	mu       sync.Mutex
+	deadline time.Time
+}
+
+func (c *stuckConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.deadline = t
+	c.mu.Unlock()
+	return c.Conn.SetWriteDeadline(t)
+}
+
+func (c *stuckConn) Write(b []byte) (int, error) {
+	if !c.stuck.Load() {
+		return c.Conn.Write(b)
+	}
+	c.mu.Lock()
+	dl := c.deadline
+	c.mu.Unlock()
+	var timeout <-chan time.Time
+	if !dl.IsZero() {
+		timeout = time.After(time.Until(dl))
+	}
+	select {
+	case <-c.closed:
+		return 0, net.ErrClosed
+	case <-timeout:
+		return 0, os.ErrDeadlineExceeded
+	}
+}
+
+func (c *stuckConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
 // TestDialCloseBounded (D6's N6 on #828; D1's 7256749335 on #809): the
-// close of a dialled connection whose sensor end has stopped reading, with
-// the send buffer full, ends within CloseBound plus a margin, and the dial
-// returns. Control: the close as tls.Conn.Close makes it
-// (dialCloseUnbounded), which waits out close_notify's 5 s deadline.
+// close of a dialled connection whose writes are stuck, as a full send
+// buffer to a sensor end that has stopped reading holds them, ends within
+// CloseBound plus a margin, and the dial returns. Control: the close as
+// tls.Conn.Close makes it (dialCloseUnbounded), which waits out
+// close_notify's own 5 s write deadline.
 func TestDialCloseBounded(t *testing.T) {
+	var cur atomic.Pointer[stuckConn]
+	rawConnSeam = func(c net.Conn) net.Conn {
+		s := &stuckConn{Conn: c, closed: make(chan struct{})}
+		cur.Store(s)
+		return s
+	}
+	defer func() { rawConnSeam = nil }()
 	run := func() (time.Duration, error) {
-		s := newSensorSide(t, nil) // reads nothing after its handshake
+		s := newSensorSide(t, nil)
 		filled := make(chan time.Time, 1)
 		d, _ := dialFor(t, s, nil, func(c *DialConfig) {
-			c.Serve = func(_ context.Context, _ Peer, conn io.ReadWriter) error {
-				dl := conn.(interface{ SetWriteDeadline(time.Time) error })
-				buf := make([]byte, 64<<10)
-				for {
-					_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-					if _, err := conn.Write(buf); err != nil {
-						break // the send buffer is full
-					}
-				}
-				_ = dl.SetWriteDeadline(time.Time{})
+			c.Serve = func(_ context.Context, _ Peer, _ io.ReadWriter) error {
+				cur.Load().stuck.Store(true)
 				filled <- time.Now()
 				return errors.New("test: served")
 			}
