@@ -111,12 +111,8 @@ type watch struct {
 	// close (revoke.go), in memory only: a revoked gap ends only under a
 	// later one.
 	revokedGen uint64
-	// connGen is the highest generation a connection was served under in
-	// this process, so a revocation's gap is held to it even when no
-	// enrolment was handed.
-	connGen   uint64
-	w, wAt, r time.Time
-	wSeq      uint64
+	w, wAt, r  time.Time
+	wSeq       uint64
 	// run is the run kept's values belong to.
 	run  string
 	kept []IfaceMark

@@ -240,6 +240,36 @@ func TestLinkRefusedCapAcrossStart(t *testing.T) {
 			return nil
 		})
 	})
+	// An enrolment inside the first hour (D6's N4 on #821): the hold an
+	// unusable run file put on the start no longer applies, so a refusal
+	// under the new generation is written at once. Control: enrolledCap
+	// without its c.hold = false, a source mutant (#821's body).
+	t.Run("enrolled", func(t *testing.T) {
+		r, w := newHealthRig(t), &refusals{}
+		if err := os.WriteFile(r.path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := start(r, w); err != nil {
+			t.Fatal(err)
+		}
+		refuseOnce(t, r.rig)
+		if n := len(w.all()); n != 0 {
+			t.Fatalf("%d records within the first hour, want none", n)
+		}
+		r.pass(10 * time.Minute)
+		en := Enrolment{SensorID: testSensor, Generation: 3, Began: 3, ConfigDigest: testDigest}
+		r.l.Enrol(bg, en)
+		p := r.dial(en)
+		h := hello02()
+		h.Generation = "4"
+		p.send(h)
+		if got := p.closed(); got != netobs.CloseBinding {
+			t.Fatalf("closed %q, want binding", got)
+		}
+		if got := w.all(); len(got) != 1 || got[0].Generation != 3 || got[0].Count != 1 {
+			t.Fatalf("after an enrolment inside the hour: %+v, want one record of generation 3 counting 1", got)
+		}
+	})
 	t.Run("future", func(t *testing.T) {
 		withControlOn(t, "refusalFutureKept", &refusalFutureKept, func() error {
 			r, w := newHealthRig(t), &refusals{}
@@ -411,12 +441,14 @@ func TestGapHeldOpen(t *testing.T) {
 // TestGapRevokedOpen (V-12, C8-7's leg 12): a revocation closes the link. A
 // revoked gap is written open at once, from no later than the receipt of
 // the last current heartbeat, though the revocation came 20 s after it (the
-// further case); with no new enrolment it stays open, a reconnect under the
-// revoked generation included; then an enrolment with a new key: the gap
-// closes at that key's first current heartbeat with covered false.
+// further case); with no new enrolment it stays open. A reconnect under the
+// revoked generation is closed with enrolment before its hello is read, and
+// takes no frame (D3's B1 on #821). Then an enrolment with a new key: the
+// gap closes at that key's first current heartbeat with covered false.
 // Controls: the close recorded as link (nothing written at once); a node
 // that opens the gap at its decision, 20 s late; a node that closes the gap
-// as covered on the new key's run.
+// as covered on the new key's run. The reconnect's control is a ServeConn
+// without the refusal, a source mutant (#821's body).
 func TestGapRevokedOpen(t *testing.T) {
 	run := func() error {
 		g := newGsrc(t)
@@ -435,12 +467,13 @@ func TestGapRevokedOpen(t *testing.T) {
 			return fmt.Errorf("records %v: want a revoked gap open from no later than %s", g.gaps(), last)
 		}
 		g.idle(5 * time.Minute)
-		g.reconnect(false)
-		g.live(3, true)
-		if _, closed := gapState(g, CauseRevoked); closed != nil {
-			return fmt.Errorf("closed under the revoked generation: %v", closed)
+		frames := g.r.l.ConnStats().Frames
+		if got := g.r.dial(enrolment()).closed(); got != netobs.CloseEnrolment || g.r.l.ConnStats().Frames != frames {
+			t.Fatalf("a reconnect under the revoked generation closed %q, %d frames taken; want enrolment and none", got, g.r.l.ConnStats().Frames-frames)
 		}
-		g.cut()
+		if _, closed := gapState(g, CauseRevoked); closed != nil {
+			return fmt.Errorf("closed with no new enrolment: %v", closed)
+		}
 		newKeyRun(t, g, 3)
 		g.live(4, true)
 		_, closed := gapState(g, CauseRevoked)
@@ -455,6 +488,50 @@ func TestGapRevokedOpen(t *testing.T) {
 	}{{"decisionAsLink", &decisionAsLink}, {"decisionAtDecision", &decisionAtDecision}, {"revokedChainCloses", &revokedChainCloses}} {
 		withControlOn(t, c.name, c.on, run)
 	}
+}
+
+// TestRevokedOrReplacedRefused (D3's B1 on #821): a connection under a
+// revoked or replaced enrolment is not served. (1) A connection served
+// under the revoked generation after the revocation's close and before its
+// mark is closed with enrolment by the mark (control: revokedServes, which
+// leaves it open). (2) After an enrolment of generation 3 is applied
+// (Superseded, closeForEnrolment's call), a connection under generation 2
+// is closed with enrolment before its hello is read, and one under 3 is
+// served (control: a ServeConn without the refusal, a source mutant).
+func TestRevokedOrReplacedRefused(t *testing.T) {
+	t.Run("since the close", func(t *testing.T) {
+		withControlOn(t, "revokedServes", &revokedServes, func() error {
+			g := newGsrc(t)
+			g.live(3, true)
+			if ended, err := g.r.l.CloseWait(bg, netobs.CloseEnrolment); !ended || err != nil {
+				t.Fatalf("CloseWait: %v %v", ended, err)
+			}
+			g.p.closed()
+			g.reconnect(false) // served: the mark is not yet made
+			before := g.r.l.ConnStats().Closes[netobs.CloseEnrolment]
+			g.r.l.Revoked(bg)
+			if n := g.r.l.ConnStats().Closes[netobs.CloseEnrolment] - before; n != 1 {
+				return fmt.Errorf("%d enrolment closes at the mark; want the connection served since the close closed", n)
+			}
+			return nil
+		})
+	})
+	t.Run("replaced", func(t *testing.T) {
+		g := newGsrc(t)
+		g.live(3, true)
+		if ended, err := g.r.l.Superseded(bg, 3); !ended || err != nil {
+			t.Fatalf("Superseded: %v %v", ended, err)
+		}
+		if got := g.p.closed(); got != netobs.CloseEnrolment {
+			t.Fatalf("closed %q, want enrolment", got)
+		}
+		frames := g.r.l.ConnStats().Frames
+		if got := g.r.dial(enrolment()).closed(); got != netobs.CloseEnrolment || g.r.l.ConnStats().Frames != frames {
+			t.Fatalf("a connection under generation 2 after generation 3 closed %q, %d frames taken; want enrolment and none", got, g.r.l.ConnStats().Frames-frames)
+		}
+		newKeyRun(t, g, 3)
+		g.live(2, true)
+	})
 }
 
 // TestDecisionCloseWritesNoRecord (C8-7's close leg): a close for a

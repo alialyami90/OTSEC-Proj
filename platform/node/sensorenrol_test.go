@@ -17,6 +17,7 @@ import (
 	"otsec.local/otsec/contracts/asset"
 	"otsec.local/otsec/contracts/audit"
 	"otsec.local/otsec/contracts/authz"
+	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/modules/security/linkkey"
 	"otsec.local/otsec/modules/security/nodekey"
@@ -811,10 +812,8 @@ func TestCarryOverStartGeneration(t *testing.T) {
 			}
 			return fmt.Errorf("the first hello under generation 3 closed %q, and sensor.link_refused %v was written; want it accepted as a new run", r, codes)
 		}
-		for _, rec := range auditRecords(t, e.r) {
-			if rec.Action == audit.ActionSensorLinkRefused {
-				return fmt.Errorf("sensor.link_refused %s written", rec.ReasonCode)
-			}
+		if codes := refusedCodes(t, e); len(codes) != 0 {
+			return fmt.Errorf("sensor.link_refused %v written", codes)
 		}
 		e.r.Close()
 		if err := os.Remove(filepath.Join(e.nc.Store.Dir, SensorsFileName)); err != nil {
@@ -828,6 +827,41 @@ func TestCarryOverStartGeneration(t *testing.T) {
 		return nil
 	}
 	withControl(t, "enrolReasonAlone", &enrolReasonAlone, run)
+	// H-8 (ii)'s own check under the control (D6's B5 on #821): past the
+	// handed enrolment, the first hello under generation 3 closes
+	// run-regressed and writes the record.
+	enrolReasonAlone = true
+	defer func() { enrolReasonAlone = false }()
+	e := newEnrolNode(t, nil)
+	h := newHandLinkRefused(t, e)
+	a, b := testPin("a"), testPin("b")
+	for _, d := range []sensorDecision{enrolDecision(40, "1", a, authz.SensorEnrolNew, e.pin), enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin),
+		enrolDecision(42, "3", b, authz.SensorEnrolRenew, e.pin)} {
+		if d.Body.Generation == "2" {
+			if r := h.serve(e.enrolment(t), handHello(1, 5, handRun5, 1, 20, true)); r != "" {
+				t.Fatalf("run 5's hello under generation 1 closed %q", r)
+			}
+		}
+		if p := e.decide(d); p.state != partDone {
+			t.Fatalf("enrolment %s: %+v", d.Body.Generation, p)
+		}
+	}
+	r := h.serve(e.enrolment(t), handHello(3, 1, handRun6, 1, 5, true))
+	if codes := refusedCodes(t, e); r != netobs.CloseRunRegressed || fmt.Sprint(codes) != fmt.Sprint([]string{audit.RefusedRunRegressed}) {
+		t.Fatalf("control enrolReasonAlone: the first hello under generation 3 closed %q and wrote %v; want run-regressed and the run_regressed record", r, codes)
+	}
+	t.Logf("control enrolReasonAlone fails at H-8 (ii)'s own check: closed %q, sensor.link_refused [%s]", r, audit.RefusedRunRegressed)
+}
+
+// refusedCodes are the reason codes of the chain's sensor.link_refused.
+func refusedCodes(t *testing.T, e *enrolNode) (codes []string) {
+	t.Helper()
+	for _, rec := range auditRecords(t, e.r) {
+		if rec.Action == audit.ActionSensorLinkRefused {
+			codes = append(codes, rec.ReasonCode)
+		}
+	}
+	return codes
 }
 
 // TestRenewCarriesPosition (section 1.3): a renew with the pin unchanged
@@ -1131,10 +1165,10 @@ func TestSensorStateOldFile(t *testing.T) {
 }
 
 // slAttrAsset is slAsset with the ip_address attribute's value ip, apart
-// from its observations, which state other, and with a hostname attribute,
-// documented, whose value is hostname (C1 takes a device-observed value
-// only with a device-observed endpoint; SL-9 reads attributes by name, so
-// the source does not change the check).
+// from its observations, which state other, and with a hostname attribute
+// whose value is hostname, reported by the device: observed simulated
+// through simulator-session, a device read on the asset's simulated telnet
+// endpoint, as sel-2731m-snmpv3.json's hostname is (D6's B6 on #821).
 func slAttrAsset(t *testing.T, id, ip, other, hostname string) asset.Asset {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "contracts", "asset", "testdata", "valid", "sel-751-address-only.json"))
@@ -1167,8 +1201,10 @@ func slAttrAsset(t *testing.T, id, ip, other, hostname string) asset.Asset {
 	}
 	if hostname != "" {
 		attrs = append(attrs, map[string]any{"name": asset.AttrHostname, "value": hostname, "confidence": "single-source",
-			"observations": []any{map[string]any{"value": hostname, "evidence_class": "documented",
-				"source": map[string]any{"method": "document", "ref": "commissioning-sheet-09", "observed_at": "2026-10-24T09:15:00Z", "kind": "operator"}}}})
+			"observations": []any{map[string]any{"value": hostname, "evidence_class": "simulated",
+				"source": map[string]any{"method": "simulator-session", "ref": "6f1c2b9e-3d4a-4c1e-9b7a-2f0e8d5c1a30", "observed_at": "2026-10-24T09:15:00.5Z",
+					"span": map[string]any{"offset": 260, "length": len(hostname)}, "kind": "device-read",
+					"read": map[string]any{"transport": "telnet", "operation": "sel.id"}}}}})
 		raw["attributes"] = attrs
 	}
 	nb, err := json.Marshal(raw)

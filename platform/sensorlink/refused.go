@@ -207,26 +207,6 @@ func (l *Link) enrolledCap() {
 	c.hold = false
 }
 
-// NoteRefused is a sensor.link_refused the node's fold read in the audit
-// stream after sensors.json's through_seq: its time joins the cap, as the
-// run file's does, so a record whose run file write a kill lost still caps
-// (section 1.9 item 6).
-func (l *Link) NoteRefused(gen uint64, code string, at time.Time) {
-	c := &l.rcap
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	l.loadCapLocked()
-	now := l.now()
-	if at.After(now) && !refusalFutureKept {
-		at = now
-	}
-	k := refusalKey(gen, code)
-	m := l.opt.Monotonic() - now.Sub(at)
-	if last, ok := c.last[k]; !ok || m > last {
-		c.last[k] = m
-	}
-}
-
 // RefusalHeld is the count the cap holds for gen and code, for status and
 // the tests.
 func (l *Link) RefusalHeld(gen uint64, code string) uint64 {

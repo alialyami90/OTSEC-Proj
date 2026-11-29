@@ -17,7 +17,6 @@ import (
 	"otsec.local/otsec/contracts/asset"
 	"otsec.local/otsec/contracts/audit"
 	"otsec.local/otsec/contracts/authz"
-	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/modules/security/collectorwire"
 	"otsec.local/otsec/platform/sensorlink"
@@ -150,11 +149,11 @@ type sensorState struct {
 	addrAlarm bool
 	// early are the revocations decided before sensors.json was read,
 	// joined to it at the load (sensorrevoke.go); held are the sensors the
-	// fast path holds, by sensor_id, to the pin; refused are the
-	// sensor.link_refused records the fold read, for the links' caps.
-	early   []owedRevoke
-	held    map[string]string
-	refused []*audit.Record
+	// fast path holds, by sensor_id, to the pin, and heldBy the body of
+	// each admin-request file that gives a hold, by the file's name.
+	early  []owedRevoke
+	held   map[string]string
+	heldBy map[string]authz.NodeSensorRevokeBody
 }
 
 func newSensorsFile() sensorsFile {
@@ -339,22 +338,6 @@ func (r *Runtime) stepSensorState(ctx context.Context) {
 		r.checkSensorAddrsAtLoad(st)
 	}
 	r.saveSensorState(ctx, st, false)
-	r.foldRefused(st)
-}
-
-// foldRefused hands each sensor.link_refused the fold read to its link's
-// cap (section 1.9 item 6: folded forward from the audit records after
-// sensors.json's through_seq).
-func (r *Runtime) foldRefused(st *sensorState) {
-	for _, rec := range st.refused {
-		l := r.smgr.slinks[rec.Target.SensorID]
-		gen, err := strconv.ParseUint(rec.Sensor.Generation, 10, 64)
-		at, terr := time.Parse(time.RFC3339Nano, rec.Time.UTC)
-		if l != nil && err == nil && terr == nil {
-			l.NoteRefused(gen, rec.ReasonCode, at)
-		}
-	}
-	st.refused = nil
 }
 
 // loadSensorState reads sensors.json, and applies the old-file rule (D3's
@@ -440,8 +423,6 @@ func (st *sensorState) apply(rec *audit.Record) {
 	case audit.ActionSensorRevoked:
 		st.revoke(rec.Sensor.SensorSPKI)
 		st.revokeDecided(sensorDecided{DecisionSeq: rec.Sensor.DecisionSeq, PayloadSHA256: rec.Sensor.PayloadSHA256, Outcome: rec.Outcome})
-	case audit.ActionSensorLinkRefused:
-		st.refused = append(st.refused, rec)
 	}
 }
 
@@ -854,13 +835,16 @@ var enrolKeepConn, enrolClosePinOnly bool
 // closeForEnrolment is step 5 (CH-37; SL-6, SL-R6): the sensor's open
 // connection closes with enrolment, whatever the enrolment's reason, a
 // renew with the pin unchanged included, and its read loop is waited for,
-// so the old pin takes no record after the decision.
+// so the old pin takes no record after the decision; and from then on the
+// link refuses a connection under a generation below the new one (D3's B1
+// on #821).
 func (r *Runtime) closeForEnrolment(ctx context.Context, b authz.NodeSensorEnrolBody) {
 	l := r.smgr.slinks[b.SensorID]
 	if l == nil || enrolKeepConn || enrolClosePinOnly && b.Reason == authz.SensorEnrolRenew {
 		return
 	}
-	_, _ = l.CloseWait(ctx, netobs.CloseEnrolment)
+	gen, _ := strconv.ParseUint(b.Generation, 10, 64) // checked by Validate
+	_, _ = l.Superseded(ctx, gen)
 }
 
 // check makes C8-2's seven checks in its order, so one request has one

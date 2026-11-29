@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/platform/node/nodeconfigtest"
+	"otsec.local/otsec/platform/sensorlink"
 	"otsec.local/otsec/platform/store"
 )
 
@@ -94,9 +96,12 @@ func (c *handConn) closedNow() string {
 // revocation during an open connection closes it with enrolment by the time
 // the decision returns, on the test clock within 1 s of it, with the audit
 // write failing; the pin is revoked in memory and in sensors.json, the
-// record is owed there with applied_at, and nothing is written. Once the
-// audit stream takes writes, one sensor.revoked is written, with both
-// through_seqs and the mark's applied_at, and the owed record is gone.
+// record is owed there with applied_at, sensor-revoked-owed is raised, and
+// nothing is written, sensor.revocation-applied included. Once the audit
+// stream takes writes, one sensor.revoked is written, with both
+// through_seqs and the mark's applied_at, the owed record is gone, and one
+// sensor.revocation-applied follows it (D6's N5 on #821). The close is
+// read from the link's count, made before its read loop returns (D6's N2).
 // Control: the close after the audit write, which the failing write holds
 // open.
 func TestSensorRevokeClosesFirst(t *testing.T) { revokeClosesFirst(t) }
@@ -106,26 +111,32 @@ func TestSensorRevokeCloseWithinOneSecond(t *testing.T) { revokeClosesFirst(t) }
 func revokeClosesFirst(t *testing.T) {
 	withControl(t, "revokeAuditFirst", &revokeAuditFirst, func() error {
 		e := newEnrolNode(t, nil)
-		_, c := liveLink(t, e)
+		h, _ := liveLink(t, e)
 		on := auditOff(e.r)
 		start := e.r.opt.Mono()
 		e.revoke(revokeDec(41, "1", testPin("a")))
 		took := e.r.opt.Mono() - start
-		got := c.closedNow()
+		got := h.l.ConnStats().Closes[netobs.CloseEnrolment]
 		on()
-		if got != netobs.CloseEnrolment || took > time.Second {
-			return fmt.Errorf("when the decision returned, %s later: closed %q, want enrolment within 1 s", took, got)
+		if got != 1 || took > time.Second {
+			return fmt.Errorf("when the decision returned, %s later: %d enrolment closes, want one within 1 s", took, got)
 		}
 		f := e.fileState(t)
 		if len(f.OwedRevoked) != 1 || f.OwedRevoked[0].AppliedAt == "" || !f.OwedRevoked[0].Ended || len(e.recordsOf(t, audit.ActionSensorRevoked)) != 0 ||
 			e.state().Sensors[sensorID].State != sensorRevoked {
 			return fmt.Errorf("with the write failing: owed %+v, state %+v", f.OwedRevoked, e.state().Sensors[sensorID])
 		}
+		if n, a := countAlarms(e.st, AlarmSensorRevokedOwed), len(healthOf(t, e.r, sensorlink.EventRevocationApplied)); n == 0 || a != 0 {
+			t.Fatalf("while owed: %d %s alarms, %d sensor.revocation-applied; want the alarm and no event", n, AlarmSensorRevokedOwed, a)
+		}
 		e.steps(t, 3)
 		recs := e.recordsOf(t, audit.ActionSensorRevoked)
 		if len(recs) != 1 || recs[0].Sensor.Streams.ObservationThroughSeq == nil || recs[0].Sensor.Streams.AlertThroughSeq == nil ||
 			recs[0].Sensor.AppliedAt != f.OwedRevoked[0].AppliedAt || len(e.fileState(t).OwedRevoked) != 0 {
 			return fmt.Errorf("records %+v, owed %+v: want one with both through_seqs and the mark's applied_at", recs, e.fileState(t).OwedRevoked)
+		}
+		if a := len(healthOf(t, e.r, sensorlink.EventRevocationApplied)); a != 1 {
+			t.Fatalf("%d sensor.revocation-applied after the record, want one", a)
 		}
 		return nil
 	})
@@ -463,18 +474,24 @@ func TestSensorRevokeNeverDropped(t *testing.T) {
 // 1.3, "Enrolment" step 5; CH-37): a rekey during an open connection closes
 // it with enrolment, so the old pin takes no record after the decision;
 // and a renew with the pin unchanged during an open connection closes it
-// too. Controls: the old connection kept; a node that closes only when the
-// pin changes, which keeps it at the renew.
+// too. Each close is read from the link's count, made before its read loop
+// returns (D6's N2 on #821). A connection under the replaced generation 1,
+// served after the rekey's decision, is closed with enrolment before its
+// hello is read (D3's B1 on #821; its control is a ServeConn without the
+// refusal, a source mutant). Controls: the old connection kept; a node
+// that closes only when the pin changes, which keeps it at the renew.
 func TestSensorEnrolClosesOldConnection(t *testing.T) {
 	b := testPin("b")
 	run := func() error {
 		e := newEnrolNode(t, nil)
-		h, c := liveLink(t, e)
+		h, _ := liveLink(t, e)
+		old := e.enrolment(t)
+		closes := func() uint64 { return h.l.ConnStats().Closes[netobs.CloseEnrolment] }
 		if p := e.decide(enrolDecision(41, "2", b, authz.SensorEnrolRekey, e.pin)); p.state != partDone {
 			t.Fatalf("the rekey: %+v", p)
 		}
-		if r := c.closedNow(); r != netobs.CloseEnrolment {
-			return fmt.Errorf("at the rekey the connection closed %q, want enrolment", r)
+		if n := closes(); n != 1 {
+			return fmt.Errorf("at the rekey %d enrolment closes, want the connection closed", n)
 		}
 		c2, acked := h.open(e.enrolment(t), handHello(2, 1, handRun6, 1, 0, true))
 		if !acked {
@@ -483,8 +500,12 @@ func TestSensorEnrolClosesOldConnection(t *testing.T) {
 		if p := e.decide(enrolDecision(42, "3", b, authz.SensorEnrolRenew, e.pin)); p.state != partDone {
 			t.Fatalf("the renew: %+v", p)
 		}
-		if r := c2.closedNow(); r != netobs.CloseEnrolment {
-			return fmt.Errorf("at the renew with the pin unchanged the connection closed %q, want enrolment", r)
+		if n := closes(); n != 2 {
+			return fmt.Errorf("at the renew with the pin unchanged %d enrolment closes, want the connection closed", n)
+		}
+		c2.wait()
+		if c1, acked := h.open(old, handHello(1, 5, handRun5, 1, 0, false)); acked || c1.wait() != netobs.CloseEnrolment {
+			t.Fatalf("a connection under the replaced generation 1: acked %v; want it closed with enrolment, its hello unread", acked)
 		}
 		return nil
 	}
@@ -559,12 +580,17 @@ func TestLinkRefusedAuditLegs(t *testing.T) {
 }
 
 // TestSensorRevokeFastPath (section 1.3, the fast path; M-9's fast-path
-// leg): a pending node.sensor_revoke file in admin_dir naming the live
-// sensor, read at the manager's step, closes its open connection with
-// enrolment, raises sensor-revoke-pending, and stops the node handing the
-// sensor an enrolment; the collector's refusal lifts it, and so does the
-// file going away; a file whose request has expired holds nothing. The
-// dial it stops is the dialer's (PR 6). Control: the file ignored.
+// leg; D6's B1 and D3's N1 on #821): a pending node.sensor_revoke file in
+// admin_dir naming the live sensor, read by the manager's own steps on the
+// test clock, 15 s after the last read: within those 15 s the open
+// connection is closed with enrolment and its read loop waited for (the
+// link's count), sensor-revoke-pending is raised, a held gap is written
+// open, and the node hands the sensor no enrolment. The collector's refusal
+// lifts it, and so does the file going away. With admin_dir not readable
+// the hold stands and admin-request-unread is raised; a file whose request
+// has expired holds nothing. The dial it stops is the dialer's (PR 6).
+// Control: the file ignored. The interval at 15 minutes and a failed read
+// that lifts the holds are source mutants (#821's body).
 func TestSensorRevokeFastPath(t *testing.T) {
 	withControl(t, "revokeFastIgnored", &revokeFastIgnored, func() error {
 		nc, dir := enrolConfig(t, func(n *nodeconfigtest.Config) { n.AdminDir = n.TLSDir })
@@ -574,28 +600,51 @@ func TestSensorRevokeFastPath(t *testing.T) {
 		lockTLS(t, nc)
 		locked := *nc
 		t.Cleanup(func() { locked.UnlockTLS() })
+		// The test clock: the node's monotonic clock, moved on by the test.
+		var off atomic.Int64
+		base := time.Now()
+		mono := func() time.Duration { return time.Since(base) + time.Duration(off.Load()) }
 		e := &enrolNode{nc: nc, dir: dir, key: testLinkKey(t, nc.NodeID)}
 		e.pin = e.key.Pin()
-		e.start(t)
-		t.Cleanup(func() { e.r.Close() })
-		_, c := liveLink(t, e)
+		st := NewStatus(filepath.Join(dir, "status.json"), nil, nil)
+		r, err := Start(bg, parse(t, nc), RuntimeOptions{Status: st, Group: c5.GroupOptions{MaxEvents: 10, MaxWait: 5 * time.Millisecond},
+			BusyTimeout: heldBusyTimeout, Mono: mono})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { r.Close() })
+		waitSensor(t, r)
+		e.r, e.st = r, st
+		heldManager(r, func() { r.smgr.linkKey = e.key })
+		sensorStep(t, r)
+		sink := &linkHealth{}
+		h := newHandLinkWith(t, e, withHealth(e, sink))
+		if p := e.decide(enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)); p.state != partDone {
+			t.Fatalf("the enrolment: %+v", p)
+		}
+		if _, acked := h.open(e.enrolment(t), handHello(1, 5, handRun5, 1, 0, true)); !acked {
+			t.Fatal("the hello was not accepted")
+		}
+		// fast lets 15 s pass on the test clock and runs a manager step.
 		fast := func() {
-			heldManager(e.r, func() {
-				e.r.smgr.fastAt = 0
-				e.r.stepRevokeFastPath(bg)
-			})
+			off.Add(int64(15 * time.Second)) // section 1.3: within 15 s
+			sensorStep(t, e.r)
 		}
 		handed := func() (ok bool) {
 			heldManager(e.r, func() { _, ok = e.r.smgr.sstate.linkEnrolment(sensorID) })
 			return ok
 		}
-		env := signAdmin(t, authz.KindNodeSensorRevoke, func(p *authz.AdminRequest) {
+		body := func(p *authz.AdminRequest, nonce string) {
+			p.Nonce = nonce
 			p.NodeSensorRevoke = &authz.NodeSensorRevokeBody{SensorID: sensorID, Generation: "1", SensorSPKI: testPin("a"), Reason: authz.SensorRevokeLost}
-		})
+		}
+		env := signAdmin(t, authz.KindNodeSensorRevoke, func(p *authz.AdminRequest) { body(p, p.Nonce) })
 		writeAdminFile(t, e.nc, "admin-request-r1.json", authz.KindNodeSensorRevoke, env)
 		fast()
-		if r := c.closedNow(); r != netobs.CloseEnrolment || handed() {
-			return fmt.Errorf("a pending file: closed %q, handed %v; want enrolment and nothing handed", r, handed())
+		closes := h.l.ConnStats().Closes[netobs.CloseEnrolment]
+		if closes != 1 || countAlarms(e.st, AlarmSensorRevokePending) != 1 || len(sink.gaps(sensorlink.CauseHeld, "open")) != 1 || handed() {
+			return fmt.Errorf("a pending file, 15 s on: %d enrolment closes, %d %s, held gaps open %v, handed %v; want the close, the alarm, a held gap and nothing handed",
+				closes, countAlarms(e.st, AlarmSensorRevokePending), AlarmSensorRevokePending, sink.gaps(sensorlink.CauseHeld, "open"), handed())
 		}
 		sum := sha256.Sum256(env.Payload)
 		e.r.noteRevokeRefused(hex.EncodeToString(sum[:]))
@@ -603,14 +652,18 @@ func TestSensorRevokeFastPath(t *testing.T) {
 		if !handed() {
 			return fmt.Errorf("the refusal did not lift the hold")
 		}
-		env2 := signAdmin(t, authz.KindNodeSensorRevoke, func(p *authz.AdminRequest) {
-			p.Nonce = "AAECAwQFBgcICQoLDA0OEA"
-			p.NodeSensorRevoke = &authz.NodeSensorRevokeBody{SensorID: sensorID, Generation: "1", SensorSPKI: testPin("a"), Reason: authz.SensorRevokeLost}
-		})
+		env2 := signAdmin(t, authz.KindNodeSensorRevoke, func(p *authz.AdminRequest) { body(p, "AAECAwQFBgcICQoLDA0OEA") })
 		writeAdminFile(t, e.nc, "admin-request-r2.json", authz.KindNodeSensorRevoke, env2)
 		fast()
 		if handed() {
 			return fmt.Errorf("a second pending file did not hold")
+		}
+		// admin_dir not readable: the hold stands (SL-R2; D3's N1).
+		heldManager(e.r, func() { e.r.cfg.AdminDir = filepath.Join(dir, "admin-dir-gone") })
+		fast()
+		heldManager(e.r, func() { e.r.cfg.AdminDir = nc.AdminDir })
+		if handed() || countAlarms(e.st, AlarmAdminRequestUnread) != 1 {
+			return fmt.Errorf("admin_dir not readable: handed %v, %d %s; want the hold kept and the alarm", handed(), countAlarms(e.st, AlarmAdminRequestUnread), AlarmAdminRequestUnread)
 		}
 		removeAdminFile(t, e.nc, "admin-request-r2.json")
 		fast()
@@ -618,9 +671,8 @@ func TestSensorRevokeFastPath(t *testing.T) {
 			return fmt.Errorf("the file's removal did not lift the hold")
 		}
 		env3 := signAdmin(t, authz.KindNodeSensorRevoke, func(p *authz.AdminRequest) {
-			p.Nonce = "AAECAwQFBgcICQoLDA0OEQ"
+			body(p, "AAECAwQFBgcICQoLDA0OEQ")
 			p.ExpiresAt = time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
-			p.NodeSensorRevoke = &authz.NodeSensorRevokeBody{SensorID: sensorID, Generation: "1", SensorSPKI: testPin("a"), Reason: authz.SensorRevokeLost}
 		})
 		writeAdminFile(t, e.nc, "admin-request-r3.json", authz.KindNodeSensorRevoke, env3)
 		fast()

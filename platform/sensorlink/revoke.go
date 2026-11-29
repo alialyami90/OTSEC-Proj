@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"otsec.local/otsec/contracts/netobs"
 )
 
 // The node's decisions that stop a sensor's link (docs/phase4/D5-sensor-node.md
@@ -34,18 +36,42 @@ var decisionAsLink, decisionAtDecision, revokedChainCloses bool
 // cause of a gap open and not yet written; a gap already written open
 // takes held among its causes.
 func (l *Link) Hold(ctx context.Context) {
-	l.decide(ctx, CauseHeld)
+	l.decide(ctx, CauseHeld, 0)
 }
 
-// Revoked is a revocation's close (section 1.3, "Revocation" step 2): a
-// revoked gap opens as Hold's does, and is closed only by the first
-// current heartbeat, showing capture, of a run under a generation above
-// the one in force now, and always unwatched (SL-16; CH-45).
+// Revoked is a revocation's close (section 1.3, "Revocation" step 2). The
+// generation in force, the highest of the enrolment held and of those
+// served, is revoked whatever the gap model holds: from now on the link
+// refuses a connection under it or one below, and a connection served
+// under one since the close is closed with enrolment and waited for (D3's
+// B1 on #821). A revoked gap opens as Hold's does, and is closed only by
+// the first current heartbeat, showing capture, of a run under a later
+// generation, and always unwatched (SL-16; CH-45).
 func (l *Link) Revoked(ctx context.Context) {
-	l.decide(ctx, CauseRevoked)
+	g := &l.guard
+	g.mu.Lock()
+	g.revoked = max(g.revoked, g.enrolled, g.served)
+	gen := g.revoked
+	var done chan struct{}
+	if g.live != nil && g.refusedLocked(g.gen) && !revokedServes {
+		g.closeLocked(netobs.CloseEnrolment)
+		done = g.done
+	}
+	g.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+	}
+	l.decide(ctx, CauseRevoked, gen)
 }
 
-func (l *Link) decide(ctx context.Context, cause string) {
+// revokedServes, false in the node, leaves a connection served under the
+// revoked generation since the close open (D3's B1 on #821, the control).
+var revokedServes bool
+
+func (l *Link) decide(ctx context.Context, cause string, gen uint64) {
 	if !l.skewOn() {
 		return
 	}
@@ -54,7 +80,7 @@ func (l *Link) decide(ctx context.Context, cause string) {
 	wall, mono := l.now(), l.opt.Monotonic()
 	s := &l.skew
 	s.mu.Lock()
-	s.decideLocked(cause, wall, mono)
+	s.decideLocked(cause, gen, wall, mono)
 	s.mu.Unlock()
 	if err := l.gapAct(ctx, nil); err != nil {
 		l.raise(AlarmPositionNotSaved, fmt.Sprintf("sensor %s: a gap's raise was not saved: %v", l.cfg.SensorID, err))
@@ -62,11 +88,12 @@ func (l *Link) decide(ctx context.Context, cause string) {
 }
 
 // decideLocked opens cause's gap, or gives it to the gap open now (CH-45:
-// held and revoked are written open when they open). The caller holds s.mu.
-func (s *skew) decideLocked(cause string, wall time.Time, mono time.Duration) {
+// held and revoked are written open when they open); a revocation's gen is
+// the generation it ends. The caller holds s.mu.
+func (s *skew) decideLocked(cause string, gen uint64, wall time.Time, mono time.Duration) {
 	wt := &s.wt
 	if cause == CauseRevoked {
-		wt.revokedGen = max(wt.revokedGen, wt.en.Generation, wt.connGen)
+		wt.revokedGen = max(wt.revokedGen, gen)
 	}
 	if decisionAsLink && wt.open != nil {
 		return

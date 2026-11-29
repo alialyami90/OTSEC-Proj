@@ -98,6 +98,8 @@ type handLink struct {
 	// refused: the link writes sensor.link_refused through the node's
 	// writer (sensorrevoke.go).
 	refused bool
+	// opts, when set, changes the link's options at each make.
+	opts func(*sensorlink.Options)
 }
 
 const (
@@ -130,11 +132,14 @@ func (h *handLink) make() {
 	if h.refused {
 		refused = r.writeLinkRefused
 	}
+	o := sensorlink.Options{Assets: r.cfg.assets, Store: liveAppender{r, stream}, Monotonic: r.opt.Mono, Received: r.received, Now: func() time.Time { return time.Now().UTC() },
+		Cursor: h.cs, Pins: h.pins, Raise: func(string, string) {}, Owed: h.write,
+		Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}, Refused: refused}
+	if h.opts != nil {
+		h.opts(&o)
+	}
 	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: sensorID, EvidenceClass: asset.Simulated, OutageHours: 1,
-		ObservationQuota: 64 << 20, Stream: stream},
-		sensorlink.Options{Assets: r.cfg.assets, Store: liveAppender{r, stream}, Monotonic: r.opt.Mono, Received: r.received, Now: func() time.Time { return time.Now().UTC() },
-			Cursor: h.cs, Pins: h.pins, Raise: func(string, string) {}, Owed: h.write,
-			Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}, Refused: refused})
+		ObservationQuota: 64 << 20, Stream: stream}, o)
 	if err != nil {
 		h.t.Fatal(err)
 	}

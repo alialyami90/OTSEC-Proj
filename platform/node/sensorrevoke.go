@@ -228,10 +228,16 @@ func (r *Runtime) stepRevocations(ctx context.Context) {
 
 func (r *Runtime) stepRevocation(ctx context.Context, st *sensorState, o *owedRevoke) (done, moved bool) {
 	if o.Ended && !o.Taken {
-		if l := r.smgr.slinks[o.SensorID]; l != nil {
-			if err := l.ReleaseAll(ctx); err != nil {
-				return false, false
-			}
+		// The records the hold holds are committed before the through_seq
+		// is taken (SL-R3), so with no link to release them, as after a
+		// start that holds none for the sensor, it stays owed (D3's N2 on
+		// #821).
+		l := r.smgr.slinks[o.SensorID]
+		if l == nil {
+			return false, false
+		}
+		if err := l.ReleaseAll(ctx); err != nil {
+			return false, false
 		}
 		n, err := r.streamLast(ctx, NetObservationStream(o.SensorID))
 		if err != nil {
@@ -320,10 +326,13 @@ func (r *Runtime) streamLast(ctx context.Context, s c5.StreamID) (uint64, error)
 }
 
 // judgedThrough reports whether the detector has judged every observation
-// of sensor id at or below seq (section 1.3 step 4; D3's L3 (ii)).
+// of sensor id at or below seq and committed every alert it raised from
+// them (section 1.3 step 4; D3's L3 (ii)). Observe moves Through before
+// its alerts commit, and an alert whose commit fails stays unsent (D6's B2
+// on #821), so the alert stream's through_seq waits for none to be unsent.
 func (r *Runtime) judgedThrough(id string, seq uint64) bool {
 	nd := r.detector
-	return nd != nil && r.cfg.NetworkSensor != nil && r.cfg.NetworkSensor.SensorID == id && nd.d.Through() >= seq
+	return nd != nil && r.cfg.NetworkSensor != nil && r.cfg.NetworkSensor.SensorID == id && nd.d.Through() >= seq && len(nd.unsent) == 0
 }
 
 // stepAppliedAtStep is T1's step check at the start (D6's T1-a): a saved
@@ -362,11 +371,16 @@ type revokeFile struct {
 }
 
 // stepRevokeFastPath reads admin_dir every RevokeFastPathEvery, under the
-// protected-file rule as scanAdmin does, and holds each live sensor that an
-// undecided, unexpired node.sensor_revoke file names: its connection
-// closed (enrolment), no enrolment handed to its link, a held gap, and
-// sensor-revoke-pending raised. A hold lifts when no file holds it: the
-// collector refused the request, the file went away, or its expiry passed.
+// protected-file rule and the bounds scanAdmin keeps, and holds each live
+// sensor that an undecided, unexpired node.sensor_revoke file names: its
+// connection closed (enrolment) and its read loop waited for, then a held
+// gap, no enrolment handed to its link, and sensor-revoke-pending raised.
+// A hold lifts only when the file that gave it no longer holds it: the
+// collector refused the request, the file went away, or its expiry passed
+// (SL-R2). A read that fails lifts nothing: admin_dir refused or not
+// listed keeps every hold and raises admin-request-unread, and a file
+// that cannot be read, or one past MaxAdminRequestFiles, keeps the hold it
+// gave (D3's N1 on #821).
 func (r *Runtime) stepRevokeFastPath(ctx context.Context) {
 	m := r.smgr
 	st := m.sstate
@@ -374,51 +388,74 @@ func (r *Runtime) stepRevokeFastPath(ctx context.Context) {
 		return
 	}
 	m.fastAt = r.opt.Mono()
-	held := map[string]string{}
-	for _, f := range r.pendingRevokeFiles() {
-		b := f.NodeSensorRevoke
+	files, err := r.pendingRevokeFiles(st.heldBy)
+	if err != nil {
+		r.raiseOnceSensor(AlarmAdminRequestUnread, "the revocation fast path cannot read admin_dir, so every hold it gave stands: "+err.Error())
+		return
+	}
+	r.quiet("sensor-state "+AlarmAdminRequestUnread, false)
+	by, held := map[string]authz.NodeSensorRevokeBody{}, map[string]string{}
+	for name, b := range files {
 		e := st.file.Sensors[b.SensorID]
 		if e == nil || e.State != sensorLive || e.SensorSPKI != b.SensorSPKI {
 			continue
 		}
-		held[b.SensorID] = b.SensorSPKI
+		by[name], held[b.SensorID] = b, b.SensorSPKI
 	}
 	for id := range held {
 		if _, was := st.held[id]; was {
 			continue
 		}
 		if l := m.slinks[id]; l != nil {
-			l.CloseConn(netobs.CloseEnrolment)
+			_, _ = l.CloseWait(ctx, netobs.CloseEnrolment)
 			l.Hold(ctx)
 		}
 		r.opt.Status.Raise("", AlarmSensorRevokePending, fmt.Sprintf("sensor %s: a pending node.sensor_revoke names it; its link is held until the request is decided, its file goes away, or it expires", id))
 	}
-	st.held = held
+	st.held, st.heldBy = held, by
 }
 
+// errAdminDirUnread is a fast-path read of admin_dir that failed.
+var errAdminDirUnread = errors.New("admin_dir refused or not listed")
+
 // pendingRevokeFiles are the admin-request files of kind node.sensor_revoke
-// that are neither decided, refused nor expired.
-func (r *Runtime) pendingRevokeFiles() []revokeFile {
+// that are neither decided, refused nor expired, by name: at most
+// MaxAdminRequestFiles, by name, as scanAdmin reads, each at most
+// MaxAdminRequestFileBytes. A file that cannot be read, or one past the
+// bound, keeps the body it gave in kept. An error is admin_dir refused or
+// not listed.
+func (r *Runtime) pendingRevokeFiles(kept map[string]authz.NodeSensorRevokeBody) (map[string]authz.NodeSensorRevokeBody, error) {
 	dir := r.cfg.AdminDir
-	if protect.CheckDirFor(dir, AdminReaders()) != nil {
-		return nil
+	if err := protect.CheckDirFor(dir, AdminReaders()); err != nil {
+		return nil, fmt.Errorf("%w: %v", errAdminDirUnread, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("%w: %v", errAdminDirUnread, err)
 	}
 	st, now := r.smgr.sstate, r.opt.Now()
-	var out []revokeFile
-	for _, e := range entries {
-		if !adminRequestName.MatchString(e.Name()) {
+	out := map[string]authz.NodeSensorRevokeBody{}
+	read := 0
+	for _, e := range entries { // os.ReadDir sorts by name
+		name := e.Name()
+		if !adminRequestName.MatchString(name) {
 			continue
 		}
-		b, err := protect.ReadFileFor(filepath.Join(dir, e.Name()), MaxAdminRequestFileBytes, AdminReaders())
+		if read++; read > MaxAdminRequestFiles {
+			if b, ok := kept[name]; ok {
+				out[name] = b
+			}
+			continue
+		}
+		bs, err := protect.ReadFileFor(filepath.Join(dir, name), MaxAdminRequestFileBytes, AdminReaders())
 		if err != nil {
+			if b, ok := kept[name]; ok {
+				out[name] = b
+			}
 			continue
 		}
 		var raw adminRequestFile
-		if collectorwire.DecodeStrict(b, &raw) != nil || raw.Kind != authz.KindNodeSensorRevoke || raw.Signed == nil {
+		if collectorwire.DecodeStrict(bs, &raw) != nil || raw.Kind != authz.KindNodeSensorRevoke || raw.Signed == nil {
 			continue
 		}
 		var f revokeFile
@@ -433,9 +470,9 @@ func (r *Runtime) pendingRevokeFiles() []revokeFile {
 		}) || slices.ContainsFunc(st.file.OwedRevoked, func(o owedRevoke) bool { return o.PayloadSHA256 == hash }) {
 			continue
 		}
-		out = append(out, f)
+		out[name] = *f.NodeSensorRevoke
 	}
-	return out
+	return out, nil
 }
 
 // noteRevokeRefused is the collector's refusal of a node.sensor_revoke
