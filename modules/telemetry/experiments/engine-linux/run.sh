@@ -281,28 +281,62 @@ fi
 # kept and its logs deleted, which bounds the disk the runs use. Nothing of
 # an engine's own output is printed or uploaded: in-container.sh's lines go
 # to WORK/hr25-s5/engine.log.
+# Every S5 container runs as the runner's user (s5u), as the mount check's
+# controls do, so that the runner can delete the logs it wrote (run
+# 46190201054: as the image's user, root, it could not). That user is less
+# privileged in the container than root, and no mount, option or rule of the
+# check changes. A step after the runs start that fails (a run's container
+# under the check, its mount record, its reading, the delete, the report) is
+# a harness fault: s5_fault, on the shell's exit, writes the report naming
+# that step, judges no input, and the mode still exits non-zero.
 if [ "$mode" = hr25-s5 ]; then
   case ${HR25_C2A_IMAGE:-} in sha256:*) ;; *) echo "hr25-s5 needs HR25_C2A_IMAGE, an image ID" >&2; exit 1 ;; esac
   s5py=$here/zeek-patch/hr25_s5.py
   u=$work/hr25-s5
+  s5u="$(id -u):$(id -g)"
   rm -rf "$u"
   python3 -I "$s5py" write "$u/pcaps"
   mkdir -p "$u/out" "$u/meta" "$u/readings"
   docker pull -q "$ZEEK_IMAGE" > /dev/null
   mc_selftest
   # D3's N3 on #812: misc/loaded-scripts must be in C2A's image at the path
-  # every timed run loads. Without it every run would fail, and each input
-  # would read above val-ratio, so the mode stops first as a harness fault.
+  # every timed run loads, and zeek must start on it as the runs' user, from
+  # a folder that user can write, with no input: that loads the image's base
+  # scripts and misc/loaded-scripts, runs, and exits (D6's N3 on #817).
+  # Without it every run would fail, and each input would read above
+  # val-ratio, so the mode stops first as a harness fault.
   ls_zeek=/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek
-  if ! docker run --rm --network none "$HR25_C2A_IMAGE" test -f "$ls_zeek"; then
+  if ! docker run --rm --network none --user "$s5u" "$HR25_C2A_IMAGE" sh -c 'cd /tmp && test -r "$1" && zeek "$1" > /dev/null' sh "$ls_zeek"; then
     { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
-      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image."
+      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image, or zeek, as the runs' user ($s5u) and with no input, does not start on it and the image's base scripts."
       echo "No run was made and no input is judged."; echo
       echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
     cat "$work/hr25-s5.md"
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
     exit 1
   fi
+  # The trap writes to the block's own stdout, saved on fd 8: bash runs an
+  # EXIT trap with the failed command's redirect still open (into the report,
+  # or into engine.log), and dash does not (D3's and D6's N1 on #817).
+  exec 8>&1
+  s5_fault() {
+    frc=$?
+    trap - EXIT
+    exec 1>&8
+    [ "$frc" != 0 ] || frc=1
+    [ -z "${dog:-}" ] || kill "$dog" 2> /dev/null || true
+    at="after $c run $k ($cfg)"
+    [ "$k" != 0 ] || at="before the first run"
+    { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
+      echo "A harness fault: $s5step failed (exit $frc), $at. The mode ended there."
+      echo "No input is judged."; echo
+      echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
+    cat "$work/hr25-s5.md"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
+    exit "$frc"
+  }
+  c=none k=0 cfg=none s5step="the start of the runs"
+  trap s5_fault EXIT
   limit=$(python3 -I "$s5py" limit)
   for k in $(seq 1 "$(python3 -I "$s5py" runs)"); do
     for c in $(python3 -I "$s5py" names); do
@@ -311,29 +345,35 @@ if [ "$mode" = hr25-s5 ]; then
       m=$u/meta/$c/$cfg
       mkdir -p "$m"
       mc=$u/mc/$c-$cfg
+      s5step="the run's container under the mount check (mountcheck.py run)"
       t0=$(date +%s%N)
       ( sleep "$limit"; touch "$m/killed"; ids=$(docker ps -q); [ -z "$ids" ] || docker kill $ids > /dev/null 2>&1 ) &
       dog=$!
       rc=0
-      mc_run --network none -v "$u/pcaps/$c:/pcaps:ro" -v "$u/out:/out" -v "$here:/exp:ro" \
+      mc_run --network none --user "$s5u" -v "$u/pcaps/$c:/pcaps:ro" -v "$u/out:/out" -v "$here:/exp:ro" \
         "$HR25_C2A_IMAGE" sh /exp/in-container.sh zeek "$cfg" "/pcaps/$c.pcap" \
         /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek \
         "$ls_zeek" \
         >> "$u/engine.log" || rc=$?
       kill "$dog" 2> /dev/null || true
       wait "$dog" 2> /dev/null || true
+      dog=
       echo $(( ($(date +%s%N) - t0) / 1000000 )) > "$m/wall-ms"
       echo "$rc" > "$m/container-exit"
+      s5step="the run's mount record (mountcheck.py summary)"
       python3 -I "$here/mountcheck.py" summary "$mc" --no-count > "$m/mount.txt" || {
         cat "$m/mount.txt" >&9
         echo "the script-hash check (docs/release.md section 8.4 item 3) failed; the run stops" >&9
         exit 1
       }
+      s5step="the reading of the run (hr25_s5.py reduce)"
       python3 -I "$s5py" reduce "$u/out/$c/$cfg" "$m" > "$u/readings/$c-$cfg.json"
+      s5step="the delete of the run's logs"
       rm -rf "$u/out/$c/$cfg"
       python3 -I "$s5py" ended "$u/readings/$c-$cfg.json" || touch "$u/meta/$c/stop"
     done
   done
+  s5step="the report"
   rc=0
   { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
     echo "S5's captures, written by zeek-patch/hr25_s5.py from D6's builders; no GT-PCAP capture and no D6 case."
@@ -348,6 +388,7 @@ if [ "$mode" = hr25-s5 ]; then
     echo; echo "The check's record, one line per container:"; echo; echo '```'
     cat "$u"/meta/*/*/mount.txt | sed -n '/^```$/,/^```$/p' | grep -v '^```$'
     echo '```'; } > "$work/hr25-s5.md"
+  trap - EXIT
   cat "$work/hr25-s5.md"
   [ -z "${GITHUB_STEP_SUMMARY:-}" ] || python3 -I "$here/zeek-patch/hr25_unit.py" summary "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
   exit $rc
