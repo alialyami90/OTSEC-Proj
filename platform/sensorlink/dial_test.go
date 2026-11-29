@@ -708,14 +708,23 @@ func TestRedialAfterRunComplete(t *testing.T) {
 // and a Peer's zero value, the only one another package can make, is not
 // valid. In the package's non-test files, the one Peer literal with fields
 // is newPeer's, no statement writes a Peer's field, and newPeer is used
-// once, called by Dial; and no exported package-level variable or exported
-// struct field has a type that holds a Peer. Controls: an exported constructor of a Peer; an
+// once, called by Dial; and no package-level variable, exported or not,
+// and no exported struct field other than DialConfig.Serve, has a type
+// that holds a Peer. Controls: an exported constructor of a Peer; an
 // exported variable holding a valid Peer; an exported function returning a
 // map of them; one filling a Peer through a pointer argument; an exported
 // struct with a Peer field, returned by an exported function; a method
 // that sets a Peer's field; newPeer called from a second function; an
 // exported variable set to the handshake's Peer in Dial (D6's N8); an
-// exported struct field of a map of *Peer.
+// exported struct field of a map of *Peer; an exported channel of Peer; an
+// exported func-typed variable set in Dial to a closure that returns the
+// handshake's Peer; the same in an unexported variable.
+//
+// What this source check does not cover: a Peer passed out through an
+// interface value (an any, an error or another interface type), through
+// reflect, or through unsafe. The guard it backs is newPeer being called
+// only by Dial, after a handshake that returned nil; the check reads the
+// ways out it can name, and D1 records the rest as a risk (#828).
 func TestPeerOnlyFromHandshake(t *testing.T) {
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
@@ -749,8 +758,10 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 		t.Fatal("a zero Peer is valid")
 	}
 	lits, writes, uses, calls, exposed := peerRule(t, fset, pkgs)
-	if len(exposed) != 0 {
-		t.Errorf("exported variables or fields that hold a Peer: %q, want none", exposed)
+	// DialConfig.Serve is the one sanctioned holder: the serve function the
+	// dialer hands each handshake's Peer to.
+	if !slices.Equal(exposed, []string{"DialConfig.Serve"}) {
+		t.Errorf("package-level variables or exported fields that hold a Peer: %q, want DialConfig.Serve alone", exposed)
 	}
 	if !slices.Equal(lits, []string{"Dialer.newPeer"}) {
 		t.Errorf("Peer literals with fields in %q, want in Dialer.newPeer alone", lits)
@@ -769,9 +780,9 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 // write to a Peer's field (an assignment, ++ or --, or its address taken),
 // and each use and each call of newPeer. A literal whose type is elided,
 // as in a map's or a slice's, has the type Peer too. It also returns each
-// exported package-level variable and each exported struct field whose
-// type holds a Peer (D6's N8 on #828), so no handshake's Peer is kept where
-// another package can read it.
+// package-level variable and each exported struct field whose type holds
+// a Peer (D6's N8, D3's N1 and D1 on #828), so no handshake's Peer is kept
+// where code outside Dial can reach it.
 func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls, exposed []string) {
 	t.Helper()
 	p, ok := pkgs["sensorlink"]
@@ -849,7 +860,7 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 	for _, name := range sc.Names() {
 		switch o := sc.Lookup(name).(type) {
 		case *types.Var:
-			if o.Exported() && holdsPeer(o.Type(), peerT, map[types.Type]bool{}) {
+			if holdsPeer(o.Type(), peerT, map[types.Type]bool{}) { // exported or not
 				exposed = append(exposed, "var "+name)
 			}
 		case *types.TypeName:
@@ -867,9 +878,10 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 
 // holdsPeer reports whether a value of type ty holds a Peer: is one, or
 // holds one through a pointer, a slice, an array, a map's key or value, a
-// named non-struct type's underlying type, or an unnamed struct's field. A
-// named struct type's fields are read on their own, and a function type
-// holds no Peer value.
+// channel's element, a function type's parameter or result (a closure
+// that hands one out, or takes one in; D3's N1 and D1 on #828), a named
+// non-struct type's underlying type, or an unnamed struct's field. A named
+// struct type's fields are read on their own.
 func holdsPeer(ty, peerT types.Type, seen map[types.Type]bool) bool {
 	if types.Identical(ty, peerT) {
 		return true
@@ -892,6 +904,16 @@ func holdsPeer(ty, peerT types.Type, seen map[types.Type]bool) bool {
 		return holdsPeer(x.Elem(), peerT, seen)
 	case *types.Map:
 		return holdsPeer(x.Key(), peerT, seen) || holdsPeer(x.Elem(), peerT, seen)
+	case *types.Chan:
+		return holdsPeer(x.Elem(), peerT, seen)
+	case *types.Signature:
+		for _, tu := range []*types.Tuple{x.Params(), x.Results()} {
+			for i := range tu.Len() {
+				if holdsPeer(tu.At(i).Type(), peerT, seen) {
+					return true
+				}
+			}
+		}
 	case *types.Struct:
 		for f := range x.Fields() {
 			if holdsPeer(f.Type(), peerT, seen) {
