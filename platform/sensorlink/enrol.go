@@ -148,12 +148,13 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 // holds no position, cur nil or its first cursor (SL-31; section 1.4, "A
 // sensor database lost where a position existed"): nil when there is no
 // copy, or when the copy is from below began, the generation at which the
-// position began, which reads as none (SL-R6).
+// position began, which reads as none (SL-R6). Only a start that found
+// the database lost takes the copy as the position (Health.lostCopy).
 func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
 	if cur != nil && !firstCursor(cur) || l.opt.Health == nil {
 		return nil
 	}
-	c := l.opt.Health.copyOfRun()
+	c := l.opt.Health.lostCopy()
 	if c == nil || c.Generation < began && !copyAnyGen {
 		return nil
 	}

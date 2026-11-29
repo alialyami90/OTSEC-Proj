@@ -213,11 +213,13 @@ func (h *Health) newRun(ctx context.Context, c runCopy) {
 	_ = h.persist(ctx, true)
 }
 
-// copyOfRun returns the run's second copy, nil when there is none.
-func (h *Health) copyOfRun() *runCopy {
+// lostCopy returns the run's second copy when this process's start found
+// the sensor's database lost with the copy in the run file (fromFile), nil
+// otherwise.
+func (h *Health) lostCopy() *runCopy {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.runCopy == nil {
+	if h.runCopy == nil || h.fromFile == "" {
 		return nil
 	}
 	c := *h.runCopy
