@@ -822,7 +822,10 @@ def test_run_sh_names_an_s5_configuration_only_in_its_s5_block():
 
 # --- run.sh's S5 block, run under sh with Docker and the engine stubbed -----------------
 
+# Python on Windows writes CRLF, which dash keeps in a command substitution and bash drops: LF only, so that the
+# block reads the same lists under either shell (on Linux this changes nothing).
 FAKE_S5 ="""import os, sys
+sys.stdout.reconfigure(newline="\\n")
 sys.path.insert(0, %r)
 import hr25_s5
 if sys.argv[1:2] == ["write"]:
@@ -833,6 +836,7 @@ else:
     sys.exit(hr25_s5.main(sys.argv[1:]))
 """
 FAKE_UNIT = """import sys
+sys.stdout.reconfigure(newline="\\n")
 sys.path.insert(0, %r)
 import hr25_unit
 sys.stdout.write(hr25_unit.step_summary(open(sys.argv[2], encoding="utf-8").read()))
@@ -870,6 +874,8 @@ mc_run() {
   owner=root
   case " $* " in *" --user "*) owner=$(echo "$@" | sed 's/.* --user \([^ ]*\) .*/\1/') ;; esac
   echo "$owner" > "$work/owner/$c/$cfg"
+  # S5_FAIL=mc_stop: a rule of the check fails on this container, and run.sh's own mc_stop ends the mode.
+  if [ "${S5_FAIL:-}" = mc_stop ]; then echo "rule read-only failed (container 1): stub" > "$mc/FAILED"; mc_stop; fi
   printf '%s\n' '{"help":"  $ZEEKPATH | file search path (.:/usr/local/zeek/share/zeek)\n  $ZEEK_PLUGIN_PATH | plugin search path (/usr/local/zeek/lib/zeek/plugins)"}' > "$mc/image-c2a-zeek.json"
   printf '%s\n' '{"/exp":["aa  probe.zeek"],"/pcaps":["'"$c"'"]}' > "$mc/1/before.json"
   echo '["--network","none"]' > "$mc/1/create.json"
@@ -918,8 +924,8 @@ def test_run_sh_s5_block_stops_as_a_harness_fault_without_loaded_scripts(tmp_pat
     p, work = s5_block(tmp_path, missing=True)
     rep = (work / "hr25-s5.md").read_text()
     assert p.returncode == 1 and (work / "checked").read_text().split() == [
-        "--user", USER, "sha256:00", "sh", "-c", 'test', '-r', '"$1"', '&&', 'zeek', '--version', '>', '/dev/null',
-        "sh", "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"]
+        "--user", USER, "sha256:00", "sh", "-c", 'cd', '/tmp', '&&', 'test', '-r', '"$1"', '&&', 'zeek', '"$1"', '>',
+        '/dev/null', "sh", "/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek"]
     assert not os.listdir(work / "hr25-s5" / "readings")
     assert "A harness fault: /usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek" in rep
     assert "S5 stays open" in rep and "val-ratio" not in rep and "| (" not in rep
@@ -927,11 +933,14 @@ def test_run_sh_s5_block_stops_as_a_harness_fault_without_loaded_scripts(tmp_pat
 
 def s5_block(tmp_path, missing=False, fail=None):
     """run.sh's S5 block under sh with Docker and the engine stubbed: (the process, WORK). FAIL names a step
-    after a run that is made to fail: rm (the delete of its logs), reduce, or summary (its mount record)."""
+    that is made to fail: limit, mc_stop (a rule of the mount check), summary (a run's mount record), reduce,
+    rm (the delete of a run's logs), or mounts (the report)."""
     with open(os.path.join(HERE, "..", "run.sh"), encoding="utf-8") as fh:
         t = fh.read().replace("\r", "")
     block = t[t.index('if [ "$mode" = hr25-s5 ]; then'):]
     block = block[:block.index("\nfi\n") + 4]
+    mc_stop = t[t.index("mc_stop() {\n"):]
+    mc_stop = mc_stop[:mc_stop.index("\n}\n") + 3]
     exp = tmp_path / "exp"
     (exp / "zeek-patch").mkdir(parents=True)
     shutil.copy(os.path.join(HERE, "..", "mountcheck.py"), exp / "mountcheck.py")
@@ -943,7 +952,7 @@ def s5_block(tmp_path, missing=False, fail=None):
     if missing:
         (work / "no-loaded-scripts").write_text("")
     py = sys.executable.replace("\\", "/")
-    script = (STUBS + f'python3() {{ [ "${{S5_FAIL:-}}" != "${{3:-}}" ] || return 1; "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
+    script = (STUBS + mc_stop + f'python3() {{ [ "${{S5_FAIL:-}}" != "${{3:-}}" ] || return 1; "{py}" "$@"; }}\nmode=hr25-s5\nwork="{str(work).replace(chr(92), "/")}"\n'
               f'here="{str(exp).replace(chr(92), "/")}"\nHR25_C2A_IMAGE=sha256:00\nZEEK_IMAGE=z\n' + block)
     (tmp_path / "s5.sh").write_text(script, newline="\n")
     env = dict(os.environ, GITHUB_STEP_SUMMARY=str(tmp_path / "summary.md"), S5_FAIL=fail or "")
@@ -1000,22 +1009,32 @@ def test_run_sh_s5_block_deletes_each_runs_logs_its_container_wrote(tmp_path):
 
 
 @pytest.mark.skipif(SH is None, reason="no sh on PATH")
-@pytest.mark.parametrize("fail,step", [
-    ("rm", "the delete of the run's logs"),
-    ("reduce", "the reading of the run (hr25_s5.py reduce)"),
-    ("summary", "the run's mount record (mountcheck.py summary)"),
+@pytest.mark.parametrize("fail,step,at", [
+    ("limit", "the start of the runs", None),
+    ("mc_stop", "the run's container under the mount check (mountcheck.py run)", 0),
+    ("summary", "the run's mount record (mountcheck.py summary)", 0),
+    ("reduce", "the reading of the run (hr25_s5.py reduce)", 0),
+    ("rm", "the delete of the run's logs", 0),
+    # The report step fails after check has printed its verdicts: the fault report replaces them, so the trap is
+    # cleared only once the report is complete (D6's mutant on #817).
+    ("mounts", "the report", -1),
 ])
-def test_run_sh_s5_block_a_step_after_a_run_that_fails_still_writes_the_report(tmp_path, fail, step):
-    # A step after a run that fails is a harness fault: the mode ends there, non-zero, and its report, which
-    # names the fault and judges no input, is still written and reaches the step summary.
+def test_run_sh_s5_block_a_step_that_fails_still_writes_the_report(tmp_path, fail, step, at):
+    # A step from the start of the runs to the report that fails is a harness fault: the mode ends there,
+    # non-zero, and its report, which names the fault and judges no input, is still written, printed and copied
+    # to the step summary, under bash (Git Bash's sh) and dash (Ubuntu's sh) alike (D3's and D6's N1 on #817).
     p, work = s5_block(tmp_path, fail=fail)
     assert p.returncode != 0
     rep = (work / "hr25-s5.md").read_text()
-    assert f"A harness fault: {step} failed (exit 1), after {s5.names()[0]} run 1 (s5-r1)." in rep, rep
+    where = ("before the first run" if at is None else
+             f"after {s5.names()[at]} run {1 if at == 0 else s5.RUNS} (s5-r{1 if at == 0 else s5.RUNS})")
+    assert f"A harness fault: {step} failed (exit 1), {where}. The mode ended there." in rep, rep
     assert "No input is judged." in rep and "S5 stays open (s5-conclusion)." in rep
-    assert "val-ratio" not in rep and "| (" not in rep
-    assert (tmp_path / "summary.md").read_text() == rep
-    assert len(os.listdir(work / "hr25-s5" / "meta")) == 1, "the mode went on after the fault"
+    assert "val-ratio" not in rep and "| (" not in rep and "concludes" not in rep
+    assert (tmp_path / "summary.md").read_text() == rep and rep in p.stdout
+    assert "input file is output file" not in p.stderr, p.stderr[-2000:]
+    meta = os.listdir(work / "hr25-s5" / "meta")
+    assert len(meta) == {None: 0, 0: 1, -1: len(s5.names())}[at], "the mode went on after the fault"
 
 
 # --- hr25_unit.py, deliverable 7 -------------------------------------------------------

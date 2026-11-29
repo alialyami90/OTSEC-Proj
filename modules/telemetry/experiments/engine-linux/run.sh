@@ -300,35 +300,44 @@ if [ "$mode" = hr25-s5 ]; then
   docker pull -q "$ZEEK_IMAGE" > /dev/null
   mc_selftest
   # D3's N3 on #812: misc/loaded-scripts must be in C2A's image at the path
-  # every timed run loads, readable by the runs' user, and zeek must start as
-  # that user. Without it every run would fail, and each input would read
-  # above val-ratio, so the mode stops first as a harness fault.
+  # every timed run loads, and zeek must start on it as the runs' user, from
+  # a folder that user can write, with no input: that loads the image's base
+  # scripts and misc/loaded-scripts, runs, and exits (D6's N3 on #817).
+  # Without it every run would fail, and each input would read above
+  # val-ratio, so the mode stops first as a harness fault.
   ls_zeek=/usr/local/zeek/share/zeek/policy/misc/loaded-scripts.zeek
-  if ! docker run --rm --network none --user "$s5u" "$HR25_C2A_IMAGE" sh -c 'test -r "$1" && zeek --version > /dev/null' sh "$ls_zeek"; then
+  if ! docker run --rm --network none --user "$s5u" "$HR25_C2A_IMAGE" sh -c 'cd /tmp && test -r "$1" && zeek "$1" > /dev/null' sh "$ls_zeek"; then
     { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
-      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image, or not readable by the runs' user ($s5u), or zeek does not start as that user."
+      echo "A harness fault: $ls_zeek, which every timed run loads, is not in C2A's image, or zeek, as the runs' user ($s5u) and with no input, does not start on it and the image's base scripts."
       echo "No run was made and no input is judged."; echo
       echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
     cat "$work/hr25-s5.md"
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
     exit 1
   fi
+  # The trap writes to the block's own stdout, saved on fd 8: bash runs an
+  # EXIT trap with the failed command's redirect still open (into the report,
+  # or into engine.log), and dash does not (D3's and D6's N1 on #817).
+  exec 8>&1
   s5_fault() {
     frc=$?
     trap - EXIT
+    exec 1>&8
     [ "$frc" != 0 ] || frc=1
     [ -z "${dog:-}" ] || kill "$dog" 2> /dev/null || true
+    at="after $c run $k ($cfg)"
+    [ "$k" != 0 ] || at="before the first run"
     { echo "# HR-25: S5, the cost per fragment on C2A (HR25-S5)"; echo
-      echo "A harness fault: $s5step failed (exit $frc), after $c run $k ($cfg). The mode ended there."
+      echo "A harness fault: $s5step failed (exit $frc), $at. The mode ended there."
       echo "No input is judged."; echo
       echo "S5 stays open (s5-conclusion)."; } > "$work/hr25-s5.md"
     cat "$work/hr25-s5.md"
     [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$work/hr25-s5.md" >> "$GITHUB_STEP_SUMMARY"
     exit "$frc"
   }
-  limit=$(python3 -I "$s5py" limit)
   c=none k=0 cfg=none s5step="the start of the runs"
   trap s5_fault EXIT
+  limit=$(python3 -I "$s5py" limit)
   for k in $(seq 1 "$(python3 -I "$s5py" runs)"); do
     for c in $(python3 -I "$s5py" names); do
       [ ! -e "$u/meta/$c/stop" ] || continue
