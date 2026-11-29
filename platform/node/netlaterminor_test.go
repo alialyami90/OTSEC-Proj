@@ -314,7 +314,7 @@ func TestHeldRecordLaterMinor(t *testing.T) {
 			if s.dispatchHold(bg, c.Schedule[0], s.newID()) == nil {
 				t.Fatal("the hold doesn't watch the run")
 			}
-			if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 				t.Fatal(err)
 			}
 			_, docs := intakeDocs(t, r)

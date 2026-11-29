@@ -180,11 +180,11 @@ func TestIntakeStartRetried(t *testing.T) {
 	if n := alarms(st, node.AlarmSensorIntakeNotStarted); n != 1 {
 		t.Fatalf("%d intake alarms", n)
 	}
-	if err := r.ServeSensor(bg, bytes.NewReader(nil)); err == nil {
+	if err := serveSensor(r, bytes.NewReader(nil)); err == nil {
 		t.Fatal("the sensor was served with the intake not started")
 	}
 	r.Tick(bg)
-	eventually(t, "the intake started at a later tick", func() bool { return r.ServeSensor(bg, bytes.NewReader(nil)) == nil })
+	eventually(t, "the intake started at a later tick", func() bool { return serveSensor(r, bytes.NewReader(nil)) == nil })
 	if n := alarms(st, node.AlarmSensorIntakeNotStarted); n != 1 {
 		t.Fatalf("%d intake alarms after the retry", n)
 	}
@@ -366,7 +366,7 @@ func TestSensorManagerPanicContained(t *testing.T) {
 	if n := calls.Load(); n != 1 || alarms(st, node.AlarmSensorFailed) != 1 {
 		t.Fatalf("%d calls into the seam, %d alarms", n, alarms(st, node.AlarmSensorFailed))
 	}
-	if err := r.ServeSensor(bg, bytes.NewReader(nil)); err == nil {
+	if err := serveSensor(r, bytes.NewReader(nil)); err == nil {
 		t.Fatal("the sensor was served after its work failed")
 	}
 }
@@ -614,12 +614,12 @@ func TestSensorUnreachableFromNodeStart(t *testing.T) {
 	var opens atomic.Int32
 	r, st := g.start(node.SensorSeams{Startup: failFirstRead(&opens)})
 	defer r.Close()
-	if err := r.ServeSensor(bg, bytes.NewReader(nil)); err == nil {
+	if err := serveSensor(r, bytes.NewReader(nil)); err == nil {
 		t.Fatal("the intake started at the first step")
 	}
 	g.advance(40 * time.Second)
 	r.Tick(bg)
-	eventually(t, "the intake started at the tick", func() bool { return r.ServeSensor(bg, bytes.NewReader(nil)) == nil })
+	eventually(t, "the intake started at the tick", func() bool { return serveSensor(r, bytes.NewReader(nil)) == nil })
 	if n := alarms(st, node.AlarmSensorUnreachable); n != 0 {
 		t.Fatalf("40 s after the start: %d sensor-unreachable alarms", n)
 	}

@@ -158,7 +158,7 @@ func ownCheckpoint(t *testing.T, c *Config, dir string) ([]c5.Seq, []byte) {
 	t.Helper()
 	r, _, _ := start(t, c, dir)
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -223,7 +223,7 @@ func readsOlderCheckpoint(t *testing.T, schema string) {
 	if n := storedAlerts(t, r); n != 2 {
 		t.Fatalf("%d alerts, want the 2 held back", n)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -326,7 +326,7 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 func TestDetectorBridgeLaterRecords(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -456,7 +456,7 @@ func eventsContaining(t *testing.T, c *Config, s string) (n int64) {
 func TestDetectorAlertUnreadableSkipped(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -524,7 +524,7 @@ func TestDetectorAlertUnreadableSkipped(t *testing.T) {
 	}
 
 	// A checkpoint past the two, then a restore that skips none.
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -578,7 +578,7 @@ func TestDetectorAlertUnreadableBounds(t *testing.T) {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			c, dir := holdConfig(t)
 			r, _, _ := start(t, c, dir)
-			if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)

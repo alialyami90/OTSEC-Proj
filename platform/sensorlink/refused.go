@@ -15,7 +15,7 @@ import (
 // 1.9 item 6; C8-4, C8-5, C8-7; C8 0.13's F1 and K1, D4-107 item 2).
 // P4-4-DE PR 3. Not wired (F-027's gate): the node's writer is
 // Options.Refused, which only tests set. The dialer's two codes, peer_key
-// and expired, are the dialer's verdicts, added with it (PR 6).
+// and expired, are the dialer's verdicts (dial.go, refusedCode).
 
 // verdict is a typed verdict of the intake that can end in a refusal
 // record: never a close reason, which is not a C8 code.
@@ -153,10 +153,15 @@ func (l *Link) loadCapLocked() {
 // under the cap. A refusal the cap holds back, or whose record does not
 // commit, is counted in the key's next record.
 func (l *Link) refused(ctx context.Context, v verdict, reason string, gen uint64) {
-	code := refusalCode(v, reason)
-	if code == "" {
-		return
+	if code := refusalCode(v, reason); code != "" {
+		l.refusedCode(ctx, code, gen)
 	}
+}
+
+// refusedCode writes sensor.link_refused with C8-4 code under the cap: the
+// intake's codes through refused, and the dialer's two, peer_key and
+// expired, which no close reason carries (dial.go).
+func (l *Link) refusedCode(ctx context.Context, code string, gen uint64) {
 	k := refusalKey(gen, code)
 	c := &l.rcap
 	c.mu.Lock()

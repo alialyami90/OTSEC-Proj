@@ -43,7 +43,7 @@ func TestSensorPanicContained(t *testing.T) {
 	begun := m.begun
 	m.stepMu.Unlock()
 	// No Tick and no kick: the manager's drive ticker drives the detector.
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -80,7 +80,7 @@ func TestSensorPanicContained(t *testing.T) {
 	if m := r.Mode(EvidenceDB); m != c5.ModeCollecting {
 		t.Fatalf("the evidence database: %s", m)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(3))); err == nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(3))); err == nil {
 		t.Fatal("the sensor was served after its work failed")
 	}
 	if n, a := calls.Load(), countAlarms(st, AlarmSensorFailed); n != 1 || a != 1 {
@@ -167,7 +167,7 @@ func TestSensorPanicContainedFinalStep(t *testing.T) {
 	cancelled := make(chan struct{})
 	closed := make(chan error, 1)
 	m.run.Lock()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		m.run.Unlock()
 		t.Fatal(err)
 	}

@@ -158,7 +158,7 @@ func TestDetectorAlertCapture(t *testing.T) {
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
 	f1, gone := frameData(1), hashOf(frameData(2))
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, f1, ""), spoofFlow(2, nil, gone), spoofFlow(3, nil, hashOf(f1)), laterFlow(4, gone))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, f1, ""), spoofFlow(2, nil, gone), spoofFlow(3, nil, hashOf(f1)), laterFlow(4, gone))); err != nil {
 		t.Fatal(err)
 	}
 	statusThrough(t, r, st, 4)
@@ -198,7 +198,7 @@ func TestDetectorFrameHashMismatch(t *testing.T) {
 	r, _, _ := start(t, c, dir)
 	defer r.Close()
 	f1, f2 := frameData(1), frameData(2)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -232,7 +232,7 @@ func TestDetectorCheckpointCursor(t *testing.T) {
 		t.Fatalf("%d checkpoints after start, want the first start's", n)
 	}
 	for i := 1; i <= 2; i++ {
-		if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(i, frameData(byte(i)), ""))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, spoofFlow(i, frameData(byte(i)), ""))); err != nil {
 			t.Fatal(err)
 		}
 		tick(t, r)
@@ -247,7 +247,7 @@ func TestDetectorCheckpointCursor(t *testing.T) {
 	fillCeiling(t, r, c)
 	before := detectorCkpts(t, r)
 	for i := 3; i <= 4; i++ {
-		if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(i, frameData(byte(i)), ""))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, spoofFlow(i, frameData(byte(i)), ""))); err != nil {
 			t.Fatal(err)
 		}
 		tick(t, r)
@@ -268,7 +268,7 @@ func TestDetectorReplayNoDuplicate(t *testing.T) {
 	c, dir := ceilingConfig(t)
 	r, _, _ := start(t, c, dir)
 	fillCeiling(t, r, c)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -296,7 +296,7 @@ func TestDetectorTrailingSkip(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
 	heldManager(r, func() { r.detector.pruned = true })
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -318,7 +318,7 @@ func TestDetectorTrailingSkip(t *testing.T) {
 	defer r.Close()
 	later := ownFlow(2)
 	later.FirstUTC, later.LastUTC = "2026-10-24T11:15:00.100000Z", "2026-10-24T11:15:00.200000Z"
-	if err := r.ServeSensor(bg, sensorChannel(t, later)); err != nil {
+	if err := serveSensor(r, sensorChannel(t, later)); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -342,13 +342,13 @@ func TestDetectorHandoverBarrier(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	r.intake.enter("r-1", 1, true) // released, its after_seq 1
 	later := ownFlow(2)
 	later.FirstUTC, later.LastUTC = "2026-10-24T09:15:05.100000Z", "2026-10-24T09:15:05.200000Z"
-	if err := r.ServeSensor(bg, sensorChannel(t, later)); err != nil {
+	if err := serveSensor(r, sensorChannel(t, later)); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -380,7 +380,7 @@ func TestDetectorBarrierDuringRelease(t *testing.T) {
 		after := ownFlow(2)
 		after.FirstUTC, after.LastUTC = "2026-10-24T09:15:05.100000Z", "2026-10-24T09:15:05.200000Z"
 		*after.IP.Dport = 2324 // not the run's conversation
-		if err := r.ServeSensor(bg, sensorChannel(t, after)); err != nil {
+		if err := serveSensor(r, sensorChannel(t, after)); err != nil {
 			t.Error(err)
 		}
 		tick(t, r)
@@ -388,7 +388,7 @@ func TestDetectorBarrierDuringRelease(t *testing.T) {
 	result, transcript := figureOrderFrom(t, ok09Result)
 	var seq uint64
 	client := wireCollectorResult(t, result, transcript, func(*authz.CollectorRequest) {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 			t.Error(err)
 		}
 	}, &seq)
@@ -415,7 +415,7 @@ func TestDetectorAlertRetried(t *testing.T) {
 	heldManager(r, func() {
 		r.alertAppend = func([]c5.Record) error { tries.Add(1); return errors.New("refused") }
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), laterFlow(2, hashOf(frameData(1))))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), laterFlow(2, hashOf(frameData(1))))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -454,7 +454,7 @@ func TestDetectorAlertUnsentAtStop(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
 	r.alertAppend = func([]c5.Record) error { return errors.New("refused") }
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -487,7 +487,7 @@ func TestDetectorGuardCommitTime(t *testing.T) {
 	end.FirstUTC, end.LastUTC, end.Coverage.SinceUTC = at(-150*time.Minute), at(0), at(-4*time.Hour)
 	no := false
 	end.Flow.Phase, end.Flow.End, end.Flow.SynOnly = "end", "fin", &no
-	if err := r.ServeSensor(bg, sensorChannel(t, end)); err != nil {
+	if err := serveSensor(r, sensorChannel(t, end)); err != nil {
 		t.Fatal(err)
 	}
 	s := newScheduler(t, r, &fakeCollector{})
@@ -497,7 +497,7 @@ func TestDetectorGuardCommitTime(t *testing.T) {
 	}
 	later := ownFlow(2)
 	later.FirstUTC, later.LastUTC, later.Coverage.SinceUTC = at(-10*time.Minute), at(-10*time.Minute+time.Second), at(-4*time.Hour)
-	if err := r.ServeSensor(bg, sensorChannel(t, later)); err != nil {
+	if err := serveSensor(r, sensorChannel(t, later)); err != nil {
 		t.Fatal(err)
 	}
 	statusThrough(t, r, st, 2)
@@ -521,7 +521,7 @@ func TestDetectorAlertDroppedAtQuota(t *testing.T) {
 			r, st, _ := start(t, c, dir)
 			defer r.Close()
 			r.alertAppend = func([]c5.Record) error { return &c5.Error{Code: code} }
-			if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)
@@ -574,7 +574,7 @@ func TestDetectorAlertDropsKept(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
 	r.alertAppend = func([]c5.Record) error { return &c5.Error{Code: c5.CodeQuotaReached} }
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -608,7 +608,7 @@ func TestDetectorAlertAlarmRearmed(t *testing.T) {
 			r, st, _ := start(t, c, dir)
 			defer r.Close()
 			r.alertAppend = func([]c5.Record) error { return refuse }
-			if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)
@@ -617,7 +617,7 @@ func TestDetectorAlertAlarmRearmed(t *testing.T) {
 				t.Fatalf("%d alarms in the first stretch", n)
 			}
 			r.alertAppend = nil
-			if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)
@@ -627,7 +627,7 @@ func TestDetectorAlertAlarmRearmed(t *testing.T) {
 			r.alertAppend = func([]c5.Record) error { return refuse }
 			third := laterFlow(3, hashOf(frameData(1)))
 			third.FirstUTC, third.LastUTC = "2026-11-07T10:40:00.000001Z", "2026-11-07T10:40:00.120001Z"
-			if err := r.ServeSensor(bg, sensorChannel(t, third)); err != nil {
+			if err := serveSensor(r, sensorChannel(t, third)); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)
@@ -655,7 +655,7 @@ func TestDetectorSessionBeforeClock(t *testing.T) {
 	r.Close()
 	r, st, _ = start(t, c, dir)
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(1, hashOf(frameData(1))))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(1, hashOf(frameData(1))))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -672,7 +672,7 @@ func TestDetectorAlertAlarmRearmedInFlush(t *testing.T) {
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
 	r.alertAppend = func([]c5.Record) error { return &c5.Error{Code: c5.CodeQuotaReached} }
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -682,7 +682,7 @@ func TestDetectorAlertAlarmRearmedInFlush(t *testing.T) {
 		answers = answers[1:]
 		return err
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -757,7 +757,7 @@ func TestDetectorTiedEvictedAlarm(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	stream := NetObservationStream(sensorID)
@@ -858,7 +858,7 @@ func prunedStart(t *testing.T) (*Runtime, *Status, *Config, event.Event) {
 	t.Helper()
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -920,7 +920,7 @@ func TestDetectorPrunedFromStream(t *testing.T) {
 			} else {
 				r, _, _ = start(t, c, dir)
 			}
-			if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1), ownFlow(2))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, ownFlow(1), ownFlow(2))); err != nil {
 				t.Fatal(err)
 			}
 			checkpointed(t, r, 2)
@@ -1040,11 +1040,11 @@ func TestDetectorGuardEdge(t *testing.T) {
 				ahead := ownFlow(2)
 				day := time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04:05.000000Z")
 				ahead.FirstUTC, ahead.LastUTC = day, day
-				if err := r.ServeSensor(bg, sensorChannel(t, ahead)); err != nil {
+				if err := serveSensor(r, sensorChannel(t, ahead)); err != nil {
 					t.Fatal(err)
 				}
 			default:
-				if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(2))); err != nil {
+				if err := serveSensor(r, sensorChannel(t, ownFlow(2))); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1062,7 +1062,7 @@ func TestDetectorGuardEdge(t *testing.T) {
 			later := ownFlow(3)
 			us := func(d time.Duration) string { return at.Add(d).UTC().Format("2006-01-02T15:04:05.000000Z") }
 			later.FirstUTC, later.LastUTC, later.Coverage.SinceUTC = us(time.Hour), us(time.Hour+time.Second), us(-4*time.Hour)
-			if err := r.ServeSensor(bg, sensorChannel(t, later)); err != nil {
+			if err := serveSensor(r, sensorChannel(t, later)); err != nil {
 				t.Fatal(err)
 			}
 			statusThrough(t, r, st, 3)
@@ -1098,7 +1098,7 @@ func TestDetectorUnseenNoCapture(t *testing.T) {
 	defer r.Close()
 	from := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
 	guardRun(t, newScheduler(t, r, &fakeCollector{}), c, testInvocation(1), from, 0)
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(1, hashOf(frameData(1))))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(1, hashOf(frameData(1))))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1114,7 +1114,7 @@ func TestDetectorFrameIndexRebuilt(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
 	f1 := frameData(1)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1124,7 +1124,7 @@ func TestDetectorFrameIndexRebuilt(t *testing.T) {
 	if !r.detector.restored || r.detector.index.at[hashOf(f1)] == "" {
 		t.Fatalf("restored %v, index %v", r.detector.restored, r.detector.index.at)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(2, hashOf(f1)))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(2, hashOf(f1)))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1147,7 +1147,7 @@ func TestDetectorFrameIndexRebuilt(t *testing.T) {
 func TestDetectorRestoreFailure(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1176,7 +1176,7 @@ func TestDetectorCrashAfterAlertCheckpoint(t *testing.T) {
 	c, dir := ceilingConfig(t)
 	r, _, _ := start(t, c, dir)
 	f1 := frameData(1)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, f1, ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1189,7 +1189,7 @@ func TestDetectorCrashAfterAlertCheckpoint(t *testing.T) {
 		t.Fatalf("checkpoint %+v, %v", k, err)
 	}
 	fillCeiling(t, r, c)
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(2, hashOf(f1)))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(2, hashOf(f1)))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1214,7 +1214,7 @@ func TestDetectorCrashAfterAlertCheckpoint(t *testing.T) {
 func TestDetectorOrderingMismatchAlarms(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), ownFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), ownFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1300,7 +1300,7 @@ func healthPosition(t *testing.T, bad bool) {
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
 	r.alertAppend = func([]c5.Record) error { return errors.New("refused") }
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	before := r.detector.health
@@ -1348,7 +1348,7 @@ func healthPosition(t *testing.T, bad bool) {
 func TestDetectorHealthReadRestored(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, st, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	s := newScheduler(t, r, &fakeCollector{})
@@ -1371,7 +1371,7 @@ func TestDetectorHealthReadRestored(t *testing.T) {
 	}
 	// D6's R1 on #600: a run after the restart is read and judged.
 	guardRun(t, newScheduler(t, r, &fakeCollector{}), c, testInvocation(3), time.Date(2026, 11, 7, 10, 5, 0, 0, time.UTC), 1)
-	if err := r.ServeSensor(bg, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, laterFlow(2, hashOf(frameData(1))))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -1388,7 +1388,7 @@ func TestDetectorHealthReadRestored(t *testing.T) {
 func TestDetectorHealthReadAfterCrash(t *testing.T) {
 	c, dir := ceilingConfig(t)
 	r, st, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	s := newScheduler(t, r, &fakeCollector{})
@@ -1434,7 +1434,7 @@ func TestDetectorCursorRetried(t *testing.T) {
 	r, st, _ := start(t, c, dir)
 	defer r.Close()
 	for i := 1; i <= 2; i++ {
-		if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(i))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, ownFlow(i))); err != nil {
 			t.Fatal(err)
 		}
 		if i == 1 {

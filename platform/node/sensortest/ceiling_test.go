@@ -112,7 +112,7 @@ func TestSensorEventsUnderPlatformCeiling(t *testing.T) {
 			seq++
 			recs = append(recs, unresolvedFlow(seq))
 		}
-		if err := r.ServeSensor(bg, channel(t, recs...)); err != nil {
+		if err := serveSensor(r, channel(t, recs...)); err != nil {
 			t.Fatal(err)
 		}
 		g.advance(time.Minute)
