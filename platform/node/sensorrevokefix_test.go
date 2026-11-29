@@ -38,11 +38,16 @@ func newHandLinkWith(t *testing.T, e *enrolNode, opts func(*sensorlink.Options))
 type linkHealth struct {
 	mu sync.Mutex
 	ev []map[string]string
+	// onWrite, when set, runs at each write, under mu.
+	onWrite func(typ string)
 }
 
 func (s *linkHealth) WriteHealth(_ context.Context, typ string, d map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.onWrite != nil {
+		s.onWrite(typ)
+	}
 	c := maps.Clone(d)
 	c["type"] = typ
 	s.ev = append(s.ev, c)

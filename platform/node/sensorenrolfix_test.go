@@ -351,9 +351,10 @@ func TestSensorReplaceTailFails(t *testing.T) {
 // TestSensorSeamsUnsetInProduct (D6's N3 on #813): every package-level bool
 // of platform/node and platform/sensorlink is declared with no value, and
 // no file outside the tests assigns one, takes its address, or sets the
-// manager's slinks, so each test seam is false, and slinks empty, in a
-// node built without tests. Control: the same check over a product file
-// that sets one, and one that fills slinks, each of which it finds.
+// manager's slinks or sdials (P4-4-DE PR 6b), so each test seam is false,
+// and slinks and sdials empty, in a node built without tests. Control: the
+// same check over a product file that sets one, one that fills slinks and
+// one that fills sdials, each of which it finds.
 func TestSensorSeamsUnsetInProduct(t *testing.T) {
 	var found []string
 	for _, dir := range []string{".", filepath.Join("..", "sensorlink")} {
@@ -390,6 +391,7 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 			"package node\nvar enrolKill bool\nfunc f() { p := &enrolKill; *p = true }\n",
 			"package node\nvar enrolKill = true\n",
 			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.slinks[\"x\"] = nil }\n",
+			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.sdials[\"x\"] = nil }\n",
 		} {
 			if got, _, err := seamWrites([]seamSrc{{"product.go", src}}); err != nil || len(got) == 0 {
 				t.Fatalf("the check found nothing in %q (%v)", src, err)
@@ -447,7 +449,7 @@ func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 			e = ix.X
 		}
 		sel, ok := e.(*ast.SelectorExpr)
-		return ok && sel.Sel.Name == "slinks"
+		return ok && (sel.Sel.Name == "slinks" || sel.Sel.Name == "sdials")
 	}
 	for _, f := range files {
 		ast.Inspect(f, func(nd ast.Node) bool {
@@ -463,7 +465,7 @@ func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 					found = append(found, fmt.Sprintf("%s: address taken", fset.Position(x.Pos())))
 				}
 			case *ast.KeyValueExpr:
-				if id, ok := x.Key.(*ast.Ident); ok && id.Name == "slinks" {
+				if id, ok := x.Key.(*ast.Ident); ok && (id.Name == "slinks" || id.Name == "sdials") {
 					found = append(found, fmt.Sprintf("%s: slinks set in a literal", fset.Position(x.Pos())))
 				}
 			}

@@ -29,8 +29,9 @@ import (
 // Not wired (F-027's gate, D4-96): no product code sets DialConfig.Serve,
 // and a dialer whose Serve is nil makes no dial (TestDialNilServeNoSYN).
 // The manager's half of section 1.1, its "When it dials" conditions and
-// SL-30's count in sensorrun.json, is DialConfig.BeforeDial's, and is not
-// built here.
+// SL-30's count in sensorrun.json (dialcount.go), is the node's
+// (platform/node's sensordial.go), through DialConfig.Target and
+// DialConfig.BeforeDial (P4-4-DE PR 6b).
 //
 // This is the one product file that sets tls.Config.InsecureSkipVerify
 // (TestInsecureSkipVerifyOneFile; HR-15's review rule): the link has no CA
@@ -370,7 +371,8 @@ func (d *Dialer) Dial(ctx context.Context) error {
 		return &DialError{Reason: DialConnect, Err: err}
 	}
 	c := tls.Client(raw, d.tlsConfig(&tt))
-	defer c.Close()
+	bc := &boundedConn{Conn: c, raw: raw}
+	defer bc.Close()
 	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	err = c.HandshakeContext(hctx)
 	timedOut := hctx.Err() != nil && ctx.Err() == nil
@@ -392,7 +394,51 @@ func (d *Dialer) Dial(ctx context.Context) error {
 		d.fail(DialTLS)
 		return &DialError{Reason: DialTLS, Err: err}
 	}
-	return d.cfg.Serve(ctx, p, c)
+	return d.cfg.Serve(ctx, p, bc)
+}
+
+// CloseBound bounds the close of a dialled connection (D6's N6 on #828;
+// D1's 7256749335 on #809): tls.Conn.Close sends close_notify under a 5 s
+// write deadline of its own, which a sensor's end that has stopped reading
+// holds for all of it once the send buffer is full. Past CloseBound the
+// TCP connection is closed under it, so no close of the link holds a step,
+// a dial or the node's stop for longer.
+const CloseBound = time.Second
+
+// dialCloseUnbounded is a test seam, false in the node: the close waits as
+// tls.Conn.Close does.
+var dialCloseUnbounded bool
+
+// boundedConn is the connection Serve is handed: the TLS connection, whose
+// Close is bounded by CloseBound.
+type boundedConn struct {
+	*tls.Conn
+	raw net.Conn
+}
+
+// Close closes the TLS connection, for at most CloseBound, then the TCP
+// connection under it.
+func (c *boundedConn) Close() error {
+	if dialCloseUnbounded {
+		return c.Conn.Close()
+	}
+	return closeBounded(c.Conn.Close, c.raw, CloseBound)
+}
+
+// closeBounded runs close, and closes raw once bound has passed without
+// it returning, which ends a write close is blocked in.
+func closeBounded(close func() error, raw io.Closer, bound time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- close() }()
+	t := time.NewTimer(bound)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		_ = raw.Close()
+		return <-done
+	}
 }
 
 // Run dials until ctx is done, with SL-20's back-off: 1 s, doubling to

@@ -763,8 +763,10 @@ type sensorDecision struct {
 //     that write fails, nothing is applied and the part is pending.
 //
 // Not wired: step 1 (policy.apply for a new key set) is the relay's in PR
-// 7, and step 3 (the sensor's database and first cursor) and step 6's dial
-// are PR 6's. Step 5's close is closeForEnrolment (M-9).
+// 7. Step 3 (the sensor's first cursor and its pair's count) is
+// enrolStep3, and step 6's dial the manager's next step (sensordial.go),
+// both for a sensor a test gives a dial until the wiring. Step 5's close is
+// closeForEnrolment (M-9).
 func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 	m := r.smgr
 	st := m.sstate
@@ -809,6 +811,9 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 		r.saveSensorState(ctx, st, true)
 		return adminPart{state: partRefused, detail: "denied: " + reason}
 	}
+	if err := r.enrolStep3(ctx, d.Body); err != nil {
+		return adminPart{state: partPending, detail: "the sensor's first cursor or its pair's count was not saved: " + err.Error()}
+	}
 	if enrolApplyFirst {
 		st.apply(rec.rec)
 	}
@@ -825,6 +830,26 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 	r.closeForEnrolment(ctx, d.Body)
 	r.handEnrolment(ctx, st, d.Body)
 	return adminPart{state: partDone}
+}
+
+// enrolStep3 is "Enrolment" step 3 (section 1.3; SL-30), before the
+// succeeded sensor.enrolled: the sensor's first cursor, when its database
+// holds none, then the pair's count in the run file, listed at no dial for
+// a new, a rekey or a replace (a renew keeps the pair's). It acts only for
+// a sensor the manager dials (sensordial.go): not wired (F-027).
+func (r *Runtime) enrolStep3(ctx context.Context, b authz.NodeSensorEnrolBody) error {
+	sd, l := r.smgr.sdials[b.SensorID], r.smgr.slinks[b.SensorID]
+	if sd == nil || l == nil || sd.file == nil {
+		return nil
+	}
+	if err := l.SaveFirstCursor(ctx); err != nil {
+		return err
+	}
+	addr, err := netip.ParseAddrPort(b.SensorAddress)
+	if err != nil {
+		return err
+	}
+	return sd.file.RegisterPair(ctx, b.SensorID, addr, b.SensorSPKI, b.Reason != authz.SensorEnrolRenew)
 }
 
 // Controls of M-9's enrolment legs, each false in the node: enrolKeepConn

@@ -704,8 +704,11 @@ func TestRedialAfterRunComplete(t *testing.T) {
 }
 
 // TestPeerOnlyFromHandshake (D3's B4 on #809; D3's N1 and D6's B2 (b) on
-// #828): no exported function or method of this package returns a Peer,
-// and a Peer's zero value, the only one another package can make, is not
+// #828): no exported function or method of this package has a result that
+// holds a Peer, read by holdsPeer, so a chan Peer or a func returning one
+// is refused as a bare Peer is (D4-135 item 7.1.1; D3's N2 on #828, whose
+// mutant, an unexported struct holding a chan Peer and an exported
+// function returning that channel, is the control), and a Peer's zero value, the only one another package can make, is not
 // valid. In the package's non-test files, the one Peer literal with fields
 // is newPeer's, no statement writes a Peer's field, and newPeer is used
 // once, called by Dial; and no package-level variable, exported or not,
@@ -733,7 +736,7 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 	}
 	funcs := 0
 	for _, p := range pkgs {
-		for name, f := range p.Files {
+		for _, f := range p.Files {
 			for _, decl := range f.Decls {
 				fd, ok := decl.(*ast.FuncDecl)
 				if !ok || !fd.Name.IsExported() || fd.Type.Results == nil {
@@ -743,11 +746,6 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 					continue
 				}
 				funcs++
-				for _, r := range fd.Type.Results.List {
-					if returnsPeer(r.Type) {
-						t.Errorf("%s: %s returns a Peer", filepath.Base(name), fd.Name.Name)
-					}
-				}
 			}
 		}
 	}
@@ -757,7 +755,13 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 	if (Peer{}).Valid() {
 		t.Fatal("a zero Peer is valid")
 	}
-	lits, writes, uses, calls, exposed := peerRule(t, fset, pkgs)
+	lits, writes, uses, calls, exposed, results := peerRule(t, fset, pkgs)
+	// Each exported function's or method's results are read by holdsPeer,
+	// so a Peer inside a channel, a function type or a map is refused as a
+	// bare one is (D4-135 item 7.1.1; D3's N2 on #828).
+	if len(results) != 0 {
+		t.Errorf("exported functions or methods whose results hold a Peer: %q, want none", results)
+	}
 	// DialConfig.Serve is the one sanctioned holder: the serve function the
 	// dialer hands each handshake's Peer to.
 	if !slices.Equal(exposed, []string{"DialConfig.Serve"}) {
@@ -783,7 +787,7 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 // package-level variable and each exported struct field whose type holds
 // a Peer (D6's N8, D3's N1 and D1 on #828), so no handshake's Peer is kept
 // where code outside Dial can reach it.
-func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls, exposed []string) {
+func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls, exposed, results []string) {
 	t.Helper()
 	p, ok := pkgs["sensorlink"]
 	if !ok || len(pkgs) != 1 {
@@ -818,6 +822,13 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 				in = fd.Name.Name
 				if fd.Recv != nil {
 					in = recvName(fd.Recv.List[0].Type) + "." + in
+				}
+				if fd.Name.IsExported() && fd.Type.Results != nil && (fd.Recv == nil || ast.IsExported(recvName(fd.Recv.List[0].Type))) {
+					for _, r := range fd.Type.Results.List {
+						if holdsPeer(info.TypeOf(r.Type), peerT, map[types.Type]bool{}) {
+							results = append(results, in)
+						}
+					}
 				}
 			}
 			write := func(e ast.Expr) {
@@ -873,7 +884,7 @@ func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (
 			}
 		}
 	}
-	return lits, writes, uses, calls, exposed
+	return lits, writes, uses, calls, exposed, results
 }
 
 // holdsPeer reports whether a value of type ty holds a Peer: is one, or
@@ -934,18 +945,6 @@ func recvName(e ast.Expr) string {
 		return recvName(x.X)
 	}
 	return ""
-}
-
-func returnsPeer(e ast.Expr) bool {
-	switch x := e.(type) {
-	case *ast.StarExpr:
-		return returnsPeer(x.X)
-	case *ast.Ident:
-		return x.Name == "Peer"
-	case *ast.ArrayType:
-		return returnsPeer(x.Elt)
-	}
-	return false
 }
 
 // TestInsecureSkipVerifyOneFile (HR-15; D3's N9 on #809): every non-test Go

@@ -588,7 +588,8 @@ func TestLinkRefusedAuditLegs(t *testing.T) {
 // open, and the node hands the sensor no enrolment. The collector's refusal
 // lifts it, and so does the file going away. With admin_dir not readable
 // the hold stands and admin-request-unread is raised; a file whose request
-// has expired holds nothing. The dial it stops is the dialer's (PR 6).
+// has expired holds nothing. The dial it stops is
+// TestSensorRevokeFastPathStopsDial's (PR 6b).
 // Control: the file ignored. The interval at 15 minutes and a failed read
 // that lifts the holds are source mutants (#821's body).
 func TestSensorRevokeFastPath(t *testing.T) {

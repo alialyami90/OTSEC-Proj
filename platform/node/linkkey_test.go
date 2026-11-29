@@ -140,7 +140,7 @@ func resolveKeys(t *testing.T, r *Runtime) {
 // in place later loads at the next step, with no restart and no second
 // alarm. A good file loads and status shows its pin. Control: the file
 // read inside Start, which fails the start. The "no SYN" leg needs the
-// dialer and is owed by the dialer-and-enrolment brief.
+// dialer: TestLinkKeyFaultNoSYN (P4-4-DE PR 6b).
 func TestLinkKeyFaultNodeStarts(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -260,7 +260,7 @@ func TestLinkKeyFaultNodeStarts(t *testing.T) {
 // the alarm, and the node runs. Control: a reader with no clash check
 // (ReadLinkKey given linkkey.NoRegister() whatever the register), which
 // loads the shared key and the not-loaded one. The "no dial" legs need the
-// dialer and are owed by the dialer-and-enrolment brief.
+// dialer: TestLinkKeyClashNoDial (P4-4-DE PR 6b).
 func TestLinkKeyClash(t *testing.T) {
 	t.Run("a tls-key's public key", func(t *testing.T) {
 		nc, p, reg, dir := linkKeyConfig(t, true)
