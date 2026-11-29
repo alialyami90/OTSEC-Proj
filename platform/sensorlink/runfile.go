@@ -19,8 +19,8 @@ import (
 // as event bytes), and the run and capture totals the held capture loss
 // counts up to, and the copy of W and R (2e-1; 2e-3 adds the held gap). SL-30's
 // dial counts and proofs and the re-arm's spent set are dialcount.go's
-// (P4-4-DE PR 6b); the run's second copy and the poison record are later
-// P4-4-DE PRs'.
+// (P4-4-DE PR 6b); the run's second copy is P4-4-DE PR 6c-1's (Run, below,
+// SL-31); the poison record is a later P4-4-DE PR's.
 //
 // The write number (section 1.1): each write carries write_no, one above
 // the last, and after the rename the node saves it in the cursor of every
@@ -54,6 +54,17 @@ type runFileSensor struct {
 	// Refused is C8-5's last record time for each generation and code
 	// (refused.go), written with each record.
 	Refused map[string]string `json:"refused,omitempty"`
+	// Run is the run's second copy (section 1.4; SL-31), written at each
+	// new run accepted and not at a resume: the run the lost-database
+	// hello names (Link.NodeHello).
+	Run *runCopy `json:"run,omitempty"`
+}
+
+// runCopy is a run accepted as new: its generation, counter and run_id.
+type runCopy struct {
+	Generation uint64 `json:"generation"`
+	RunCounter uint64 `json:"run_counter"`
+	RunID      string `json:"run_id"`
 }
 
 type transmitState struct {
@@ -200,8 +211,8 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 	var top uint64
 	for _, l := range links {
 		c, err := l.readCursor(ctx)
-		d := db{l: l, cur: c, ok: err == nil && c != nil}
-		if d.ok {
+		d := db{l: l, cur: c, ok: err == nil && (c != nil || noCursorTrusted) && !(c != nil && firstCursorReadsLost && firstCursor(c))}
+		if d.ok && c != nil {
 			top = max(top, c.WriteNo)
 		}
 		dbs = append(dbs, d)
@@ -213,7 +224,7 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 		cause = "unreadable"
 	case f.missing && top > 0:
 		cause = "lost"
-	case !f.missing && f.doc.WriteNo < top:
+	case !f.missing && (f.doc.WriteNo < top || aboveReadsBehind && f.doc.WriteNo != top):
 		cause = "behind"
 	}
 	if cause != "" && refusalFileFatal {

@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"otsec.local/otsec/contracts/netobs"
 )
 
 // SL-30's dial limit in sensorrun.json (dialcount.go; P4-4-DE PR 6b), in
@@ -103,6 +105,27 @@ func (lr *limitRig) answered(gen uint64) {
 		lr.t.Fatal(err)
 	}
 }
+
+// helloAccepted serves one connection under en whose hello h is accepted,
+// then ends it from the sensor's side.
+func (lr *limitRig) helloAccepted(en Enrolment, h *netobs.SensorHello) {
+	lr.t.Helper()
+	p := lr.rig.dial(en)
+	p.send(h)
+	p.ack(num(h.FirstSeq) - 1)
+	p.end()
+}
+
+// unlist drops the pair from the file in memory, as a count kept under
+// another key would leave it.
+func (lr *limitRig) unlist(a netip.AddrPort, pin string) {
+	lr.file.mu.Lock()
+	defer lr.file.mu.Unlock()
+	delete(lr.file.doc.Pairs, pairKey(a, pin))
+}
+
+// countPerGen is (f)'s control: a count kept for each generation.
+var countPerGen bool
 
 // unreadableRestart makes sensorrun.json unreadable, then restarts the node.
 func (lr *limitRig) unreadableRestart() {
@@ -197,6 +220,32 @@ func expect(what string, made, want int) error {
 //     then a restart on the file as left, no copy put back: no SYN (D6's
 //     N12 on #830). Control: the first cursor committed after the file's
 //     write failed (firstCursorWriteErrIgnored), which dials once more.
+//
+// P4-4-DE PR 6c-1 adds:
+//   - (b) an address that accepts TCP and never speaks TLS: three dials,
+//     each ended at the handshake's bound, then none. Control: no count
+//     (dialCountAfter), which dials a fourth. The case of an address that
+//     drops every packet, and its SYN count, is a rig leg (D1's ruling
+//     7264115762 on #809, item 3);
+//   - (e) a sensor that answered on the first dial, then a node restart
+//     during a cut: the node goes on redialling, past three. Control: a
+//     proof kept in memory (proofMemOnly), which stops at three;
+//   - (f) after a renew of that sensor, the redial goes on with no new
+//     count. Control: a count kept for each generation (countPerGen, the
+//     renew's generation unlisted), which dials nothing;
+//   - (g) after a rekey, a new count of three. Control: a count keyed by
+//     the address alone (pairByAddrOnly), which takes the old pair's proof
+//     and dials past three;
+//   - (n) a renew of a sensor that has answered. Run 1: sensorrun.json
+//     unreadable at a start after the renew and before the first resume
+//     under the new generation: no SYN. Control: a cursor of any
+//     generation taken as proof (dialAnyCursorProves). The same with the
+//     file lost before the renew is applied: no SYN. Control: a renew that
+//     lists a pair the file does not list (pairCreateIgnored; D6's
+//     accepted survivor on #830). Run 2: the first resume accepted and row
+//     5b's save made, then the file unreadable at a start: the node
+//     redials at the ordinary rule. Control: a resume that saves nothing
+//     (resumeKeepsGen), which dials nothing.
 func TestDialLimit(t *testing.T) {
 	legs := []struct {
 		name    string
@@ -217,6 +266,25 @@ func TestDialLimit(t *testing.T) {
 			}
 			if limited != 1 {
 				return fmt.Errorf("(a): %d dials refused by the limit, want 1", limited)
+			}
+			return nil
+		}},
+		{"(b) accepts TCP, never speaks TLS", &dialCountAfter, func(t *testing.T) error {
+			s := newSensorSide(t, func(s *sensorSide) { s.stall = true })
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			old := handshakeTimeout
+			handshakeTimeout = 200 * time.Millisecond
+			defer func() { handshakeTimeout = old }()
+			made, limited := lr.dials(4)
+			if f := lr.d.Stats().Failures[DialHandshakeTimeout]; f != uint64(made) {
+				return fmt.Errorf("(b): %d handshake timeouts for %d dials", f, made)
+			}
+			if err := expect("(b)", made, 3); err != nil {
+				return err
+			}
+			if a := lr.accepted(); a != 3 || limited != 1 {
+				return fmt.Errorf("(b): %d accepted at the sensor's end and %d refused by the limit, want 3 and 1", a, limited)
 			}
 			return nil
 		}},
@@ -242,6 +310,44 @@ func TestDialLimit(t *testing.T) {
 				return err
 			}
 			return expect("(d) the rekey's pair", more, 3)
+		}},
+		{"(e) answered, then restarted during a cut", &proofMemOnly, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			made, _ := lr.dials(1)
+			lr.helloAccepted(enrolment(), hello02()) // the sensor answers under generation 2
+			lr.restartNode()                         // the node restarted while the link is cut
+			more, _ := lr.dials(5)
+			return expect("(e)", made+more, 6)
+		}},
+		{"(f) a renew", &countPerGen, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			made, _ := lr.dials(1)
+			lr.target(3, s.addr(), s.pin) // the renew: same address and pin
+			lr.enrol(false)
+			if countPerGen {
+				lr.unlist(s.addr(), s.pin) // the control: the renew's generation has no count
+			}
+			more, _ := lr.dials(4)
+			if n, listed, proven := lr.file.Dials(s.addr(), s.pin); !countPerGen && (n != 0 || !listed || !proven) {
+				return fmt.Errorf("(f): the pair holds %d dials, listed %v, proven %v; want 0, listed and proven", n, listed, proven)
+			}
+			return expect("(f)", made+more, 5)
+		}},
+		{"(g) a rekey", &pairByAddrOnly, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.dials(1)
+			lr.target(3, s.addr(), "sha256:"+strings.Repeat("cd", 32)) // the rekey's key, same address
+			lr.enrol(true)
+			more, _ := lr.dials(5)
+			return expect("(g)", more, 3)
 		}},
 		{"(h) unreadable at a start", &dialUnlistedFresh, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
@@ -338,6 +444,50 @@ func TestDialLimit(t *testing.T) {
 			lr.unreadableRestart()
 			made, _ := lr.dials(4)
 			return expect("(m) rekey", made, 0)
+		}},
+		{"(n) run 1, the file unreadable before the first resume", &dialAnyCursorProves, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.dials(1)
+			lr.target(3, s.addr(), s.pin)
+			lr.enrol(false)
+			lr.unreadableRestart()
+			made, limited := lr.dials(2)
+			if a := lr.accepted(); a != 1 || limited != 2 {
+				return fmt.Errorf("(n) run 1: %d SYNs at the sensor's end, %d refused by the limit; want 1 and 2", a, limited)
+			}
+			return expect("(n) run 1", made, 0)
+		}},
+		{"(n) run 1, the file lost before the renew is applied", &pairCreateIgnored, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.dials(1)
+			lr.unreadableRestart()
+			lr.target(3, s.addr(), s.pin)
+			lr.enrol(false)
+			made, _ := lr.dials(2)
+			return expect("(n) run 1, renew after the loss", made, 0)
+		}},
+		{"(n) run 2, the first resume saved", &resumeKeepsGen, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.dials(1)
+			lr.target(3, s.addr(), s.pin)
+			lr.enrol(false)
+			en := enrolment()
+			en.Generation = 3
+			h := resume(1, 20)
+			h.Generation = "3"
+			lr.helloAccepted(en, h) // row 5b
+			lr.unreadableRestart()
+			more, _ := lr.dials(4)
+			return expect("(n) run 2", more, 4)
 		}},
 		{"(o) behind", &pairsKeptBehind, func(t *testing.T) error {
 			s := newSensorSide(t, nil)

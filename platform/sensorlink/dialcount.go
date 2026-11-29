@@ -54,7 +54,12 @@ type rearmSet struct {
 	Rebuilt string   `json:"rebuilt"`
 }
 
-func pairKey(a netip.AddrPort, pin string) string { return a.String() + " " + pin }
+func pairKey(a netip.AddrPort, pin string) string {
+	if pairByAddrOnly {
+		return a.String()
+	}
+	return a.String() + " " + pin
+}
 
 // noRun is the run of a first cursor (RunFile.SaveFirstCursor): a fixed UUID
 // of the form the cursor admits, at generation 0, below every enrolment's
@@ -90,6 +95,20 @@ var firstCursorOwes bool
 // pairsKeptBehind keeps the pairs of a file that is behind; lostDBTrusted
 // marks nothing spent for a sensor whose database cannot be compared.
 var rearmStartFresh, pairsKeptBehind, lostDBTrusted bool
+
+// Test seams of P4-4-DE PR 6c-1, each false in the node: noCursorTrusted
+// takes a database with no cursor as comparable, at write number 0
+// (SL-T23 (q)'s second control); aboveReadsBehind reads a file above the
+// highest cursor's write number as behind (SL-T23 (r)'s second case's
+// control, D3's clause); firstCursorReadsLost reads a database holding
+// only its first cursor as lost (SL-T23 (r)'s third case's control);
+// pairByAddrOnly keys a count by the address alone (SL-T23 (g)'s
+// control); pairCreateIgnored lists a pair the file does not list
+// whatever create says, a renew's included (SL-T23 (n)'s control for a
+// renew after a lost file; D6's accepted survivor on #830); proofMemOnly
+// takes no proof from the cursor or the file, as a proof kept in memory
+// reads after a restart (SL-T23 (e)'s control).
+var noCursorTrusted, aboveReadsBehind, firstCursorReadsLost, pairByAddrOnly, pairCreateIgnored, proofMemOnly bool
 
 // startPairs applies Start's judgement to the pairs and the spent set: a
 // file that is not usable lists no pair, and its spent set is rebuilt at
@@ -133,7 +152,7 @@ func (f *RunFile) RegisterPair(ctx context.Context, sensorID string, a netip.Add
 	k := pairKey(a, pin)
 	p := f.doc.Pairs[k]
 	changed := false
-	if p == nil && create {
+	if p == nil && (create || pairCreateIgnored) {
 		p = &pairCount{}
 		f.doc.Pairs[k] = p
 		changed = true
@@ -176,9 +195,12 @@ func (f *RunFile) BeforeDial(ctx context.Context, l *Link, t DialTarget) error {
 		}
 	}
 	k := pairKey(t.Addr, t.Pin)
-	proves := !firstCursor(cur) && (cur.Generation == t.Generation || dialAnyCursorProves)
+	proves := !firstCursor(cur) && (cur.Generation == t.Generation || dialAnyCursorProves) && !proofMemOnly
 	f.mu.Lock()
 	p := f.doc.Pairs[k]
+	if p != nil && proofMemOnly {
+		p.Proven = false
+	}
 	if p == nil && (proves && !proofNeedsListing || dialUnlistedFresh) {
 		p = &pairCount{Sensors: []string{t.SensorID}}
 		f.doc.Pairs[k] = p

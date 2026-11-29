@@ -112,10 +112,13 @@ type Health struct {
 	refusedAt    map[string]string
 	refusedHold  bool
 	refusedStart time.Duration
+	// runCopy is the run's second copy (runFileSensor.Run; SL-31).
+	runCopy *runCopy
 	// Status.
 	possiblyLost []string
 	runFile      string
 	startCopies  uint64
+	fromFile     string
 }
 
 // NewHealth makes a sensor's Health with an empty pool.
@@ -144,6 +147,11 @@ type HealthStatus struct {
 	// StartCopies counts the owed events written at a start, each
 	// possibly a second copy (section 1.4).
 	StartCopies uint64
+	// PositionFromRunFile is the run_id of the run file's copy, when the
+	// start found the sensor's database lost and took the position from
+	// the file (section 1.4, "A sensor database lost where a position
+	// existed"); "" otherwise.
+	PositionFromRunFile string
 	// Saturated names each waiting sensor.counters value that a rise would
 	// have carried past 2^64 - 1 (diff.<name> or runs_folded), held there
 	// as a lower bound until it is written (C4-0.5-3); a sum of exactly
@@ -160,7 +168,7 @@ func (h *Health) Status() HealthStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := HealthStatus{HealthHeld: h.pool.Held, Waiting: h.pool.Waiting(), Transmitted: h.transmitted, RaisedAt: h.raisedAt,
-		RunFile: h.runFile, PossiblyLost: slices.Clone(h.possiblyLost), StartCopies: h.startCopies}
+		RunFile: h.runFile, PossiblyLost: slices.Clone(h.possiblyLost), StartCopies: h.startCopies, PositionFromRunFile: h.fromFile}
 	for _, w := range st.Waiting {
 		if w.Name != EventCounters {
 			continue
@@ -192,6 +200,28 @@ func (h *Health) alarm(alarm, detail string) {
 	defer h.mu.Unlock()
 	h.pool.Due(HeldEvent{Name: alarm, Details: map[string]string{"sensor_id": h.cfg.SensorID, "detail": detail}})
 	h.dirty = true
+}
+
+// newRun keeps the run accepted as new as the run's second copy, and
+// writes the run file now (section 1.4; SL-31). A failed write raises
+// sensor-state-not-durable, as any write of the file does, and leaves the
+// earlier copy in the file, which can only be lower.
+func (h *Health) newRun(ctx context.Context, c runCopy) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.runCopy, h.dirty = &c, true
+	_ = h.persist(ctx, true)
+}
+
+// copyOfRun returns the run's second copy, nil when there is none.
+func (h *Health) copyOfRun() *runCopy {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.runCopy == nil {
+		return nil
+	}
+	c := *h.runCopy
+	return &c
 }
 
 // startCopy counts n owed events written at a start, each possibly a
@@ -518,6 +548,10 @@ func (h *Health) entry() runFileSensor {
 	if h.run != "" {
 		e.Capture = &captureState{RunID: h.run, Key: h.key, Totals: totalsMap(h.totals)}
 	}
+	if h.runCopy != nil {
+		c := *h.runCopy
+		e.Run = &c
+	}
 	var w time.Time
 	held := false
 	if h.watched != nil {
@@ -659,6 +693,17 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 	if e != nil && e.Copy != "" {
 		// A file that is behind only moves a reach-back earlier.
 		h.copyFile = parseUTC(e.Copy)
+	}
+	if e != nil && e.Run != nil {
+		// The run's copy stands even where the file's other values for the
+		// sensor read as lost: a copy from a file that is behind can only
+		// be lower than the truth (section 1.4; SL-31's exception).
+		c := *e.Run
+		h.runCopy = &c
+		if cause == "not-comparable" && cur == nil {
+			h.fromFile = c.RunID
+			h.possiblyLost = append(h.possiblyLost, "a prior owed in the lost position")
+		}
 	}
 	if !usable {
 		h.runFile = cause

@@ -27,9 +27,10 @@ import (
 //     No cause is added for an enrolment: an enrolment is none of CH-45's
 //     nine.
 //   - NodeHello is CH-6's node-hello for an enrolment: taken only from a
-//     saved position at or above the generation the position began at.
-//     The lost-database copy of CH-6's third bullet is H-9's, with the
-//     dialer (PR 6).
+//     saved position at or above the generation the position began at;
+//     with the sensor's database lost (no cursor, or its first cursor
+//     only), from the run file's copy of the run at seq 0, when the copy
+//     is at or above that generation (CH-6's third bullet; SL-31; H-9).
 //   - ReplaceTail is CH-12's count at a replace: the old generation's
 //     unsent tail, the last newest_seq the old host stated less T, both
 //     from the cursor, so it survives a node restart since the last
@@ -51,6 +52,11 @@ import (
 // run's cursor over one that owes events without writing them (H-8
 // (iii)'s control).
 var enrolNoGap, enrolGapReopen, startEnrolledEpoch, startEnrolledAny, copyNoBound, closeNoR, tailMemOnly, replacedDropped bool
+
+// Test seams of H-9, each false in the node: copyAnyGen takes the run
+// file's copy whatever its generation; copyNoTaken judges a hello against
+// the copy but names it in no taken.
+var copyAnyGen, copyNoTaken bool
 
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.
@@ -132,8 +138,26 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 	m := &netobs.NodeHello{Schema: netobs.Identifier02, Type: netobs.TypeNodeHello, SensorID: en.SensorID, Generation: strconv.FormatUint(en.Generation, 10)}
 	if cur != nil && cur.RunID != "" && cur.Generation >= en.Began {
 		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(cur.RunCounter, 10), RunID: cur.RunID, Seq: strconv.FormatUint(cur.Taken, 10)}
+	} else if c := l.fileCopy(cur, en.Began); c != nil && !copyNoTaken {
+		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(c.RunCounter, 10), RunID: c.RunID, Seq: "0"}
 	}
 	return m, m.Validate()
+}
+
+// fileCopy is the run file's copy of the run for a sensor whose database
+// holds no position, cur nil or its first cursor (SL-31; section 1.4, "A
+// sensor database lost where a position existed"): nil when there is no
+// copy, or when the copy is from below began, the generation at which the
+// position began, which reads as none (SL-R6).
+func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
+	if cur != nil && !firstCursor(cur) || l.opt.Health == nil {
+		return nil
+	}
+	c := l.opt.Health.copyOfRun()
+	if c == nil || c.Generation < began && !copyAnyGen {
+		return nil
+	}
+	return c
 }
 
 // ReplaceTail writes CH-12's count at a replace to generation gen: the
