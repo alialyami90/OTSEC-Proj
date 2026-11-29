@@ -89,9 +89,11 @@ type revokeDecision struct {
 var revokeAuditFirst, revokeThroughAtClose, revokeAlertAtClose, revokeNoLookup, revokeAppliedNow, revokeNoClamp, revokeNoStep bool
 var revokeFastIgnored, revokeNoGap, revokeOnLiveOnly, revokeKill bool
 
-// dialHeldKept is a test seam, false in the node: a fast path and a dial step that
-// leave the dialer's target set for a held sensor (PR 6b's "stops the dial").
-var dialHeldKept bool
+// dialHeldKept is a test seam, false in the node: a dial step that leaves
+// the dialer's target set for a held sensor (PR 6b's "stops the dial");
+// fastPathKeepsTarget, false too, is a fast path that leaves it set (D6's
+// N1 on #830).
+var dialHeldKept, fastPathKeepsTarget bool
 
 // refusedNoWrite, false in the node, writes no sensor.link_refused (H-1's,
 // H-4's and T-5's control: a node that closes and writes no record).
@@ -135,8 +137,12 @@ func (r *Runtime) decideRevoke(ctx context.Context, d revokeDecision) adminPart 
 			o.ObsThrough, o.Taken = n, true
 		}
 	}
-	// Step 1: the mark, in memory and in sensors.json.
+	// Step 1: the mark, in memory and in sensors.json; the dial stops
+	// before the close (SL-R2; D3's B1 on #830).
 	st.markRevoked(o)
+	if !decideKeepsTarget {
+		r.stopDial(b.SensorID)
+	}
 	if !revokeAuditFirst {
 		r.closeRevoked(ctx, l, used)
 	}
@@ -412,8 +418,8 @@ func (r *Runtime) stepRevokeFastPath(ctx context.Context) {
 		}
 		// The dial stops first, so no dial begins between the close and
 		// the hold (sensordial.go; the next full step keeps it nil).
-		if sd := m.sdials[id]; sd != nil && !dialHeldKept {
-			sd.target.Store(nil)
+		if !fastPathKeepsTarget {
+			r.stopDial(id)
 		}
 		if l := m.slinks[id]; l != nil {
 			_, _ = l.CloseWait(ctx, netobs.CloseEnrolment)

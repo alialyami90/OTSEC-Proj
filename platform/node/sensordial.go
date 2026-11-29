@@ -70,8 +70,29 @@ type sensorDial struct {
 // dialPositionUnchecked dials with the position unread or the intake not
 // started; dialAddrAtDialOff skips the asset check at each dial;
 // dialNoKeyCheck starts the dialer and sets the target with no link key
-// loaded, with the test's ctlKey.
+// loaded, with the test's ctlKey. Narrower ones (D6's N2 on #830):
+// dialStateUnchecked does not read the enrolment's state, and
+// dialRevokedUnchecked whether its pin is revoked; dialEntryAddrOnly
+// compares the entry's address only.
 var dialAnyState, dialEntryUnchecked, dialPositionUnchecked, dialAddrAtDialOff, dialNoKeyCheck bool
+var dialStateUnchecked, dialRevokedUnchecked, dialEntryAddrOnly bool
+
+// decideKeepsTarget is a test seam, false in the node: a revocation or an
+// enrolment decided leaves the dialer's target set until the next full step
+// (D3's B1 on #830). failKeepsDials, false too, is a sensor-failed that
+// leaves every target set and the dialers running (D6's B3 on #830).
+var decideKeepsTarget, failKeepsDials bool
+
+// stopDial clears sensor id's dialer target, so the dialer makes no dial
+// and the handshake of one in progress fails its check against the target
+// (sensorlink's sameEnrolment), until a full step works the target out
+// again. The manager's goroutine calls it, at a revocation, a hold or an
+// enrolment decided, before the connection closes (SL-R2).
+func (r *Runtime) stopDial(id string) {
+	if sd := r.smgr.sdials[id]; sd != nil {
+		sd.target.Store(nil)
+	}
+}
 
 // stepDials is the manager's dial step: the re-arm requests, then each
 // sensor's target, then its dialer.
@@ -119,7 +140,9 @@ func (r *Runtime) dialTarget(ctx context.Context, id string, sd *sensorDial) (*s
 		return nil, "the link key is not loaded"
 	}
 	st := m.sstate
-	if !dialAnyState && (st == nil || !st.loaded || !st.read || st.byRecord || st.unknownFor(id)) {
+	// unknownFor holds byRecord; for any other cause it holds only with no
+	// enrolment of id, which the check below refuses too.
+	if !dialAnyState && (st == nil || !st.loaded || !st.read || st.unknownFor(id)) {
 		return nil, "the sensor state is not read, or is unknown"
 	}
 	if st == nil {
@@ -129,16 +152,14 @@ func (r *Runtime) dialTarget(ctx context.Context, id string, sd *sensorDial) (*s
 	if e == nil {
 		return nil, "no enrolment"
 	}
-	_, held := st.held[id]
-	held = held && !dialHeldKept
-	if !dialAnyState && (e.State != sensorLive || held || st.revokedPin(e.SensorSPKI)) {
+	if !dialAnyState && !st.dialLive(id, e) {
 		return nil, "the enrolment is revoked, fork-held or held by a pending revocation file"
 	}
 	addr, err := netip.ParseAddrPort(e.SensorAddress)
 	if err != nil {
 		return nil, "the enrolment's address does not parse"
 	}
-	if !dialEntryUnchecked && (sd.addr != addr || sd.pin != e.SensorSPKI) {
+	if !dialEntryUnchecked && (sd.addr != addr || sd.pin != e.SensorSPKI && !dialEntryAddrOnly) {
 		return nil, "the configuration's entry no longer equals the enrolment"
 	}
 	if !dialPositionUnchecked {
@@ -162,6 +183,16 @@ func (r *Runtime) dialTarget(ctx context.Context, id string, sd *sensorDial) (*s
 		na, _ = time.Parse(time.RFC3339Nano, e.NotAfter) // checked by Validate
 	}
 	return &sensorlink.DialTarget{SensorID: id, Generation: e.Generation, Addr: addr, Pin: e.SensorSPKI, NotAfter: na}, ""
+}
+
+// dialLive reports whether enrolment e of sensor id is live for a dial or
+// a re-arm: its state live, its pin not revoked, and no pending
+// revocation file holding it (section 1.1, "When it dials"; SL-30
+// condition 2, D3's N3 on #830).
+func (st *sensorState) dialLive(id string, e *sensorEnrolment) bool {
+	_, held := st.held[id]
+	held = held && !dialHeldKept
+	return (e.State == sensorLive || dialStateUnchecked) && !held && (!st.revokedPin(e.SensorSPKI) || dialRevokedUnchecked)
 }
 
 // startDialer starts the sensor's dialer once the link key has loaded, on
@@ -246,7 +277,8 @@ type redialRequest struct {
 
 // rearmNoCompare is a test seam, false in the node: a grant that does not
 // compare the request's address and pin with the live enrolment.
-var rearmNoCompare bool
+// rearmStateOnly, false too, takes an enrolment as live on its state alone.
+var rearmNoCompare, rearmStateOnly bool
 
 // stepRearm reads admin_dir's re-arm requests and grants each one that
 // names sensor id's live enrolment. A request that names no live
@@ -265,7 +297,7 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 		return
 	}
 	e := st.file.Sensors[id]
-	if e == nil || e.State != sensorLive {
+	if e == nil || e.State != sensorLive || !rearmStateOnly && !st.dialLive(id, e) {
 		return
 	}
 	addr, err := netip.ParseAddrPort(e.SensorAddress)

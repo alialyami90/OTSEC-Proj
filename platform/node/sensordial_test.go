@@ -131,9 +131,25 @@ type dialLink struct {
 	l     *sensorlink.Link
 	sd    *sensorDial
 	peers atomic.Int32
-	// entry, when set, is the configuration's entry in place of the
-	// sensor's end's address and pin.
-	entry *netip.AddrPort
+	// entry and entryPin, when set, are the configuration's entry in place
+	// of the sensor's end's address and pin.
+	entry    *netip.AddrPort
+	entryPin string
+	// id is the sensor_id, sensorID when "". shared, when set, is another
+	// sensor's dial whose run file this one uses, as one node's file
+	// holds every sensor's; its start is that one's.
+	id     string
+	shared *dialLink
+	// sleeps counts the dialer's back-off sleeps: each follows an attempt,
+	// so a test waits on it for the dialer's progress, never on a time.
+	sleeps atomic.Int64
+}
+
+func (d *dialLink) sid() string {
+	if d.id == "" {
+		return sensorID
+	}
+	return d.id
 }
 
 func newDialLink(t *testing.T, e *enrolNode, s *dialEnd) *dialLink {
@@ -159,43 +175,114 @@ func fastSleep(ctx context.Context, _ time.Duration) error {
 func (d *dialLink) make() {
 	d.t.Helper()
 	r := d.e.r
-	d.file = sensorlink.OpenRunFile(d.path)
-	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: sensorID, Sink: d.sink, Monotonic: r.opt.Mono,
+	id := d.sid()
+	if d.shared != nil {
+		d.file = d.shared.file
+	} else {
+		d.file = sensorlink.OpenRunFile(d.path)
+	}
+	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: id, Sink: d.sink, Monotonic: r.opt.Mono,
 		Now: func() time.Time { return time.Now().UTC() }, Raise: func(string, string) {}, File: d.file})
-	stream := NetObservationStream(sensorID)
-	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: sensorID, EvidenceClass: asset.Simulated, OutageHours: 1,
+	stream := NetObservationStream(id)
+	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: id, EvidenceClass: asset.Simulated, OutageHours: 1,
 		ObservationQuota: 64 << 20, Stream: stream}, sensorlink.Options{Assets: r.cfg.assets, Store: liveAppender{r, stream}, Monotonic: r.opt.Mono,
 		Received: r.received, Now: func() time.Time { return time.Now().UTC() }, Cursor: d.cs, Pins: d.pins, Raise: func(string, string) {},
 		Health: h, Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}})
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	if err := d.file.Start(bg, l); err != nil {
-		d.t.Logf("the run file's start: %v", err)
+	if d.shared == nil {
+		if err := d.file.Start(bg, l); err != nil {
+			d.t.Logf("the run file's start: %v", err)
+		}
 	}
 	d.l = l
-	addr := d.s.addr()
+	addr, pin := d.s.addr(), d.s.pin
 	if d.entry != nil {
 		addr = *d.entry
 	}
-	d.sd = &sensorDial{addr: addr, pin: d.s.pin, file: d.file, health: h, sleep: fastSleep, ctlKey: d.e.key,
+	if d.entryPin != "" {
+		pin = d.entryPin
+	}
+	d.sd = &sensorDial{addr: addr, pin: pin, file: d.file, health: h, ctlKey: d.e.key,
+		sleep: func(ctx context.Context, x time.Duration) error {
+			d.sleeps.Add(1)
+			return fastSleep(ctx, x)
+		},
 		serve: func(_ context.Context, p sensorlink.Peer, conn io.ReadWriter) error {
-			if p.SensorID() == sensorID {
+			if p.SensorID() == id {
 				d.peers.Add(1)
 			}
 			_, err := io.ReadFull(conn, make([]byte, 1))
 			return errors.Join(err, errors.New("test: served"))
 		}}
 	heldManager(r, func() {
-		r.smgr.slinks = map[string]*sensorlink.Link{sensorID: l}
-		r.smgr.sdials = map[string]*sensorDial{sensorID: d.sd}
+		if r.smgr.slinks == nil || r.smgr.sdials == nil {
+			r.smgr.slinks, r.smgr.sdials = map[string]*sensorlink.Link{}, map[string]*sensorDial{}
+		}
+		r.smgr.slinks[id] = l
+		r.smgr.sdials[id] = d.sd
 	})
+}
+
+// hold makes the serve function hold each connection it serves until
+// release is called, or the dialer's context ends; served is closed at the
+// first connection served.
+func (d *dialLink) hold() (served <-chan struct{}, release func()) {
+	s, rel := make(chan struct{}), make(chan struct{})
+	var first, once sync.Once
+	heldManager(d.e.r, func() {
+		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, _ io.ReadWriter) error {
+			first.Do(func() { close(s) })
+			select {
+			case <-rel:
+			case <-ctx.Done():
+			}
+			return errors.New("test: served")
+		}
+	})
+	return s, func() { once.Do(func() { close(rel) }) }
+}
+
+// waitServed waits, within a bound, for the first connection hold serves.
+func waitServed(t *testing.T, served <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-served:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no connection served")
+	}
+}
+
+// afterRelease is the check after a held connection is released: the
+// dialer has looked at its target three more times (three back-off
+// sleeps, each after an attempt), and the sensor's end has seen no SYN
+// past the first. A second SYN fails it at once.
+func (d *dialLink) afterRelease(what string, release func()) error {
+	from := d.sleeps.Load()
+	release()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if n := d.s.n.Load(); n > 1 {
+			return fmt.Errorf("%s: the sensor's end saw %d SYNs, want 1", what, n)
+		}
+		if d.sleeps.Load() >= from+3 {
+			if n := d.s.n.Load(); n != 1 {
+				return fmt.Errorf("%s: the sensor's end saw %d SYNs, want 1", what, n)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: the dialer made no attempt after the release", what)
 }
 
 // enrol applies a new enrolment of the sensor's end's address and pin.
 func (d *dialLink) enrol() {
 	d.t.Helper()
 	dec := enrolDecision(40, "1", d.s.pin, authz.SensorEnrolNew, d.e.pin)
+	if d.id != "" {
+		dec = enrolDecision(140, "1", d.s.pin, authz.SensorEnrolNew, d.e.pin)
+		dec.Body.SensorID = d.id
+	}
 	dec.Body.SensorAddress = d.s.addr().String()
 	if p := d.e.decide(dec); p.state != partDone {
 		d.t.Fatalf("the enrolment: %+v", p)
@@ -343,20 +430,28 @@ func TestSensorAddressNotAssetAtDial(t *testing.T) {
 // dials"): a configuration entry whose address is not the live
 // enrolment's, as an edited entry after a restart is, is not dialled.
 // Control: a manager that does not compare the entry (dialEntryUnchecked).
+// Its second case, an entry whose pin is edited (D6's N2 on #830). Control:
+// the address compared alone (dialEntryAddrOnly).
 // TestEditedEntryClosesShutdown's close of the old connection is not this
 // leg.
 func TestSensorDialEntryEqualsEnrolment(t *testing.T) {
-	withControl(t, "dialEntryUnchecked", &dialEntryUnchecked, func() error {
-		e := newEnrolNode(t, nil)
-		s := newDialEnd(t, false)
-		d := &dialLink{t: t, e: e, s: s, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}},
-			path: filepath.Join(e.dir, "sensorrun.json"), sink: &linkHealth{}}
-		other := netip.AddrPortFrom(s.addr().Addr(), s.addr().Port()+1)
+	run := func(edit func(d *dialLink)) func() error {
+		return func() error {
+			e := newEnrolNode(t, nil)
+			s := newDialEnd(t, false)
+			d := &dialLink{t: t, e: e, s: s, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}},
+				path: filepath.Join(e.dir, "sensorrun.json"), sink: &linkHealth{}}
+			edit(d)
+			d.make()
+			d.enrol()
+			return d.noDial("an entry that is not the enrolment")
+		}
+	}
+	withControl(t, "dialEntryUnchecked", &dialEntryUnchecked, run(func(d *dialLink) {
+		other := netip.AddrPortFrom(d.s.addr().Addr(), d.s.addr().Port()+1)
 		d.entry = &other
-		d.make()
-		d.enrol()
-		return d.noDial("an entry that is not the enrolment")
-	})
+	}))
+	withControl(t, "dialEntryAddrOnly", &dialEntryAddrOnly, run(func(d *dialLink) { d.entryPin = testPin("an edited pin") }))
 }
 
 // TestNoDialWithoutPosition (section 1.1, "When it dials"; D4's B5 on
@@ -543,39 +638,55 @@ func TestSensorRearm(t *testing.T) {
 // sensorlink.CloseBound and a margin, well inside SensorStopTimeout. The
 // close it bounds is the dialer's (sensorlink's boundedConn), whose control,
 // a close that waits as tls.Conn.Close does, is sensorlink's
-// TestDialCloseBounded: it takes close_notify's 5 s there.
+// TestDialCloseBounded: it takes close_notify's 5 s there. When Close
+// returns, the dialer has returned too, so no dialer is in BeforeDial, on
+// the run file or the sensor's database, after the stores close (D6's N7
+// on #830). Control: the manager ends without waiting for the dialers
+// (endDialsNoWait).
 func TestSensorStopDialledBounded(t *testing.T) {
-	e := newEnrolNode(t, nil)
-	d := newDialLink(t, e, newDialEnd(t, false))
-	full := make(chan struct{})
-	var once sync.Once
-	d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
-		dl := conn.(interface{ SetWriteDeadline(time.Time) error })
-		buf := make([]byte, 64<<10)
-		for {
-			_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-			if _, err := conn.Write(buf); err != nil {
-				break
+	withControl(t, "endDialsNoWait", &endDialsNoWait, func() error {
+		e := newEnrolNode(t, nil)
+		d := newDialLink(t, e, newDialEnd(t, false))
+		full := make(chan struct{})
+		var once sync.Once
+		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
+			dl := conn.(interface{ SetWriteDeadline(time.Time) error })
+			buf := make([]byte, 64<<10)
+			for {
+				_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+				if _, err := conn.Write(buf); err != nil {
+					break
+				}
 			}
+			_ = dl.SetWriteDeadline(time.Time{})
+			once.Do(func() { close(full) })
+			<-ctx.Done()
+			return ctx.Err()
 		}
-		_ = dl.SetWriteDeadline(time.Time{})
-		once.Do(func() { close(full) })
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	d.enrol()
-	sensorStep(t, e.r)
-	select {
-	case <-full:
-	case <-time.After(time.Minute):
-		t.Fatal("the send buffer did not fill")
-	}
-	sensorStep(t, e.r) // a step is not held by the connection
-	start := time.Now()
-	e.r.Close()
-	took := time.Since(start)
-	if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
-		t.Fatalf("Close took %s with a dialled connection held, past %s", took, bound)
-	}
-	t.Logf("Close took %s", took)
+		d.enrol()
+		sensorStep(t, e.r)
+		select {
+		case <-full:
+		case <-time.After(time.Minute):
+			t.Fatal("the send buffer did not fill")
+		}
+		sensorStep(t, e.r) // a step is not held by the connection
+		var done chan struct{}
+		heldManager(e.r, func() { done = d.sd.done })
+		start := time.Now()
+		e.r.Close()
+		took := time.Since(start)
+		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
+			t.Fatalf("Close took %s with a dialled connection held, past %s", took, bound)
+		}
+		t.Logf("Close took %s", took)
+		select {
+		case <-done:
+		default:
+			// Wait for it, so the control's dialer ends before the next run.
+			<-done
+			return errors.New("Close returned with the dialer still running")
+		}
+		return nil
+	})
 }

@@ -273,8 +273,14 @@ func (r *Runtime) endDials() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	r.waitDials(ctx)
+	if !endDialsNoWait {
+		r.waitDials(ctx)
+	}
 }
+
+// endDialsNoWait is a test seam, false in the node: the manager ends
+// without waiting for the dialers (D6's N7 on #830).
+var endDialsNoWait bool
 
 // endStep notes a step's end for WaitSensorStep, settled when no drive is
 // asked for after it.
@@ -424,9 +430,20 @@ func (r *Runtime) askDrive(more bool) {
 }
 
 // failSensor raises AlarmSensorFailed for a recovered panic p, naming the
-// sensor, and stops the sensor's work until a restart.
+// sensor, and stops the sensor's work until a restart: every dialer's
+// target is cleared and the dialers cancelled, so nothing is dialled
+// (section 1.9 item 9; D6's B3 on #830), before the live connections
+// close. The manager's goroutine calls it.
 func (r *Runtime) failSensor(p any) {
 	r.sensorFailed.Store(true)
+	if m := r.smgr; m != nil && !failKeepsDials {
+		for id := range m.sdials {
+			r.stopDial(id)
+		}
+		if m.dialCancel != nil {
+			m.dialCancel()
+		}
+	}
 	if in := r.sensor.Load(); in != nil {
 		in.closeLive()
 	}

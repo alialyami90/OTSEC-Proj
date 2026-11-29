@@ -827,29 +827,61 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 		return adminPart{state: partPending, detail: "not applied: " + err.Error()}
 	}
 	r.saveSensorState(ctx, st, true)
+	if !decideKeepsTarget {
+		r.stopDial(d.Body.SensorID) // before step 5's close (D3's B1 on #830)
+	}
 	r.closeForEnrolment(ctx, d.Body)
 	r.handEnrolment(ctx, st, d.Body)
 	return adminPart{state: partDone}
 }
 
+// enrolPairAlwaysCreated is a test seam, false in the node: step 3 lists
+// the pair at no dial for a new, a rekey or a replace even when another
+// sensor_id's enrolment names it.
+var enrolPairAlwaysCreated bool
+
 // enrolStep3 is "Enrolment" step 3 (section 1.3; SL-30), before the
 // succeeded sensor.enrolled: the sensor's first cursor, when its database
-// holds none, then the pair's count in the run file, listed at no dial for
-// a new, a rekey or a replace (a renew keeps the pair's). It acts only for
-// a sensor the manager dials (sensordial.go): not wired (F-027).
+// holds none, after the run file's write (RunFile.SaveFirstCursor), then
+// the pair's count in the run file, listed at no dial for a new, a rekey or
+// a replace (a renew keeps the pair's). A pair that another sensor_id's
+// enrolment in sensors.json names, in any state, was listed at that
+// enrolment's step 3, so when the file does not list it the file lost it,
+// and it is not listed again: it reads as spent (SL-30, "the count is the
+// pair's"; D3's N1 on #830). It acts only for a sensor the manager dials
+// (sensordial.go): not wired (F-027).
 func (r *Runtime) enrolStep3(ctx context.Context, b authz.NodeSensorEnrolBody) error {
 	sd, l := r.smgr.sdials[b.SensorID], r.smgr.slinks[b.SensorID]
 	if sd == nil || l == nil || sd.file == nil {
 		return nil
 	}
-	if err := l.SaveFirstCursor(ctx); err != nil {
+	if err := sd.file.SaveFirstCursor(ctx, l); err != nil {
 		return err
 	}
 	addr, err := netip.ParseAddrPort(b.SensorAddress)
 	if err != nil {
 		return err
 	}
-	return sd.file.RegisterPair(ctx, b.SensorID, addr, b.SensorSPKI, b.Reason != authz.SensorEnrolRenew)
+	create := b.Reason != authz.SensorEnrolRenew
+	if create && !enrolPairAlwaysCreated && r.smgr.sstate.pairNamedElsewhere(b.SensorID, addr, b.SensorSPKI) {
+		create = false
+	}
+	return sd.file.RegisterPair(ctx, b.SensorID, addr, b.SensorSPKI, create)
+}
+
+// pairNamedElsewhere reports whether an enrolment of a sensor_id other than
+// id, in any state, names the address a and the pin.
+func (st *sensorState) pairNamedElsewhere(id string, a netip.AddrPort, pin string) bool {
+	if st == nil {
+		return false
+	}
+	for oid, e := range st.file.Sensors {
+		ea, err := netip.ParseAddrPort(e.SensorAddress)
+		if oid != id && err == nil && e.SensorSPKI == pin && normAddr(ea.Addr()) == normAddr(a.Addr()) && ea.Port() == a.Port() {
+			return true
+		}
+	}
+	return false
 }
 
 // Controls of M-9's enrolment legs, each false in the node: enrolKeepConn
