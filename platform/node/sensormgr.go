@@ -48,6 +48,10 @@ const SensorModeChangeEvery = time.Hour
 // call on is left to the process's exit, which releases its lock.
 const SensorStopTimeout = 10 * time.Second
 
+// CloseWinMutant selects a control mutant of closeSensorStores.
+// d5-closewin: temporary, removed before merge.
+var CloseWinMutant int
+
 // SensorSeams are a test's way into the sensor store set. A node leaves
 // them nil. Each applies to a sensor database only, by its ID, whichever
 // path reaches it.
@@ -636,14 +640,40 @@ func (r *Runtime) pruneSensorStores(ctx context.Context) {
 // releases their locks; Close does not wait for them.
 func (r *Runtime) closeSensorStores() {
 	if m := r.smgr; m != nil && m.cancel != nil {
-		final, cancel := context.WithTimeout(context.Background(), SensorStopTimeout)
+		mut := CloseWinMutant // d5-closewin: temporary control mutants
+		timeout := SensorStopTimeout
+		switch mut {
+		case 2:
+			timeout += 2 * time.Second
+		case 3:
+			timeout /= 2
+		}
+		final, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		m.final = final
 		m.cancel()
+		if mut == 1 {
+			<-m.done
+			r.releaseSensorStores()
+			return
+		}
 		select {
 		case <-m.done:
 		case <-final.Done():
-			r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("the sensor manager did not stop within %s; its databases are closed when it stops, or at the process's exit", SensorStopTimeout))
+			if mut != 4 {
+				r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("the sensor manager did not stop within %s; its databases are closed when it stops, or at the process's exit", SensorStopTimeout))
+			}
+			if mut == 5 {
+				<-m.done
+				r.releaseSensorStores()
+				return
+			}
+			if mut == 6 {
+				select {
+				case <-m.done:
+				case <-time.After(SensorStopTimeout):
+				}
+			}
 			go func() {
 				<-m.done
 				r.releaseSensorStores()
