@@ -15,6 +15,7 @@ import (
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/platform/node"
 	"otsec.local/otsec/platform/node/nodeconfigtest"
+	"otsec.local/otsec/platform/sensorlink/sensorlinktest"
 	"otsec.local/otsec/platform/store"
 )
 
@@ -30,7 +31,7 @@ import (
 // checkpoints: at the manager's first step on a first start, and then
 // only at a step Tick asks for in which it took something, and at the
 // stop; never in the drives between the steps. Evidence class: simulated
-// (in process, no network, no sensor, no device).
+// (in process, loopback only, no sensor, no device).
 
 const bcInvocation = "3c2b1a09-8f7e-4d6c-9b5a-4a3b2c1d0e0f"
 
@@ -157,7 +158,7 @@ func serveRecs(t *testing.T, r *node.Runtime, recs ...any) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.ServeSensor(context.Background(), &buf); err != nil {
+	if err := sensorlinktest.Serve(context.Background(), d6LinkKey(t), unrSensor, buf.Bytes(), r.ServeSensor); err != nil {
 		t.Fatal(err)
 	}
 }

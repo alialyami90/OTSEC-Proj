@@ -12,6 +12,7 @@ import (
 	"otsec.local/otsec/contracts/netobs"
 	"otsec.local/otsec/platform/node"
 	"otsec.local/otsec/platform/node/nodeconfigtest"
+	"otsec.local/otsec/platform/sensorlink/sensorlinktest"
 	"otsec.local/otsec/platform/store"
 )
 
@@ -22,7 +23,7 @@ import (
 // names, a refused observation's protocol, a foreign sensor's run ID, a
 // heartbeat's fields, a record of an unknown type and a frame that is not
 // JSON. After the node takes them and ticks, the status snapshot must not
-// hold the mark. Evidence class: simulated (in process, no network).
+// hold the mark. Evidence class: simulated (in process, loopback only).
 func TestD6SensorTextNeverReachesStatus(t *testing.T) {
 	const (
 		mark   = "ZZDEVTEXTZZ"
@@ -103,7 +104,7 @@ func TestD6SensorTextNeverReachesStatus(t *testing.T) {
 	if err := netobs.WriteFrame(&buf, []byte(mark+"{not json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ServeSensor(ctx, &buf); err != nil {
+	if err := sensorlinktest.Serve(ctx, d6LinkKey(t), sensor, buf.Bytes(), r.ServeSensor); err != nil {
 		t.Logf("serve: %v", err) // the channel may close on the bad frame; what was taken still counts
 	}
 	r.Tick(ctx)

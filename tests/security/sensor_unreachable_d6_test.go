@@ -3,7 +3,11 @@ package security
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -11,8 +15,12 @@ import (
 	"time"
 
 	"otsec.local/otsec/contracts/netobs"
+	"otsec.local/otsec/modules/security/linkkey"
+	"otsec.local/otsec/modules/security/nodekey"
 	"otsec.local/otsec/platform/node"
 	"otsec.local/otsec/platform/node/nodeconfigtest"
+	"otsec.local/otsec/platform/sensorlink"
+	"otsec.local/otsec/platform/sensorlink/sensorlinktest"
 	"otsec.local/otsec/platform/store"
 )
 
@@ -25,7 +33,7 @@ import (
 // later of the last accepted heartbeat and the node's start; a connect
 // never resets it; it is raised once per quiet stretch; an accepted
 // heartbeat clears it. The Tick cadence itself is D5's test on #581.
-// Evidence class: simulated (in process, no network,
+// Evidence class: simulated (in process, loopback only,
 // no sensor).
 
 const (
@@ -124,9 +132,46 @@ func (n *unrNode) serve(recs ...any) {
 			n.t.Fatal(err)
 		}
 	}
-	if err := n.r.ServeSensor(context.Background(), &buf); err != nil {
+	if err := sensorlinktest.Serve(context.Background(), d6LinkKey(n.t), unrSensor, buf.Bytes(), n.r.ServeSensor); err != nil {
 		n.t.Fatal(err)
 	}
+}
+
+// d6LinkKey is a link key of the node site-a-node1 for t alone: a
+// lab-files key in a directory of t's own, read as the node reads it,
+// through sensorlink.ReadLinkKey. A test dials its sensor connection with
+// it through sensorlinktest, so ServeSensor gets its Peer only from a real
+// TLS handshake on loopback (D3's B4 on #809).
+func d6LinkKey(t *testing.T) *sensorlink.LinkKey {
+	t.Helper()
+	const ref = "nodekey_link0001"
+	dir := t.TempDir()
+	k, err := nodekey.LabFiles{Dir: dir}.Create(nodekey.KeyName(ref, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := x509.MarshalPKIXPublicKey(k.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256(pub)
+	f := linkkey.File{Format: linkkey.Format, NodeID: "site-a-node1", Entries: []linkkey.Entry{{
+		Ref: ref, Kind: linkkey.KindLinkKey, Version: 1, State: nodekey.StateActive, Provider: nodekey.ProviderLabFiles,
+		PublicKey: pub, Fingerprint: hex.EncodeToString(h[:]), InstalledBy: "test-admin", InstalledAt: time.Now().UTC().Format(time.RFC3339)}}}
+	b, err := f.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, node.LinkKeyFileName)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lk := sensorlink.ReadLinkKey(func(p string, _ int64) ([]byte, error) { return os.ReadFile(p) }, path, "site-a-node1", ref,
+		func(nodekey.Provider) (nodekey.Keys, error) { return nodekey.LabFiles{Dir: dir}, nil }, sensorlink.RegisterView{})
+	if err := lk.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lk
 }
 
 // heartbeat is the sensor's next heartbeat, its counters rising.
