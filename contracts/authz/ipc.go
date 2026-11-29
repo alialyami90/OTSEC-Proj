@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -439,7 +440,7 @@ func (r CollectorReply) AdminAcceptance(sent *CollectorRequest) (*AdminAccepted,
 	}
 	a := r.Admin
 	switch {
-	case a.PayloadSHA256 != AdminPayloadSHA256(sent.AdminSigned):
+	case a.PayloadSHA256 != AdminPayloadSHA256(sent.AdminSigned) && !strings.Contains(","+os.Getenv("D6_DE4_MUT")+",", ",C1,"): // MUTANT C1
 		return nil, errors.New("authz: the acceptance is for other signed bytes")
 	case a.AdminKeyID != sent.AdminSigned.KeyID:
 		return nil, errors.New("authz: the acceptance names another admin key")

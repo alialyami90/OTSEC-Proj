@@ -517,7 +517,11 @@ func (s *Scheduler) relayRecord(f *adminFile, req *authz.CollectorRequest, outco
 	case audit.OutcomeAllowed:
 		rec.Actor = audit.Actor{Type: authz.PrincipalHuman, ID: c.Principal.ID, Role: authz.RoleAdmin}
 		rec.Detail = fmt.Sprintf("admin-signed %s accepted by the collector, which verified: %s", f.kind, claims)
-		if acc, err := reply.AdminAcceptance(req); err != nil {
+		acc, err := reply.AdminAcceptance(req)
+		if err != nil && reply.Admin != nil && d6Mut("B1") {
+			acc, err = reply.Admin, nil // MUTANT B1: a reply that does not name the request is taken as naming it
+		}
+		if err != nil {
 			// Accepted and numbered, but not shown to name this request:
 			// nothing is claimed as verified and the node acts on nothing.
 			rec.Actor = audit.Actor{Type: authz.PrincipalNode, ID: string(s.rt.cfg.NodeID)}

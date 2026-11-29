@@ -145,7 +145,11 @@ func applyCollector(cs *collectorState, rec *audit.Record) error {
 		cs.TrustedKey, cs.OpenResetKey = rec.InstallKeyID, ""
 	}
 	if n := rec.CollectorSeq; n != 0 {
-		if n <= cs.High && cs.Restored == nil {
+		at := n <= cs.High
+		if d6Mut("E1") {
+			at = n < cs.High // MUTANT E1: off by one at the high mark
+		}
+		if at && cs.Restored == nil {
 			cs.Restored = &restored{High: cs.High, Seen: n}
 		}
 		cs.High = max(cs.High, n)

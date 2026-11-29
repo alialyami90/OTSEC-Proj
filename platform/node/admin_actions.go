@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"otsec.local/otsec/contracts/audit"
 	"otsec.local/otsec/contracts/authz"
@@ -59,7 +61,7 @@ type adminPart struct {
 func (s *Scheduler) applyAdminParts(ctx context.Context, files []*adminFile) map[string]adminPart {
 	var todo []*adminFile
 	for _, f := range files {
-		if e, ok := s.decided(f.id); ok && nodeActKinds[f.kind] && e.Outcome == audit.OutcomeAllowed {
+		if e, ok := s.decided(f.id); ok && nodeActKinds[f.kind] && (e.Outcome == audit.OutcomeAllowed || d6Mut("A1")) {
 			todo = append(todo, f)
 		}
 	}
@@ -102,23 +104,28 @@ func (s *Scheduler) neverApplied(f *adminFile, why string) adminPart {
 // settleMu held and the chain folded.
 func (s *Scheduler) applyAdminPart(ctx context.Context, f *adminFile) adminPart {
 	e, ok := s.decided(f.id)
+	if ok && e.Verified == nil && d6Mut("B2") {
+		// MUTANT B2: no verified group is recorded, so the file's claims stand in.
+		e.Verified = &audit.Admin{AdminKeyID: f.claims.AdminKeyID, Principal: f.claims.Principal.ID, Nonce: f.claims.Nonce,
+			PayloadSHA256: authz.AdminPayloadSHA256(f.signed), Kind: f.kind}
+	}
 	switch {
-	case !ok || e.Outcome != audit.OutcomeAllowed:
+	case !ok || (e.Outcome != audit.OutcomeAllowed && !d6Mut("A2")):
 		return adminPart{state: partPending, detail: "no acceptance in the audit stream"}
 	case e.Verified == nil:
 		// The reply did not name the request as verified; the alarm for it
 		// was raised when it was recorded.
 		return adminPart{state: partPending, detail: "the acceptance does not name the verified administrator"}
-	case e.Verified.PayloadSHA256 != authz.AdminPayloadSHA256(f.signed) || e.Verified.Kind != f.kind || e.Verified.Principal != f.claims.Principal.ID:
+	case (e.Verified.PayloadSHA256 != authz.AdminPayloadSHA256(f.signed) && !d6Mut("C2")) || e.Verified.Kind != f.kind || e.Verified.Principal != f.claims.Principal.ID:
 		return s.notApplied(f, "the acceptance in the audit stream names other signed bytes, kind or person than this file")
 	}
 	s.mu.Lock()
 	restored := s.cs.Restored != nil
 	s.mu.Unlock()
-	if e.Tainted {
+	if e.Tainted && !d6Mut("D1") {
 		return s.neverApplied(f, "accepted by a collector the node did not trust: the reply was numbered at or below the high mark, so the collector was held as restored; the node does not act on it, even after a reinstall. Sign the request again")
 	}
-	if restored {
+	if restored && !d6Mut("D2") {
 		return s.notApplied(f, "the collector is held as restored (a reply's collector_seq went back), so no decision of its is acted on until an administrator acknowledges it")
 	}
 	// The payload the collector verified, decoded strictly: the only source
@@ -205,4 +212,10 @@ func (s *Scheduler) applyAdminPart(ctx context.Context, f *adminFile) adminPart 
 		return s.applyConfigPart(ctx, f, e, &p)
 	}
 	return s.notApplied(f, "the node does no part of "+string(p.Kind))
+}
+
+// d6Mut is D6's scratch mutant switch for P4-4-DE PR 4 (draft PR, never
+// merged): site is one of the comma-separated names in D6_DE4_MUT.
+func d6Mut(site string) bool {
+	return strings.Contains(","+os.Getenv("D6_DE4_MUT")+",", ","+site+",")
 }
