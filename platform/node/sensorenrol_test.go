@@ -1225,3 +1225,67 @@ func TestSensorAddressAttributes(t *testing.T) {
 		})
 	})
 }
+
+// TestSensorAddressSSHEndpoint (D3 on #819; SL-9): an asset whose endpoint
+// is on SSH, not telnet, and whose host is the sensor's address is the
+// asset's address: an enrolment at it is denied (asset_address), and one
+// held is alarmed at load. Control: only telnet endpoints read.
+func TestSensorAddressSSHEndpoint(t *testing.T) {
+	a := slAsset(t, "3c8e5f21-9d40-4b6c-8f32-8d5e1e7b9c24", "192.0.2.21", "192.0.2.21")
+	a.Endpoints = append(a.Endpoints, sshEndpoint(t, "192.0.2.95"))
+	t.Run("enrolment", func(t *testing.T) {
+		withControl(t, "addrTelnetOnly", &addrTelnetOnly, func() error {
+			e := newEnrolNode(t, nil)
+			heldManager(e.r, func() { e.r.cfg.assets = append(e.r.cfg.assets, a) })
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.95:8443"
+			p := e.decide(d)
+			if recs := e.enrolled(t); p.state != partRefused || len(recs) != 1 || recs[0].ReasonCode != audit.DeniedAssetAddress {
+				return fmt.Errorf("%+v, records %d", p, len(recs))
+			}
+			return nil
+		})
+	})
+	t.Run("load", func(t *testing.T) {
+		withControl(t, "addrTelnetOnly", &addrTelnetOnly, func() error {
+			e := newEnrolNode(t, nil)
+			d := enrolDecision(40, "1", testPin("a"), authz.SensorEnrolNew, e.pin)
+			d.Body.SensorAddress = "192.0.2.95:8443"
+			if p := e.decide(d); p.state != partDone {
+				return fmt.Errorf("the enrolment: %+v", p)
+			}
+			e.assets = []asset.Asset{a}
+			e.restart(t)
+			runSent(t, e.r)
+			if n := countAlarms(e.st, AlarmSensorAddressIsAsset); n != 1 {
+				return fmt.Errorf("%d %s alarms; want 1", n, AlarmSensorAddressIsAsset)
+			}
+			return nil
+		})
+	})
+}
+
+// sshEndpoint is an SSH endpoint at host, decoded as C1 decodes an asset
+// that holds it.
+func sshEndpoint(t *testing.T, host string) asset.Endpoint {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "contracts", "asset", "testdata", "valid", "sel-751-address-only.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	ep := raw["endpoints"].([]any)[0].(map[string]any)
+	ep["id"], ep["transport"], ep["host"], ep["port"] = "port2-ssh", "ssh", host, 22
+	nb, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := asset.Decode(nb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Endpoints[0]
+}

@@ -185,6 +185,10 @@ var addrNoUnmap, addrHostsOnly, addrCheckOff bool
 // attribute's own value, reading its observations alone.
 var addrAllAttrs, addrNoValue bool
 
+// addrTelnetOnly, false in the node, reads only telnet endpoints' hosts
+// (D3 on #819's control).
+var addrTelnetOnly bool
+
 // Controls of the fold's tests, each false in the node:
 // sensorCursorHeldAtFill holds the fold's cursor at a record it cannot
 // parse whatever the audit class holds (TestSensorCursorMovesAtFill);
@@ -701,7 +705,7 @@ func assetAddrs(assets []asset.Asset) map[netip.Addr]string {
 	}
 	for _, a := range assets {
 		for _, ep := range a.Endpoints {
-			if ep.Transport != asset.Serial {
+			if ep.Transport != asset.Serial && (!addrTelnetOnly || ep.Transport == asset.Telnet) {
 				add(ep.Host, "asset "+a.AssetID+" endpoint "+ep.ID)
 			}
 		}
