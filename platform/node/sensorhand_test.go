@@ -464,7 +464,7 @@ func TestSensorCursorMovesAtFill(t *testing.T) {
 // state-unread, sensor-state-unread stands with cause fold-record, and
 // runs go on. Control (section 1.3's): a parseable record arriving the
 // same way, after which the connection stays open. Its "no dial" half is
-// the dialer's (PR 6).
+// TestSensorUnparseableRecordNoDial (PR 6b).
 func TestSensorUnparseableRecordDialsNothing(t *testing.T) {
 	leg := func(t *testing.T, unparseable bool) (*enrolNode, *handConn) {
 		e := newEnrolNode(t, nil)

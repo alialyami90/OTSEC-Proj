@@ -851,6 +851,64 @@ func (l *Link) saveWriteNo(ctx context.Context, n uint64) error {
 	return nil
 }
 
+// saveWriteNoNow is saveWriteNo for a dial (SL-30, section 1.1): the
+// number must be committed in this sensor's own database before the dial,
+// so a database with no cursor, or a save that fails, is an error.
+func (l *Link) saveWriteNoNow(ctx context.Context, n uint64) error {
+	if l.opt.Cursor == nil {
+		return errors.New("sensorlink: no cursor store")
+	}
+	if err := l.saveWriteNo(ctx, n); err != nil {
+		return err
+	}
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	if l.pos == nil || l.pos.WriteNo < n {
+		return errors.New("sensorlink: the sensor's database holds no cursor to carry the write number")
+	}
+	return nil
+}
+
+// saveFirstCursor is enrolment step 3's first cursor (section 1.3; SL-30),
+// for RunFile.SaveFirstCursor, which writes the run file first: for a
+// sensor whose database holds none, a cursor with no generation and no
+// run, carrying the run file's write number n, or the link's when higher,
+// so that a live enrolment has always had a database with a cursor. It
+// proves no pair and is no position. A database that holds a cursor is
+// left as it is.
+func (l *Link) saveFirstCursor(ctx context.Context, n uint64) error {
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	if l.opt.Cursor == nil {
+		return errors.New("sensorlink: no cursor store")
+	}
+	if err := l.readPos(ctx); err != nil {
+		return err
+	}
+	if l.pos != nil {
+		return nil
+	}
+	l.writeNo = max(l.writeNo, n)
+	c := &Cursor{RunID: noRun, WriteNo: l.writeNo}
+	b, err := l.encode(c)
+	if err != nil {
+		return err
+	}
+	if err := l.opt.Cursor.SaveSourceCursor(ctx, b); err != nil {
+		return err
+	}
+	l.pos = c
+	return nil
+}
+
+// PositionRead reports whether the sensor's database cursor was read and
+// parses (section 1.1, "When it dials"): the manager does not dial while
+// it is not.
+func (l *Link) PositionRead(ctx context.Context) error {
+	_, err := l.readCursor(ctx)
+	return err
+}
+
 // readCursor reads the position for RunFile.Start, nil when none.
 func (l *Link) readCursor(ctx context.Context) (*Cursor, error) {
 	l.cmu.Lock()
@@ -973,8 +1031,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	var cuts, opened uint64
 	if v.Accept == netobs.HelloNewRun {
 		// CH-15's check for the run the cursor holds runs first, before the
-		// save below overwrites G and D (D5's N9 on #634).
-		if cur != nil {
+		// save below overwrites G and D (D5's N9 on #634). A first cursor
+		// (RunFile.SaveFirstCursor) holds no run, so it owes nothing.
+		if cur != nil && (!firstCursor(cur) || firstCursorOwes) {
 			l.checkGap(cur)
 			// The replaced run's last capture loss and the totals it counts
 			// up to are in the run file before the save forgets them

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // sensorrun.json (docs/phase4/D5-sensor-node.md sections 1.1, 1.3, 1.4,
@@ -17,8 +18,9 @@ import (
 // state and latest raise, the held pool events (as counts and facts, never
 // as event bytes), and the run and capture totals the held capture loss
 // counts up to, and the copy of W and R (2e-1; 2e-3 adds the held gap). SL-30's
-// dial counts and proofs, the re-arm's spent set, the run's second copy,
-// the poison record and the cap's record times are P4-4-DE's.
+// dial counts and proofs and the re-arm's spent set are dialcount.go's
+// (P4-4-DE PR 6b); the run's second copy and the poison record are later
+// P4-4-DE PRs'.
 //
 // The write number (section 1.1): each write carries write_no, one above
 // the last, and after the rename the node saves it in the cursor of every
@@ -35,6 +37,10 @@ type runFileDoc struct {
 	Schema  string                    `json:"schema"`
 	WriteNo uint64                    `json:"write_no"`
 	Sensors map[string]*runFileSensor `json:"sensors"`
+	// Pairs are SL-30's counts, by address and pin, and Rearm the
+	// re-arm's spent set (dialcount.go).
+	Pairs map[string]*pairCount `json:"pairs,omitempty"`
+	Rearm *rearmSet             `json:"rearm,omitempty"`
 }
 
 type runFileSensor struct {
@@ -73,7 +79,10 @@ type RunFile struct {
 	// wmu makes one writer at a time, from the number taken to its
 	// rename, so an older snapshot never lands after a newer one (D6's
 	// B2 on #747).
-	wmu     sync.Mutex
+	wmu sync.Mutex
+	// dmu makes one BeforeDial at a time, from the count read to its
+	// commit (dialcount.go).
+	dmu     sync.Mutex
 	mu      sync.Mutex
 	doc     runFileDoc
 	readErr error // the file at open: unreadable
@@ -217,6 +226,13 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 	}
 	f.doc.WriteNo = max(f.doc.WriteNo, top)
 	f.doc.Sensors = map[string]*runFileSensor{}
+	var notComparable []string
+	for _, d := range dbs {
+		if !d.ok {
+			notComparable = append(notComparable, d.l.cfg.SensorID)
+		}
+	}
+	f.startPairs(cause, notComparable, time.Now())
 	f.mu.Unlock()
 	var errs []error
 	for _, d := range dbs {

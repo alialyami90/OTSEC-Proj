@@ -203,7 +203,7 @@ func (s *sensorSide) waitFailed(t *testing.T, n int) {
 type served struct {
 	n     atomic.Int32
 	peers []Peer
-	conns []*tls.Conn
+	conns []interface{ ConnectionState() tls.ConnectionState }
 	mu    sync.Mutex
 	// end is returned by each call.
 	end error
@@ -213,7 +213,7 @@ func (s *served) serve(_ context.Context, p Peer, conn io.ReadWriter) error {
 	s.n.Add(1)
 	s.mu.Lock()
 	s.peers = append(s.peers, p)
-	if c, ok := conn.(*tls.Conn); ok {
+	if c, ok := conn.(interface{ ConnectionState() tls.ConnectionState }); ok {
 		s.conns = append(s.conns, c)
 	}
 	end := s.end

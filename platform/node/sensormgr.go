@@ -167,6 +167,12 @@ type sensorManager struct {
 	// parse. Nothing in the product sets it until the wiring (F-027's
 	// gate, PR 8 of #809's split); only tests do.
 	slinks map[string]*sensorlink.Link
+	// sdials are the sensors' dials, by sensor_id (sensordial.go): like
+	// slinks, set only by tests until the wiring. dialCtx is every
+	// dialer's context, which Close cancels before it stops the manager.
+	sdials     map[string]*sensorDial
+	dialCtx    context.Context
+	dialCancel context.CancelFunc
 	// fastAt is when the fast path last read admin_dir, on the monotonic
 	// clock, and revokeRefused the revocation requests the collector
 	// refused, by payload hash (sensorrevoke.go).
@@ -217,10 +223,12 @@ func (r *Runtime) startSensorManager() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.kick, m.cancel, m.done = make(chan struct{}, 1), cancel, make(chan struct{})
+	m.dialCtx, m.dialCancel = context.WithCancel(context.Background())
 	m.kick <- struct{}{}
 	m.asked = 1
 	go func() {
 		defer close(m.done)
+		defer r.endDials()
 		drive, stop := nodeClock.NewTicker(SensorDriveEvery)
 		defer stop()
 		for {
@@ -255,6 +263,24 @@ func (r *Runtime) startSensorManager() {
 		}
 	}()
 }
+
+// endDials, as the manager ends, cancels every dialer and waits for them
+// within the stop's bound (sensordial.go).
+func (r *Runtime) endDials() {
+	m := r.smgr
+	m.dialCancel()
+	ctx := m.final
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !endDialsNoWait {
+		r.waitDials(ctx)
+	}
+}
+
+// endDialsNoWait is a test seam, false in the node: the manager ends
+// without waiting for the dialers (D6's N7 on #830).
+var endDialsNoWait bool
 
 // endStep notes a step's end for WaitSensorStep, settled when no drive is
 // asked for after it.
@@ -379,6 +405,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	r.stepSensorState(ctx)
 	r.stepRevokeFastPath(ctx)
 	r.stepRevocations(ctx)
+	r.stepDials(ctx)
 	r.flushModeChanges(ctx)
 	r.tickRetention(ctx)
 	r.pruneSensorStores(ctx)
@@ -403,9 +430,20 @@ func (r *Runtime) askDrive(more bool) {
 }
 
 // failSensor raises AlarmSensorFailed for a recovered panic p, naming the
-// sensor, and stops the sensor's work until a restart.
+// sensor, and stops the sensor's work until a restart: every dialer's
+// target is cleared and the dialers cancelled, so nothing is dialled
+// (section 1.9 item 9; D6's B3 on #830), before the live connections
+// close. The manager's goroutine calls it.
 func (r *Runtime) failSensor(p any) {
 	r.sensorFailed.Store(true)
+	if m := r.smgr; m != nil && !failKeepsDials {
+		for id := range m.sdials {
+			r.stopDial(id)
+		}
+		if m.dialCancel != nil {
+			m.dialCancel()
+		}
+	}
 	if in := r.sensor.Load(); in != nil {
 		in.closeLive()
 	}
@@ -639,6 +677,7 @@ func (r *Runtime) closeSensorStores() {
 		final, cancel := context.WithTimeout(context.Background(), SensorStopTimeout)
 		defer cancel()
 		m.final = final
+		m.dialCancel()
 		m.cancel()
 		select {
 		case <-m.done:
