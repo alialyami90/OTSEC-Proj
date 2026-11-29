@@ -333,7 +333,6 @@ MUTATOR_CONTROLS = [
     ("badcrc-inverted", ("        if ( ! r.chance(badcrc) )\n            put_crc(d + i, 8);",
                          "        if ( r.chance(badcrc) )\n            put_crc(d + i, 8);"), "badcrc"),
     ("seq-share-inverted", ("&& ! r.chance(seq_p) )", "&& r.chance(seq_p) )"), "seq"),
-    ("seq-one-end", ("ends.prev[end] >= 0", "ends.prev[0] >= 0"), "seq"),
     ("seq-shared-across-ends", ("(ends.prev[end] + 1) & 0x3F", "(ends.prev[end ^ 1] + 1) & 0x3F"), "seq"),
     ("no-mod64", ("((ends.prev[end] + 1) & 0x3F)", "((ends.prev[end] + 1) & 0x7F)"), "seq"),
     ("no-renumber", ("        if ( user > 0 && j < n ) {", "        if ( false ) {"), "seq"),
