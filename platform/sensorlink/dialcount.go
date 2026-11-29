@@ -77,6 +77,10 @@ func firstCursor(c *Cursor) bool { return c.Generation == 0 && c.RunID == noRun 
 var dialCountAfter, dialUnlistedFresh, dialSaveErrIgnored, dialCommitErrIgnored, dialAnyCursorProves bool
 var proofNeedsListing, firstCursorBeforeFile bool
 
+// firstCursorWriteErrIgnored is a test seam, false in the node: the first
+// cursor is committed after the file's write failed (D6's N12 on #830).
+var firstCursorWriteErrIgnored bool
+
 // firstCursorOwes is a test seam, false in the node: a new run's hello
 // over a first cursor reads it as a run replaced (acceptHello).
 var firstCursorOwes bool
@@ -231,7 +235,7 @@ func (f *RunFile) SaveFirstCursor(ctx context.Context, l *Link) error {
 	}
 	var n uint64
 	if !firstCursorBeforeFile {
-		if err := f.write(ctx); err != nil {
+		if err := f.write(ctx); err != nil && !firstCursorWriteErrIgnored {
 			return fmt.Errorf("sensorrun.json was not written before the first cursor: %w", err)
 		}
 		f.mu.Lock()

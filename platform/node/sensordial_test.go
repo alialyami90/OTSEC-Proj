@@ -489,7 +489,10 @@ func TestNoDialWithoutPosition(t *testing.T) {
 // TestSensorRevokeFastPathStopsDial (section 1.3, the fast path; D4-134
 // item 3.1): a pending node.sensor_revoke file naming the live sensor
 // holds it, and the manager's dialer target is cleared: no SYN. Control: a
-// fast path and a dial step that leave the target set (dialHeldKept).
+// held sensor taken as live (dialHeldKept, read by dialLive: the dial
+// step's check, and the re-arm's), under which the full step sets the
+// target again after the fast path clears it. The fast path's own clear,
+// and its control fastPathKeepsTarget, are TestSensorFastPathClearsTarget's.
 func TestSensorRevokeFastPathStopsDial(t *testing.T) {
 	withControl(t, "dialHeldKept", &dialHeldKept, func() error {
 		e, off := newEnrolNodeAdmin(t)

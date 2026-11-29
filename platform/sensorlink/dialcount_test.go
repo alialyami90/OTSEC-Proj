@@ -193,7 +193,10 @@ func expect(what string, made, want int) error {
 //     a dial attempt then commits no first cursor, so the file's copy from
 //     before the second dial, put back, reads as behind at the next start:
 //     no SYN. Control: a first cursor committed with no write of the file
-//     first (firstCursorBeforeFile), which dials twice more.
+//     first (firstCursorBeforeFile), which dials twice more. The same,
+//     then a restart on the file as left, no copy put back: no SYN (D6's
+//     N12 on #830). Control: the first cursor committed after the file's
+//     write failed (firstCursorWriteErrIgnored), which dials once more.
 func TestDialLimit(t *testing.T) {
 	legs := []struct {
 		name    string
@@ -408,6 +411,22 @@ func TestDialLimit(t *testing.T) {
 			lr.restartNode()
 			more, _ := lr.dials(3)
 			return expect("(p) write failing, then the copy put back", more, 0)
+		}},
+		{"(p) the database lost, the start's write failing, the file as left", &firstCursorWriteErrIgnored, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.dials(2)
+			lr.rig.s = openNet(t, 64<<20)
+			lr.cs = &cursorStore{s: lr.rig.s}
+			runFileFault = func() error { return errors.New("test: the disk is full") }
+			defer func() { runFileFault = nil }()
+			lr.restartNode()
+			made, _ := lr.dials(1)
+			runFileFault = nil
+			lr.restartNode() // the file as the failing writes left it, no copy put back
+			more, _ := lr.dials(3)
+			return expect("(p) write failing, then the file as left", made+more, 0)
 		}},
 	}
 	for _, leg := range legs {
