@@ -3,8 +3,10 @@ package node
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net"
 	"os"
@@ -51,14 +53,34 @@ func sensorFlow(seq int, sensor string) *netobs.Observation {
 }
 
 // serveLinkKey is the link key of every sensor connection a test of this
-// package serves: one lab-files key, made once.
+// package serves: one lab-files key, made once. The directory is removed
+// once the key is read, since the signer is then held in memory (D6's N5
+// on #828; TestServeLinkKeyLeavesNoDir).
 var serveLinkKey = sync.OnceValues(func() (*sensorlink.LinkKey, error) {
 	dir, err := os.MkdirTemp("", "otsec-node-linkkey-")
 	if err != nil {
 		return nil, err
 	}
+	serveLinkKeyDir = dir
+	defer os.RemoveAll(dir)
 	return makeLinkKey(dir, "site-a-node1")
 })
+
+// serveLinkKeyDir is the directory serveLinkKey made.
+var serveLinkKeyDir string
+
+// TestServeLinkKeyLeavesNoDir (D6's N5 on #828): the helper's key is
+// loaded, and its temporary directory is gone. Control: the directory not
+// removed.
+func TestServeLinkKeyLeavesNoDir(t *testing.T) {
+	k, err := serveLinkKey()
+	if err != nil || k.Pin() == "" {
+		t.Fatalf("the key: %v", err)
+	}
+	if _, err := os.Stat(serveLinkKeyDir); serveLinkKeyDir == "" || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the key's directory %q: %v", serveLinkKeyDir, err)
+	}
+}
 
 // sensorEnd dials the configured sensor through a real loopback handshake
 // (sensorlinktest; D3's B4 and N-a on #809), with ServeSensor as the

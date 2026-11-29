@@ -34,8 +34,9 @@ import (
 //
 // This is the one product file that sets tls.Config.InsecureSkipVerify
 // (TestInsecureSkipVerifyOneFile; HR-15's review rule): the link has no CA
-// (SL-2), so normal verification is off, and verifyConnection, the pin of
-// the enrolment in force at the handshake, is the only check.
+// (SL-2), so normal verification is off, and verifyConnection is the only
+// check: the pin of the enrolment the dial began with, which must still be
+// the one in force at the handshake (D3's B1 on #828).
 
 // ALPN is the link's one protocol, the major only (CH-1; SL-19).
 const ALPN = "otsec.netobs/0"
@@ -139,9 +140,10 @@ func (e *DialError) Unwrap() error { return e.Err }
 type DialConfig struct {
 	// Key is the node's link key. Its signer stays in the handle.
 	Key *LinkKey
-	// Target is the enrolment in force: read at each dial for the address
-	// and not_after, and again at the handshake for the pin. Nil or a nil
-	// value: no dial.
+	// Target is the enrolment in force, read once at each dial's start for
+	// the address, not_after, BeforeDial and the pin. The handshake is
+	// accepted only while the enrolment in force is still that one (D3's B1
+	// on #828). Nil or a nil value: no dial.
 	Target *atomic.Pointer[DialTarget]
 	// BeforeDial runs before each TCP connect, with the target the dial
 	// will use: SL-30's save and sync, and the manager's conditions. An
@@ -167,14 +169,15 @@ type DialStats struct {
 }
 
 // Dialer dials one sensor. At most one dial or connection of it is in
-// progress at a time (CH-3).
+// progress at a time (CH-3), and at most one Run (D6's N4 on #828).
 type Dialer struct {
 	cfg  DialConfig
 	cert tls.Certificate
 
-	busy atomic.Bool
-	mu   sync.Mutex
-	st   DialStats
+	busy    atomic.Bool
+	running atomic.Bool
+	mu      sync.Mutex
+	st      DialStats
 }
 
 // NewDialer makes a dialer, and the node's self-signed certificate for the
@@ -232,15 +235,34 @@ var errPeerKey = errors.New("sensorlink: the sensor's key is not the enrolment's
 // errTLS is verifyConnection's refusal of the connection's form.
 var errTLS = errors.New("sensorlink: the handshake is not TLS 1.3 with the link's ALPN and no resumption")
 
-// tlsConfig is the link's one client configuration (section 1.1).
-func (d *Dialer) tlsConfig() *tls.Config {
+// errTargetChanged is the refusal of a handshake during which the
+// enrolment in force stopped being the one the dial began with: replaced,
+// or set to nil by a revocation. It is counted tls and writes no record,
+// since the key was not shown to be the wrong one (D3's B1 on #828).
+var errTargetChanged = errors.New("sensorlink: the enrolment in force changed during the dial")
+
+// connectDialer is the dial's TCP connect, bounded by ConnectTimeout (D6's
+// B1 on #828).
+func connectDialer() *net.Dialer {
+	return &net.Dialer{Timeout: ConnectTimeout}
+}
+
+// sameEnrolment reports whether the enrolment in force now is still t.
+func sameEnrolment(now, t *DialTarget) bool {
+	return now != nil && t != nil && now.SensorID == t.SensorID && now.Generation == t.Generation &&
+		now.Addr == t.Addr && now.Pin == t.Pin
+}
+
+// tlsConfig is the link's one client configuration (section 1.1), for a
+// dial that began with the enrolment t.
+func (d *Dialer) tlsConfig(t *DialTarget) *tls.Config {
 	return &tls.Config{
 		MinVersion:             tls.VersionTLS13,
 		MaxVersion:             tls.VersionTLS13,
 		SessionTicketsDisabled: true,
 		NextProtos:             []string{ALPN},
 		InsecureSkipVerify:     true,
-		VerifyConnection:       d.verifyConnection,
+		VerifyConnection:       func(cs tls.ConnectionState) error { return d.verifyConnection(cs, t) },
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 			return &d.cert, nil
 		},
@@ -248,17 +270,19 @@ func (d *Dialer) tlsConfig() *tls.Config {
 }
 
 // verifyConnection is the only check of the sensor's end: TLS 1.3, no
-// resumption, the link's ALPN, and the leaf's pin equal to the pin of the
-// enrolment in force now, read through the pointer.
-func (d *Dialer) verifyConnection(cs tls.ConnectionState) error {
+// resumption, the link's ALPN, the enrolment in force, read through the
+// pointer now, still t, and the leaf's pin equal to t's.
+func (d *Dialer) verifyConnection(cs tls.ConnectionState, t *DialTarget) error {
 	if cs.DidResume || cs.Version != tls.VersionTLS13 || cs.NegotiatedProtocol != ALPN {
 		return errTLS
 	}
 	if len(cs.PeerCertificates) == 0 {
 		return errTLS
 	}
-	t := d.target()
-	if t == nil || PinOf(cs.PeerCertificates[0]) != t.Pin {
+	if !sameEnrolment(d.target(), t) {
+		return errTargetChanged
+	}
+	if PinOf(cs.PeerCertificates[0]) != t.Pin {
 		return errPeerKey
 	}
 	return nil
@@ -278,16 +302,19 @@ func (d *Dialer) target() *DialTarget {
 	return d.cfg.Target.Load()
 }
 
-// newPeer is the one constructor of a Peer: from the state of a handshake
-// that has returned nil, its pin checked again against the enrolment in
-// force.
-func (d *Dialer) newPeer(cs tls.ConnectionState) (Peer, error) {
+// newPeer is the one constructor of a Peer, and Dial its one caller
+// (TestPeerOnlyFromHandshake): from the state of a handshake that has
+// returned nil, for the dial that began with t, with the enrolment in
+// force checked again to be t and the pin again to be t's.
+func (d *Dialer) newPeer(cs tls.ConnectionState, t *DialTarget) (Peer, error) {
 	if !cs.HandshakeComplete || len(cs.PeerCertificates) == 0 {
 		return Peer{}, errTLS
 	}
-	t := d.target()
+	if !sameEnrolment(d.target(), t) {
+		return Peer{}, errTargetChanged
+	}
 	pin := PinOf(cs.PeerCertificates[0])
-	if t == nil || pin != t.Pin {
+	if pin != t.Pin {
 		return Peer{}, errPeerKey
 	}
 	return Peer{ok: true, sensorID: t.SensorID, generation: t.Generation, pin: pin}, nil
@@ -325,7 +352,7 @@ func (d *Dialer) Dial(ctx context.Context) error {
 	if d.cfg.Serve == nil || d.cfg.BeforeDial == nil || t == nil || !t.Addr.IsValid() {
 		return &DialError{Err: errNoDial}
 	}
-	tt := *t
+	tt := *t // the enrolment this dial began with, for every check below
 	if !tt.NotAfter.IsZero() && !d.cfg.Now().Before(tt.NotAfter) {
 		d.fail(DialExpired)
 		d.refuse(ctx, audit.RefusedExpired, tt.Generation)
@@ -337,13 +364,12 @@ func (d *Dialer) Dial(ctx context.Context) error {
 	d.mu.Lock()
 	d.st.Dials++
 	d.mu.Unlock()
-	nd := net.Dialer{Timeout: ConnectTimeout}
-	raw, err := nd.DialContext(ctx, "tcp", tt.Addr.String())
+	raw, err := connectDialer().DialContext(ctx, "tcp", tt.Addr.String())
 	if err != nil {
 		d.fail(DialConnect)
 		return &DialError{Reason: DialConnect, Err: err}
 	}
-	c := tls.Client(raw, d.tlsConfig())
+	c := tls.Client(raw, d.tlsConfig(&tt))
 	defer c.Close()
 	hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	err = c.HandshakeContext(hctx)
@@ -351,7 +377,7 @@ func (d *Dialer) Dial(ctx context.Context) error {
 	cancel()
 	var p Peer
 	if err == nil {
-		p, err = d.newPeer(c.ConnectionState())
+		p, err = d.newPeer(c.ConnectionState(), &tt)
 	}
 	switch {
 	case err == nil:
@@ -362,7 +388,7 @@ func (d *Dialer) Dial(ctx context.Context) error {
 		d.fail(DialPeerKey)
 		d.refuse(ctx, audit.RefusedPeerKey, tt.Generation)
 		return &DialError{Reason: DialPeerKey, Err: err}
-	default:
+	default: // errTargetChanged included, with no record
 		d.fail(DialTLS)
 		return &DialError{Reason: DialTLS, Err: err}
 	}
@@ -373,12 +399,17 @@ func (d *Dialer) Dial(ctx context.Context) error {
 // 60 s, with 20 % jitter either way, reset only after a connection whose hello was
 // accepted and which lasted BackoffResetAfter. After a connection on which
 // the node saw the run finished, it redials without back-off, at most once
-// in RedialFloor (CH-38). A second Run of the same dialer returns at once.
-// It returns nil at once when Serve is nil.
+// in RedialFloor (CH-38). A second Run of the same dialer while one runs
+// returns errBusy at once and dials nothing, as does a Run while a dial is
+// in progress. It returns nil at once when Serve is nil.
 func (d *Dialer) Run(ctx context.Context) error {
 	if d.cfg.Serve == nil {
 		return nil
 	}
+	if !d.running.CompareAndSwap(false, true) {
+		return &DialError{Err: errBusy}
+	}
+	defer d.running.Store(false)
 	step := BackoffFirst
 	var lastFast time.Time
 	for ctx.Err() == nil {

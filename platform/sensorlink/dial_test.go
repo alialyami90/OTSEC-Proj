@@ -6,15 +6,19 @@ import (
 	"crypto/x509"
 	"errors"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -73,11 +77,11 @@ func TestDialRefusesTLS12(t *testing.T) {
 	if st := d.Stats(); st.Failures[DialTLS] != 1 {
 		t.Fatalf("stats %+v", st)
 	}
-	if c := d.tlsConfig(); c.MinVersion != tls.VersionTLS13 || c.MaxVersion != tls.VersionTLS13 {
+	if c := d.tlsConfig(d.target()); c.MinVersion != tls.VersionTLS13 || c.MaxVersion != tls.VersionTLS13 {
 		t.Fatalf("versions %x to %x", c.MinVersion, c.MaxVersion)
 	}
 	cs := tls.ConnectionState{Version: tls.VersionTLS12, NegotiatedProtocol: ALPN, PeerCertificates: []*x509.Certificate{s.cert.Leaf}}
-	if err := d.verifyConnection(cs); !errors.Is(err, errTLS) {
+	if err := d.verifyConnection(cs, d.target()); !errors.Is(err, errTLS) {
 		t.Fatalf("a 1.2 state: %v", err)
 	}
 }
@@ -96,7 +100,7 @@ func TestDialOffersLinkKey(t *testing.T) {
 	if _, _, f := s.counts(); f != 0 || len(s.clients()) != 1 || s.clients()[0] != d.cfg.Key.Pin() {
 		t.Fatalf("the sensor's end: %d failed, client keys %v", f, s.clients())
 	}
-	if c := d.tlsConfig(); c.GetClientCertificate == nil || c.Certificates != nil {
+	if c := d.tlsConfig(d.target()); c.GetClientCertificate == nil || c.Certificates != nil {
 		t.Fatal("the client certificate is not GetClientCertificate's alone")
 	}
 }
@@ -110,7 +114,7 @@ func TestDialRefusesNoALPN(t *testing.T) {
 	if err := d.Dial(context.Background()); reasonOf(err) != DialTLS || sv.n.Load() != 0 {
 		t.Fatalf("dial: %v, served %d", err, sv.n.Load())
 	}
-	if c := d.tlsConfig(); len(c.NextProtos) != 1 || c.NextProtos[0] != ALPN {
+	if c := d.tlsConfig(d.target()); len(c.NextProtos) != 1 || c.NextProtos[0] != ALPN {
 		t.Fatalf("ALPN offered %v", c.NextProtos)
 	}
 }
@@ -127,7 +131,7 @@ func TestDialRefusesMinorALPN(t *testing.T) {
 		t.Fatalf("dial: %v, served %d", err, sv.n.Load())
 	}
 	cs := tls.ConnectionState{Version: tls.VersionTLS13, NegotiatedProtocol: "otsec.netobs/0.2", PeerCertificates: []*x509.Certificate{s.cert.Leaf}}
-	if err := d.verifyConnection(cs); !errors.Is(err, errTLS) {
+	if err := d.verifyConnection(cs, d.target()); !errors.Is(err, errTLS) {
 		t.Fatalf("a 0.2 ALPN: %v", err)
 	}
 }
@@ -167,29 +171,122 @@ func TestDialRefusesOtherPin(t *testing.T) {
 	}
 }
 
-// TestDialPinReadAtHandshake: the pin is the one in force at the
-// handshake, not at the dial's start. The enrolment is replaced after the
-// TCP connect and before the handshake, and the old pin is refused
-// (peer-key). Control: verifyConnection checking the pin the dial began
-// with, which serves it.
+// TestDialPinReadAtHandshake (D3's B1 and D6's N1 on #828): the handshake
+// is bound to the enrolment the dial began with, and that enrolment must
+// still be the one in force at the handshake. The enrolment is replaced
+// after the TCP connect and before the handshake, in two legs:
+//   - by one whose pin is the key the sensor's end shows, at another
+//     address and generation: not served, since its address was never
+//     dialled;
+//   - the sensor's end showing the dial's pin, by one with another pin:
+//     not served.
+//
+// In both, the sensor's end sees its handshake fail, which shows that
+// verifyConnection itself reads the enrolment in force; the dial is
+// counted tls; and no sensor.link_refused (peer_key) is written, since the
+// key was not shown to be the wrong one. Controls: dial.go at 38c3e595,
+// which reads only the enrolment in force at the handshake (the first leg
+// is served at generation 3; the second writes a record that names
+// generation 2); verifyConnection without its check of the enrolment in
+// force (the sensor's end completes its handshake).
 func TestDialPinReadAtHandshake(t *testing.T) {
-	other := selfSigned(t)
-	var target *atomic.Pointer[DialTarget]
-	ready := make(chan struct{})
-	s := newSensorSide(t, func(s *sensorSide) {
-		s.before = func() {
-			<-ready
-			next := *target.Load()
-			next.Pin, next.Generation = PinOf(other.Leaf), 3
-			target.Store(&next)
+	for _, leg := range []struct {
+		name string
+		// dialPin is the pin the dial begins with; next is the enrolment
+		// stored before the handshake.
+		dialPin func(s *sensorSide) string
+		next    func(s *sensorSide, cur DialTarget) DialTarget
+	}{
+		{"replaced by the shown key's enrolment elsewhere",
+			func(*sensorSide) string { return PinOf(selfSigned(t).Leaf) },
+			func(s *sensorSide, _ DialTarget) DialTarget {
+				return DialTarget{SensorID: testSensor, Generation: 3, Addr: netip.MustParseAddrPort("192.0.2.10:7443"), Pin: s.pin}
+			}},
+		{"replaced by another pin",
+			func(s *sensorSide) string { return s.pin },
+			func(_ *sensorSide, cur DialTarget) DialTarget {
+				cur.Pin, cur.Generation = PinOf(selfSigned(t).Leaf), 3
+				return cur
+			}},
+	} {
+		w := &refusals{}
+		r := newRig(t, func(o *Options) { o.Refused = w.write })
+		var target *atomic.Pointer[DialTarget]
+		var side *sensorSide
+		ready := make(chan struct{})
+		s := newSensorSide(t, func(s *sensorSide) {
+			s.before = func() {
+				<-ready
+				next := leg.next(side, *target.Load())
+				target.Store(&next)
+			}
+		})
+		side = s
+		sv := &served{}
+		d, tp := dialFor(t, s, sv, func(c *DialConfig) { c.Link = r.l })
+		target = tp
+		first := *tp.Load()
+		first.Pin = leg.dialPin(s)
+		tp.Store(&first)
+		close(ready)
+		if err := d.Dial(context.Background()); reasonOf(err) != DialTLS || sv.n.Load() != 0 {
+			t.Fatalf("%s: dial %v, served %d (peers %+v)", leg.name, err, sv.n.Load(), sv.peers)
 		}
-	})
-	sv := &served{}
-	d, tp := dialFor(t, s, sv, nil)
-	target = tp
-	close(ready)
-	if err := d.Dial(context.Background()); reasonOf(err) != DialPeerKey || sv.n.Load() != 0 {
-		t.Fatalf("dial: %v, served %d", err, sv.n.Load())
+		s.waitFailed(t, 1)
+		if _, shaken, _ := s.counts(); shaken != 0 {
+			t.Fatalf("%s: the sensor's end completed %d handshakes", leg.name, shaken)
+		}
+		if st := d.Stats(); st.Failures[DialTLS] != 1 || st.Failures[DialPeerKey] != 0 {
+			t.Fatalf("%s: stats %+v", leg.name, st)
+		}
+		if got := w.all(); len(got) != 0 {
+			t.Fatalf("%s: records %+v, want none", leg.name, got)
+		}
+	}
+}
+
+// TestNewPeerChecks (D6's B2 (a) on #828): newPeer checks again what
+// verifyConnection checked. Each leg calls it with a state that a
+// verifyConnection mutant could let through. Controls: newPeer without its
+// pin check; newPeer without its HandshakeComplete check; newPeer without
+// its check of the enrolment in force.
+func TestNewPeerChecks(t *testing.T) {
+	mine, other := selfSigned(t), selfSigned(t)
+	d, target := dialFor(t, nil, &served{}, nil)
+	tt := DialTarget{SensorID: testSensor, Generation: 2, Addr: netip.MustParseAddrPort("127.0.0.1:7443"), Pin: PinOf(mine.Leaf)}
+	target.Store(&tt)
+	state := func(c tls.Certificate, done bool) tls.ConnectionState {
+		return tls.ConnectionState{HandshakeComplete: done, Version: tls.VersionTLS13, NegotiatedProtocol: ALPN, PeerCertificates: []*x509.Certificate{c.Leaf}}
+	}
+	if p, err := d.newPeer(state(other, true), &tt); !errors.Is(err, errPeerKey) || p.Valid() {
+		t.Fatalf("another key: %+v, %v", p, err)
+	}
+	if p, err := d.newPeer(state(mine, false), &tt); !errors.Is(err, errTLS) || p.Valid() {
+		t.Fatalf("a handshake not complete: %+v, %v", p, err)
+	}
+	moved := tt
+	moved.Generation = 3
+	target.Store(&moved)
+	if p, err := d.newPeer(state(mine, true), &tt); !errors.Is(err, errTargetChanged) || p.Valid() {
+		t.Fatalf("the enrolment replaced: %+v, %v", p, err)
+	}
+	target.Store(nil)
+	if p, err := d.newPeer(state(mine, true), &tt); !errors.Is(err, errTargetChanged) || p.Valid() {
+		t.Fatalf("the enrolment revoked: %+v, %v", p, err)
+	}
+	target.Store(&tt)
+	p, err := d.newPeer(state(mine, true), &tt)
+	if err != nil || !p.Valid() || p.SensorID() != testSensor || p.Generation() != 2 || p.Pin() != tt.Pin {
+		t.Fatalf("the enrolment's key: %+v, %v", p, err)
+	}
+}
+
+// TestDialConnectTimeout (D6's B1 on #828): the TCP connect is bounded by
+// ConnectTimeout, 5 s, the figure SL-30's residual stands on. Control: a
+// connect with no timeout of its own (net.Dialer{}).
+func TestDialConnectTimeout(t *testing.T) {
+	if nd := connectDialer(); nd.Timeout != ConnectTimeout || ConnectTimeout != 5*time.Second {
+		t.Fatalf("the connect's timeout is %s, want %s", nd.Timeout, 5*time.Second)
 	}
 }
 
@@ -214,11 +311,11 @@ func TestDialNoResumption(t *testing.T) {
 			t.Fatalf("connection %d resumed", i)
 		}
 	}
-	if c := d.tlsConfig(); !c.SessionTicketsDisabled || c.ClientSessionCache != nil {
+	if c := d.tlsConfig(d.target()); !c.SessionTicketsDisabled || c.ClientSessionCache != nil {
 		t.Fatal("session tickets or a client session cache")
 	}
 	cs := tls.ConnectionState{Version: tls.VersionTLS13, NegotiatedProtocol: ALPN, DidResume: true, PeerCertificates: []*x509.Certificate{s.cert.Leaf}}
-	if err := d.verifyConnection(cs); !errors.Is(err, errTLS) {
+	if err := d.verifyConnection(cs, d.target()); !errors.Is(err, errTLS) {
 		t.Fatalf("a resumed state: %v", err)
 	}
 }
@@ -292,6 +389,50 @@ func TestOneConnectionPerSensor(t *testing.T) {
 	}
 }
 
+// TestOneRunPerDialer (D6's N4 on #828): while one Run of the dialer waits
+// out its back-off, between dials, a second Run returns errBusy at once
+// and dials nothing, so two loops never dial at twice SL-20's rate.
+// Control: Run's guard removed, under which the second Run dials.
+func TestOneRunPerDialer(t *testing.T) {
+	s := newSensorSide(t, nil)
+	asleep := make(chan struct{}, 1)
+	d, _ := dialFor(t, s, &served{}, func(c *DialConfig) {
+		c.Sleep = func(ctx context.Context, _ time.Duration) error {
+			select {
+			case asleep <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- d.Run(ctx) }()
+	<-asleep
+	if n := d.Stats().Dials; n != 1 {
+		t.Fatalf("the first Run made %d dials before its back-off", n)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second) // bounds a second Run that dials
+	defer cancel2()
+	if err := d.Run(ctx2); !errors.Is(err, errBusy) {
+		t.Fatalf("second Run: %v", err)
+	}
+	if n := d.Stats().Dials; n != 1 {
+		t.Fatalf("%d dials, want the first Run's one", n)
+	}
+	cancel()
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	// The guard is released when Run returns.
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	cancel3()
+	if err := d.Run(ctx3); err != nil {
+		t.Fatalf("a Run after the first returned: %v", err)
+	}
+}
+
 // TestDialNilServeNoSYN (D3's N7 on #809): with no serve function, Dial and
 // Run return at once and no SYN reaches the listener; nor with no
 // BeforeDial, nor with no target. Control: a dialer that dials with no
@@ -361,8 +502,10 @@ func TestDialAddrPortOnly(t *testing.T) {
 }
 
 // TestDialExpired (CH-1, SL-8): a dial due at or after not_after is not
-// made: no SYN, counted expired, and one sensor.link_refused (expired)
-// under C8-5's cap for two. Control: the expiry check removed, which dials.
+// made: no SYN, no BeforeDial (SL-30's count in 6b; D6's N3 on #828),
+// counted expired, and one sensor.link_refused (expired) under C8-5's cap
+// for two. Controls: the expiry check removed, which dials; the expiry
+// check after BeforeDial, which runs it.
 func TestDialExpired(t *testing.T) {
 	w := &refusals{}
 	r := newRig(t, func(o *Options) { o.Refused = w.write })
@@ -372,9 +515,11 @@ func TestDialExpired(t *testing.T) {
 	}
 	defer ln.Close()
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	var before atomic.Int32
 	d, target := dialFor(t, nil, &served{}, func(c *DialConfig) {
 		c.Link = r.l
 		c.Now = func() time.Time { return now }
+		c.BeforeDial = func(context.Context, DialTarget) error { before.Add(1); return nil }
 	})
 	target.Store(&DialTarget{SensorID: testSensor, Generation: 2, Addr: netip.MustParseAddrPort(ln.Addr().String()), Pin: "sha256:00", NotAfter: now})
 	for range 2 {
@@ -387,6 +532,9 @@ func TestDialExpired(t *testing.T) {
 	}
 	if st := d.Stats(); st.Dials != 0 || st.Failures[DialExpired] != 2 {
 		t.Fatalf("stats %+v", st)
+	}
+	if n := before.Load(); n != 0 {
+		t.Fatalf("BeforeDial ran %d times for an expired enrolment", n)
 	}
 	if got := w.all(); len(got) != 1 || got[0].Reason != audit.RefusedExpired || got[0].Generation != 2 {
 		t.Fatalf("records %+v, want one expired", got)
@@ -498,7 +646,9 @@ type end = struct {
 // with 20 % jitter either way; a connection whose hello was accepted resets it only
 // when it lasted 60 s. Controls: no doubling (the third wait is 1 s); a
 // reset after any accepted hello (the wait after the 59 s connection is
-// 1 s); no jitter (the jittered waits are the plain ones).
+// 1 s); a reset after any 60 s connection, hello or not (the wait after
+// the 60 s connection with no hello is 1 s); no jitter (the jittered waits
+// are the plain ones).
 func TestDialBackoff(t *testing.T) {
 	plain := errors.New("test: closed")
 	ends := make([]end, 8)
@@ -525,6 +675,12 @@ func TestDialBackoff(t *testing.T) {
 	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, time.Second, 2 * time.Second}; !reflect.DeepEqual(waits, want) {
 		t.Fatalf("waits %v, want %v", waits, want)
 	}
+	// A connection that lasted 60 s with no hello accepted keeps the
+	// back-off doubling (D6's N2 on #828).
+	waits, _ = runScript(t, []end{{0, plain}, {0, plain}, {60 * time.Second, &ConnEnd{}}, {0, plain}}, 4, 0.5)
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}; !reflect.DeepEqual(waits, want) {
+		t.Fatalf("no hello: waits %v, want %v", waits, want)
+	}
 }
 
 // TestRedialAfterRunComplete (CH-38): after a connection on which the node
@@ -547,10 +703,16 @@ func TestRedialAfterRunComplete(t *testing.T) {
 	}
 }
 
-// TestPeerOnlyFromHandshake (D3's B4 on #809): no exported function or
-// method of this package returns a Peer, and a Peer's zero value, the only
-// one another package can make, is not valid. Control: an exported
-// constructor of a Peer added.
+// TestPeerOnlyFromHandshake (D3's B4 on #809; D3's N1 and D6's B2 (b) on
+// #828): no exported function or method of this package returns a Peer,
+// and a Peer's zero value, the only one another package can make, is not
+// valid. In the package's non-test files, the one Peer literal with fields
+// is newPeer's, no statement writes a Peer's field, and newPeer is used
+// once, called by Dial. Controls: an exported constructor of a Peer; an
+// exported variable holding a valid Peer; an exported function returning a
+// map of them; one filling a Peer through a pointer argument; an exported
+// struct with a Peer field, returned by an exported function; a method
+// that sets a Peer's field; newPeer called from a second function.
 func TestPeerOnlyFromHandshake(t *testing.T) {
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseDir(fset, ".", func(fi fs.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
@@ -583,6 +745,98 @@ func TestPeerOnlyFromHandshake(t *testing.T) {
 	if (Peer{}).Valid() {
 		t.Fatal("a zero Peer is valid")
 	}
+	lits, writes, uses, calls := peerRule(t, fset, pkgs)
+	if !slices.Equal(lits, []string{"Dialer.newPeer"}) {
+		t.Errorf("Peer literals with fields in %q, want in Dialer.newPeer alone", lits)
+	}
+	if len(writes) != 0 {
+		t.Errorf("writes to a Peer's fields in %q, want none", writes)
+	}
+	if !slices.Equal(uses, []string{"Dialer.Dial"}) || !slices.Equal(calls, []string{"Dialer.Dial"}) {
+		t.Errorf("newPeer used in %q and called in %q, want one call, in Dialer.Dial", uses, calls)
+	}
+}
+
+// peerRule reads the package's non-test files with their types (D3's N1
+// and D6's B2 (b) on #828), and returns, by the function each is in
+// ("Type.method", or "" outside any): each Peer literal with fields, each
+// write to a Peer's field (an assignment, ++ or --, or its address taken),
+// and each use and each call of newPeer. A literal whose type is elided,
+// as in a map's or a slice's, has the type Peer too.
+func peerRule(t *testing.T, fset *token.FileSet, pkgs map[string]*ast.Package) (lits, writes, uses, calls []string) {
+	t.Helper()
+	p, ok := pkgs["sensorlink"]
+	if !ok || len(pkgs) != 1 {
+		t.Fatalf("packages %v", slices.Collect(maps.Keys(pkgs)))
+	}
+	var files []*ast.File
+	for _, name := range slices.Sorted(maps.Keys(p.Files)) {
+		files = append(files, p.Files[name])
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("otsec.local/otsec/platform/sensorlink", fset, files, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerT := pkg.Scope().Lookup("Peer").Type()
+	dialerT := pkg.Scope().Lookup("Dialer").Type()
+	np, _, _ := types.LookupFieldOrMethod(types.NewPointer(dialerT), true, pkg, "newPeer")
+	if np == nil {
+		t.Fatal("no Dialer.newPeer")
+	}
+	isPeer := func(ty types.Type) bool {
+		if pt, ok := ty.(*types.Pointer); ok {
+			ty = pt.Elem()
+		}
+		return types.Identical(ty, peerT)
+	}
+	for _, f := range files {
+		for _, decl := range f.Decls {
+			in := ""
+			if fd, ok := decl.(*ast.FuncDecl); ok {
+				in = fd.Name.Name
+				if fd.Recv != nil {
+					in = recvName(fd.Recv.List[0].Type) + "." + in
+				}
+			}
+			write := func(e ast.Expr) {
+				if sel, ok := ast.Unparen(e).(*ast.SelectorExpr); ok {
+					if s := info.Selections[sel]; s != nil && s.Kind() == types.FieldVal && isPeer(s.Recv()) {
+						writes = append(writes, in)
+					}
+				}
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.CompositeLit:
+					if isPeer(info.TypeOf(x)) && len(x.Elts) > 0 {
+						lits = append(lits, in)
+					}
+				case *ast.AssignStmt:
+					for _, l := range x.Lhs {
+						write(l)
+					}
+				case *ast.IncDecStmt:
+					write(x.X)
+				case *ast.UnaryExpr:
+					if x.Op == token.AND {
+						write(x.X)
+					}
+				case *ast.CallExpr:
+					if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok && info.Uses[sel.Sel] == np {
+						calls = append(calls, in)
+					}
+				case *ast.Ident:
+					if info.Uses[x] == np {
+						uses = append(uses, in)
+					}
+				}
+				return true
+			})
+		}
+	}
+	return lits, writes, uses, calls
 }
 
 func recvName(e ast.Expr) string {

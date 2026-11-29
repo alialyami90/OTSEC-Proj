@@ -5,10 +5,13 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+	"testing"
 	"time"
 
 	"otsec.local/otsec/modules/security/linkkey"
@@ -20,13 +23,17 @@ import (
 
 // serveLinkKey is the link key of every sensor connection a test of this
 // package serves: one lab-files key in a directory of its own, made once
-// and read as the node reads it, through sensorlink.ReadLinkKey.
+// and read as the node reads it, through sensorlink.ReadLinkKey. The
+// directory is removed once the key is read, since the signer is then held
+// in memory (D6's N5 on #828; TestServeLinkKeyLeavesNoDir).
 var serveLinkKey = sync.OnceValues(func() (*sensorlink.LinkKey, error) {
 	const ref = "nodekey_link0001"
 	dir, err := os.MkdirTemp("", "otsec-sensortest-linkkey-")
 	if err != nil {
 		return nil, err
 	}
+	serveLinkKeyDir = dir
+	defer os.RemoveAll(dir)
 	k, err := nodekey.LabFiles{Dir: dir}.Create(nodekey.KeyName(ref, 1))
 	if err != nil {
 		return nil, err
@@ -51,6 +58,22 @@ var serveLinkKey = sync.OnceValues(func() (*sensorlink.LinkKey, error) {
 		func(nodekey.Provider) (nodekey.Keys, error) { return nodekey.LabFiles{Dir: dir}, nil }, sensorlink.RegisterView{})
 	return lk, lk.Err()
 })
+
+// serveLinkKeyDir is the directory serveLinkKey made.
+var serveLinkKeyDir string
+
+// TestServeLinkKeyLeavesNoDir (D6's N5 on #828): the helper's key is
+// loaded, and its temporary directory is gone. Control: the directory not
+// removed.
+func TestServeLinkKeyLeavesNoDir(t *testing.T) {
+	k, err := serveLinkKey()
+	if err != nil || k.Pin() == "" {
+		t.Fatalf("the key: %v", err)
+	}
+	if _, err := os.Stat(serveLinkKeyDir); serveLinkKeyDir == "" || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the key's directory %q: %v", serveLinkKeyDir, err)
+	}
+}
 
 // serveSensor serves rd's bytes as one connection of the sensor sensorID,
 // through a real loopback handshake (sensorlinktest; D3's B4 and N-a on
