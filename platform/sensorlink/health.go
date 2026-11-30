@@ -108,10 +108,13 @@ type Health struct {
 	// C8-5's cap's part (refused.go): the last record time of each key,
 	// as the run file holds it; refusedHold, that the file could not be
 	// used at the start, which refusedStart, on the monotonic clock, holds
-	// from.
-	refusedAt    map[string]string
-	refusedHold  bool
-	refusedStart time.Duration
+	// from; refusedHeldAt, the wall time of the held start whose hour the
+	// hold lasts, at this start or carried from an earlier one, kept in
+	// the run file (runFileSensor.RefusedHold), zero for none.
+	refusedAt     map[string]string
+	refusedHold   bool
+	refusedStart  time.Duration
+	refusedHeldAt time.Time
 	// runCopy is the run's second copy (runFileSensor.Run; SL-31).
 	runCopy *runCopy
 	// Status.
@@ -681,6 +684,9 @@ func (h *Health) entry() runFileSensor {
 	if len(h.refusedAt) > 0 {
 		e.Refused = maps.Clone(h.refusedAt)
 	}
+	if !h.refusedHeldAt.IsZero() {
+		e.RefusedHold = canonUTC(h.refusedHeldAt)
+	}
 	return e
 }
 
@@ -785,9 +791,37 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.cfg.Now()
-	h.refusedStart, h.refusedHold = h.cfg.Monotonic(), !usable
+	h.refusedStart, h.refusedHold = h.cfg.Monotonic(), !usable && !(holdSkipsNotComparable && cause == "not-comparable")
 	if usable && e != nil && len(e.Refused) > 0 {
 		h.refusedAt = maps.Clone(e.Refused)
+		// A time after now is taken as now, and kept so: the file is
+		// written back with it, so a restart inside each hour cannot keep
+		// a future-dated key silent (C8-5; D1's 7292801040 item 2 on #843).
+		for k, s := range h.refusedAt {
+			if parseUTC(s).After(now) && !refusalFutureKept {
+				h.refusedAt[k] = canonUTC(now)
+			}
+		}
+	}
+	// The start hold lasts the hour from the held start, across a later
+	// start inside it (C8-5; D6's N5 on #840, leg 12). A held time after
+	// now is taken as now, and one that does not parse holds from this
+	// start, as a file that cannot be used does (D3's B1 on #843).
+	h.refusedHeldAt = time.Time{}
+	switch {
+	case h.refusedHold:
+		h.refusedHeldAt = now
+	case usable && e != nil && e.RefusedHold != "" && !holdNotCarried:
+		at, err := time.Parse(time.RFC3339Nano, e.RefusedHold)
+		if err != nil && heldMalformedIgnored {
+			break // the control: a value that does not parse read as no hold
+		}
+		if err != nil || at.After(now) && !heldFutureKept {
+			at = now
+		}
+		if now.Sub(at) < RefusalCapHour {
+			h.refusedHeldAt = at
+		}
 	}
 	if e != nil && e.Copy != "" {
 		// A file that is behind only moves a reach-back earlier.
