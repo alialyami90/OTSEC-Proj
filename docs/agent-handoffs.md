@@ -3248,12 +3248,12 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 
 ### P4-NODE-SHARD (D5; D6 reviews): Windows `platform/node` in two shards, and one cut in `TestSensorAddressNotAsset`
 - Objective and rationale: D4-44 item 2 and D4-136 item 3.2's stop rule, before 6c-2b's first node leg. D1's ruling 7273567240 on #809, on D5's options 7273257194 and D6's conditions 7273550205 (D4-137 item 2.3).
-- Owner, and the reviewers: D5 writes it. A D6 instance that wrote none of it reviews it. D3 does not review, since no product code changes.
+- Owner, and the reviewers: D5 writes it. A D6 instance that wrote none of it reviews it. D3 does not review, since no product code changes (D1's call in this brief).
 - Required inputs and dependencies: the three #809 comments named above; D4-44, and D4-110 item 1.4 (the median of three runs); `.github/workflows/ci.yml`'s Windows `go` job; CLAUDE.md, "Testing and merging".
 - Files or modules each role may modify: D5 may modify `.github/workflows/ci.yml`, the shard guard, `platform/node`'s test helper `withControlsNode` and `TestSensorAddressNotAsset`'s file. In `CLAUDE.md`, D5 may edit only the merge check's list of expected names, to add the two shard names.
 - Expected interfaces: none changes.
 - Deliverable: one PR from `main` containing these parts:
-  - the matrix job with D6's S1 to S7: `fail-fast: false`; one pattern without `/`; one step line; `-timeout 30m` written once; and the job limit's arithmetic in the workflow comment;
+  - the matrix job with D6's S1 to S7: `fail-fast: false`; one pattern; one step line; the guard failing on a `/` in it (S2); `-timeout 30m` written once; and the job limit's arithmetic in the workflow comment;
   - the guard in each shard, which reads what that shard ran;
   - the 720 s budget step in each shard;
   - both shard names in the merge check;
