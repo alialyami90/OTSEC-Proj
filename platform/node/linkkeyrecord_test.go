@@ -2,8 +2,11 @@ package node
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -263,6 +266,84 @@ func TestLinkKeyRecordsListUnreadable(t *testing.T) {
 	}, map[string]*bool{"linkRecordNoAlarm": &linkRecordNoAlarm})
 }
 
+// linkUnrecordedAlarms are the details of the node-key-not-recorded
+// alarms status holds.
+func linkUnrecordedAlarms(st *Status) []string {
+	var out []string
+	for _, a := range st.Snapshot("x").Alarms {
+		if a.Code == AlarmNodeKeyNotRecorded {
+			out = append(out, a.Detail)
+		}
+	}
+	return out
+}
+
+// TestLinkKeyRecordsListNotKept (NK-3; D6's B2 on #839, M1 and M2): with
+// linkkeys.json a directory in the store before the start, it can be
+// neither read nor written. The node records the entry's one state, and
+// raises node-key-not-recorded twice, once naming the list unreadable and
+// once naming it not kept: two faults on one disk, each with its alarm.
+// Controls: no alarm for a list not kept (linkRecordNoKeepAlarm, M1); and
+// one alarm for whichever condition came first (linkRecordOneCond, M2).
+func TestLinkKeyRecordsListNotKept(t *testing.T) {
+	withControlsNode(t, func() error {
+		nc, dir := enrolConfig(t, nil)
+		h := &linkKeyHistory{dir: t.TempDir(), nodeID: nc.NodeID}
+		if err := os.Mkdir(filepath.Join(nc.Store.Dir, LinkKeysFileName), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		e := &enrolNode{nc: nc, dir: dir, key: h.next(t)}
+		e.start(t)
+		defer func() { e.r.Close() }()
+		alarms := linkUnrecordedAlarms(e.st)
+		unreadable := slices.IndexFunc(alarms, func(a string) bool { return strings.Contains(a, LinkKeysFileName+" unreadable") })
+		kept := slices.IndexFunc(alarms, func(a string) bool { return strings.Contains(a, "not kept") })
+		if len(alarms) != 2 || unreadable < 0 || kept < 0 {
+			return fmt.Errorf("node-key-not-recorded %q, want two: the list unreadable, then not kept", alarms)
+		}
+		got, err := linkDetails(t, e.r, h)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(got, h.want()) {
+			return fmt.Errorf("link key records %q, want %q", got, h.want())
+		}
+		return nil
+	}, map[string]*bool{"linkRecordNoKeepAlarm": &linkRecordNoKeepAlarm, "linkRecordOneCond": &linkRecordOneCond})
+}
+
+// TestLinkKeyRemadeSameVersion (NK-3; D6's B2 on #839, M11): a start on
+// key A at version 1, then a restart on another key, B, also at version 1
+// and active, as a file made again for the same version is, which the
+// reader accepts. The chain holds two records, A's and B's, so the key
+// that changed shows in it. Control: an entry named without its
+// fingerprint (linkRecordNoFingerprint), so B's state reads as A's and is
+// not recorded.
+func TestLinkKeyRemadeSameVersion(t *testing.T) {
+	withControlsNode(t, func() error {
+		nc, dir := enrolConfig(t, nil)
+		a := &linkKeyHistory{dir: t.TempDir(), nodeID: nc.NodeID}
+		b := &linkKeyHistory{dir: t.TempDir(), nodeID: nc.NodeID}
+		e := &enrolNode{nc: nc, dir: dir, key: a.next(t)}
+		e.start(t)
+		defer func() { e.r.Close() }()
+		e.key = b.next(t)
+		if a.entries[0].Version != b.entries[0].Version || a.entries[0].Fingerprint == b.entries[0].Fingerprint {
+			t.Fatalf("the two keys: v%d %s and v%d %s, want one version and two keys", a.entries[0].Version, a.entries[0].Fingerprint, b.entries[0].Version, b.entries[0].Fingerprint)
+		}
+		e.restart(t)
+		both := &linkKeyHistory{entries: append(slices.Clone(a.entries), b.entries...)}
+		got, err := linkDetails(t, e.r, both)
+		if err != nil {
+			return err
+		}
+		if want := both.want(); !slices.Equal(got, want) {
+			return fmt.Errorf("link key records %q after key B at the same version, want %q", got, want)
+		}
+		return nil
+	}, map[string]*bool{"linkRecordNoFingerprint": &linkRecordNoFingerprint})
+}
+
 // TestLinkKeyCertNotStored (NK-3's store leg): after a start with a link
 // key beside a key register, one sensor and a dial, the certificate the
 // node offered in the handshake (made in memory, NK-3) is in no file under
@@ -270,10 +351,16 @@ func TestLinkKeyRecordsListUnreadable(t *testing.T) {
 // base64 or hex; the register holds no entry of the link key's reference
 // and no key of the link key; and the link key's one policy.apply is
 // counted apart from the register's, one for each register entry. The
-// files are read once the node has closed.
-// Controls, emulated in the test: the certificate put, in each of those
-// encodings, into a file under the store directory, into the link key
-// file and into the register, each of which the check must find.
+// files are read once the node has closed. The certificate's signature is
+// randomized (ECDSA), so another certificate for the link key, made at
+// another start or by another dialer, differs from this one in DER but
+// not in its RawTBSCertificate, which holds the key: the check also looks
+// for that, raw and hex (D6's N1 on #839).
+// Controls, emulated in the test: the certificate put as DER into a file
+// under the store directory, as base64 into the link key file and as hex
+// into the register; and a second certificate for the link key, its TBS
+// signed again with the key, put as DER under the store directory and as
+// hex into the register. The check must find each.
 func TestLinkKeyCertNotStored(t *testing.T) {
 	nc, _, reg, dir := linkKeyConfig(t, true)
 	h := &linkKeyHistory{dir: nc.TLSDir, nodeID: nc.NodeID}
@@ -324,7 +411,12 @@ func TestLinkKeyCertNotStored(t *testing.T) {
 		})
 		return out
 	}
-	encs := [][]byte{der, []byte(base64.StdEncoding.EncodeToString(der)), []byte(hex.EncodeToString(der))}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbs := cert.RawTBSCertificate
+	encs := [][]byte{der, []byte(base64.StdEncoding.EncodeToString(der)), []byte(hex.EncodeToString(der)), tbs, []byte(hex.EncodeToString(tbs))}
 	stored := func() error {
 		for _, p := range files() {
 			b, err := os.ReadFile(p)
@@ -349,6 +441,7 @@ func TestLinkKeyCertNotStored(t *testing.T) {
 	if err := nc.UnlockTLS(); err != nil {
 		t.Fatal(err)
 	}
+	other := resignCert(t, h, der)
 	for i, plant := range []struct {
 		path string
 		b    []byte
@@ -356,6 +449,8 @@ func TestLinkKeyCertNotStored(t *testing.T) {
 		{filepath.Join(nc.Store.Dir, "nk3-control", "cert.der"), encs[0]},
 		{filepath.Join(nc.TLSDir, LinkKeyFileName), encs[1]},
 		{nc.KeyRegister, encs[2]},
+		{filepath.Join(nc.Store.Dir, "nk3-control", "other.der"), other},
+		{nc.KeyRegister, []byte(hex.EncodeToString(other))},
 	} {
 		before, _ := os.ReadFile(plant.path)
 		if err := os.MkdirAll(filepath.Dir(plant.path), 0o700); err != nil {
@@ -375,4 +470,50 @@ func TestLinkKeyCertNotStored(t *testing.T) {
 		}
 		t.Logf("control %d fails: %v", i, err)
 	}
+}
+
+// resignCert is a second certificate for the link key of h's version 1:
+// der's TBS signed again with the key, as another NewDialer call makes
+// one. It checks that the two differ in DER, share the TBS, and that the
+// second's signature verifies under the link key.
+func resignCert(t *testing.T, h *linkKeyHistory, der []byte) []byte {
+	t.Helper()
+	type certASN1 struct {
+		TBS asn1.RawValue
+		Alg asn1.RawValue
+		Sig asn1.BitString
+	}
+	var c certASN1
+	if rest, err := asn1.Unmarshal(der, &c); err != nil || len(rest) != 0 {
+		t.Fatalf("the handshake's certificate: %v, %d bytes after it", err, len(rest))
+	}
+	signer, err := nodekey.LabFiles{Dir: h.dir}.Open(nodekey.KeyName(linkRef, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(c.TBS.FullBytes)
+	sig, err := signer.Sign(rand.Reader, sum[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Sig = asn1.BitString{Bytes: sig, BitLength: 8 * len(sig)}
+	other, err := asn1.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := x509.ParseCertificate(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(other, der) || !bytes.Equal(second.RawTBSCertificate, first.RawTBSCertificate) {
+		t.Fatal("the second certificate is the first, or has another TBS")
+	}
+	if err := second.CheckSignature(second.SignatureAlgorithm, second.RawTBSCertificate, second.Signature); err != nil {
+		t.Fatalf("the second certificate's signature under the link key: %v", err)
+	}
+	return other
 }

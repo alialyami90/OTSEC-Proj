@@ -44,14 +44,22 @@ const linkKeysSchema = "otsec.node-linkkeys/0.1"
 // linkRecordStateless names an entry without its state, so a retired
 // version is not recorded; linkRecordNoAlarm raises nothing for an
 // unwritten record; linkRecordFailedKept counts an unwritten record as
-// recorded.
+// recorded; linkRecordNoKeepAlarm raises nothing for a list not kept (D6's
+// M1 on #839); linkRecordOneCond raises for one condition only, whichever
+// came first (M2); linkRecordNoFingerprint names an entry without its
+// fingerprint, so a key made again at the same version is not recorded
+// (M11).
 var linkRecordsInMemory, linkRecordStateless, linkRecordNoAlarm, linkRecordFailedKept bool
+var linkRecordNoKeepAlarm, linkRecordOneCond, linkRecordNoFingerprint bool
 
 // linkEntryKey names one link key entry's state in LinkKeysFileName: what
 // a policy.apply record is written once for.
 func linkEntryKey(e sensorlink.KeyEntry) string {
-	if linkRecordStateless {
+	switch {
+	case linkRecordStateless:
 		return fmt.Sprintf("%s %s v%d sha256:%s", e.Ref, e.Kind, e.Version, e.Fingerprint)
+	case linkRecordNoFingerprint:
+		return fmt.Sprintf("%s %s v%d %s", e.Ref, e.Kind, e.Version, e.State)
 	}
 	return fmt.Sprintf("%s %s v%d %s sha256:%s", e.Ref, e.Kind, e.Version, e.State, e.Fingerprint)
 }
@@ -94,7 +102,7 @@ func (r *Runtime) stepLinkKeyRecords(ctx context.Context) {
 		m.linkDone[k], wrote = true, true
 	}
 	if wrote && !linkRecordsInMemory {
-		if err := writeNodeKeys(path, linkKeysSchema, m.linkDone); err != nil {
+		if err := writeNodeKeys(path, linkKeysSchema, m.linkDone); err != nil && !linkRecordNoKeepAlarm {
 			r.raiseLinkUnrecorded("keep", "the recorded link key entries are not kept, so they are recorded again at the next start: "+err.Error())
 		}
 	}
@@ -106,7 +114,7 @@ func (r *Runtime) stepLinkKeyRecords(ctx context.Context) {
 // not kept), and again only for another, not at each retry.
 func (r *Runtime) raiseLinkUnrecorded(cond, detail string) {
 	m := r.smgr
-	if m.linkUnrecorded == cond || linkRecordNoAlarm {
+	if m.linkUnrecorded == cond || linkRecordNoAlarm || (linkRecordOneCond && m.linkUnrecorded != "") {
 		return
 	}
 	m.linkUnrecorded = cond
