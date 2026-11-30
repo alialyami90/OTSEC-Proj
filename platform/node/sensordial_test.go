@@ -692,11 +692,16 @@ func TestSensorRearm(t *testing.T) {
 // the run file or the sensor's database, after the stores close (D6's N7
 // on #830). The serve function, once its context ends, is held until the
 // test releases it, so the dialer cannot return before Close has had the
-// chance to: Close must not return while it is held, and once it is
-// released, Close returns within the bound, after the dialer. Control: the
-// manager ends without waiting for the dialers (endDialsNoWait), under
-// which Close returns while the dialer is still held, whatever the timing
-// (main's ci job 141589718371 at d1e8ce3e: the control passed when the
+// chance to: Close must not return while it is held. Once released, it
+// fills the send buffer again before it returns, so the dialer's close
+// meets a full buffer and waits on close_notify's write: Close returns at
+// least CloseBound, and within the bound and a margin, after serve
+// returns, and after the dialer (D6's B1 on #833: without the refill, CI's
+// close after the release did not wait). Control: the manager ends without
+// waiting for the dialers (endDialsNoWait), under which Close returns while
+// the dialer is still held. That holds while such a Close returns within
+// the one second the test waits after the cancel (7.9 ms in main's ci job
+// 141589718371 at d1e8ce3e, where the old leg's control passed when the
 // dialer happened to end first).
 func TestSensorStopDialledBounded(t *testing.T) {
 	withControl(t, "endDialsNoWait", &endDialsNoWait, func() error {
@@ -706,20 +711,26 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		var once, relOnce sync.Once
 		releaseServe := func() { relOnce.Do(func() { close(release) }) }
 		defer releaseServe()
+		var returned atomic.Int64 // when serve returned, in Unix nanoseconds
 		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
 			dl := conn.(interface{ SetWriteDeadline(time.Time) error })
 			buf := make([]byte, 64<<10)
-			for {
-				_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-				if _, err := conn.Write(buf); err != nil {
-					break
+			fill := func() {
+				for {
+					_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+					if _, err := conn.Write(buf); err != nil {
+						break
+					}
 				}
+				_ = dl.SetWriteDeadline(time.Time{})
 			}
-			_ = dl.SetWriteDeadline(time.Time{})
+			fill()
 			once.Do(func() { close(full) })
 			<-ctx.Done()
 			close(cancelled)
 			<-release
+			fill() // full again, so the dialer's close waits on close_notify
+			returned.Store(time.Now().UnixNano())
 			return ctx.Err()
 		}
 		d.enrol()
@@ -751,14 +762,16 @@ func TestSensorStopDialledBounded(t *testing.T) {
 			return errors.New("Close returned with the dialer still running")
 		case <-time.After(time.Second):
 		}
-		start := time.Now()
 		releaseServe()
 		<-closed
-		took := time.Since(start)
+		took := time.Since(time.Unix(0, returned.Load()))
 		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
-			t.Fatalf("Close took %s after the dialer's release, with a dialled connection held, past %s", took, bound)
+			t.Fatalf("Close took %s after serve returned, with a dialled connection held, past %s", took, bound)
 		}
-		t.Logf("Close took %s after the dialer's release", took)
+		if took < sensorlink.CloseBound {
+			t.Fatalf("Close took %s after serve returned, under %s: the dialer's close did not reach close_notify's wait", took, sensorlink.CloseBound)
+		}
+		t.Logf("Close took %s after serve returned", took)
 		select {
 		case <-done:
 		default:
