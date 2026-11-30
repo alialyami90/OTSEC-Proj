@@ -10,6 +10,9 @@ from this module. Nothing captures a real network and nothing scans.
     replayer -> tap0 ================= mon0 -> the sensor (or a stand-in)
     capture  <- tap0  (every frame mon0 transmits arrives here)
 
+With two LANs (P4-4-SB-R1 item 1), a second pair `tap1` and `mon1` is LAN B,
+made and set the same way: two monitoring interfaces, as PRP and O-12 need.
+
 C-11 asks for zero frames sourced from the monitoring interface. A packet
 socket on `tap0` receives each frame with its packet type: a frame the rig
 itself sent on `tap0` is PACKET_OUTGOING, and anything else arrived from
@@ -37,7 +40,9 @@ PACKET_QDISC_BYPASS = 20
 PACKET_STATISTICS = 6
 PACKET_OUTGOING = 4
 TAP, MON = "tap0", "mon0"
+TAP_B, MON_B = "tap1", "mon1"  # LAN B
 MON_TEST_ADDR = "192.0.2.99/24"  # TEST-NET-1; only the misconfigured control gets an address
+MON_B_TEST_ADDR = "203.0.113.99/24"  # TEST-NET-3, for mon1 in the same control
 
 
 def why_not():
@@ -168,11 +173,17 @@ class Rig:
 
     Both ends are made down. Open the capture, then call up(), so the frames
     an interface sends as it comes up are in the capture.
+
+    lans=2 adds LAN B, `tap1` and `mon1`. `misconfigured` is True for every
+    monitoring interface, or the names of the ones to misconfigure.
     """
 
-    def __init__(self, misconfigured=False):
+    def __init__(self, misconfigured=False, lans=1):
         tag = f"{os.getpid()}-{time.monotonic_ns() % 100000}"
         self.rig_ns, self.sensor_ns, self.misconfigured = f"otsec-rig-{tag}", f"otsec-sen-{tag}", misconfigured
+        self.pairs = [(TAP, MON), (TAP_B, MON_B)][:lans]
+        mons = {m for _, m in self.pairs}
+        self.noisy = mons if misconfigured is True else set(misconfigured or ())
 
     def __enter__(self):
         try:
@@ -185,26 +196,32 @@ class Rig:
         sh("ip", "netns", "add", self.rig_ns)
         sh("ip", "netns", "add", self.sensor_ns)
         # Set before the pair exists, so each end starts with the setting.
-        for ns, off in ((self.rig_ns, 1), (self.sensor_ns, 0 if self.misconfigured else 1)):
+        every = self.noisy == {m for _, m in self.pairs}
+        for ns, off in ((self.rig_ns, 1), (self.sensor_ns, 0 if every else 1)):
             for scope in ("all", "default"):
                 sysctl(ns, f"net.ipv6.conf.{scope}.disable_ipv6", off)
-        sh("ip", "-n", self.rig_ns, "link", "add", TAP, "type", "veth", "peer", "name", MON, "netns", self.sensor_ns)
-        sh("ip", "-n", self.rig_ns, "link", "set", TAP, "arp", "off", "promisc", "on")
-        if self.misconfigured:
-            sysctl(self.sensor_ns, f"net.ipv4.conf.{MON}.arp_notify", 1)
-            sh("ip", "-n", self.sensor_ns, "addr", "add", MON_TEST_ADDR, "dev", MON)
-        else:
-            sh("ip", "-n", self.sensor_ns, "link", "set", MON, "arp", "off", "promisc", "on")
+        for tap, mon in self.pairs:
+            sh("ip", "-n", self.rig_ns, "link", "add", tap, "type", "veth", "peer", "name", mon, "netns", self.sensor_ns)
+            sh("ip", "-n", self.rig_ns, "link", "set", tap, "arp", "off", "promisc", "on")
+            if mon in self.noisy:
+                if not every:
+                    sysctl(self.sensor_ns, f"net.ipv6.conf.{mon}.disable_ipv6", 0)
+                sysctl(self.sensor_ns, f"net.ipv4.conf.{mon}.arp_notify", 1)
+                sh("ip", "-n", self.sensor_ns, "addr", "add", MON_TEST_ADDR if mon == MON else MON_B_TEST_ADDR, "dev", mon)
+            else:
+                sh("ip", "-n", self.sensor_ns, "link", "set", mon, "arp", "off", "promisc", "on")
         return self
 
     def up(self):
-        sh("ip", "-n", self.rig_ns, "link", "set", TAP, "up")
-        sh("ip", "-n", self.sensor_ns, "link", "set", MON, "up")
+        for tap, mon in self.pairs:
+            sh("ip", "-n", self.rig_ns, "link", "set", tap, "up")
+            sh("ip", "-n", self.sensor_ns, "link", "set", mon, "up")
         deadline = time.monotonic() + 5
-        while "LOWER_UP" not in sh("ip", "-n", self.sensor_ns, "link", "show", MON):
-            if time.monotonic() > deadline:
-                raise RuntimeError("mon0 never came up")
-            time.sleep(0.02)
+        for _, mon in self.pairs:
+            while "LOWER_UP" not in sh("ip", "-n", self.sensor_ns, "link", "show", mon):
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"{mon} never came up")
+                time.sleep(0.02)
 
     def __exit__(self, *exc):
         for ns in (self.rig_ns, self.sensor_ns):
@@ -238,6 +255,16 @@ class Rig:
         sysctl(ns, f"net.ipv6.conf.{name}.disable_ipv6", 0)
         sh("ip", "-n", ns, "addr", "add", MON_TEST_ADDR, "dev", name)
         sh("ip", "-n", ns, "link", "set", name, "arp", "on", "up")
+
+    def bridge_lans(self, name="brlans"):
+        """The broken rig of item 1's control: both monitoring interfaces
+        made ports of one bridge, with no address, which carries a frame
+        from one LAN into the other. Call after up()."""
+        ns = self.sensor_ns
+        need("ip", "-n", ns, "link", "add", name, "type", "bridge")
+        for _, mon in self.pairs:
+            sh("ip", "-n", ns, "link", "set", mon, "master", name)
+        sh("ip", "-n", ns, "link", "set", name, "up")
 
     def mon0_own_settings(self):
         """mon0's own settings, the ones C-11's quiet arrangement sets: no
@@ -317,7 +344,7 @@ def _icmp6_type(frame):
     return frame[off] if nxt == 58 and len(frame) > off else -1
 
 
-def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=1.0):
+def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=1.0, frames_b=()):
     """One C-11 run (plan section 6): capture on tap0, bring both ends up,
     start the sensor, replay `frames` onto tap0, stop the sensor, and only
     then stop the capture. Returns what mon0 sent and what the replay sent.
@@ -328,26 +355,80 @@ def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=
     `end_marker_seen` says whether the capture saw it: a zero count means
     something only if the same capture, in the same run, could see a frame
     from mon0 (D3 on #626).
+
+    On a rig with two LANs the same holds for each port (item 1): tap1 is
+    captured too, `frames_b` is replayed onto it after `frames`, mon1 sends
+    its own marker, `from_mon1` is what mon1 sent, and `end_marker_seen`
+    needs each marker, once, on its own LAN's tap.
     """
-    cap = Capture(rig.rig_ns, TAP).start()
+    caps = {tap: Capture(rig.rig_ns, tap).start() for tap, _ in rig.pairs}
     rig.up()
     handle = start_sensor() if start_sensor else None
     time.sleep(settle_s)  # what an interface sends on coming up, and a sensor on starting
-    out = packet_socket(rig.rig_ns, TAP)
-    log = replay(out, frames) if replay else [out.send(f.data) for f in frames]
-    out.close()
+    log = []
+    for (tap, _), fr in zip(rig.pairs, (frames, frames_b)):
+        out = packet_socket(rig.rig_ns, tap)
+        log += replay(out, fr) if replay else [out.send(f.data) for f in fr]
+        out.close()
     if stop_sensor:
         stop_sensor(handle)
     time.sleep(settle_s)
-    marker = marker_frame("c11-end")
-    end = packet_socket(rig.sensor_ns, MON)
-    end.send(marker)
-    end.close()
-    cap.stop()
-    arrived = [f[3] for f in cap.arrived()]
-    from_mon0 = [d for d in arrived if d != marker]
-    return {"from_mon0": from_mon0, "replayed": [f[3] for f in cap.sent()], "log": log,
-            "kinds": sorted({classify(d) for d in from_mon0}), "end_marker_seen": arrived.count(marker) == 1}
+    markers = {mon: marker_frame("c11-end" if mon == MON else f"c11-end-{mon}") for _, mon in rig.pairs}
+    for _, mon in rig.pairs:
+        end = packet_socket(rig.sensor_ns, mon)
+        end.send(markers[mon])
+        end.close()
+    for cap in caps.values():
+        cap.stop()
+    got = {"replayed": [f[3] for tap, _ in rig.pairs for f in caps[tap].sent()], "log": log, "kinds": set(),
+           "end_marker_seen": True}
+    for tap, mon in rig.pairs:
+        arrived = [f[3] for f in caps[tap].arrived()]
+        got[f"from_{mon}"] = [d for d in arrived if d != markers[mon]]
+        got["kinds"] |= {classify(d) for d in got[f"from_{mon}"]}
+        got["end_marker_seen"] &= arrived.count(markers[mon]) == 1
+    got["kinds"] = sorted(got["kinds"])
+    return got
+
+
+def lan_problems(sent, seen):
+    """Item 1's check on a rig with two LANs. `sent` is [(tap, frame bytes)]
+    in send order; `seen` is {interface: [frame bytes that arrived there]},
+    for both monitoring interfaces and both taps. Each monitoring interface
+    must receive exactly what its own LAN's tap sent, in order and
+    unchanged, and no tap may receive anything: a frame at a tap left a
+    monitoring interface, whether it was sent there or crossed from the
+    other LAN. Returns the problems; [] passes."""
+    out = []
+    for tap, mon in ((TAP, MON), (TAP_B, MON_B)):
+        want = [d for t, d in sent if t == tap]
+        got = seen.get(mon, [])
+        if got != want:
+            extra = [d for d in got if d not in want]
+            missing = [d for d in want if d not in got]
+            out.append(f"{mon} received {len(got)} frames for the {len(want)} {tap} sent: {len(missing)} missing, "
+                       f"{len(extra)} not sent on its LAN" + ("" if extra or missing else ", out of order"))
+        if seen.get(tap):
+            out.append(f"{tap} received {len(seen[tap])} frames: a monitoring interface sent them, "
+                       f"or they crossed from the other LAN")
+    return out
+
+
+def send_by_lan(rig, sent, settle_s=0.5):
+    """Send each (tap, frame) of `sent` on its tap, in order, with a capture
+    on every monitoring interface and every tap. Returns `seen` for
+    lan_problems(). Call after up()."""
+    caps = {mon: Capture(rig.sensor_ns, mon).start() for _, mon in rig.pairs}
+    caps.update({tap: Capture(rig.rig_ns, tap).start() for tap, _ in rig.pairs})
+    time.sleep(settle_s)
+    socks = {tap: packet_socket(rig.rig_ns, tap) for tap, _ in rig.pairs}
+    for tap, data in sent:
+        socks[tap].send(data)
+    for s in socks.values():
+        s.close()
+    for cap in caps.values():
+        cap.stop(settle_s)
+    return {name: [f[3] for f in cap.arrived()] for name, cap in caps.items()}
 
 
 def sha(data):
