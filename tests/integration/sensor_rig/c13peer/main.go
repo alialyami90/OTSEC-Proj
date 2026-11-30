@@ -13,8 +13,14 @@
 //
 // The link (CH-1 to CH-10, CH-16): TLS 1.3 only, no resumption, ALPN
 // otsec.netobs/0, a certificate required of the node and its key checked
-// against -node-pin; the key of its own is made in memory and its pin
-// printed. It reads node-hello and applies its taken, offers one run per
+// against -node-pin; the key of its own is read from -key, or made there
+// when the file is absent, or made in memory without -key, and its pin
+// printed. -key keeps one pin across starts, so a second start with other
+// -faults or -generation is the same sensor to the node: a restart, a
+// renew or a restored copy (CH-13 rows 3 to 7). -handshake sets the
+// handshake and hello deadline, so a stall leg can put it above its stall.
+//
+// It reads node-hello and applies its taken, offers one run per
 // connection (the oldest with records not acknowledged, else the
 // current), sends sensor-hello, a tick and the run's records, a tick
 // every -tick, moves its trim cursor by each ack, and closes with
@@ -54,6 +60,8 @@ func main() {
 	generation := flag.Uint64("generation", 1, "the enrolment's generation")
 	tick := flag.Duration("tick", 10*time.Second, "SensorTickInterval")
 	idle := flag.Duration("idle", 30*time.Second, "IdleTimeout")
+	handshake := flag.Duration("handshake", 10*time.Second, "HandshakeTimeout and HelloTimeout: set it above a stall leg's stall")
+	keyFile := flag.String("key", "", "the source's key file, read or made there (mode 0600), so that a later start keeps the pin")
 	never := flag.Bool("never-tls", false, "accept TCP and never speak TLS")
 	flag.Parse()
 
@@ -79,8 +87,8 @@ func main() {
 		NeverTLS(ctx, ln, event)
 		return
 	}
-	cfg := Config{SensorID: *sensorID, Generation: *generation, NodePin: *nodePin, Tick: *tick, Idle: *idle,
-		PinnedBy: "console", BufferBytes: 1 << 31, Event: event}
+	cfg := Config{SensorID: *sensorID, Generation: *generation, NodePin: *nodePin, KeyFile: *keyFile, Tick: *tick,
+		Idle: *idle, Handshake: *handshake, PinnedBy: "console", BufferBytes: 1 << 31, Event: event}
 	if cfg.Runs, cfg.Digest, err = loadRuns(*runsFile); err != nil {
 		fail(err)
 	}

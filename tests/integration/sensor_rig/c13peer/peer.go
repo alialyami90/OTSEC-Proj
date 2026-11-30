@@ -11,11 +11,14 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -93,10 +96,23 @@ type Faults struct {
 	ClockOffset string `json:"clock_offset,omitempty"`
 	// StopReading: after node-hello nothing more is read, and the receive
 	// buffer is made small, so the node's writes block (D4-136 item 3.4).
+	// The source's own idle close is off with it, so the connection ends
+	// only when the node closes it or stdin closes (D3's N1 on #851): a leg
+	// whose node never closes cannot pass on the source's 30 s.
 	StopReading bool `json:"stop_reading,omitempty"`
 	// CloseAfterHello closes cleanly after the hello and its tick (§1.9
 	// item 8 (h)).
 	CloseAfterHello bool `json:"close_after_hello,omitempty"`
+	// The link's TLS, each a refusal the node owes under CH-1 (M-6, SL-T8;
+	// D3's N2 on #851). MaxTLS "1.2": the source speaks TLS 1.2 only.
+	// ALPN, when set, is what the source offers in place of
+	// otsec.netobs/0: "" offers none, another value that one. Tickets:
+	// the source issues session tickets and accepts a resumption. Under
+	// each, the source drops its own check of the same thing, and its tls
+	// event says what the handshake reached.
+	MaxTLS  string  `json:"max_tls,omitempty"`
+	ALPN    *string `json:"alpn,omitempty"`
+	Tickets bool    `json:"tickets,omitempty"`
 }
 
 // Config is one source: the agent's enrolment and runs, the node's pin,
@@ -105,6 +121,7 @@ type Config struct {
 	SensorID    string
 	Generation  uint64
 	NodePin     string
+	KeyFile     string // the source's key: read, or made and written there (mode 0600); "" for one in memory only
 	Runs        []*run
 	Faults      Faults
 	Digest      string
@@ -124,6 +141,7 @@ type Event = map[string]any
 type Peer struct {
 	cfg  Config
 	cert tls.Certificate
+	tls  *tls.Config // one for every connection, so a ticket of one opens the next under Tickets
 	Pin  string
 
 	mu         sync.Mutex
@@ -132,7 +150,8 @@ type Peer struct {
 	closes     map[string]uint64
 }
 
-// NewPeer makes the source and its key, in memory.
+// NewPeer makes the source, with its key from cfg.KeyFile, or a new one
+// in memory.
 func NewPeer(cfg Config) (*Peer, error) {
 	if cfg.Tick == 0 {
 		cfg.Tick = 10 * time.Second
@@ -146,19 +165,74 @@ func NewPeer(cfg Config) (*Peer, error) {
 	if cfg.Event == nil {
 		cfg.Event = func(map[string]any) {}
 	}
-	cert, err := selfSigned()
+	k, err := keyFrom(cfg.KeyFile)
 	if err != nil {
 		return nil, err
 	}
-	return &Peer{cfg: cfg, cert: cert, Pin: pinOf(cert.Leaf), closes: map[string]uint64{}}, nil
+	cert, err := selfSigned(k)
+	if err != nil {
+		return nil, err
+	}
+	p := &Peer{cfg: cfg, cert: cert, Pin: pinOf(cert.Leaf), closes: map[string]uint64{}}
+	p.tls = p.tlsConfig()
+	return p, nil
 }
 
-// selfSigned is a P-256 key and a certificate whose dates mean nothing,
-// as the node's own is (CH-1: the dates are not checked).
-func selfSigned() (tls.Certificate, error) {
+// keyFrom is the source's P-256 key. With a path, it is read from the file
+// when the file exists, and otherwise made and written there first, mode
+// 0600, so that a later start on the same file states the same pin: a
+// restart, a renew or another fault under one enrolment (-key; D3's B1
+// option (a) and D4's N1 on #851; D1's ruling 7294172736 item 2). The
+// rig makes the file at run time in its own temporary directory, and it
+// is never committed. With no path, a key in memory only.
+func keyFrom(path string) (*ecdsa.PrivateKey, error) {
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err == nil {
+			blk, _ := pem.Decode(b)
+			if blk == nil {
+				return nil, fmt.Errorf("%s: no PEM block", path)
+			}
+			k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+			if ek, ok := k.(*ecdsa.PrivateKey); ok && ek.Curve == elliptic.P256() {
+				return ek, nil
+			}
+			return nil, fmt.Errorf("%s: not a P-256 key", path)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil || path == "" {
+		return k, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(k)
 	if err != nil {
-		return tls.Certificate{}, err
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return k, f.Close()
+}
+
+// selfSigned is a certificate for k whose dates mean nothing, as the
+// node's own is (CH-1: the dates are not checked). A nil k is a new key.
+func selfSigned(k *ecdsa.PrivateKey) (tls.Certificate, error) {
+	if k == nil {
+		var err error
+		if k, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+			return tls.Certificate{}, err
+		}
 	}
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<35, 0)}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, k.Public(), k)
@@ -190,16 +264,34 @@ func (p *Peer) Counts() (closes map[string]uint64, takenAhead uint64) {
 	return out, p.takenAhead
 }
 
+// tlsConfig is CH-1's TLS at the agent's end: 1.3 only, no resumption,
+// ALPN otsec.netobs/0, a certificate required and its key the pin. Under
+// the TLS faults it offers what the fault names instead, and does not
+// refuse that thing itself. The tls event, from VerifyConnection, says
+// what each handshake reached before the source judged it.
 func (p *Peer) tlsConfig() *tls.Config {
+	f := p.cfg.Faults
+	version, protos, want := uint16(tls.VersionTLS13), []string{alpn}, alpn
+	if f.MaxTLS == "1.2" {
+		version = tls.VersionTLS12
+	}
+	if f.ALPN != nil {
+		protos, want = nil, *f.ALPN
+		if want != "" {
+			protos = []string{want}
+		}
+	}
 	return &tls.Config{
-		MinVersion:             tls.VersionTLS13,
-		MaxVersion:             tls.VersionTLS13,
-		SessionTicketsDisabled: true,
-		NextProtos:             []string{alpn},
+		MinVersion:             version,
+		MaxVersion:             version,
+		SessionTicketsDisabled: !f.Tickets,
+		NextProtos:             protos,
 		Certificates:           []tls.Certificate{p.cert},
 		ClientAuth:             tls.RequireAnyClientCert,
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if cs.DidResume || cs.NegotiatedProtocol != alpn || len(cs.PeerCertificates) == 0 {
+			p.cfg.Event(Event{"event": "tls", "version": tls.VersionName(cs.Version), "alpn": cs.NegotiatedProtocol,
+				"did_resume": cs.DidResume})
+			if cs.DidResume && !f.Tickets || cs.NegotiatedProtocol != want || len(cs.PeerCertificates) == 0 {
 				return errors.New("c13peer: not TLS 1.3 with the link's ALPN and a certificate")
 			}
 			if got := pinOf(cs.PeerCertificates[0]); got != p.cfg.NodePin {
@@ -238,7 +330,7 @@ func (p *Peer) handle(ctx context.Context, raw net.Conn) {
 			_ = tc.SetReadBuffer(4096)
 		}
 	}
-	c := tls.Server(raw, p.tlsConfig())
+	c := tls.Server(raw, p.tls)
 	hctx, cancel := context.WithTimeout(ctx, p.cfg.Handshake)
 	err := c.HandshakeContext(hctx)
 	cancel()
@@ -474,6 +566,10 @@ func (s *session) serve() string {
 	defer tick.Stop()
 	idle := time.NewTimer(s.p.cfg.Idle)
 	defer idle.Stop()
+	idleC := idle.C
+	if s.p.cfg.Faults.StopReading {
+		idleC = nil // no idle close: nothing is read, so nothing could reset it
+	}
 	next := s.first
 	for {
 		for ; next <= s.r.newest(); next++ {
@@ -494,7 +590,7 @@ func (s *session) serve() string {
 			if err := s.tick(); err != nil {
 				return ""
 			}
-		case <-idle.C:
+		case <-idleC:
 			return "idle"
 		case <-s.ctx.Done():
 			return "shutdown"
@@ -671,6 +767,9 @@ func (s *session) fromNode(f frame) string {
 	}
 	done := !s.r.Current && s.r.trim >= s.r.newest()
 	s.p.mu.Unlock()
+	// The node's confirmed position, from the source's side, and whether
+	// this ack ends the connection (D5's N3 on #851).
+	s.p.cfg.Event(Event{"event": "ack", "run": s.r.Counter, "seq": seq, "run_complete": done})
 	if done {
 		return "run-complete"
 	}

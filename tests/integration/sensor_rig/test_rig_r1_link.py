@@ -4,16 +4,27 @@ source across the link in the namespaces R2a will use.
 
   - cut, stall and drop-every-packet on the link (rig_node.py), each shown
     to stop what crosses it while on and to let it through once cleared,
-    with a UDP probe from the node's namespace to the sensor's; control: a
-    fault put on an interface the link does not use, which the same check
-    must catch as not in force;
+    with a UDP probe from the node's namespace to the sensor's, and netem's
+    own counts showing the probe met it; control: a fault put on an
+    interface the link does not use, which the same check must catch as
+    not in force;
+  - a stall under a burst of three times netem's default queue delays
+    every packet and drops none; control: the same with the default
+    queue drops the burst;
+  - a fresh dial across a cut, a drop and a stall longer than ARP's probes
+    ends at the dialer's own bound; control: with the link's permanent
+    neighbour entries taken away, it ends sooner, on the kernel's failed
+    ARP;
   - c13peer, the two-way C13 0.3 source, in the sensor's namespace on the
     link address, and the node's end in the node's namespace: TLS 1.3 with
     the link's ALPN, both keys pinned, node-hello, the first run whole and
     its run-complete close, then a second run held by a cut and going on
     once it clears;
   - c13peer -never-tls on the link: the node's handshake ends at its own
-    timeout, after the address accepted (SL-T23 (b)).
+    timeout, after the address accepted (SL-T23 (b));
+  - c13peer's -key and -handshake across a start: two starts on one key
+    file state one pin (control: without it, two pins), and -handshake
+    sets the hello deadline (control: the default does not close in 2 s).
 
 The source's own faults, its agent-side closes, its pins and its mode
 that stops reading are tested on loopback by c13peer's Go tests, which run
@@ -23,6 +34,7 @@ built c13peer (the rig job builds it as the runner's user); without it
 the test builds it with go. Evidence class: CI-Linux, simulated.
 """
 
+import errno
 import hashlib
 import json
 import os
@@ -121,15 +133,24 @@ def probe(node, port, timeout):
 
 
 def link_problems(got):
-    """The check on the link's faults: {mode: round trip or None}. Before
-    and after each fault the probe is answered at once; under a cut and a
-    drop it is not answered; under a stall of STALL_S it is answered, no
-    sooner than the stall each way."""
+    """The check on the link's faults: {mode: round trip or None}, and
+    {mode counts: rig_node's fault_counts()} read while each netem fault
+    was on. Before and after each fault the probe is answered at once;
+    under a cut and a drop it is not answered; under a stall of STALL_S it
+    is answered, no sooner than the stall each way. The link's own netem
+    shows the probe met it: dropped at the node's end under a drop, and
+    sent at both ends, none dropped, under a stall (D5's N4 on #851)."""
     out = [f"{m}: not answered" for m in ("before", "after cut", "after drop", "after stall") if got.get(m) is None]
     out += [f"{m}: answered in {got[m]:.3f} s, so the fault was not in force" for m in ("cut", "drop") if got.get(m) is not None]
     st = got.get("stall")
     if st is None or st < 2 * STALL_S * 0.95:
         out.append(f"stall: {'not answered' if st is None else f'answered in {st:.3f} s'}, not held {STALL_S} s each way")
+    drop = got.get("drop counts", {}).get(rig_node.LINK_NODE, {})
+    if not drop.get("dropped"):
+        out.append(f"drop: the node's end of the link dropped nothing: {drop}")
+    stall = got.get("stall counts", {})
+    if not stall or any(not c["netem"] or not c["sent"] or c["dropped"] for c in stall.values()):
+        out.append(f"stall: the link's queues did not each pass the probe, dropping none: {stall}")
     return out
 
 
@@ -140,6 +161,7 @@ def run_faults(rig, node, cut, drop, stall):
         for name, on in (("cut", cut), ("drop", drop), ("stall", stall)):
             on()
             got[name] = probe(node, port, 1.5 if name != "stall" else 4 * STALL_S)
+            got[f"{name} counts"] = node.fault_counts()
             node.clear()
             got[f"after {name}"] = probe(node, port, 5)
         return got
@@ -153,8 +175,8 @@ def test_link_cut_stall_and_drop_each_hold_the_link_and_clear():
             got = run_faults(rig, node, node.cut, node.drop, lambda: node.stall(STALL_S))
     except rig_netns.Unavailable as e:
         unknown_on_this_runner(e)
-    shown = {k: None if v is None else round(v, 4) for k, v in got.items()}
-    print(f"MEASURED the link's faults, round trips in seconds (None: no answer): {shown}")
+    shown = {k: v if "counts" in k or v is None else round(v, 4) for k, v in got.items()}
+    print(f"MEASURED the link's faults, round trips in seconds (None: no answer), and netem's counts: {shown}")
     assert link_problems(got) == []
 
 
@@ -347,3 +369,196 @@ def test_a_peer_that_never_speaks_tls_holds_the_handshake_until_the_nodes_timeou
     print(f"MEASURED a peer that never speaks TLS, across the link: the handshake ended with {outcome} after "
           f"{took:.2f} s; the peer accepted {accepted} connection")
     assert outcome == "timeout" and accepted == 1
+
+
+# netem's queue under load (D5's N1 on #851).
+
+SO_SNDBUFFORCE, SO_RCVBUFFORCE = 32, 33
+BURST = 3000  # datagrams sent within one stall: three times netem's default queue
+
+
+def burst_under_stall(rig, node, limit):
+    """BURST datagrams from the node's namespace to a sink in the sensor's,
+    sent at once under a stall of STALL_S with netem's queue at limit.
+    Returns how many reached the sink, and netem's counts while the stall
+    held them."""
+    with rig_netns.in_ns(rig.sensor_ns):
+        sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sink.setsockopt(socket.SOL_SOCKET, SO_RCVBUFFORCE, 64 << 20)
+    sink.bind((rig_node.SENSOR_ADDR, 0))
+    sink.settimeout(0.2)
+    got, stop = [0], threading.Event()
+
+    def count():
+        while not stop.is_set():
+            try:
+                sink.recv(64)
+                got[0] += 1
+            except socket.timeout:
+                continue
+
+    threading.Thread(target=count, daemon=True).start()
+    try:
+        node.stall(STALL_S, limit=limit)
+        with node.inside():
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        with s:
+            s.setsockopt(socket.SOL_SOCKET, SO_SNDBUFFORCE, 64 << 20)
+            for i in range(BURST):
+                s.sendto(i.to_bytes(4, "big"), (rig_node.SENSOR_ADDR, sink.getsockname()[1]))
+        counts = node.fault_counts()
+        end = time.monotonic() + 2 * STALL_S + 3
+        while got[0] < BURST and time.monotonic() < end:
+            time.sleep(0.1)
+        node.clear()
+        return got[0], counts
+    finally:
+        stop.set()
+        sink.close()
+
+
+def test_link_a_stall_under_load_delays_every_packet_and_drops_none():
+    try:
+        with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+            arrived, counts = burst_under_stall(rig, node, rig_node.NETEM_LIMIT)
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    print(f"MEASURED a stall of {STALL_S} s with netem's queue at {rig_node.NETEM_LIMIT}: {BURST} datagrams sent at once, "
+          f"{arrived} arrived; netem's counts under the stall {counts}")
+    assert arrived == BURST and counts[rig_node.LINK_NODE]["dropped"] == 0, (arrived, counts)
+
+
+def test_link_control_a_stall_with_netems_default_queue_drops_the_burst():
+    """The rig broken on purpose: the same burst under the same stall with
+    netem's default queue of 1000. The same check must fail."""
+    try:
+        with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+            arrived, counts = burst_under_stall(rig, node, 1000)
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    print(f"CONTROL the same stall with netem's default queue of 1000: {arrived} of {BURST} arrived; netem's counts {counts}")
+    assert arrived < BURST and counts[rig_node.LINK_NODE]["dropped"] > 0, (arrived, counts)
+
+
+# A fresh dial across each fault (D5's B1 on #851).
+
+DIAL_S, LONG_STALL_S = 5.0, 4.0  # the dialer's own bound; a stall each way longer than ARP's 3 s of probes
+
+
+def dial(node, port):
+    """A fresh TCP dial from the node's namespace to the sensor's end of
+    the link, bounded at DIAL_S: (outcome, seconds). The outcome is
+    accepted, ETIMEDOUT at the bound, or the errno the kernel gave."""
+    with node.inside():
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with s:
+        s.settimeout(DIAL_S)
+        t = time.monotonic()
+        try:
+            s.connect((rig_node.SENSOR_ADDR, port))
+            told = "accepted"
+        except socket.timeout:
+            told = "ETIMEDOUT"
+        except OSError as e:
+            told = errno.errorcode.get(e.errno, str(e.errno))
+        return told, round(time.monotonic() - t, 3)
+
+
+def run_dials(rig, node, forget):
+    """A dial before the faults, one under each fault, and one after each
+    is cleared. With forget, the neighbour entries are taken away once the
+    fault is on, as on a link with dynamic neighbours."""
+    with rig_netns.in_ns(rig.sensor_ns):
+        ln = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with ln:
+        ln.bind((rig_node.SENSOR_ADDR, 0))
+        ln.listen(16)
+        port = ln.getsockname()[1]
+        got = {"before": dial(node, port)}
+        for name, on in (("cut", node.cut), ("drop", node.drop), ("stall", lambda: node.stall(LONG_STALL_S))):
+            on()
+            if forget:
+                node.forget_neighbours()
+            got[name] = dial(node, port)
+            node.clear()
+            got[f"after {name}"] = dial(node, port)
+        return got
+
+
+def dial_problems(got):
+    """The check: a dial under each fault ends at the dialer's own bound,
+    as the node's would on a cut or a black hole, and not sooner on an
+    error of the kernel's."""
+    return [f"{m}: {got[m][0]} after {got[m][1]} s, not the dialer's own bound of {DIAL_S} s"
+            for m in ("cut", "drop", "stall") if got[m][0] != "ETIMEDOUT" or got[m][1] < 0.95 * DIAL_S]
+
+
+def test_link_a_dial_across_each_fault_ends_at_the_dialers_own_bound():
+    try:
+        with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+            got = run_dials(rig, node, forget=False)
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    print(f"MEASURED a fresh dial from the node's namespace, permanent neighbours, bound {DIAL_S} s, stall "
+          f"{LONG_STALL_S} s each way: {got}")
+    assert dial_problems(got) == []
+    assert all(got[m][0] == "accepted" for m in ("before", "after cut", "after drop", "after stall")), got
+
+
+def test_link_control_with_the_neighbours_forgotten_a_dial_fails_on_arp():
+    """The rig broken on purpose: the neighbour entries taken away under
+    each fault, as on a link with dynamic ones. The dial ends on the
+    kernel's failed ARP, sooner than its bound, and the same check must
+    fail on each fault."""
+    try:
+        with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+            got = run_dials(rig, node, forget=True)
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    problems = dial_problems(got)
+    print(f"CONTROL the same dials with the neighbour entries forgotten: {got}; the check reports {problems}")
+    assert {p.split(":")[0] for p in problems} == {"cut", "drop", "stall"}, problems
+
+
+# c13peer's flags across a start (D4's N1, D5's N2 on #851).
+
+def test_two_starts_on_one_key_file_state_one_pin(peer_bin, tmp_path):
+    """-key: the source's key, made at run time in the rig's temporary
+    directory, mode 0600, and read again by the next start. Control: two
+    starts without -key state two pins."""
+    key = str(tmp_path / "sensor.key")
+    with rig_netns.Rig() as rig:
+        pins = {}
+        for name, args in (("with", ("-key", key)), ("with", ("-key", key)), ("without", ()), ("without", ())):
+            peer = Peer(peer_bin, rig.sensor_ns, "-runs", c13_runs.COMMITTED, "-node-pin", "sha256:" + "0" * 64, *args)
+            pins.setdefault(name, []).append(peer.ready["pin"])
+            peer.stop()
+    mode = os.stat(key).st_mode & 0o777
+    print(f"MEASURED two starts on one key file: pins {pins['with']}, the file mode {oct(mode)}")
+    print(f"CONTROL two starts without -key: pins {pins['without']}")
+    assert pins["with"][0] == pins["with"][1] and mode == 0o600
+    assert pins["without"][0] != pins["without"][1]
+
+
+def test_the_handshake_flag_sets_the_sources_hello_deadline(peer_bin, tmp_path):
+    """-handshake 300ms: a node that completes TLS and sends no node-hello
+    is closed as node-hello-timeout within a second. Control: without the
+    flag, the default 10 s, the same node is not closed in two seconds."""
+    crt, key, pin = node_key(str(tmp_path))
+    got = {}
+    with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+        for name, args in (("-handshake 300ms", ("-handshake", "300ms")), ("default", ())):
+            peer = Peer(peer_bin, rig.sensor_ns, "-runs", c13_runs.COMMITTED, "-node-pin", pin, *args)
+            try:
+                s, t = connect(node, peer.port, crt, key, 5), time.monotonic()
+                while time.monotonic() - t < 2 and not [e for e in peer.events if e["event"] == "close"]:
+                    time.sleep(0.02)
+                closes = [e["reason"] for e in peer.events if e["event"] == "close"]
+                got[name] = (closes, round(time.monotonic() - t, 2))
+                s.close()
+            finally:
+                peer.stop()
+    print(f"MEASURED a node that sends no node-hello, with -handshake 300ms: the source closed {got['-handshake 300ms']}")
+    print(f"CONTROL the same without the flag: closes {got['default']}")
+    assert got["-handshake 300ms"][0] == ["node-hello-timeout"] and got["-handshake 300ms"][1] < 1.5
+    assert got["default"][0] == []
