@@ -78,7 +78,7 @@ func prepare(socketFD, pipeFD int) (layout, error) {
 	// A GOMAXPROCS set by hand stops sysmon's re-reading of the CPU count
 	// and the cgroup limit once a second (sysmonUpdateGOMAXPROCS), which
 	// would call sched_getaffinity and read files.
-	// CONTROL: runtime.GOMAXPROCS(runtime.GOMAXPROCS(0)) removed
+	runtime.GOMAXPROCS(0) // CONTROL: reads GOMAXPROCS and sets nothing
 	// A timer starts the runtime's netpoll (timers.addHeap), so that its
 	// epoll descriptor and eventfd exist before the filter, and are never
 	// created after it.

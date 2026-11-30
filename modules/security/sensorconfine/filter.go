@@ -131,6 +131,7 @@ func in(idx int, values ...uint64) argIn { return argIn{idx, values} }
 // (io_uring_setup, io_setup).
 func rules(l layout) []rule {
 	sock, pipe, event := uint64(l.socketFD), uint64(l.pipeFD), uint64(l.eventFD)
+	_ = pipe // CONTROL: the write rule below no longer uses it
 	return []rule{
 		// What the holder does (SL-3 item 1).
 		{"recvfrom", nrRecvfrom, "receive a frame, on the socket only", []argIn{in(0, sock)}},
