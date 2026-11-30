@@ -3634,3 +3634,84 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   5. The open items of item 4.
   6. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-140.
+
+## D4-140: the sensor's build plan adopted (#841); its first briefs issued (D1, 2026-12-01)
+
+Evidence class: `desk`. Nothing was run against a device. It follows D4-139.
+
+- **1. The plan, settled on #841 before briefs (D4-99).** D4 proposed (7291158290). D7 (7291351764), D3 (7291412974) and D6 (7291562876) commented. D4 restated the whole plan as v2 (7291718967), taking in each comment, with a table of where each went. D1 ruled (7291744068):
+  1. **v2 is the order of work.** Each cut merges alone and unwired, with F-027's merge-check greps.
+  2. **What PR 8 waits on (v2 §2.1): D6's split, on D4's three conditions.** PR 8 waits on R2a, F-027's §1.9 rig legs. V-M6, R6.4, C-11 and AP-33's search run in R3, after PR 8. The conditions:
+     - (a) D3's wiring-sensitive legs run again on PR 8's head;
+     - (b) R2b's node-half rows count only on product binaries;
+     - (c) D1 records with PR 8 that no `network_sensor` configuration is shipped, and no release is cut, until R3 and item 4's gate have passed.
+
+     D4-96 concerns F-027's owed tests, the tests of §1.9, and lifting the wiring ban does not open item 4's gate. D3 read D4-96 the other way (7291412974). D3 was asked whether it holds a security objection; its answer is item 2.
+  3. **The test-built node (v2 §2.2):** D3's five conditions and D6's four, plus the enrolment seam as D3 corrected it (7291771518). D1 adopts D3's correction here, and it supersedes the wording of the ruling's item 3 ("the node's own apply function"). The node does not check the admin signature; the collector does. So the seam sends admin-signed `node.sensor_enrol` bytes through the rig's running collector, skips only `relayKinds`, and never builds an acceptance. It bypasses no signature, binding, window or replay check. Two controls: a request with a bad signature, and a request bound to another node, are each refused. A run on a test-built node is a rehearsal and closes nothing.
+  4. **One C13 minor before S4 merges (v2 §2.3),** drafted as a proposal first under D4-120 item 2.2's conditions. It carries R6.7's decided list (D4-98), HR-23's mapping cause if S4 needs one, and HR-25's per-flow failure count. This withdraws v1's reading that D4-120 bars a minor; D6's reading of D4-120 item 2.2 is right.
+  5. **v2 §2.4 to §2.6:**
+     - S4's V-M6 reading is a development check that counts for nothing.
+     - SL-T15's development leg goes in S6, and its counted leg in R3. SL-T16 is withdrawn from S6.
+     - The stream writer is a separate script with a byte-equal test, so neither HR-23's nor HR-25's counted run waits on S1. v2 S1's sentence that S1 settles the form "before HR-23's or HR-25's counted run is dispatched" is superseded. If S1 finds that a counted script must change, it stops, and the finding goes to D1 before any counted run is dispatched.
+  6. **Paths (v2 §3.1):**
+     - `cmd/otsec-sensor-holder/`, `cmd/otsec-sensor-frames/`, `cmd/otsec-sensor-agent/` and `modules/telemetry/sensor/` are D4's. D3 reviews every pipe-format change.
+     - The call-filter package and `modules/security/sensorenrol` are D3's.
+     - `deploy/sensor/` is D5's. D3 is its first reviewer and must accept every change, and the nftables rule set and the call-filter profile are D3's text. Nothing in `deploy/` carries `network_sensor` or `link_key_ref`, and the rig installs from `deploy/sensor/` itself.
+     - `modules/telemetry/sensor/zeek/` and `engine.pins` are D4's. They move from the experiment byte for byte, and only after HR-23's counted run, with every moved file's SHA-256 and `build.env` unchanged. `controls/` and `fuzz/` stay in `experiments/`, and the stock image's pin stays in the experiment. D7 reviews every `engine.pins` change and changes `docs/release.md` §8 in the same PR.
+     - Lines in `ci.yml` and `ci-long.yml` come only through D1's brief.
+     - The W0 harness in `cmd/otsec/*_test.go` is D5's.
+     - `tests/integration/sensor_rig/` and `a6-sensor-rig.yml` are D6's.
+     - `a6-sensor-rig`'s jobs join D1's merge check for PRs that touch the sensor paths and for PRs 7 and 8, on `a6-gt-pcap`'s pattern, once the job exists.
+     - `README.md`'s ownership table gains the three binaries.
+  7. **D7's questions and the host (v2 §3.2 to §3.4):**
+     - D7's monthly check adds Zeek 9.0.x advisories and Debian's tracker for the (C) image's source packages, and a hit goes to D1 at once.
+     - The sensor targets `linux/amd64` only.
+     - Debian 13 is the host base, a lean under D1's delegation that the owner may reverse (owner item 5). The nftables `netdev` egress hook is shown by SL-T21, not assumed.
+  8. **D5's acceptance is owed** before the briefs of W0 (D5's test-build harness) and S6 (the host assembly), since both give D5 work. D5 is on 6c-4 and comments on v2 after it.
+- **2. D3's answer on item 1.2 (7291771518): no security objection,** with two additions that D1 adopts and that leave the split unchanged:
+  - SL-T10, revocation through the real relay to the live link, joins condition (a)'s list;
+  - F-027 point 1's grep, no `network_sensor` or `link_key_ref` in any configuration outside the tests, stays in D1's merge check until item 4's gate passes.
+
+  D3 finds that item 1.6 and v2 meet its B1 to B4.
+- **3. Briefs issued** (`docs/agent-handoffs.md`, "After D4-140"):
+  - P4-4-O6TEXT (D3);
+  - P4-4-F27REC (D6);
+  - P4-4-SB-S1 (D4);
+  - P4-4-SB-S2D3 (D3), then P4-4-SB-S2 (D4), which needs it merged;
+  - P4-4-HR24-S2 (D6);
+  - P4-4-SB-G1 (D6);
+  - P4-4-SB-R1 (D6);
+  - P4-4-C13-04-DRAFT (D4).
+
+  The later cuts are briefed as their inputs merge: S3a, S3b, S4, S5a, S5b-1, S5b-2, S6, W0, R2a, R2b, G2, R3, R6.6's write-up and HR-24 stage 3. D6's review of this PR (7292268989) placed SL-T21, SL-T22 and the per-thread reading with a D6 writer in P4-4-SB-S2, and R6.2's and R6.3's data in P4-4-SB-G1.
+- **4. H-rows numbered (v2 §3.5),** written by D6 under P4-4-F27REC, none run without the owner's authorization:
+  - H-26: the Windows site node on a real link to a Linux sensor host, repeating §1.9 item 8 (a) under the Windows store's stalls;
+  - H-27: R6.4 on two machines, with both clocks compared first;
+  - H-28: B-2 and B-5's power cut on the sensor host's own disk;
+  - H-29: the shipped host image (O-7), with SL-T1, SL-T14, SL-T15's no-swap and no-dump legs, SL-T16 and SL-T18 run again;
+  - H-30: a mirror port's ingress, for each switch model;
+  - H-31: whether a TAP's monitor port sends into the link;
+  - H-32: that O-2's TPM key cannot be copied;
+  - H-33: no swap and no crash dump on the running machine;
+  - H-34: SL-24's custody;
+  - H-35: SL-27's out-of-band controller;
+  - H-36: the TAP's failure behaviour.
+
+  P-4's bound on a real NIC folds into H-19.
+- **5. HR-23 and HR-24 (v2 §4).** HR-23's counted run waits on owner item 21. Its date starts the kept archive's 90-day window, and D1 records the expiry as R3's deadline once the run is made. HR-24 closes on stage 3's counted run with its control, which needs stage 2 (briefed now), S3b's overlap records and S4's join. HR-24 also rests on HR-23's counted run measuring the timer cap, on C13 0.3's forward-step N-10 leg, and on SL-T25 (u), so it closes after owner item 21 as well.
+- **6. Distance to item 4's gate, as a count (v2 §5):**
+  - 11 sensor PRs;
+  - 6 D6 PRs (R1, G1, G2, R2a, R2b and R3);
+  - W0, PR 7 and PR 8;
+  - HR-24's stages 2 and 3;
+  - HR-23's counted run, once the owner has decided item 21.
+
+  Nothing from S1 to R2b waits on the owner.
+- **7. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27), then D4-136 item 7.1.
+  2. P4-4-DE's 6c-4 (D5, in progress), then PRs 7 and 8, held (D4-133 item 4.1; item 1.2).
+  3. The briefs of item 3, in parallel where the plan allows.
+  4. D5's comment on v2, then W0's and S6's briefs.
+  5. The open items of D4-139 item 4.
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-141.
