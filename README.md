@@ -38,7 +38,7 @@ Eight roles, D1 to D8, each a subagent in [.claude/agents/](.claude/agents/), wi
 | `modules/security/`, `modules/access/` | Authentication, authorization, sessions, audit, engineering access | D3 |
 | `modules/telemetry/`, `modules/detection/` | Event normalization, Syslog, correlation, IDS | D4 |
 | `modules/applicability/` | Vulnerability applicability (R9): matching identities against the advisory set, producing C12 findings; a pure function that opens no connection (D4-52) | D4 |
-| `platform/`, `deploy/` | Runtime, persistence, buffering, deployment; `deploy/sensor/` under D3's rules, with D3 accepting every change (D4-140) | D5 |
+| `platform/`, `deploy/` | Runtime, persistence, buffering, deployment; `deploy/sensor/` with D3 reviewing first and accepting every change (D4-140) | D5 |
 | `ui/` | The minimal UI | D8 |
 | `LICENSE.md`, `SECURITY.md` | The licence notice (all rights reserved, no licence granted) and the policy for reporting a vulnerability | D1 (D7 reviews the licence notice, D3 the security policy) |
 | `PRODUCT.md`, `DESIGN.md` | The product facts the UI rests on, and the design record. Both are written through the impeccable skill. `DESIGN.md` does not exist yet | D8 (D1 reviews `PRODUCT.md`) |

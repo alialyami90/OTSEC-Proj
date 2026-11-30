@@ -3706,8 +3706,8 @@ Evidence class: `desk`. Nothing was run against a device. It follows D4-139.
 
   Nothing from S1 to R2b waits on the owner.
 - **7. Next, in order:**
-  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
-  2. P4-4-DE's 6c-4 (D5, in progress).
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27), then D4-136 item 7.1.
+  2. P4-4-DE's 6c-4 (D5, in progress), then PRs 7 and 8, held (D4-133 item 4.1; item 1.2).
   3. The briefs of item 3, in parallel where the plan allows.
   4. D5's comment on v2, then W0's and S6's briefs.
   5. The open items of D4-139 item 4.
