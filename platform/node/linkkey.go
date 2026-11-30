@@ -109,3 +109,18 @@ func (r *Runtime) linkKeyPin() string {
 	}
 	return ""
 }
+
+// linkPinFirstEntry is a test seam, false in the node: status shows the
+// pin of the link key file's first entry, in place of the key the
+// handshake offers, as a pin read from the file rather than the key does
+// once the key is replaced (NK-4's named control, D3's N5 and D6's N3 on
+// #833). The enrolment's check still reads the key's.
+var linkPinFirstEntry bool
+
+// statusLinkPin is the link key pin status shows (NK-4).
+func (r *Runtime) statusLinkPin() string {
+	if k := r.smgr.linkKey; linkPinFirstEntry && k != nil && len(k.Entries()) > 0 {
+		return "sha256:" + k.Entries()[0].Fingerprint
+	}
+	return r.linkKeyPin()
+}

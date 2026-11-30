@@ -63,6 +63,9 @@ type dialEnd struct {
 	script  func(n int32, c *tls.Conn)
 	seen    atomic.Pointer[string]
 	dropped atomic.Bool
+	// seenDER is the certificate the node offered at the last handshake,
+	// DER (NK-3's leg: it is made in memory and never stored).
+	seenDER atomic.Pointer[[]byte]
 }
 
 // endCert makes a sensor's end's key and its certificate's TLS config.
@@ -135,7 +138,8 @@ func newDialEnd(t *testing.T, drop bool) *dialEnd {
 					return
 				}
 				if cs := tc.ConnectionState(); len(cs.PeerCertificates) > 0 {
-					p := sensorlink.PinOf(cs.PeerCertificates[0])
+					p, der := sensorlink.PinOf(cs.PeerCertificates[0]), cs.PeerCertificates[0].Raw
+					s.seenDER.Store(&der)
 					s.seen.Store(&p)
 				}
 				if s.script != nil {

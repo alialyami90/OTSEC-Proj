@@ -538,7 +538,7 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	s.SchedPanics = st.SchedPanics
 	s.Coverage, s.Blind = sensorCoverage(in.link.BlindStatus())
 	s.HealthHeld = r.sensorHeld.Load()
-	s.LinkKeyPin = r.linkKeyPin()
+	s.LinkKeyPin = r.statusLinkPin()
 	r.opt.Status.SetSensor(s)
 	return more
 }

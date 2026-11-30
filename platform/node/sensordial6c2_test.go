@@ -332,19 +332,25 @@ func TestEditedEntryClosesShutdown(t *testing.T) {
 }
 
 // TestLinkKeyPinSeenAtHandshake (NK-4; section 1.9 item 11, "Owed"):
-// status's link key pin is the pin of the key the dial offered, as the
-// sensor's end saw it in the handshake. Control: a dial with another key
-// than the one loaded (dialOtherKey), whose pin status does not show. This
-// is a control on the dial's side. Section 11.4's named control for NK-3
-// and NK-4, a status whose pin comes from the configuration and differs
-// from the handshake's after the key is replaced, needs a replaced key:
-// it comes with NK-3's leg in 6c-3, which writes policy.apply for each
-// state of the entry (D6's N3 and D3's N5 on #833, the latter recorded by
-// D1).
+// with the link key replaced (its file holding version 1 retired and
+// version 2 active), status's link key pin is the pin of the key the dial
+// offered, as the sensor's end saw it in the handshake, and that is
+// version 2's. Controls: section 11.4's named control, a status whose pin
+// comes from the file and not the key (linkPinFirstEntry, the first
+// entry's), which differs from the handshake's once the key is replaced
+// (D3's N5 and D6's N3 on #833, recorded by D1 in D4-137 item 4.2); and a
+// dial with another key than the one loaded (dialOtherKey), whose pin
+// status does not show.
 func TestLinkKeyPinSeenAtHandshake(t *testing.T) {
 	other := testLinkKey(t, "site-a-node1")
-	withControl(t, "dialOtherKey", &dialOtherKey, func() error {
-		e := newEnrolNode(t, nil)
+	withControlsNode(t, func() error {
+		nc, dir := enrolConfig(t, nil)
+		h := &linkKeyHistory{dir: t.TempDir(), nodeID: nc.NodeID}
+		old := h.next(t).Pin()
+		e := &enrolNode{nc: nc, dir: dir, key: h.next(t)}
+		e.pin = e.key.Pin()
+		e.start(t)
+		defer func() { e.r.Close() }()
 		s := newDialEnd(t, false)
 		d := newDialLink(t, e, s)
 		heldManager(e.r, func() { d.sd.ctlKey = other })
@@ -355,11 +361,14 @@ func TestLinkKeyPinSeenAtHandshake(t *testing.T) {
 		}
 		sensorStep(t, e.r)
 		seen, got := *s.seen.Load(), linkPin(e.st)
+		if old == e.pin {
+			t.Fatal("the replaced key's pin is the old one's")
+		}
 		if got == "" || got != seen {
 			return fmt.Errorf("status shows the link key pin %q; the handshake offered %q", got, seen)
 		}
 		return nil
-	})
+	}, map[string]*bool{"linkPinFirstEntry": &linkPinFirstEntry, "dialOtherKey": &dialOtherKey})
 }
 
 // TestDialLimitEntryRemoved (SL-T23 (j); SL-30, "the count is the pair's"):
