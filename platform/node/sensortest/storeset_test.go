@@ -3,6 +3,7 @@ package sensortest
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,7 +97,7 @@ func TestSensorDrainOnlyDoesNotStallSyslog(t *testing.T) {
 	})
 }
 
-// F6 (section 1.9 item 1): a sensor database's prune that does not return
+// F6 (F-027's F6, section 1.9 item 1; closed by #663): a sensor database's prune that does not return
 // holds no prune of the node's own databases. Runtime.Prune, which the
 // scheduler's cannotKeep calls before it holds a run when adapter-evidence
 // is near its limit, returns within 2 s, and so does Tick. The seam runs
@@ -114,8 +115,60 @@ func TestCannotKeepPrunesEvidenceOnly(t *testing.T) {
 	within(t, 2*time.Second, "Tick", func() error { r.Tick(bg); return nil })
 	prune.entered(t, "the sensor database's prune")
 	within(t, 2*time.Second, "Runtime.Prune while a sensor database's prune is held", func() error { r.Prune(bg); return nil })
-	collecting(t, r, 1)
+	// Each of collecting's steps, told apart on a timeout as held behind
+	// the prune or slow (D6's N1 on #838; job 141950106730's failure).
+	for _, s := range collectSteps(r, 1) {
+		if err := heldOrSlow(prune, 2*time.Second, 20*time.Second, s.f); err != nil {
+			t.Fatalf("%s while a sensor database's prune is held: %v", s.what, err)
+		}
+	}
 	prune.open()
+}
+
+// heldOrSlow runs f, and returns nil if it returns within bound. If it has
+// not, it tells the two readings apart: it waits up to window more with g
+// still held, and if f returns meanwhile, f was slow, not held behind g;
+// if not, it opens g and waits up to window again, and if f then returns,
+// it was held. Either is an error naming which, with the times.
+func heldOrSlow(g *gate, bound, window time.Duration, f func() error) error {
+	began := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(bound):
+	}
+	select {
+	case err := <-done:
+		return fmt.Errorf("did not return within %s: slow, not held: it returned %s after it began, with the prune still held (error %v)", bound, time.Since(began).Round(time.Millisecond), err)
+	case <-time.After(window):
+	}
+	g.open()
+	opened := time.Now()
+	select {
+	case err := <-done:
+		return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), time.Since(began).Round(time.Millisecond), err)
+	case <-time.After(window):
+		return fmt.Errorf("did not return within %s, nor within %s with the prune held, nor %s after it was released", bound, window, window)
+	}
+}
+
+// TestHeldOrSlowTellsApart is heldOrSlow's control: a call that waits for
+// the gate's release reads as held, one that only takes longer than the
+// bound reads as slow, and one within it passes.
+func TestHeldOrSlowTellsApart(t *testing.T) {
+	g := newGate()
+	defer g.open()
+	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { return nil }); err != nil {
+		t.Fatalf("a call within the bound: %v", err)
+	}
+	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { time.Sleep(500 * time.Millisecond); return nil }); err == nil || !strings.Contains(err.Error(), "slow, not held") {
+		t.Fatalf("a slow call: %v", err)
+	}
+	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { <-g.release; return nil }); err == nil || !strings.Contains(err.Error(), "held behind the prune") {
+		t.Fatalf("a held call: %v", err)
+	}
 }
 
 // F7 (section 1.9 item 1): a network database that opens and then fails

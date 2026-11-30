@@ -166,27 +166,42 @@ func alarms(st *node.Status, code string) (n int) {
 // stream and the listener's stream. Each must commit within 2 s.
 func collecting(t *testing.T, r *node.Runtime, n int) {
 	t.Helper()
-	within(t, 2*time.Second, "an append to platform/health", func() error {
-		_, err := r.Log(node.HealthStream).Append(bg, record(node.HealthStream, c5.ClassPlatform, n))
-		return err
-	})
-	within(t, 2*time.Second, "an append to the listener's stream", func() error {
-		_, err := r.Log(node.ListenerStream(listener)).Append(bg, record(node.ListenerStream(listener), c5.ClassSyslogDatagram, n))
-		return err
-	})
-	within(t, 2*time.Second, "an audit append", func() error {
-		rec, err := r.AuditRecord(audit.ActionServiceStart, audit.OutcomeInfo, "", "sensortest")
-		if err == nil {
-			_, err = r.Log(node.AuditStream).Append(bg, rec)
-		}
-		return err
-	})
-	within(t, 2*time.Second, "the evidence database's mode", func() error {
-		if m := r.Mode(node.EvidenceDB); m != c5.ModeCollecting {
-			return fmt.Errorf("mode %s", m)
-		}
-		return nil
-	})
+	for _, s := range collectSteps(r, n) {
+		within(t, 2*time.Second, s.what, s.f)
+	}
+}
+
+// collectSteps are collecting's appends and its mode read, in order.
+func collectSteps(r *node.Runtime, n int) []struct {
+	what string
+	f    func() error
+} {
+	return []struct {
+		what string
+		f    func() error
+	}{
+		{"an append to platform/health", func() error {
+			_, err := r.Log(node.HealthStream).Append(bg, record(node.HealthStream, c5.ClassPlatform, n))
+			return err
+		}},
+		{"an append to the listener's stream", func() error {
+			_, err := r.Log(node.ListenerStream(listener)).Append(bg, record(node.ListenerStream(listener), c5.ClassSyslogDatagram, n))
+			return err
+		}},
+		{"an audit append", func() error {
+			rec, err := r.AuditRecord(audit.ActionServiceStart, audit.OutcomeInfo, "", "sensortest")
+			if err == nil {
+				_, err = r.Log(node.AuditStream).Append(bg, rec)
+			}
+			return err
+		}},
+		{"the evidence database's mode", func() error {
+			if m := r.Mode(node.EvidenceDB); m != c5.ModeCollecting {
+				return fmt.Errorf("mode %s", m)
+			}
+			return nil
+		}},
+	}
 }
 
 // drainOnly is a Startup seam: C5 startup, with the report taken as
