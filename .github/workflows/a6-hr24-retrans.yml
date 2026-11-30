@@ -13,7 +13,9 @@
 # network and no device is contacted. WinDivert is fetched from its release at
 # a pinned SHA-256 and loaded only when the hash matches; WINDIVERT_SHA256 is
 # set by D7's pin and inventory step (D4-79, D4-140 exclusions), and until then
-# the job stops before anything is loaded. No secrets, read-only token. It
+# the job stops before anything is loaded. The two files' Authenticode signers
+# are printed for the record and do not gate. The test itself refuses the
+# driver off a GitHub-hosted runner (D2-13). No secrets, read-only token. It
 # runs by hand and on pull requests that change this file or the test.
 # Evidence class: CI-Windows, simulated.
 name: a6-hr24-retrans
@@ -55,6 +57,18 @@ jobs:
           if ($got -ne $env:WINDIVERT_SHA256) { throw "WinDivert's SHA-256 is $got, not the pinned $env:WINDIVERT_SHA256" }
           Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'windivert')
           Get-ChildItem -Recurse (Join-Path $env:RUNNER_TEMP 'windivert\WinDivert-2.2.2-A\x64') | Format-Table Name, Length
+          # The signer, printed once for docs/release.md section 4.1 and never a
+          # gate: the pin above fixes the bytes (D3's N1 on #850).
+          foreach ($name in 'WinDivert.dll', 'WinDivert64.sys') {
+            try {
+              $sig = Get-AuthenticodeSignature (Join-Path $env:RUNNER_TEMP "windivert\WinDivert-2.2.2-A\x64\$name")
+              "$name Authenticode: Status=$($sig.Status) ($($sig.StatusMessage))"
+              "$name signer: $($sig.SignerCertificate.Subject); thumbprint $($sig.SignerCertificate.Thumbprint)"
+              "$name timestamp signer: $($sig.TimeStamperCertificate.Subject); thumbprint $($sig.TimeStamperCertificate.Thumbprint)"
+            } catch {
+              "$name Authenticode: not read: $_"
+            }
+          }
       - name: Measure BytesRetrans under loss
         shell: pwsh
         env:

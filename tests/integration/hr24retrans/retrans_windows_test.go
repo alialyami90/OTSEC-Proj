@@ -15,7 +15,8 @@
 // workflow has checked its pinned SHA-256, sees every loopback packet of the
 // test's port once, drops the ones a case names, and passes every other one
 // unchanged; it is the capture each case's count is checked against. Without
-// OTSEC_WINDIVERT_DIR the test skips.
+// OTSEC_WINDIVERT_DIR the test skips; with it set off a GitHub-hosted runner,
+// the test fails and loads nothing (windivertDir, D2-13).
 //
 // The pass condition (hr24-conditions.tsv, rexmit-windows): in each case,
 // BytesRetrans, read once the peer's EOF is in and BytesInFlight is 0, is at
@@ -128,12 +129,41 @@ const (
 	wdAddressLength = 80 // sizeof(WINDIVERT_ADDRESS); passed back to WinDivertSend unread
 )
 
-func openDivert(t *testing.T, filter string) *divert {
+// windivertDir is the directory WinDivert loads from, behind D2-13's guard
+// (D3's B1 on #850): only a GitHub-hosted Actions runner, where GITHUB_ACTIONS
+// is true and RUNNER_ENVIRONMENT is github-hosted, gets one. With
+// OTSEC_WINDIVERT_DIR unset it gives "" and no error; set anywhere else, ""
+// and an error, so that the slip is loud and nothing is loaded. getenv is
+// os.Getenv outside the control. The variables can be forged, so this guards
+// against accident only.
+func windivertDir(getenv func(string) string) (string, error) {
+	dir := getenv("OTSEC_WINDIVERT_DIR")
+	if dir == "" {
+		return "", nil
+	}
+	if ga, re := getenv("GITHUB_ACTIONS"), getenv("RUNNER_ENVIRONMENT"); ga != "true" || re != "github-hosted" {
+		return "", fmt.Errorf("OTSEC_WINDIVERT_DIR is set, but GITHUB_ACTIONS is %q and RUNNER_ENVIRONMENT is %q: WinDivert loads only on a GitHub-hosted runner (D2-13), never on the owner's PC; nothing was loaded", ga, re)
+	}
+	return dir, nil
+}
+
+// divertDir is windivertDir for a test: it skips without the variable and
+// fails with it set off a GitHub-hosted runner.
+func divertDir(t *testing.T) string {
 	t.Helper()
-	dir := os.Getenv("OTSEC_WINDIVERT_DIR")
+	dir, err := windivertDir(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if dir == "" {
 		t.Skip("OTSEC_WINDIVERT_DIR is not set: a6-hr24-retrans runs this on a GitHub-hosted runner only")
 	}
+	return dir
+}
+
+func openDivert(t *testing.T, filter string) *divert {
+	t.Helper()
+	dir := divertDir(t)
 	dll, err := windows.LoadDLL(filepath.Join(dir, "WinDivert.dll"))
 	if err != nil {
 		t.Fatalf("WinDivert.dll: %v", err)
@@ -400,9 +430,7 @@ func within(o outcome) error {
 // TestHR24RetransWindows measures each case on its own connection and
 // writes one line per case to OTSEC_HR24_RETRANS_OUT, when set.
 func TestHR24RetransWindows(t *testing.T) {
-	if os.Getenv("OTSEC_WINDIVERT_DIR") == "" {
-		t.Skip("OTSEC_WINDIVERT_DIR is not set: a6-hr24-retrans runs this on a GitHub-hosted runner only")
-	}
+	divertDir(t)
 	var lines []string
 	for _, lc := range cases {
 		t.Run(lc.name, func(t *testing.T) {
@@ -441,8 +469,30 @@ func TestHR24RetransWindows(t *testing.T) {
 
 // TestHR24RetransCountControls shows the capture's count and the pass
 // condition able to fail, without WinDivert: a re-sent segment is counted,
-// a keep-alive is a probe, and a count above the capture fails.
+// a keep-alive is a probe, and a count above the capture fails. It also shows
+// D2-13's guard refusing the driver's directory off a GitHub-hosted runner.
 func TestHR24RetransCountControls(t *testing.T) {
+	for _, g := range []struct {
+		name, actions, runner string
+		ok                    bool
+	}{
+		{"hosted", "true", "github-hosted", true},
+		{"self-hosted", "true", "self-hosted", false},
+		{"runner-environment-empty", "true", "", false},
+		{"github-actions-unset", "", "github-hosted", false},
+	} {
+		env := map[string]string{"OTSEC_WINDIVERT_DIR": `C:\wd`, "GITHUB_ACTIONS": g.actions, "RUNNER_ENVIRONMENT": g.runner}
+		dir, err := windivertDir(func(k string) string { return env[k] })
+		t.Logf("guard, %s: dir %q, err %v", g.name, dir, err)
+		if g.ok && (dir != `C:\wd` || err != nil) || !g.ok && (dir != "" || err == nil) {
+			t.Errorf("guard, %s: dir %q, err %v; want the directory on a GitHub-hosted runner only, and an error elsewhere",
+				g.name, dir, err)
+		}
+	}
+	if dir, err := windivertDir(func(string) string { return "" }); dir != "" || err != nil {
+		t.Errorf("guard, OTSEC_WINDIVERT_DIR unset: dir %q, err %v; want none and no error, so that the test skips", dir, err)
+	}
+
 	ps := []pkt{
 		{sport: 5, flags: 0x02, seq: 999},
 		{sport: 5, seq: 1000, payload: 100},
