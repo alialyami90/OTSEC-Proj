@@ -241,7 +241,7 @@ def arm_vlan(work, image, pcaps, rows):
     keys = {}
     for o in starts:
         i = o["id"]
-        keys.setdefault((i["orig_h"], i["orig_p"], i["resp_h"], i["resp_p"]), []).append(o.get("vlan", "none"))
+        keys.setdefault(json.dumps(i, sort_keys=True), []).append(o.get("vlan", "none"))
     conn = a.logs("conn")
     rows.append(("Section 14, VLAN", f"prp-pairs (one UDP flow; its copies untagged, VID 10 and VID 20, each with an RCT); exit {rc}",
                  f"{len(starts)} start lines over {len(keys)} five-tuples; VLAN on each start line: "
