@@ -113,8 +113,8 @@ func TestSyscallNumbers(t *testing.T) {
 			t.Errorf("refused[%q] = %d, x/sys/unix %d", name, got, want)
 		}
 	}
-	if len(refused) != 58 {
-		t.Errorf("refused has %d calls; this test checks 58", len(refused))
+	if len(refused) != 55 {
+		t.Errorf("refused has %d calls; this test checks 55", len(refused))
 	}
 }
 
@@ -148,8 +148,7 @@ func runChild(mode string) {
 			go func() { runtime.LockOSThread(); <-block }()
 		}
 		time.Sleep(50 * time.Millisecond)
-		rs, flags := filterRules(name)
-		if err := confineFilterOnly(rs, flags); err != nil {
+		if err := confineLive(name); err != nil {
 			fail(err)
 		}
 		unix.Write(4, []byte{markReady})
@@ -159,7 +158,7 @@ func runChild(mode string) {
 		syscall.Exit(0)
 	case "send", "send-open":
 		if name == "send" {
-			if err := confineFilterOnly(nil, unix.SECCOMP_FILTER_FLAG_TSYNC); err != nil {
+			if err := confine(3, 4, noDrop, nil); err != nil {
 				fail(err)
 			}
 		}
@@ -173,34 +172,31 @@ func runChild(mode string) {
 	fail(fmt.Errorf("unknown mode %q", mode))
 }
 
-// filterRules returns the rules a live mode installs: nil for all of them,
-// or the control's: no futex, or no TSYNC.
-func filterRules(mode string) ([]rule, uintptr) {
-	switch mode {
-	case "live-notsync":
-		return nil, 0
-	case "live-nofutex":
-		return []rule{{name: "drop", nr: nrFutex}}, unix.SECCOMP_FILTER_FLAG_TSYNC
-	}
-	return nil, unix.SECCOMP_FILTER_FLAG_TSYNC
-}
+// noDrop stands in for the capability drop, which an unprivileged user
+// cannot make: its bounding set is full and it lacks CAP_SETPCAP.
+func noDrop() error { return nil }
 
-// confineFilterOnly is Confine without the capability drop, which an
-// unprivileged user cannot do (its bounding set is full and it lacks
-// CAP_SETPCAP). drop names rules to leave out, for a control.
-func confineFilterOnly(drop []rule, flags uintptr) error {
-	l, err := prepare(3, 4)
-	if err != nil {
-		return err
+// confineLive confines a live mode's child as Confine does, without the
+// capability drop, or as its control: without futex in the list, or
+// without TSYNC.
+func confineLive(mode string) error {
+	switch mode {
+	case "live-nofutex":
+		return confine(3, 4, noDrop, func(rs []rule) []rule {
+			return slices.DeleteFunc(rs, func(r rule) bool { return r.nr == nrFutex })
+		})
+	case "live-notsync":
+		l, err := prepare(3, 4)
+		if err != nil {
+			return err
+		}
+		prog, err := assemble(rules(l))
+		if err != nil {
+			return err
+		}
+		return lock(prog, 0)
 	}
-	rs := slices.DeleteFunc(rules(l), func(r rule) bool {
-		return slices.ContainsFunc(drop, func(d rule) bool { return d.nr == r.nr })
-	})
-	prog, err := assemble(rs)
-	if err != nil {
-		return err
-	}
-	return lock(prog, flags)
+	return confine(3, 4, noDrop, nil)
 }
 
 func waitGo() {

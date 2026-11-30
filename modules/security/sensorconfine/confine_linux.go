@@ -35,15 +35,26 @@ import (
 // After it returns nil the process holds no capability in any of its
 // four sets, has no_new_privs set, and cannot make a call outside rules.
 func Confine(socketFD, pipeFD int) error {
+	return confine(socketFD, pipeFD, dropCapabilities, nil)
+}
+
+// confine is Confine with its capability drop given, so that the tests run
+// the rest of it as an unprivileged user, and with edit, if not nil, applied
+// to the rules, for a test's control.
+func confine(socketFD, pipeFD int, drop func() error, edit func([]rule) []rule) error {
 	l, err := prepare(socketFD, pipeFD)
 	if err != nil {
 		return err
 	}
-	prog, err := assemble(rules(l))
+	rs := rules(l)
+	if edit != nil {
+		rs = edit(rs)
+	}
+	prog, err := assemble(rs)
 	if err != nil {
 		return err
 	}
-	if err := dropCapabilities(); err != nil {
+	if err := drop(); err != nil {
 		return err
 	}
 	return lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
