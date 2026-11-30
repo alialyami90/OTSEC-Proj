@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -62,6 +63,11 @@ type sensorDial struct {
 	limit atomic.Bool
 	// refused counts the dials BeforeDial refused.
 	refused atomic.Uint64
+	// forkPins are the pins held for a fork in this run (sensorfork.go),
+	// under forkMu: the dialer's goroutine and the manager's both reach
+	// them.
+	forkMu   sync.Mutex
+	forkPins []string
 }
 
 // Test seams of the dial's conditions, each false in the node: dialAnyState
@@ -231,7 +237,7 @@ func (r *Runtime) startDialer(id string, sd *sensorDial) {
 		}
 	}
 	d, err := sensorlink.NewDialer(sensorlink.DialConfig{Key: key, Target: &sd.target, BeforeDial: r.beforeDial(id, sd),
-		Serve: sd.serve, Link: m.slinks[id], Sleep: sd.sleep})
+		Serve: forkServe(sd, m.slinks[id]), Link: m.slinks[id], Sleep: sd.sleep})
 	if err != nil {
 		r.raiseOnceSensor(AlarmSensorNotDialled, fmt.Sprintf("sensor %s: the dialer was not made: %v", id, err))
 		return
@@ -245,12 +251,22 @@ func (r *Runtime) startDialer(id string, sd *sensorDial) {
 	}()
 }
 
-// beforeDial is the dialer's BeforeDial: the asset check against the
-// configuration as loaded (SL-9, "at each dial"), then SL-30's count. It
-// runs on the dialer's goroutine and reads nothing the manager writes.
+// beforeDial is the dialer's BeforeDial: the fork hold, a pin held for a
+// fork in this run refused before anything is spent or written
+// (sensorfork.go), then the asset check against the configuration as
+// loaded (SL-9, "at each dial"), then SL-30's count. It runs on the
+// dialer's goroutine and reads nothing the manager writes but sd's fork
+// pins, under their lock.
 func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context, t sensorlink.DialTarget) error {
 	l := r.smgr.slinks[id]
 	return func(ctx context.Context, t sensorlink.DialTarget) error {
+		held := sd.forkHeld(t.Pin)
+		if forkDialByBool {
+			held = l != nil && l.ConnStats().ForkHeld
+		}
+		if held {
+			return fmt.Errorf("node: the sensor's key %s is held for a fork", t.Pin)
+		}
 		if a := assetAddrs(r.cfg.assets)[normAddr(t.Addr.Addr())]; a != "" && !dialAddrAtDialOff {
 			sd.refused.Add(1)
 			return fmt.Errorf("node: %s is asset %s's address", t.Addr.Addr(), a)
@@ -286,7 +302,9 @@ func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context
 // file write fails stands in memory, and the next dial's count write
 // carries it before that dial, so it is not refused. A crash between the
 // spend and the grant leaves the act spent with no grant, which fails
-// safe: a person acts again. It writes no audit record (C8-7).
+// safe: a person acts again, and the sensor.redial-granted record, once
+// written or held, stands in the health stream naming a grant that was not
+// made (D4-137 item 4.1.1). It writes no audit record (C8-7).
 
 // RedialRequestSchema is the re-arm request file's schema, the node's own.
 const RedialRequestSchema = "otsec.node-sensor-redial/0.1"

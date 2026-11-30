@@ -154,7 +154,10 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 		return nil, err
 	}
 	m := &netobs.NodeHello{Schema: netobs.Identifier02, Type: netobs.TypeNodeHello, SensorID: en.SensorID, Generation: strconv.FormatUint(en.Generation, 10)}
-	if cur != nil && cur.RunID != "" && cur.Generation >= en.Began {
+	if c := l.higherCopy(cur, en.Began); c != nil {
+		// A higher copy is the position, at seq 0 (section 1.4; fork.go).
+		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(c.RunCounter, 10), RunID: c.RunID, Seq: "0"}
+	} else if cur != nil && cur.RunID != "" && cur.Generation >= en.Began {
 		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(cur.RunCounter, 10), RunID: cur.RunID, Seq: strconv.FormatUint(cur.Taken, 10)}
 	} else if c := l.fileCopy(cur, en.Began); c != nil && !copyNoTaken {
 		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(c.RunCounter, 10), RunID: c.RunID, Seq: "0"}

@@ -162,25 +162,43 @@ func (l *Link) refused(ctx context.Context, v verdict, reason string, gen uint64
 // intake's codes through refused, and the dialer's two, peer_key and
 // expired, which no close reason carries (dial.go).
 func (l *Link) refusedCode(ctx context.Context, code string, gen uint64) {
+	l.writeRefused(ctx, code, gen, true)
+}
+
+// writeRefused is refusedCode, with count false for a retry
+// (Link.RetryForked): no new refusal is counted, and nothing is written
+// when the cap holds no count for the key.
+func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count bool) {
 	k := refusalKey(gen, code)
 	c := &l.rcap
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l.loadCapLocked()
+	if !count && c.held[k] == 0 {
+		return
+	}
 	mono := l.opt.Monotonic()
 	last, ok := c.last[k]
 	if !ok && c.hold {
 		last, ok = c.started, true
 	}
 	if c.stretch[k] && !refusalHourOnly || ok && mono-last < RefusalCapHour || l.opt.Refused == nil {
-		c.held[k]++
+		if count {
+			c.held[k]++
+		}
 		return
 	}
-	n := c.held[k] + 1
+	n := c.held[k]
+	if count {
+		n++
+	}
 	c.held[k] = 0
 	if err := l.opt.Refused(ctx, Refusal{SensorID: l.cfg.SensorID, Generation: gen, Reason: code, Count: n}); err != nil {
 		if !refusalCountFirst {
 			c.held[k] = n // K1: kept until a record commits
+		}
+		if !count && !retryRaisesAgain {
+			return // a retry's failure: the first one raised the alarm
 		}
 		l.raise(AlarmStateNotDurable, "sensor "+l.cfg.SensorID+": sensor.link_refused ("+code+") was not written; its count is kept for the next: "+err.Error())
 		return

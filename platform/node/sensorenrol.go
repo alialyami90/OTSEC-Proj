@@ -410,8 +410,9 @@ func (st *sensorState) unknownFor(id string) bool {
 }
 
 // apply folds one audit record into the state: a succeeded sensor.enrolled
-// applies its enrolment, any sensor.enrolled is a decision kept, and a
-// sensor.revoked adds its pin to the revoked pins. The manager applies its
+// applies its enrolment, any sensor.enrolled is a decision kept, a
+// sensor.revoked adds its pin to the revoked pins, and a sensor.link_refused
+// (run_forked) holds the forked key (sensorfork.go). The manager applies its
 // own records through it too, so a record read again changes nothing.
 func (st *sensorState) apply(rec *audit.Record) {
 	switch rec.Action {
@@ -423,6 +424,8 @@ func (st *sensorState) apply(rec *audit.Record) {
 	case audit.ActionSensorRevoked:
 		st.revoke(rec.Sensor.SensorSPKI)
 		st.revokeDecided(sensorDecided{DecisionSeq: rec.Sensor.DecisionSeq, PayloadSHA256: rec.Sensor.PayloadSHA256, Outcome: rec.Outcome})
+	case audit.ActionSensorLinkRefused:
+		st.forkRecord(rec) // run_forked only (sensorfork.go)
 	}
 }
 
@@ -471,8 +474,11 @@ func (st *sensorState) enrol(rec *audit.Record) {
 		began = e.Began
 	}
 	state := sensorLive
-	if slices.Contains(f.RevokedPins, s.SensorSPKI) {
+	switch {
+	case slices.Contains(f.RevokedPins, s.SensorSPKI):
 		state = sensorRevoked
+	case slices.Contains(f.ForkPins, s.SensorSPKI) && !enrolIgnoresForkPins:
+		state = sensorForkHeld // a forked key stays held, through a renew too (sensorfork.go)
 	}
 	f.Sensors[id] = &sensorEnrolment{Generation: gen, SensorSPKI: s.SensorSPKI, SensorAddress: s.SensorAddress, NodeSPKI: s.NodeSPKI,
 		NotAfter: s.NotAfter, DecisionSeq: s.DecisionSeq, PayloadSHA256: s.PayloadSHA256, EnrolledAt: rec.Time.UTC, State: state, Began: began}
@@ -489,6 +495,11 @@ func (st *sensorState) revoke(pin string) {
 		}
 	}
 }
+
+// sensorsFileFault is a test seam, nil in the node: when set, a write of
+// sensors.json does not happen and fails with its error, while the file
+// on disk stays readable (P4-4-DE PR 6c-2b's restart legs).
+var sensorsFileFault func() error
 
 // saveSensorState writes sensors.json when its sensor content changed, or
 // when only through_seq moved and a minute has passed (section 1.3: at
@@ -510,7 +521,12 @@ func (r *Runtime) saveSensorState(ctx context.Context, st *sensorState, changed 
 	if !changed && st.saved != nil && sameSensorContent(b, st.saved) && r.opt.Mono()-st.savedAt < time.Minute {
 		return true
 	}
-	if err := writeFileAtomic(r.sensorsPath(), ".sensors-*", b); err != nil {
+	if sensorsFileFault != nil {
+		err = sensorsFileFault()
+	} else {
+		err = writeFileAtomic(r.sensorsPath(), ".sensors-*", b)
+	}
+	if err != nil {
 		r.raiseOnceSensor(AlarmSensorStateNotDurable, fmt.Sprintf("%s not written; the state in memory stands, and the write is tried again: %v", SensorsFileName, err))
 		return false
 	}

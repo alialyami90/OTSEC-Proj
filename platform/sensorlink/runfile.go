@@ -279,8 +279,17 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 			h.copyFile = capped
 		}
 		_ = h.pool.Write(ctx, h.cfg.Monotonic(), h.emit) // what the start counted, at the start's time
+		if startCopyFromCursor && d.cur != nil && !firstCursor(d.cur) {
+			h.runCopy = &runCopy{Generation: d.cur.Generation, RunCounter: d.cur.RunCounter, RunID: d.cur.RunID} // the control
+		}
 		f.put(d.l.cfg.SensorID, h.entry())
 		h.mu.Unlock()
+		// Section 1.4's rule for a database that holds a position (fork.go).
+		if e != nil && d.ok {
+			if g := startFork(d.cur, e.Run, d.l.handedBegan()); g != 0 {
+				d.l.forkAtStart(ctx, g)
+			}
+		}
 	}
 	if err := f.write(ctx); err != nil {
 		errs = append(errs, err)

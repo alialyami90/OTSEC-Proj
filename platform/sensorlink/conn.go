@@ -1045,6 +1045,13 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 		fromCopy.Generation, fromCopy.RunCounter, fromCopy.RunID = c.Generation, c.RunCounter, c.RunID
 		st.Position = &netobs.Position{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID}
 	}
+	// With the database holding a position, a higher copy of its own
+	// generation is the position (section 1.4; fork.go).
+	if c := l.higherCopy(cur, cn.en.Began); live && c != nil {
+		live = false
+		fromCopy = &Cursor{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID, WriteNo: cur.WriteNo}
+		st.Position = &netobs.Position{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID}
+	}
 	if live {
 		st.Position = &netobs.Position{Generation: cur.Generation, RunCounter: cur.RunCounter, RunID: cur.RunID, Taken: cur.Taken, D: cur.D}
 		st.Spans, st.Ds = cur.stated(), cur.Ds
@@ -1052,10 +1059,8 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	v := netobs.JudgeHello(st, h)
 	if v.Close != "" {
 		if v.Close == netobs.CloseRunForked {
-			l.mu.Lock()
-			l.conn.ForkHeld = true
-			l.mu.Unlock()
-			l.Hold(ctx) // the fork hold is a held gap (CH-45; V-11)
+			l.forked(cn.en.Generation) // the node's fork hold (fork.go)
+			l.Hold(ctx)                // the fork hold is a held gap (CH-45; V-11)
 		}
 		cn.verdict = verdictHello
 		return v.Close
