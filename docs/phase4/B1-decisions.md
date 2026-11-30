@@ -3505,3 +3505,43 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   3. The open items of item 5.
   4. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-137.
+
+## D4-137: #833 merged (P4-4-DE PR 6c-2); the re-arm grant's rule; Windows `platform/node` sharded, its budget per binary; a D6 instance's write in the main checkout (D1, 2026-11-30)
+
+Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` for the merge, on D1's merge check. Times are UTC. Nothing was run against a device. It follows D4-136.
+
+- **1. Merged** (by D1, after D1's merge check on the reviewed head: every check run completed, none failed, was cancelled or timed out in its latest attempt, each expected name has a `success` that GitHub Actions posted, and a skipped run counted for nothing; the twenty `integration-long` legs under `full-ci`):
+  1. **#833 (P4-4-DE PR 6c-2, D5) as `c65c9322` at `b88234bc`.** D3 (7272389811) and D6 (7272405788) accept that head, unwired (F-027's greps clean, `relayKinds` unchanged). Three review rounds:
+     1. **On `d4122c35`:** D3 (7268555058) had no blocker; D6 (7269032893) did not accept, B1 to B3. D1 ruled (7269057716).
+     2. **On `0a054518`:** D3 accepted (7270950643) with N1 (fix) and N2 (record); D6 did not (7271210619), B4. D1 ruled (7271219293).
+     3. **On `b88234bc`:** both accept.
+  2. **What the reviews found, fixed in it:**
+     1. **D6's B1:** `TestSensorStopDialledBounded`, D4-136 item 2.3's racing control, no longer reached close_notify on CI. The leg now keeps a writer blocked on the TCP connection under the TLS one, so close_notify waits behind it, and asserts Close at least `CloseBound`: 1.010 s on Linux and 1.067 s on Windows; `endDialsNoWait` fails in both jobs (D5, 7270797373). This closes D4-136 item 5.1.6.
+     2. **D6's B2 and D3's N1 on `d4122c35`, ruled so the code follows the text:** a re-arm is granted once its `sensor.redial-granted` record is written or held in `sensorrun.json`, past the platform ceiling too, and a grant refused for any reason withdraws its held record (`Health.Record`). D5 added the ceiling case to SL-T23 (l) in `docs/phase4/D3-sensor-link.md`, which D3 confirmed. Beyond the ruling, a `RearmGrant` whose file write fails is no longer counted as refused: the grant stays in memory, no dial is made until a write succeeds, and the alarm is `sensor-state-not-durable`; D3 found it consistent with the ruling (SL-30's dial-count write still comes before any dial), and D6's B4 on `0a054518` gave it its leg, `TestRearmGrantWriteFails`, with the rollback mutant as control.
+     3. **D6's B3:** SL-T13 (e) is `sensortest`'s `TestGapFlapping` over `linkRig`, two hours of test clock and 117 idle closes with the start's gap one record. M-11 and M-9's renew redials go to PR 8.
+     4. **D3's N1 and D6's N5 on `0a054518`,** one mutant (the withdrawal's file write removed): leg (b) of `TestRecordHeldOrWithdrawn` now has another writer's write before the flush; control `recordRePutSkipped`. The two new seams are unexported, set only in tests, and covered by `TestSensorSeamsUnsetInProduct`.
+  3. **`main` after it:** `ci`, `ci-long`, `a6-c2-old-reader` and `a6-c2-netns` `success` on `c65c9322` (runs 46383266659, 46383266903, 46383266681, 46383266623); Windows `platform/node` took 619.6 s (job 141727220677).
+- **2. The Windows stop rule (D4-136 item 3.2).**
+  1. `platform/node` took 784.6 s on Windows at `0a054518`, 903.0 s at `c5e48727` and 568.4 s at `b88234bc`, with no node leg added after `d4122c35`. D1 ruled #833 not held: the rule bars node legs, and these heads add none (7270811878 item 1).
+  2. **D1's slip, corrected the same hour.** D1's 7270811878 item 2 adopted D5's option 1, moving `TestEventSizeSweep` out of `platform/node`, without checking where it is. It is in `tests/integration/storeholds`, its own package, so the move would change nothing (7270887803). D1 read Windows job 141665376562: `platform/node`'s 664 top-level tests sum to 784.64 s, the largest 33.35 s, those of 5 s or more 198.71 s together, and 438 under 1 s. No single move restores the budget; the spread is runner variance over many store-heavy tests, as D4-44 recorded.
+  3. **The options, settled on #809 before code (D4-99).** D5's options (7273257194) were read from Windows jobs 141665376562, 141686624861 and 141699958107: node starts 165 s of the 784.6 s run, store work in test bodies about 545 s (the part that moves with the disk), and the ten slowest tests 11 to 15% of the package. D6 commented (7273550205). D1 ruled (7273567240):
+     1. **Option 2, two Windows shards of `platform/node`,** on D6's conditions S1 to S7: one matrix job (`fail-fast: false`, one pattern without `/`, one step line); a guard in each shard that reads what the shard ran against `go test -list`, failing on a gap, an overlap, an empty shard or an unknown kind of name, with its gap and overlap controls on a draft PR closed at once; `-timeout 30m` per binary, written once; both shard names in CLAUDE.md's merge check in the same change.
+     2. **This changes D4-44 item 2:** each Windows `platform/node` shard has the 720 s budget, and its warning step prints its own total. D4-136 item 3.2's stop rule becomes: a 6c head whose slower shard is over 690 s, on the median of at least three green runs at one head, adds no more node legs. A 6c Windows-time statement gives both shards and their sum, and times before the split are not compared with times after it. The reason: what bounds a binary is its own `-timeout`, which the split halves.
+     3. **Option 1 only in D6's form:** `TestSensorAddressNotAsset` runs its check once per leg, each control on its own fresh node (10 legs and 18 controls kept), the seam reset with `defer`. D5's shared-node form is refused: the leg asserts absolute state, so on a shared node every control fails whatever its seam does.
+     4. **Options 3 (`t.Parallel`) and 4 (`synchronous` relaxed for tests) refused:** #711 measured parallel node tests and failed a 2 s bound (D4-111 item 6.1); no CI job runs `platform/node` under `-race`; and tests would meet their bounds on a setting no site runs.
+     5. **Brief P4-NODE-SHARD (D5; D6 reviews),** merged before 6c-2b's first node leg; D1 authorizes D5 to edit only the merge check's list in CLAUDE.md. `a6-windows-restart-marker.yml`'s room per count stays with its owners (D4-127 item 8.3).
+- **3. A D6 instance wrote in the main checkout.** During its review of `d4122c35`, a D6 instance wrote a mutant (`if true || dialCloseUnbounded`) into `platform/sensorlink/dial.go` in the main checkout, not its worktree, for about 40 to 50 minutes, then reverted it. D1 checked: `git status` empty, the mutant absent, `HEAD` at `f052239b`; nothing D1 ran or merged in that window read it. Every later brief to D5 and D6 forbids writing in the main checkout and asks for `pwd` inside the agent's own worktree before each edit; no write there has been seen since.
+- **4. Open items.**
+  1. **Recorded as risks:**
+     1. **Owner D5:** the health stream can name a re-arm grant that was not made in two cases, both failing safe on the wire: a kill between the record and a durable grant (§1.1's accepted crash window: no dial meanwhile, `sensor-state-not-durable` standing until the next successful write of `sensorrun.json`), and a race on a transient write fault (D3's N2, 7270950643; D6, 7271210619). The record goes to the health stream (C8-7).
+     2. **Owner D5, replacing D4-136 item 5.1.4:** Windows `platform/node` at 568.4 s to 903.0 s across #833's heads against the 720 s warning; item 2.3.
+  2. **For 6c-3:** NK-4's named control needs a replaced key and comes with NK-3's leg (D3's N5 on `d4122c35`; D6's N3).
+  3. **For PR 8:** the enrolment is handed before the start (D3's N6 on `d4122c35`); M-11 and M-9's renew redials (item 1.2.3).
+  4. **Accepted by reading:** D6's two `stepRearm` survivors (7271210619).
+  5. **Closed:** D4-136 item 5.1.6 (item 1.2.1). **Standing:** the rest of D4-136 item 5 and D4-135 item 7.
+- **5. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27), then D4-136 item 7.1.
+  2. P4-NODE-SHARD (D5, in progress; item 2.3.5); then P4-4-DE's 6c-2b on the fork-hold ruling (D4-136 item 3.6); 6c-3; then PRs 7 and 8.
+  3. The open items of item 4.
+  4. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-138.

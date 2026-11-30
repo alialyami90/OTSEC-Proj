@@ -3243,3 +3243,28 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Uncertainty or safety risks: a crash in a build is a potential vulnerability in the parse surface. **Disclosure (binding; HR-23 design §4.6 as on `main`; owner items 18 and 20):** a crash is brought to the owner by its counts; no input, stack or sanitizer line leaves the runner or is kept, unless the owner decides to keep inputs privately; the job publishes only fixed words, counts and pinned hashes, and no summary or step time shows which target found a report. The PR shows by test, each with a named control: the printed summary holds only those when a trace and an input are planted in the private logs, as `test_hr23_fuzz.py` checks for HR-23; the pads, and each run's bound below its pad, for three builds; the withheld rows and coverage conditions for three builds (which class lets the rows print); and that the target stays unseen. The held-rows rule binds every text; no public text states what any input or seed uses or avoids, and no protocol detail is put beside the reference to the hold.
 - Scratch files: `d4-hr25b3-*`
 - Result: #823, closed unmerged for the owner's pause with its branch kept (D4-135 item 5), and reopened on resume (D4-136 item 4).
+
+## After D4-137: Windows `platform/node` in two shards (issued 2026-11-30, D4-137)
+
+### P4-NODE-SHARD (D5; D6 reviews): Windows `platform/node` in two shards, and one cut in `TestSensorAddressNotAsset`
+- Objective and rationale: D4-44 item 2 and D4-136 item 3.2's stop rule, before 6c-2b's first node leg. D1's ruling 7273567240 on #809, on D5's options 7273257194 and D6's conditions 7273550205 (D4-137 item 2.3).
+- Owner, and the reviewers: D5 writes it. A D6 instance that wrote none of it reviews it. D3 does not review, since no product code changes.
+- Required inputs and dependencies: the three #809 comments named above; D4-44, and D4-110 item 1.4 (the median of three runs); `.github/workflows/ci.yml`'s Windows `go` job; CLAUDE.md, "Testing and merging".
+- Files or modules each role may modify: D5 may modify `.github/workflows/ci.yml`, the shard guard, `platform/node`'s test helper `withControlsNode` and `TestSensorAddressNotAsset`'s file. In `CLAUDE.md`, D5 may edit only the merge check's list of expected names, to add the two shard names.
+- Expected interfaces: none changes.
+- Deliverable: one PR from `main` containing these parts:
+  - the matrix job with D6's S1 to S7: `fail-fast: false`; one pattern without `/`; one step line; `-timeout 30m` written once; and the job limit's arithmetic in the workflow comment;
+  - the guard in each shard, which reads what that shard ran;
+  - the 720 s budget step in each shard;
+  - both shard names in the merge check;
+  - D6's O1.1 and O1.2: the check runs once per leg, each control runs on its own fresh node, and the seam is reset with `defer`.
+- Acceptance tests:
+  - S3's gap and overlap controls, run on a draft PR that is closed at once, with its branch deleted (D4-109 item 4; D4-112 item 2.5);
+  - the `/` and match-nothing cases, shown by running the guard script on that run's logs (`desk`);
+  - the PR's head passes both guards, and their counts sum to the full listing;
+  - three green Windows runs at one head, giving both shards' totals, their sum and the medians;
+  - `TestSensorAddressNotAsset`'s 18 controls still fail.
+- Owed: none.
+- Explicit exclusions: `a6-windows-restart-marker.yml`; options 3 and 4; any other test.
+- Uncertainty or safety risks: a test that runs in neither shard is silently lost. The guard and the single step line are what prevent that, and review of that shape is the backstop.
+- Scratch files: `d5-shard-*`
