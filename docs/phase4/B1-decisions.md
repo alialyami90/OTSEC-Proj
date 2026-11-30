@@ -3585,3 +3585,52 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   3. The open items of item 3.
   4. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-139.
+
+## D4-139: #839 merged (P4-4-DE PR 6c-3, the link key's records); C8-5's start-hold exemption for `run_forked` ruled and its text merged (#840); 6c-4 issued; the sensor's build plan opened (#841) (D1, 2026-11-30)
+
+Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` for the merge, on D1's merge check. Times are UTC. Nothing was run against a device. It follows D4-138.
+
+- **1. Merged.**
+  1. **#839 (P4-4-DE PR 6c-3, D5) as `96343ef0` at `0c65afc0`, unwired** (F-027's greps give the same product lines on `main` and the head; `relayKinds` unchanged). D1 merged it after D1's merge check on that head: every check run completed, none failed, was cancelled or timed out in its latest attempt, each expected name has a `success` that GitHub Actions posted, the twenty `integration-long` legs included, and a skipped run counted for nothing. It touches no path of the c2 or GT-PCAP workflows. `main` after it: `ci`, `ci-long`, `a6-c2-netns` and `a6-c2-old-reader` passed at `96343ef0`.
+     1. **What it is.** NK-3's writer, `stepLinkKeyRecords`, writes one `policy.apply` (`info`, reason code `node_link_key`, no target) for each state of each link-key entry (`Entries` returns several, for example v1 retired and v2 active). The detail holds public fields only, from `sensorlink.LinkKey.Entries`. The states recorded are kept in `linkkeys.json` in the store directory, apart from `nodekeys.json`, so each file has one writer. NK-4's named control runs on a replaced key across a restart.
+     2. **Two review rounds.** On `f8461353`, D3 accepted (7286884282) with one note. D6 did not accept (7287372211), with B1, B2 and N1 to N5. D1 ruled (7287394008). On `0c65afc0` (D5's fix round 7288977882), D3 (7288146486) and D6 (7288967778, and 7289004116 for N3 in the body) accept.
+     3. **D3's five writer checks** (7264177725; D4-136 item 3.3) hold. No key material reaches a record, the status or `linkkeys.json` (NK-1). D3 accepts the file's design: one writer, the store directory's protection, and a lost or malformed file giving duplicate records, never a gap.
+     4. **What the reviews found, fixed in it:**
+        1. **D6's B1:** `heldOrSlow`, the failure text added for D4-138 item 3.2, now waits 60 s with the prune held, above F-016's worst measured hold of 37.9 s. It reads the outcome as slow, not held; held behind the prune (a return within 2 s of the release); or not told apart, with the times. `TestHeldOrSlowTellsApart` covers each outcome with its control.
+        2. **D6's B2:** three writer mutants survived. `TestLinkKeyRecordsListNotKept` now kills the "not kept" alarm dropped (`linkRecordNoKeepAlarm`) and the conditions collapsed into one (`linkRecordOneCond`). `TestLinkKeyRemadeSameVersion` kills the fingerprint dropped from the state key.
+        3. **D6's N1 to N4:**
+           - the certificate search also covers the seen certificate's `RawTBSCertificate`, raw and hex, with plants of a second certificate for the same key; base64 of the TBS is not covered, and the limits say so;
+           - NK-4's leg replaces the key across a restart, with the status pin read from the stored enrolment as its control;
+           - the body's legs table and limits are corrected;
+           - D5's "Owed" bullet in §1.9 item 11 is corrected.
+     5. **The Windows stop rule at `0c65afc0`** (D4-137 item 2.3.2), each shard's median over three real executions (run 46482353325):
+        - run: 341.471, 512.888 and 376.534 s (jobs 142072758460, 142084930599 and 142096879922), median 376.534 s;
+        - skip: 324.727, 392.790 and 370.525 s (jobs 142072758357, 142084930481 and 142102304944), median 370.525 s.
+
+        Both are under 690 s. D5 started attempt 2, a re-run of the whole run, in which both shards ran; D1 ran attempts 3 and 4, one shard job each, after D5's agent handed back while waiting on CI. Attempts 3 and 4 copied the other shard's job (142096935738 and 142102307521), which is not counted. At `f8461353` the medians were 406.7 s and 442.6 s. D3 measured `TestLinkKeyPinSeenAtHandshake` locally (`desk`) at 44.6 s at `0c65afc0`, up from 4.0 s, after the restart that N2 added.
+  2. **#840 (D3) as `a8a22e7c` at `f1e001b7`,** documents only: C8-5's text for item 2.
+- **2. C8-5's start-hold exemption for `run_forked`,** the question D1's 7267209461 item 6 left for D3 to propose before PR 8 (D4-136 item 3.6).
+  1. **The options, settled on #809 before text (D4-99).** D3 proposed (7290055460), and D5 (7290139615) and D6 (7290487545) commented. D6's probes showed the failure on `main`: with the run file unusable at a start, a fork's `run_forked` record is held for the hour, and with every write of `sensors.json` failing, a restart dialled the forked key with no audit write failing. Under (b), the record was written and nothing was dialled.
+  2. **D1's ruling (7290507679): option (b), at C8 0.13.** `run_forked` alone is exempt from C8-5's start hold. The stretch, the hour and the record's own hold stay. No record, field, reason code, schema or `Validate` changes, so NK-6 and D7's C8 0.13 floor are unchanged. Options (a) (left as now), (c) (exempt from the whole cap), (d) (exempt only when `sensors.json` fails) and (e) (C8 0.14 with `sensor_spki`) are refused. (e)'s superseded-pin limit stays a risk under D4-136 item 5.1.5, owner D3.
+  3. **The text (#840), after three review rounds by D5 and D6** (7290636383, 7290888299, 7290987673, 7291009632, 7291052727, 7291062572; D3's fix rounds 7290962838 and 7291038181). C8-5, SL-T13 and §5 now state:
+     - the start hold's `not-comparable` case;
+     - the true bound for a fork found at a start: at most one `run_forked` record for each sensor and node start, and only while every write of the run file has failed since the last start;
+     - the commit-then-error path within the start hold's hour;
+     - a cap read before the start: it does not latch, so the cap does not begin afresh (D6's B5);
+     - that the start hold lasts the hour from the held start across later starts, except for `run_forked`.
+
+     The text also names a gap D6 found in `main`'s own code (D6's N5 on #840, D3's 7290962838): a held start whose write succeeds (any cause of the start hold; leg 12 runs it with the file behind and unreadable) leaves the next start with a fresh cap, which breaks "a restart does not start the hour again". A sensor cannot cause it, and it adds at most one record for each key for each such event. 6c-4 is to fix it under leg 12, and until then it stands on `main`. The text lists twelve legs, each with its controls, for 6c-4.
+  4. **6c-4 issued (D5; D3 and D6 review), unwired.** It holds the exemption, the cap not latching before the start, the hold kept across starts, `TestRetryForked`'s recast on a count the hour holds (D6's B4), and the twelve legs. The new field in `sensorrun.json` that D5 planned (7290987673) is the node's file, not a contract. The Windows stop rule applies to it (D4-137 item 2.3.2; ruling item 4). PR 8 stays the wiring step only, and C8-5 names what it owes: D3's N4 on #837 (status shows a `run_forked` count still owed), and the cap's fold (D1's 7253984413 on #809): a fold that fails holds every other key from the start and still exempts `run-forked`, tested as leg 1 with the fold made to fail.
+  5. **D4-136 item 5.1.5 is restated, from 6c-4's merge:** a restart dials a forked key only when both writes still fail. Until 6c-4 merges, `main`'s code also dials it when every write of `sensors.json` fails and the start hold holds the record (item 2.1). The code is unwired, so no sensor reaches it.
+- **3. The sensor's build plan, opened as #841.** P4-4-DE's PRs 7 and 8, the wiring, are held until the last test that F-027's gate owes has passed (D4-133 item 4.1). Several of those tests are owed by the sensor's brief, and no such brief has been issued. The rig is merged (#626). D4 proposes the plan on #841: components, owners, PR cuts, the owed tests each lands, CI, and what stays an H-row. D5, D3, D6 and D7 comment, and D1 issues the briefs from the agreed plan (D4-99).
+- **4. Open items.**
+  1. **D4-138 item 3.2 stays open, restated** (D6's N5 on #839; D6's N2 on #842). #839 supplies the failure text, not the finding, so item 3.2's "with 6c-3" and its "a repeat fails the same way" no longer hold. The finding now rests on the leg's next failure, read from `heldOrSlow`'s text; the owner is D5. A repeat is still read through `ci-triage` before any re-run. "Held behind the prune" reopens F-027's F6, which D6 records under F-027; "slow, not held" shows only that the append was not waiting on the prune, so F6 is not reopened, and closes this item; D1 records the job and its times (`CI-Windows`) and carries the slow call under F-016 as a reading, not a measured cause, neither benign nor a flake, and F-016 stays open. "Not told apart" leaves it open. Every later failure of the test is still read from its failure text before any re-run, and "held behind the prune" still reopens F6. D1 confirmed in 7287394008 item 6 that the test change is within the brief: the pass condition is unchanged, and it is a failure text with a control. D5's slow-neighbour table and its correction of the pass count are dropped from the diagnosis's claims.
+  2. **Standing:** D4-138 item 3 (its item 3.2 as above), D4-137 item 4, D4-136 item 5 and D4-135 item 7.
+- **5. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27), then D4-136 item 7.1.
+  2. P4-4-DE's 6c-4 (D5, in progress; item 2.4).
+  3. The sensor's build plan on #841, then its briefs (item 3).
+  4. PRs 7 and 8, held (D4-133 item 4.1).
+  5. The open items of item 4.
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-140.
