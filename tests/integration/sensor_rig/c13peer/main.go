@@ -1,0 +1,131 @@
+// Command c13peer is the rig's two-way C13 0.3 test source (D6,
+// P4-4-SB-R1 item 2; C13 0.2 §15, "Changes owed to the rig"; v2 §1 R1 on
+// #841): the sensor's end of the link, for R2a, R2b and R3 to run the node
+// against before a sensor exists.
+//
+// It is written from the contract's text and shares no code with
+// contracts/netobs or platform/sensorlink, so the node's code judges what
+// it sends, and it judges the node's messages by its own reading of the
+// text. It decodes no packet: its records are GT-PCAP's labels as
+// c13_runs.py writes them, four captures as runs 1 to 4, the last
+// current. It is not a sensor, and a result that used it is not V-M6
+// evidence.
+//
+// The link (CH-1 to CH-10, CH-16): TLS 1.3 only, no resumption, ALPN
+// otsec.netobs/0, a certificate required of the node and its key checked
+// against -node-pin; the key of its own is made in memory and its pin
+// printed. It reads node-hello and applies its taken, offers one run per
+// connection (the oldest with records not acknowledged, else the
+// current), sends sensor-hello, a tick and the run's records, a tick
+// every -tick, moves its trim cursor by each ack, and closes with
+// close_notify when an ack covers the newest record of a run that is not
+// its current run (run-complete). It closes for the node's faults with
+// the agent's reasons (CH-11). -faults names a JSON file of Faults: what
+// it puts on the wire on purpose for rows H, S and A, a mode that stops
+// reading, and a clean close after every hello.
+//
+// With -never-tls it is the address that accepts TCP and never speaks TLS
+// (SL-T23 (b); §1.9 item 8 (b)).
+//
+// Output: one JSON line per event on stdout, the first
+// {"event":"ready","addr":...,"pin":...}. It runs until stdin closes.
+// Nothing under cmd/, platform/ or modules/ imports it, and it dials
+// nothing: it only listens.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"sync"
+	"time"
+)
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:0", "the address to listen on")
+	runsFile := flag.String("runs", "", "the runs file (c13_runs.py)")
+	faultsFile := flag.String("faults", "", "a JSON file of Faults")
+	nodePin := flag.String("node-pin", "", "the node's pin, sha256:<hex>")
+	sensorID := flag.String("sensor-id", "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61", "the enrolment's sensor_id")
+	generation := flag.Uint64("generation", 1, "the enrolment's generation")
+	tick := flag.Duration("tick", 10*time.Second, "SensorTickInterval")
+	idle := flag.Duration("idle", 30*time.Second, "IdleTimeout")
+	never := flag.Bool("never-tls", false, "accept TCP and never speak TLS")
+	flag.Parse()
+
+	var mu sync.Mutex
+	out := json.NewEncoder(os.Stdout)
+	event := func(e map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
+		e["at"] = time.Now().UTC().Format(time.RFC3339Nano)
+		_ = out.Encode(e)
+	}
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		fail(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		cancel()
+	}()
+	if *never {
+		event(map[string]any{"event": "ready", "addr": ln.Addr().String(), "never_tls": true})
+		NeverTLS(ctx, ln, event)
+		return
+	}
+	cfg := Config{SensorID: *sensorID, Generation: *generation, NodePin: *nodePin, Tick: *tick, Idle: *idle,
+		PinnedBy: "console", BufferBytes: 1 << 31, Event: event}
+	if cfg.Runs, cfg.Digest, err = loadRuns(*runsFile); err != nil {
+		fail(err)
+	}
+	if *faultsFile != "" {
+		b, err := os.ReadFile(*faultsFile)
+		if err == nil {
+			err = json.Unmarshal(b, &cfg.Faults)
+		}
+		if err != nil {
+			fail(err)
+		}
+	}
+	p, err := NewPeer(cfg)
+	if err != nil {
+		fail(err)
+	}
+	event(map[string]any{"event": "ready", "addr": ln.Addr().String(), "pin": p.Pin})
+	p.Accept(ctx, ln)
+}
+
+// loadRuns reads the runs file, and the config digest its records state.
+func loadRuns(path string) ([]*run, string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	var runs []*run
+	if err := json.Unmarshal(b, &runs); err != nil {
+		return nil, "", err
+	}
+	if len(runs) == 0 || len(runs[0].Records) == 0 {
+		return nil, "", fmt.Errorf("%s: no runs", path)
+	}
+	var first struct {
+		Coverage struct {
+			ConfigDigest string `json:"config_digest"`
+		} `json:"coverage"`
+	}
+	if err := json.Unmarshal(runs[0].Records[0], &first); err != nil {
+		return nil, "", err
+	}
+	return runs, first.Coverage.ConfigDigest, nil
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "c13peer:", err)
+	os.Exit(1)
+}

@@ -1,0 +1,776 @@
+package main
+
+// The source's self-tests (D6, P4-4-SB-R1 item 2). The node's end here is
+// the judge: a TLS 1.3 client written from C13's text, which reads every
+// frame the source sends with the product's decoder (contracts/netobs),
+// and keeps CH-10's order, CH-13's prior rule, CH-14's per-record checks
+// and CH-15's gaps itself. Each test has a control: the same check on the
+// source with the fault off, or with the node's message valid, which must
+// not show the fault. So a fault mode that put nothing on the wire, or a
+// check that passed anything, would fail here. Loopback only; no sensor,
+// node or device. Evidence class: CI-Linux and CI-Windows (ci.yml's go
+// jobs) and the rig job of a6-sensor-rig.yml, simulated.
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"otsec.local/otsec/contracts/netobs"
+)
+
+const (
+	testSensor = "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61"
+	otherUUID  = "00000000-0000-4000-8000-0000000000cc"
+	wait       = 5 * time.Second
+)
+
+func testRuns(t *testing.T) ([]*run, string) {
+	t.Helper()
+	runs, digest, err := loadRuns("testdata/runs-0.3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs, digest
+}
+
+// events records what a source did.
+type events struct {
+	mu  sync.Mutex
+	all []Event
+}
+
+func (e *events) add(ev map[string]any) {
+	e.mu.Lock()
+	e.all = append(e.all, ev)
+	e.mu.Unlock()
+}
+
+func (e *events) list() []Event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.all)
+}
+
+// closes waits for n close events and returns their reasons.
+func (e *events) closes(t *testing.T, n int) []string {
+	t.Helper()
+	end := time.Now().Add(wait)
+	for {
+		e.mu.Lock()
+		var out []string
+		for _, ev := range e.all {
+			if ev["event"] == "close" {
+				out = append(out, ev["reason"].(string))
+			}
+		}
+		e.mu.Unlock()
+		if len(out) >= n || time.Now().After(end) {
+			return out
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// startPeer runs a source on loopback for the node key of j.
+func startPeer(t *testing.T, j *judge, f Faults, mod func(*Config)) (*Peer, string, *events) {
+	t.Helper()
+	runs, digest := testRuns(t)
+	ev := &events{}
+	cfg := Config{SensorID: testSensor, Generation: 1, NodePin: j.pin, Runs: runs, Faults: f, Digest: digest,
+		PinnedBy: "console", BufferBytes: 1 << 31, Tick: 100 * time.Millisecond, Event: ev.add}
+	if mod != nil {
+		mod(&cfg)
+	}
+	p, err := NewPeer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go p.Accept(ctx, ln)
+	return p, ln.Addr().String(), ev
+}
+
+// judge is the node's end.
+type judge struct {
+	cert tls.Certificate
+	pin  string
+}
+
+func newJudge(t *testing.T) *judge {
+	t.Helper()
+	cert, err := selfSigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &judge{cert: cert, pin: pinOf(cert.Leaf)}
+}
+
+func (j *judge) dial(addr, peerPin string, timeout time.Duration) (*tls.Conn, error) {
+	raw, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return nil, err
+	}
+	c := tls.Client(raw, &tls.Config{
+		MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, NextProtos: []string{alpn},
+		SessionTicketsDisabled: true, InsecureSkipVerify: true, Certificates: []tls.Certificate{j.cert},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if cs.DidResume || cs.NegotiatedProtocol != alpn || len(cs.PeerCertificates) == 0 {
+				return errors.New("judge: not TLS 1.3 with the link's ALPN")
+			}
+			if pinOf(cs.PeerCertificates[0]) != peerPin {
+				return errors.New("judge: the sensor's key is not its pin")
+			}
+			return nil
+		},
+	})
+	_ = c.SetDeadline(time.Now().Add(timeout))
+	if err := c.Handshake(); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	_ = c.SetDeadline(time.Time{})
+	return c, nil
+}
+
+func writeJSON(w io.Writer, m any) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], uint32(len(b)))
+	_, err = w.Write(append(n[:], b...))
+	return err
+}
+
+func nodeHello(taken ...string) map[string]any {
+	m := map[string]any{"schema": nodeSchema, "type": "node-hello", "sensor_id": testSensor, "generation": "1"}
+	if len(taken) == 3 {
+		m["taken"] = map[string]any{"run_counter": taken[0], "run_id": taken[1], "seq": taken[2]}
+	}
+	return m
+}
+
+// seen is what the judge read on one connection.
+type seen struct {
+	hello      *netobs.SensorHello
+	helloRaw   map[string]any
+	helloAt    time.Time
+	ticks      []*netobs.Tick
+	seqs       []uint64
+	refused    map[string]int
+	gaps       uint64
+	undeclared uint64
+	taken      uint64
+	closed     string // peer, or the judge's own close reason: hello, binding, run, tick, frame-too-large, done, timeout
+}
+
+func (s *seen) has(n int) bool { return len(s.seqs) >= n }
+
+// session is one connection from the node's end: node-hello, then every
+// frame judged, an ack each time the taken position moves (ack false:
+// none), until the source closes, the judge closes for a fault, or stop
+// says done.
+func (j *judge) session(t *testing.T, addr, peerPin string, hello map[string]any, ack bool, stop func(*seen) bool) *seen {
+	t.Helper()
+	c, err := j.dial(addr, peerPin, wait)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer c.Close()
+	if err := writeJSON(c, hello); err != nil {
+		t.Fatal(err)
+	}
+	s := &seen{refused: map[string]int{}}
+	var last uint64
+	var prev *netobs.Tick
+	if tk, ok := hello["taken"].(map[string]any); ok {
+		last, _ = strconv.ParseUint(tk["seq"].(string), 10, 64)
+	}
+	end := time.Now().Add(wait)
+	for {
+		if stop != nil && stop(s) {
+			s.closed = "done"
+			return s
+		}
+		_ = c.SetReadDeadline(end)
+		b, err := netobs.ReadFrame(c)
+		switch {
+		case errors.Is(err, netobs.ErrFrameTooLarge):
+			s.closed = "frame-too-large"
+			return s
+		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+			s.closed = "peer"
+			return s
+		case err != nil:
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				s.closed = "timeout"
+			} else {
+				s.closed = "peer"
+			}
+			return s
+		}
+		moved := false
+		if s.hello == nil {
+			f, err := netobs.DecodeFromSensor(b)
+			if err != nil || f.Hello == nil {
+				s.closed = "hello"
+				return s
+			}
+			s.hello, s.helloAt = f.Hello, time.Now()
+			_ = json.Unmarshal(b, &s.helloRaw)
+			tk, resume := hello["taken"].(map[string]any)
+			resume = resume && tk["run_counter"] == f.Hello.RunCounter && tk["run_id"] == f.Hello.RunID
+			switch {
+			case f.Hello.SensorID != hello["sensor_id"] || f.Hello.Generation != hello["generation"]:
+				s.closed = "binding"
+				return s
+			case (f.Hello.Prior != nil) == resume: // CH-13: prior present on a resume, or absent on a new run
+				s.closed = "hello"
+				return s
+			}
+			if !resume {
+				last = 0
+			}
+			continue
+		}
+		f, err := netobs.DecodeFromSensorIn(b, s.hello.Schema)
+		switch {
+		case f.Type == netobs.TypeSensorHello:
+			s.closed = "hello"
+			return s
+		case f.Type == netobs.TypeTick:
+			tk := f.Tick
+			if err != nil || tk.SensorID != s.hello.SensorID || tk.RunID != s.hello.RunID || num(tk.SentSeq) > num(tk.NewestSeq) ||
+				prev != nil && (num(tk.NewestSeq) < num(prev.NewestSeq) || num(tk.SentSeq) < num(prev.SentSeq) ||
+					num(tk.DropsChannel) < num(prev.DropsChannel)) {
+				s.closed = "tick"
+				return s
+			}
+			prev = tk
+			s.ticks = append(s.ticks, tk)
+			if sent := num(tk.SentSeq); sent > last { // never received up to sent_seq: a gap (CH-15)
+				s.gaps += sent - last
+				last = sent
+				moved = true
+			}
+			if d := num(tk.DropsChannel); s.gaps > d {
+				s.undeclared = s.gaps - d
+			}
+		case err != nil:
+			s.refused[string(netobs.Codes(err)[0])]++
+		default:
+			runID, sensorID, seqStr := "", "", ""
+			if f.Heartbeat != nil {
+				runID, sensorID, seqStr = f.Heartbeat.RunID, f.Heartbeat.SensorID, f.Heartbeat.Seq
+			} else {
+				runID, sensorID, seqStr = f.Observation.RunID, f.Observation.SensorID, f.Observation.Seq
+			}
+			seq := num(seqStr)
+			switch {
+			case runID != s.hello.RunID:
+				s.closed = "run"
+				return s
+			case sensorID != s.hello.SensorID:
+				s.refused["sensor-id"]++
+				if seq > last {
+					last, moved = seq, true // L moves: no gap (S-1)
+				}
+			case seq <= last:
+				s.refused["duplicate"]++
+			default:
+				s.gaps += seq - last - 1
+				last, moved = seq, true
+				s.seqs = append(s.seqs, seq)
+			}
+		}
+		if moved && ack {
+			s.taken = last
+			a := map[string]any{"schema": nodeSchema, "type": "ack", "run_counter": s.hello.RunCounter,
+				"run_id": s.hello.RunID, "seq": strconv.FormatUint(last, 10)}
+			if err := writeJSON(c, a); err != nil {
+				s.closed = "peer"
+				return s
+			}
+		}
+	}
+}
+
+func upTo(n uint64) []uint64 {
+	out := []uint64{}
+	for i := uint64(1); i <= n; i++ {
+		out = append(out, i)
+	}
+	return out
+}
+
+// The source's records are C13 0.3 records: the product's decoder reads
+// each at 0.3, and each run's heartbeats follow one another. Control: a
+// record with one of 0.3's keys taken out is refused.
+func TestRunsDecodeAt03(t *testing.T) {
+	runs, _ := testRuns(t)
+	n := 0
+	for _, r := range runs {
+		var prev *netobs.Heartbeat
+		for i, b := range r.Records {
+			f, err := netobs.DecodeFromSensorIn(b, netobs.Identifier03)
+			if err != nil {
+				t.Fatalf("run %d record %d: %v", r.Counter, i+1, err)
+			}
+			if f.Heartbeat != nil {
+				if prev != nil {
+					if err := f.Heartbeat.Follows(prev); err != nil {
+						t.Fatalf("run %d heartbeat %d: %v", r.Counter, i+1, err)
+					}
+				}
+				prev = f.Heartbeat
+			}
+			n++
+		}
+	}
+	t.Logf("MEASURED %d runs, %d records, every one read at 0.3 by contracts/netobs", len(runs), n)
+	for _, cut := range []string{"orig_payload", "rexmit_inconsistent"} {
+		var end map[string]any
+		for _, b := range runs[0].Records {
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			if fl, ok := m["flow"].(map[string]any); ok && fl["phase"] == "end" {
+				end = m
+			}
+		}
+		delete(end["flow"].(map[string]any), cut)
+		b, _ := json.Marshal(end)
+		_, err := netobs.DecodeFromSensorIn(b, netobs.Identifier03)
+		t.Logf("CONTROL a TCP end without %s: refused: %v", cut, err)
+		if err == nil {
+			t.Fatalf("an end without %s was read at 0.3", cut)
+		}
+	}
+}
+
+// Four runs are four connections (C13 0.2 §15, "Changes owed to the
+// rig"): each opens with prior, carries its run's records once and in
+// order, and the three old runs close with run-complete at their last
+// ack; the current run stays open. Control: a node that sends no ack
+// gets no run-complete.
+func TestFourRunsFourConnections(t *testing.T) {
+	j := newJudge(t)
+	p, addr, ev := startPeer(t, j, Faults{}, nil)
+	runs, _ := testRuns(t)
+	hello := nodeHello()
+	for i, r := range runs {
+		s := j.session(t, addr, p.Pin, hello, true, func(s *seen) bool { return r.Current && s.has(len(r.Records)) && len(s.ticks) >= 2 })
+		want := "peer"
+		if r.Current {
+			want = "done"
+		}
+		if s.hello == nil || s.hello.RunCounter != strconv.Itoa(i+1) || s.hello.Prior == nil || s.hello.Prior.RunsSkipped != "0" ||
+			!slices.Equal(s.seqs, upTo(uint64(len(r.Records)))) || len(s.refused) != 0 || s.gaps != 0 || s.closed != want {
+			t.Fatalf("run %d: hello %+v, seqs %v, refused %v, gaps %d, closed %s", i+1, s.hello, s.seqs, s.refused, s.gaps, s.closed)
+		}
+		hello = nodeHello(s.hello.RunCounter, s.hello.RunID, strconv.FormatUint(s.taken, 10))
+	}
+	closes, _ := p.Counts()
+	got := ev.closes(t, 4)
+	t.Logf("MEASURED four runs: closes %v, counted %v", got, closes)
+	if closes["run-complete"] != 3 {
+		t.Fatalf("run-complete closes: %v", closes)
+	}
+
+	j2 := newJudge(t)
+	p2, addr2, _ := startPeer(t, j2, Faults{}, nil)
+	s := j2.session(t, addr2, p2.Pin, nodeHello(), false, func(s *seen) bool { return s.has(len(runs[0].Records)) && len(s.ticks) >= 3 })
+	closes, _ = p2.Counts()
+	t.Logf("CONTROL no ack: the judge closed %s after %d records, run-complete closes %d", s.closed, len(s.seqs), closes["run-complete"])
+	if s.closed != "done" || closes["run-complete"] != 0 {
+		t.Fatalf("run-complete without an ack: %s, %v", s.closed, closes)
+	}
+}
+
+// A resume (CH-6, CH-16): the run named in taken from taken.seq + 1, with
+// no prior. A taken.seq above the run's newest is not applied and is
+// counted, and the true hello is sent (H-4). Control: the same run taken
+// at a seq it holds is applied.
+func TestResumeAndTakenAhead(t *testing.T) {
+	j := newJudge(t)
+	p, addr, _ := startPeer(t, j, Faults{}, nil)
+	runs, _ := testRuns(t)
+	s := j.session(t, addr, p.Pin, nodeHello(), true, nil)
+	r2 := j.session(t, addr, p.Pin, nodeHello("1", runs[0].RunID, s.hello.NewestSeq), true, func(s *seen) bool { return s.has(3) })
+	if r2.hello.RunCounter != "2" || r2.taken != 3 {
+		t.Fatalf("second connection: %+v, taken %d", r2.hello, r2.taken)
+	}
+	r3 := j.session(t, addr, p.Pin, nodeHello("2", runs[1].RunID, "3"), true, func(s *seen) bool { return s.has(len(runs[1].Records) - 3) })
+	t.Logf("MEASURED resume: run %s first_seq %s, prior %v, seqs %v", r3.hello.RunCounter, r3.hello.FirstSeq, r3.hello.Prior, r3.seqs)
+	if r3.hello.RunCounter != "2" || r3.hello.FirstSeq != "4" || r3.hello.Prior != nil || r3.seqs[0] != 4 {
+		t.Fatalf("resume: %+v %v", r3.hello, r3.seqs)
+	}
+
+	for _, tc := range []struct {
+		seq, first string
+		ahead      uint64
+	}{{"99", "1", 1}, {"3", "4", 0}} {
+		jj := newJudge(t)
+		pp, aa, _ := startPeer(t, jj, Faults{}, nil)
+		s := jj.session(t, aa, pp.Pin, nodeHello("1", runs[0].RunID, tc.seq), true, func(s *seen) bool { return s.hello != nil })
+		_, ahead := pp.Counts()
+		t.Logf("taken.seq %s on run 1 of %d records: hello first_seq %s, taken_ahead %d", tc.seq, len(runs[0].Records), s.hello.FirstSeq, ahead)
+		if s.hello.FirstSeq != tc.first || ahead != tc.ahead || s.hello.Prior != nil {
+			t.Fatalf("taken.seq %s: %+v, taken_ahead %d", tc.seq, s.hello, ahead)
+		}
+	}
+}
+
+// Each fault mode puts its fault on the wire, where the node's end sees
+// it; control: the same session with the fault off does not show it. The
+// source holds its current run alone, so the connection stays open past
+// the run's last record (an old run closes at its last ack), except for
+// S-5's case, which is about an old run's last entry.
+func TestFaultsOnTheWire(t *testing.T) {
+	runs, _ := testRuns(t)
+	n := uint64(len(runs[len(runs)-1].Records))
+	old := uint64(len(runs[0].Records))
+	lastSeq := strconv.FormatUint(old, 10)
+	badSpan := []any{map[string]any{"from_utc": "2026-12-01T00:00:01Z", "to_utc": "2026-12-01T00:00:00Z"}}
+	all := func(s *seen) bool { return s.has(int(n)) && len(s.ticks) >= 2 }
+	allBut1 := func(s *seen) bool { return s.has(int(n)-1) && len(s.ticks) >= 2 }
+	fieldIs := func(k string, v any) func(*seen) bool {
+		return func(s *seen) bool {
+			got, ok := s.helloRaw[k]
+			return s.hello != nil && ok == (v != nil) && fmt.Sprint(got) == fmt.Sprint(v)
+		}
+	}
+	closed := func(r string) func(*seen) bool { return func(s *seen) bool { return s.closed == r } }
+	for _, tc := range []struct {
+		name  string
+		row   string
+		f     Faults
+		stop  func(*seen) bool
+		found func(*seen) bool
+	}{
+		{"hello sensor_id", "H-1 binding", Faults{Hello: map[string]any{"sensor_id": otherUUID}}, nil, closed("binding")},
+		{"hello generation", "H-1 binding", Faults{Hello: map[string]any{"generation": "2"}}, nil, closed("binding")},
+		{"not a hello", "H-1 hello", Faults{HelloRaw: `{"schema":"otsec.netobs/0.3","type":"sensor-hello"}`}, nil, closed("hello")},
+		{"a tick before the hello", "CH-10", Faults{BeforeHello: true}, nil, closed("hello")},
+		{"a second hello", "CH-10", Faults{SecondHello: true}, nil, closed("hello")},
+		{"no prior on a new run", "H-1 hello", Faults{Hello: map[string]any{"prior": nil}}, nil, closed("hello")},
+		{"run_counter stated", "H-1 run-regressed", Faults{Hello: map[string]any{"run_counter": "9"}}, all, fieldIs("run_counter", "9")},
+		{"run_id stated", "H-1 run-forked", Faults{Hello: map[string]any{"run_id": otherUUID}}, all, fieldIs("run_id", otherUUID)},
+		{"pinned_by stated", "H-1 pinned_by", Faults{Hello: map[string]any{"pinned_by": "signature"}}, all, fieldIs("pinned_by", "signature")},
+		{"a small buffer", "B-6", Faults{Hello: map[string]any{"buffer_bytes": "16777216"}}, all, fieldIs("buffer_bytes", "16777216")},
+		{"a record of another run", "S-1 run", Faults{Records: map[string]string{"2": "other-run"}}, all, closed("run")},
+		{"a record of another sensor", "S-1 sensor-id", Faults{Records: map[string]string{"2": "other-sensor"}}, allBut1,
+			func(s *seen) bool { return s.refused["sensor-id"] == 1 && s.gaps == 0 && s.closed == "done" }},
+		{"a duplicate", "S-1 duplicate", Faults{Records: map[string]string{"2": "duplicate"}}, all,
+			func(s *seen) bool { return s.refused["duplicate"] == 1 && slices.Equal(s.seqs, upTo(n)) }},
+		{"a gap not declared", "S-1, S-2", Faults{Records: map[string]string{"2": "skip"}}, allBut1,
+			func(s *seen) bool { return s.gaps == 1 && s.undeclared == 1 }},
+		{"a gap declared", "S-2", Faults{Records: map[string]string{"2": "evicted"}}, allBut1,
+			func(s *seen) bool { return s.gaps == 1 && s.undeclared == 0 }},
+		{"the last entry unreadable", "S-5", Faults{Records: map[string]string{lastSeq: "unreadable"}}, nil,
+			func(s *seen) bool { return s.gaps == 1 && s.undeclared == 0 && s.closed == "peer" && s.taken == old }},
+		{"bytes that are no record", "S-5 decode", Faults{Records: map[string]string{"2": "decode"}}, allBut1,
+			func(s *seen) bool { return s.refused["decode"] == 1 }},
+		{"a frame above 64 KiB", "M-2", Faults{Records: map[string]string{"2": "too-large"}}, all, closed("frame-too-large")},
+		{"drops_channel falls", "S-2 tick", Faults{Records: map[string]string{"2": "evicted"},
+			Ticks: map[string]map[string]any{"3": {"drops_channel": "0"}}},
+			func(s *seen) bool { return s.has(int(n)-1) && len(s.ticks) >= 3 }, closed("tick")},
+		{"newest_seq falls", "CH-8 tick", Faults{Ticks: map[string]map[string]any{"2": {"newest_seq": "0"}}}, all, closed("tick")},
+		{"a span backwards", "S-9 tick", Faults{Ticks: map[string]map[string]any{"2": {"lost": badSpan}}}, all, closed("tick")},
+		{"a tick of another sensor", "CH-8", Faults{Ticks: map[string]map[string]any{"2": {"sensor_id": otherUUID}}}, all, closed("tick")},
+		{"a clean close after the hello", "§1.9 item 8 (h)", Faults{CloseAfterHello: true}, nil,
+			func(s *seen) bool { return s.closed == "peer" && s.hello != nil && len(s.seqs) == 0 }},
+		{"the clock 5 s behind", "T-2", Faults{ClockOffset: "-5s"}, all, func(s *seen) bool {
+			at, err := time.Parse(time.RFC3339Nano, s.hello.SensorUTC)
+			return err == nil && s.helloAt.Sub(at) > 4*time.Second && s.helloAt.Sub(at) < 6*time.Second
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current := func(c *Config) {
+				if tc.name != "the last entry unreadable" {
+					c.Runs = c.Runs[len(c.Runs)-1:]
+				}
+			}
+			stop := tc.stop
+			if stop == nil && tc.name != "the last entry unreadable" {
+				stop = all // the current run stays open: stop once it has all been read
+			}
+			j := newJudge(t)
+			p, addr, _ := startPeer(t, j, tc.f, current)
+			s := j.session(t, addr, p.Pin, nodeHello(), true, stop)
+			jc := newJudge(t)
+			pc, addrc, _ := startPeer(t, jc, Faults{}, current)
+			c := jc.session(t, addrc, pc.Pin, nodeHello(), true, stop)
+			t.Logf("MEASURED %s (%s): closed %s, seqs %v, refused %v, gaps %d, undeclared %d", tc.name, tc.row, s.closed, s.seqs,
+				s.refused, s.gaps, s.undeclared)
+			t.Logf("CONTROL the same without the fault: closed %s, refused %v, gaps %d: found %v", c.closed, c.refused, c.gaps, tc.found(c))
+			if !tc.found(s) {
+				t.Fatalf("%s: the fault was not seen on the wire", tc.name)
+			}
+			if tc.found(c) {
+				t.Fatalf("%s: the check finds the fault on a source without it", tc.name)
+			}
+		})
+	}
+}
+
+// The ticks' spacing as a fault: TickEvery replaces the interval.
+// Control: with an interval of an hour, only the tick after the hello.
+func TestTickEvery(t *testing.T) {
+	for _, tc := range []struct {
+		every string
+		many  bool
+	}{{"50ms", true}, {"", false}} {
+		j := newJudge(t)
+		p, addr, _ := startPeer(t, j, Faults{TickEvery: tc.every}, func(c *Config) { c.Tick = time.Hour })
+		c, err := j.dial(addr, p.Pin, wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = writeJSON(c, nodeHello())
+		ticks := 0
+		_ = c.SetReadDeadline(time.Now().Add(600 * time.Millisecond))
+		for {
+			b, err := netobs.ReadFrame(c)
+			if err != nil {
+				break
+			}
+			if f, _ := netobs.DecodeFromSensor(b); f != nil && f.Type == netobs.TypeTick {
+				ticks++
+			}
+		}
+		_ = c.Close()
+		t.Logf("tick_every %q: %d ticks in 600 ms", tc.every, ticks)
+		if (ticks >= 4) != tc.many {
+			t.Fatalf("tick_every %q: %d ticks", tc.every, ticks)
+		}
+	}
+}
+
+// The agent closes for the node's faults with its own reasons (CH-5,
+// CH-6, CH-9, CH-10, CH-2; A-1). Control: valid acks, and an ack of
+// first_seq - 1 on a resume with nothing to send, close nothing.
+func TestAgentClosesForTheNodesFaults(t *testing.T) {
+	runs, _ := testRuns(t)
+	ack := func(rc, id, seq string) map[string]any {
+		return map[string]any{"schema": nodeSchema, "type": "ack", "run_counter": rc, "run_id": id, "seq": seq}
+	}
+	id1 := runs[0].RunID
+	big := map[string]any{"schema": nodeSchema, "type": "ack", "run_counter": "1", "run_id": id1, "seq": "1",
+		"pad": string(bytes.Repeat([]byte("x"), maxNodeMessage))}
+	withExtra := ack("1", id1, "1")
+	withExtra["extra"] = "x"
+	for _, tc := range []struct {
+		name   string
+		first  map[string]any
+		after  []map[string]any
+		reason string
+	}{
+		{"node-hello of another sensor", map[string]any{"schema": nodeSchema, "type": "node-hello", "sensor_id": otherUUID,
+			"generation": "1"}, nil, "binding"},
+		{"node-hello of another generation", map[string]any{"schema": nodeSchema, "type": "node-hello", "sensor_id": testSensor,
+			"generation": "2"}, nil, "binding"},
+		{"an ack first", ack("1", id1, "0"), nil, "node-hello"},
+		{"a second node-hello", nodeHello(), []map[string]any{nodeHello()}, "node-hello"},
+		{"an ack for another run", nodeHello(), []map[string]any{ack("2", runs[1].RunID, "1")}, "ack"},
+		{"an ack below the last", nodeHello(), []map[string]any{ack("1", id1, "3"), ack("1", id1, "2")}, "ack"},
+		{"an ack above what was sent", nodeHello(), []map[string]any{ack("1", id1, "999")}, "ack"},
+		{"a type outside the set", nodeHello(), []map[string]any{{"schema": nodeSchema, "type": "alert"}}, "type"},
+		{"a field not listed", nodeHello(), []map[string]any{withExtra}, "type"},
+		{"a frame above 1 KiB", nodeHello(), []map[string]any{big}, "frame-too-large"},
+		{"control: valid acks", nodeHello(), []map[string]any{ack("1", id1, "2"), ack("1", id1, "2"), ack("1", id1, "3")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newJudge(t)
+			p, addr, ev := startPeer(t, j, Faults{}, nil)
+			c, err := j.dial(addr, p.Pin, wait)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			_ = writeJSON(c, tc.first)
+			if tc.after != nil {
+				_ = c.SetReadDeadline(time.Now().Add(wait))
+				if _, err := netobs.ReadFrame(c); err != nil {
+					t.Fatalf("no hello: %v", err)
+				}
+				time.Sleep(100 * time.Millisecond) // the records are sent: sent_seq is the run's newest
+				for _, m := range tc.after {
+					_ = writeJSON(c, m)
+				}
+			}
+			if tc.reason == "" {
+				time.Sleep(500 * time.Millisecond)
+				closes, _ := p.Counts()
+				t.Logf("CONTROL valid acks: closes %v", closes)
+				if len(closes) != 0 {
+					t.Fatalf("closed on valid acks: %v", closes)
+				}
+				return
+			}
+			got := ev.closes(t, 1)
+			t.Logf("MEASURED %s: the source closed %v", tc.name, got)
+			if !slices.Equal(got, []string{tc.reason}) {
+				t.Fatalf("%s: closes %v, want %s", tc.name, got, tc.reason)
+			}
+		})
+	}
+
+	// A-1's last leg: a peer holding only its current run, taken whole: a
+	// resume with nothing to send, and an ack of first_seq - 1.
+	j := newJudge(t)
+	cur := runs[len(runs)-1]
+	p, addr, _ := startPeer(t, j, Faults{}, func(c *Config) { c.Runs = c.Runs[len(c.Runs)-1:] })
+	newest := strconv.Itoa(len(cur.Records))
+	c, err := j.dial(addr, p.Pin, wait)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = writeJSON(c, nodeHello("4", cur.RunID, newest))
+	_ = c.SetReadDeadline(time.Now().Add(wait))
+	b, _ := netobs.ReadFrame(c)
+	_ = writeJSON(c, ack("4", cur.RunID, newest))
+	time.Sleep(300 * time.Millisecond)
+	closes, _ := p.Counts()
+	t.Logf("MEASURED an ack of first_seq - 1 on a resume with nothing to send: hello %s; closes %v", b, closes)
+	if len(closes) != 0 {
+		t.Fatalf("closed: %v", closes)
+	}
+}
+
+// StopReading: after node-hello the source reads nothing, so the node's
+// writes block (D4-136 item 3.4's end that does not read). Control: the
+// same writes to a source that reads go through.
+func TestStopReading(t *testing.T) {
+	runs, _ := testRuns(t)
+	for _, stop := range []bool{true, false} {
+		j := newJudge(t)
+		p, addr, _ := startPeer(t, j, Faults{StopReading: stop}, nil)
+		c, err := j.dial(addr, p.Pin, wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = writeJSON(c, nodeHello())
+		_ = c.SetReadDeadline(time.Now().Add(wait))
+		if _, err := netobs.ReadFrame(c); err != nil {
+			t.Fatal(err)
+		}
+		// Equal acks of 0 change nothing (CH-9), and an agent reads them all.
+		frame, _ := json.Marshal(map[string]any{"schema": nodeSchema, "type": "ack", "run_counter": "1", "run_id": runs[0].RunID, "seq": "0"})
+		var one bytes.Buffer
+		_ = binary.Write(&one, binary.BigEndian, uint32(len(frame)))
+		one.Write(frame)
+		chunk := bytes.Repeat(one.Bytes(), 1000)
+		written, blocked := 0, false
+		for written < 64<<20 {
+			_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			if _, err := c.Write(chunk); err != nil {
+				blocked = true
+				break
+			}
+			written += len(chunk)
+			if !stop && written >= 2<<20 {
+				break
+			}
+		}
+		_ = c.Close()
+		t.Logf("stop_reading %v: the node's writes blocked %v after %d octets", stop, blocked, written)
+		if blocked != stop {
+			t.Fatalf("stop_reading %v: blocked %v after %d octets", stop, blocked, written)
+		}
+	}
+}
+
+// NeverTLS accepts TCP and never speaks: the node's handshake ends at its
+// own timeout, after the address accepted (SL-T23 (b)). Control: the
+// source's handshake completes in the same time.
+func TestNeverTLS(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ev := &events{}
+	go NeverTLS(ctx, ln, ev.add)
+	j := newJudge(t)
+	start := time.Now()
+	_, err = j.dial(ln.Addr().String(), "sha256:none", time.Second)
+	took := time.Since(start)
+	var ne net.Error
+	got := ev.list()
+	t.Logf("MEASURED never TLS: the handshake ended after %v with %v; events %v", took.Round(time.Millisecond), err, got)
+	if !errors.As(err, &ne) || !ne.Timeout() || len(got) == 0 || got[0]["event"] != "accept" {
+		t.Fatalf("never TLS: %v, %v", err, got)
+	}
+	p, addr, _ := startPeer(t, j, Faults{}, nil)
+	c, err := j.dial(addr, p.Pin, time.Second)
+	t.Logf("CONTROL the source: handshake %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+}
+
+// The pins (CH-1): a node whose key is not the source's -node-pin is
+// refused at the handshake and counted; a source whose key is not the
+// pin the node holds is refused by the node's end. Control: the right
+// keys complete.
+func TestPins(t *testing.T) {
+	j, other := newJudge(t), newJudge(t)
+	p, addr, ev := startPeer(t, j, Faults{}, nil)
+	c, err := other.dial(addr, p.Pin, wait)
+	if err == nil {
+		_ = writeJSON(c, nodeHello())
+		_ = c.SetReadDeadline(time.Now().Add(wait))
+		_, err = netobs.ReadFrame(c)
+		_ = c.Close()
+	}
+	got := ev.closes(t, 1)
+	t.Logf("MEASURED another node key: %v; the source closed %v", err, got)
+	if err == nil || !slices.Equal(got, []string{"handshake"}) {
+		t.Fatalf("another node key: %v, %v", err, got)
+	}
+	if _, err := j.dial(addr, other.pin, wait); err == nil {
+		t.Fatal("the node's end took a source whose key is not its pin")
+	}
+	c, err = j.dial(addr, p.Pin, wait)
+	t.Logf("CONTROL the right keys: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+}
+
+// The committed runs file is c13_runs.py's output; the Python test pins
+// it to the generator. Here: it exists and holds four runs.
+func TestRunsFileHoldsFourRuns(t *testing.T) {
+	b, err := os.ReadFile("testdata/runs-0.3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runs []*run
+	if err := json.Unmarshal(b, &runs); err != nil || len(runs) != 4 || !runs[3].Current || runs[2].Current {
+		t.Fatalf("%v, %d runs", err, len(runs))
+	}
+}

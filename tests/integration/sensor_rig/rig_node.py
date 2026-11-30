@@ -14,6 +14,14 @@ namespace's own.
     tap0 ========== mon0                             lo: the slice
     tap1 ========== mon1   lnk0 198.51.100.2 ====== lnk1 198.51.100.1
 
+The link's faults (item 2) are on the link alone, at both of its ends:
+`cut()` takes the sensor's end down, so the node's end loses its carrier;
+`stall(s)` holds every packet s seconds each way with netem's delay, the
+link up and nothing lost; `drop()` drops every packet each way with
+netem's loss; `clear()` ends any of them. netem sits in the queueing layer
+at each end's egress, so a packet it drops never reaches that end's
+packet taps either.
+
 The node's namespace has no route but the link's, so nothing it sends can
 reach the runner's network. IPv6 is off on the link, so the link carries
 only what the two ends send over IPv4. Forwarding is off in every
@@ -27,7 +35,7 @@ import os
 import subprocess
 import time
 
-from rig_netns import in_ns, sh, sysctl
+from rig_netns import in_ns, need, sh, sysctl
 
 LINK_SENSOR, LINK_NODE = "lnk0", "lnk1"
 SENSOR_ADDR, NODE_ADDR = "198.51.100.2", "198.51.100.1"  # TEST-NET-2
@@ -70,6 +78,30 @@ class NodeNamespace:
     def __exit__(self, *exc):
         # The pair goes with the namespace, lnk0 with it.
         subprocess.run(["ip", "netns", "del", self.name], capture_output=True)
+
+    def ends(self):
+        return ((self.rig.sensor_ns, LINK_SENSOR), (self.name, LINK_NODE))
+
+    def cut(self):
+        sh("ip", "-n", self.rig.sensor_ns, "link", "set", LINK_SENSOR, "down")
+
+    def stall(self, seconds):
+        for ns, dev in self.ends():
+            need("tc", "-n", ns, "qdisc", "replace", "dev", dev, "root", "netem", "delay", f"{round(seconds * 1000)}ms")
+
+    def drop(self):
+        for ns, dev in self.ends():
+            need("tc", "-n", ns, "qdisc", "replace", "dev", dev, "root", "netem", "loss", "100%")
+
+    def clear(self):
+        for ns, dev in self.ends():
+            subprocess.run(["tc", "-n", ns, "qdisc", "del", "dev", dev, "root"], capture_output=True)
+        sh("ip", "-n", self.rig.sensor_ns, "link", "set", LINK_SENSOR, "up")
+        deadline = time.monotonic() + 5
+        while "LOWER_UP" not in sh("ip", "-n", self.name, "link", "show", LINK_NODE):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{LINK_NODE} never came back up")
+            time.sleep(0.02)
 
     def inside(self):
         """A context in which this thread, and every process it starts, is
