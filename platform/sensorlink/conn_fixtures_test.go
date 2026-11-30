@@ -127,9 +127,18 @@ type cursorStore struct {
 	s        netStore
 	mu       sync.Mutex
 	failSave int
+	// failRead fails that many reads, as a database busy at a start is.
+	failRead int
 }
 
 func (c *cursorStore) SourceCursor(ctx context.Context) ([]byte, error) {
+	c.mu.Lock()
+	if c.failRead > 0 {
+		c.failRead--
+		c.mu.Unlock()
+		return nil, errors.New("test: the database is busy")
+	}
+	c.mu.Unlock()
 	defer timed(c.s.name, time.Now())
 	return c.s.db.SourceCursor(ctx, obsStream)
 }

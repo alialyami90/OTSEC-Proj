@@ -167,7 +167,8 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 // sensor database lost where a position existed"): nil when there is no
 // copy, or when the copy is from below began, the generation at which the
 // position began, which reads as none (SL-R6). A copy at began is the
-// position: a new enrolment's own run.
+// position: a new enrolment's own run. Status names each copy it returns
+// (Health.nameCopy).
 func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
 	if cur != nil && !firstCursor(cur) || l.opt.Health == nil {
 		return nil
@@ -176,6 +177,7 @@ func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
 	if c == nil || (c.Generation < began || copyAtBeganNone && c.Generation == began) && !copyAnyGen {
 		return nil
 	}
+	l.opt.Health.nameCopy(c)
 	return c
 }
 

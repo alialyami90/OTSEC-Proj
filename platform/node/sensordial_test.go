@@ -55,9 +55,18 @@ type dialEnd struct {
 	onAccept func()
 	mu       sync.Mutex
 	open     []net.Conn
+	// script, when set, runs on each connection after the handshake, with
+	// its accept number from 1, in place of the one byte (P4-4-DE PR
+	// 6c-2: the sensor's end of a hello). seen is the pin of the key the
+	// node offered at the last handshake (NK-4). dropped, while set, closes
+	// each connection at once, as drop does.
+	script  func(n int32, c *tls.Conn)
+	seen    atomic.Pointer[string]
+	dropped atomic.Bool
 }
 
-func newDialEnd(t *testing.T, drop bool) *dialEnd {
+// endCert makes a sensor's end's key and its certificate's TLS config.
+func endCert(t *testing.T) (*tls.Config, string) {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -72,13 +81,28 @@ func newDialEnd(t *testing.T, drop bool) *dialEnd {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sensorlink.ALPN}, ClientAuth: tls.RequireAnyClientCert,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}}}, sensorlink.PinOf(leaf)
+}
+
+// rekey gives the sensor's end a new key at the same address, as a rekey's
+// new host does, and returns its pin.
+func (s *dialEnd) rekey(t *testing.T) string {
+	cfg, pin := endCert(t)
+	s.mu.Lock()
+	s.cfg, s.pin = cfg, pin
+	s.mu.Unlock()
+	return pin
+}
+
+func newDialEnd(t *testing.T, drop bool) *dialEnd {
+	t.Helper()
+	cfg, pin := endCert(t)
 	ln, err := net.Listen("tcp", dialEndHost+":0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &dialEnd{ln: ln, pin: sensorlink.PinOf(leaf), drop: drop,
-		cfg: &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sensorlink.ALPN}, ClientAuth: tls.RequireAnyClientCert,
-			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}}}}
+	s := &dialEnd{ln: ln, pin: pin, drop: drop, cfg: cfg}
 	t.Cleanup(func() {
 		_ = ln.Close()
 		s.mu.Lock()
@@ -93,22 +117,32 @@ func newDialEnd(t *testing.T, drop bool) *dialEnd {
 			if err != nil {
 				return
 			}
-			s.n.Add(1)
+			n := s.n.Add(1)
 			if s.onAccept != nil {
 				s.onAccept()
 			}
-			if s.drop {
+			if s.drop || s.dropped.Load() {
 				_ = c.Close()
 				continue
 			}
 			s.mu.Lock()
 			s.open = append(s.open, c)
+			cfg := s.cfg
 			s.mu.Unlock()
 			go func() {
-				tc := tls.Server(c, s.cfg)
-				if tc.Handshake() == nil {
-					_, _ = tc.Write([]byte{1})
+				tc := tls.Server(c, cfg)
+				if tc.Handshake() != nil {
+					return
 				}
+				if cs := tc.ConnectionState(); len(cs.PeerCertificates) > 0 {
+					p := sensorlink.PinOf(cs.PeerCertificates[0])
+					s.seen.Store(&p)
+				}
+				if s.script != nil {
+					s.script(n, tc)
+					return
+				}
+				_, _ = tc.Write([]byte{1})
 			}()
 		}
 	}()
@@ -143,6 +177,14 @@ type dialLink struct {
 	// sleeps counts the dialer's back-off sleeps: each follows an attempt,
 	// so a test waits on it for the dialer's progress, never on a time.
 	sleeps atomic.Int64
+	// en, closes and hellos are serveHellos' (sensordial6c2_test.go): the
+	// enrolment its serve function hands the link, the close reasons, and
+	// whether it is set.
+	en     atomic.Pointer[sensorlink.Enrolment]
+	closes chan string
+	hellos bool
+	// hsink, when set, is the health's sink in place of sink.
+	hsink sensorlink.HealthSink
 }
 
 func (d *dialLink) sid() string {
@@ -181,7 +223,11 @@ func (d *dialLink) make() {
 	} else {
 		d.file = sensorlink.OpenRunFile(d.path)
 	}
-	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: id, Sink: d.sink, Monotonic: r.opt.Mono,
+	var sink sensorlink.HealthSink = d.sink
+	if d.hsink != nil {
+		sink = d.hsink
+	}
+	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: id, Sink: sink, Monotonic: r.opt.Mono,
 		Now: func() time.Time { return time.Now().UTC() }, Raise: func(string, string) {}, File: d.file})
 	stream := NetObservationStream(id)
 	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: id, EvidenceClass: asset.Simulated, OutageHours: 1,

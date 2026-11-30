@@ -77,6 +77,20 @@ type sensorDial struct {
 var dialAnyState, dialEntryUnchecked, dialPositionUnchecked, dialAddrAtDialOff, dialNoKeyCheck bool
 var dialStateUnchecked, dialRevokedUnchecked, dialEntryAddrOnly bool
 
+// Test seams of P4-4-DE PR 6c-2, each false in the node: dialLimitUnchecked
+// dials without SL-30's count (RunFile.BeforeDial); dialLimitNoAlarm raises
+// no sensor-dial-limit; dialCountWithEntry begins the pair's count afresh
+// at each dialer made, as a count kept with the entry does (SL-T23 (j));
+// dialUnlistedAsNew lists the entry's pair at no dial when the run file
+// does not list it, as a new node's file reads (V-9's re-arm leg);
+// dialUnderFile dials on sensors.json before a fold has read the audit
+// stream (TestSensorUnreadAtStartDialsNothing); dialDBExistsLive takes a
+// readable sensor database with no enrolment for a live enrolment of
+// generation 1 at the entry (SL-T23 (r) case 3); dialOtherKey dials with
+// the test's ctlKey whether or not the link key has loaded (NK-4).
+var dialLimitUnchecked, dialLimitNoAlarm, dialCountWithEntry, dialUnlistedAsNew bool
+var dialUnderFile, dialDBExistsLive, dialOtherKey bool
+
 // decideKeepsTarget is a test seam, false in the node: a revocation or an
 // enrolment decided leaves the dialer's target set until the next full step
 // (D3's B1 on #830). failKeepsDials, false too, is a sensor-failed that
@@ -142,13 +156,18 @@ func (r *Runtime) dialTarget(ctx context.Context, id string, sd *sensorDial) (*s
 	st := m.sstate
 	// unknownFor holds byRecord; for any other cause it holds only with no
 	// enrolment of id, which the check below refuses too.
-	if !dialAnyState && (st == nil || !st.loaded || !st.read || st.unknownFor(id)) {
+	if !dialAnyState && (st == nil || !st.loaded || !st.read && !dialUnderFile || st.unknownFor(id)) {
 		return nil, "the sensor state is not read, or is unknown"
 	}
 	if st == nil {
 		return nil, "the sensor state is not read"
 	}
 	e := st.file.Sensors[id]
+	if e == nil && dialDBExistsLive {
+		if l := m.slinks[id]; l != nil && l.PositionRead(ctx) == nil {
+			return &sensorlink.DialTarget{SensorID: id, Generation: 1, Addr: sd.addr, Pin: sd.pin}, ""
+		}
+	}
 	if e == nil {
 		return nil, "no enrolment"
 	}
@@ -200,11 +219,16 @@ func (st *sensorState) dialLive(id string, e *sensorEnrolment) bool {
 func (r *Runtime) startDialer(id string, sd *sensorDial) {
 	m := r.smgr
 	key := m.linkKey
-	if dialNoKeyCheck && key == nil {
+	if dialNoKeyCheck && key == nil || dialOtherKey {
 		key = sd.ctlKey
 	}
 	if sd.d != nil || key == nil || sd.serve == nil {
 		return
+	}
+	if sd.file != nil && (dialCountWithEntry || dialUnlistedAsNew) {
+		if _, listed, _ := sd.file.Dials(sd.addr, sd.pin); dialCountWithEntry || !listed {
+			_ = sd.file.RearmGrant(m.dialCtx, id, sd.addr, sd.pin)
+		}
 	}
 	d, err := sensorlink.NewDialer(sensorlink.DialConfig{Key: key, Target: &sd.target, BeforeDial: r.beforeDial(id, sd),
 		Serve: sd.serve, Link: m.slinks[id], Sleep: sd.sleep})
@@ -234,11 +258,14 @@ func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context
 		if sd.file == nil || l == nil {
 			return errors.New("node: no run file or no link for the sensor")
 		}
+		if dialLimitUnchecked {
+			return nil
+		}
 		err := sd.file.BeforeDial(ctx, l, t)
 		switch {
 		case err == nil:
 			sd.limit.Store(false)
-		case sd.limit.CompareAndSwap(false, true):
+		case sd.limit.CompareAndSwap(false, true) && !dialLimitNoAlarm:
 			r.opt.Status.Raise("", sensorlink.AlarmDialLimit, fmt.Sprintf("sensor %s: no dial to %s until an administrator re-arms it: %v", id, t.Addr, err))
 		}
 		return err

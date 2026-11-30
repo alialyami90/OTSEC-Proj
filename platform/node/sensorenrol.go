@@ -840,6 +840,13 @@ func (r *Runtime) decideEnrol(ctx context.Context, d sensorDecision) adminPart {
 // sensor_id's enrolment names it.
 var enrolPairAlwaysCreated bool
 
+// Test seams of step 3 (P4-4-DE PR 6c-2), each false in the node:
+// enrolNoFirstCursor saves no first cursor, so the database is created only
+// at the first dial (SL-T23 (r) case 1's control; D6's accepted survivor on
+// #830); enrolRenewCreates lists the pair for a renew too (D6's accepted
+// survivor on #830, "a renew that creates a pair").
+var enrolNoFirstCursor, enrolRenewCreates bool
+
 // enrolStep3 is "Enrolment" step 3 (section 1.3; SL-30), before the
 // succeeded sensor.enrolled: the sensor's first cursor, when its database
 // holds none, after the run file's write (RunFile.SaveFirstCursor), then
@@ -855,14 +862,16 @@ func (r *Runtime) enrolStep3(ctx context.Context, b authz.NodeSensorEnrolBody) e
 	if sd == nil || l == nil || sd.file == nil {
 		return nil
 	}
-	if err := sd.file.SaveFirstCursor(ctx, l); err != nil {
-		return err
+	if !enrolNoFirstCursor {
+		if err := sd.file.SaveFirstCursor(ctx, l); err != nil {
+			return err
+		}
 	}
 	addr, err := netip.ParseAddrPort(b.SensorAddress)
 	if err != nil {
 		return err
 	}
-	create := b.Reason != authz.SensorEnrolRenew
+	create := b.Reason != authz.SensorEnrolRenew || enrolRenewCreates
 	if create && !enrolPairAlwaysCreated && r.smgr.sstate.pairNamedElsewhere(b.SensorID, addr, b.SensorSPKI) {
 		create = false
 	}

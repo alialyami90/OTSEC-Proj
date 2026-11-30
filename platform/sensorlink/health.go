@@ -236,6 +236,29 @@ func (h *Health) copyOfRun() *runCopy {
 	return &c
 }
 
+// copyNamedAtStartOnly is a test seam, false in the node: status names the
+// run file's copy only at a start, so a start whose read of the database
+// failed, then a later read that finds no position, leaves a copy the link
+// takes unnamed (#831 at d1e8ce3e; D3's N4 on #831).
+var copyNamedAtStartOnly bool
+
+// nameCopy names c in status as the position taken from the run file, with
+// the prior owed in the lost position, when no start named it (section
+// 1.4): Link.fileCopy calls it for each copy the link takes, so a start
+// whose read failed, followed by a read that finds no position, names the
+// copy at that read, before any hello takes it (D3's N4 on #831).
+func (h *Health) nameCopy(c *runCopy) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if copyNamedAtStartOnly || h.fromFile == c.RunID {
+		return
+	}
+	h.fromFile = c.RunID
+	if !copyNoLostPrior {
+		h.possiblyLost = append(h.possiblyLost, "a prior owed in the lost position")
+	}
+}
+
 // startCopy counts n owed events written at a start, each possibly a
 // second copy (section 1.4).
 func (h *Health) startCopy(n uint64) {

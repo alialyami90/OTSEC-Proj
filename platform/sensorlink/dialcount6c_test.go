@@ -409,6 +409,12 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //   - with the database unreadable: the position unread, and status names
 //     nothing from the run file. Control: copyStartOnly, under which it
 //     does (D6's N1 on #831);
+//   - with the start's read of the new database failed, then a read that
+//     finds no position (the manager's PositionRead): status names the
+//     copy and its lost prior at that read, before any dial, and after a
+//     re-arm node-hello names it and run 3 closes as run-regressed.
+//     Control: status naming the copy only at a start
+//     (copyNamedAtStartOnly; D3's N4 on #831);
 //   - with the copy from generation 1 and the position begun at generation
 //     2 by a rekey: no taken, and the agent's run 1 is accepted as a new
 //     run. Control: a copy taken whatever its generation (copyAnyGen),
@@ -429,7 +435,7 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //
 // In each, the hello's span opens a lost gap, and sensor-gap-undeclared is
 // raised once. The node half (the manager's re-arm, then the dial that
-// sends this hello) is P4-4-DE PR 6c-2's.
+// sends this hello) is platform/node's TestLostDatabaseHelloDialled.
 func TestLostDatabaseHello(t *testing.T) {
 	t.Run("a current run file", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
@@ -546,6 +552,33 @@ func TestLostDatabaseHello(t *testing.T) {
 			}
 			return nil
 		}, control{"copyStartOnly", []*bool{&copyStartOnly}})
+	})
+	t.Run("the start's read failed, then a read finds no position", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.loseDatabase()
+			lr.cs.failRead = 1 // the start's read of the new database fails
+			lr.restartNode()
+			if err := lr.namesNothing("at the start"); err != nil {
+				t.Fatal(err) // the start read nothing: N1's rule
+			}
+			if err := lr.l.PositionRead(bg); err != nil {
+				t.Fatalf("the later read: %v", err)
+			}
+			if err := lr.namesLost("the later read, before any dial"); err != nil {
+				return err
+			}
+			if err := lr.file.RearmGrant(bg, testSensor, s.addr(), s.pin); err != nil {
+				t.Fatal(err)
+			}
+			if made, _ := lr.dials(1); made != 1 {
+				return fmt.Errorf("%d dials made after the re-arm, want 1", made)
+			}
+			return errors.Join(lr.namesLost("after the dial"), lr.refusesOlder("after the dial", enrolment()))
+		}, control{"copyNamedAtStartOnly", []*bool{&copyNamedAtStartOnly}})
 	})
 	t.Run("the copy below the generation the position began at", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
