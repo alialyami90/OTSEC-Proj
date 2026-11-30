@@ -292,7 +292,7 @@ func (r *Runtime) stepRevocation(ctx context.Context, st *sensorState, o *owedRe
 	if revokeAuditFirst {
 		r.closeRevoked(ctx, r.smgr.slinks[o.SensorID], o.Ended) // the control: the close after the write
 	}
-	r.sensorHealthEvent(ctx, sensorlink.EventRevocationApplied, map[string]string{"sensor_id": o.SensorID, "generation": o.Generation,
+	r.heldSensorEvent(ctx, sensorlink.EventRevocationApplied, map[string]string{"sensor_id": o.SensorID, "generation": o.Generation,
 		"sensor_spki": o.SensorSPKI, "decision_seq": strconv.FormatUint(o.DecisionSeq, 10)})
 	return true, true
 }
@@ -361,7 +361,7 @@ func (r *Runtime) stepAppliedAtStep(ctx context.Context, st *sensorState) {
 		}
 	}
 	if back > 0 {
-		r.sensorHealthEvent(ctx, eventNodeStepped, map[string]string{"step_back_ms": strconv.FormatInt(back.Milliseconds(), 10),
+		r.heldSensorEvent(ctx, eventNodeStepped, map[string]string{"step_back_ms": strconv.FormatInt(back.Milliseconds(), 10),
 			"found_utc": now.UTC().Format(time.RFC3339Nano)})
 	}
 }

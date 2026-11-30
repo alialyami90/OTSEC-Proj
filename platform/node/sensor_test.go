@@ -147,8 +147,8 @@ func dropEvents(t *testing.T, r *Runtime) (out []map[string]string) {
 // observations over the budget, which starts empty, are dropped and
 // counted by reason and in the unresolved bucket, and a record from
 // another sensor is refused, counted and alarmed once. The counts are
-// written as an intake.drop-counted event at once, then at most once a
-// minute and only when they changed, and at a clean stop; a restart shows
+// written as an intake.drop-counted event at once, then at most once every
+// SensorDropReportEvery and only when they changed, and at a clean stop; a restart shows
 // the same counts, and the same since (D5-c5-0.9.md section 4). Desk only.
 func TestSensorDropCounts(t *testing.T) {
 	g := newRetentionRig(t)
@@ -186,17 +186,17 @@ func TestSensorDropCounts(t *testing.T) {
 		t.Fatalf("events %v", ev)
 	}
 
-	// More drops: not written again within the minute, then written.
+	// More drops: not written again within the interval, then written.
 	serve(flows(3)...)
-	g.advance(30 * time.Second)
+	g.advance(SensorDropReportEvery - time.Second)
 	tick(t, r)
 	if ev := dropEvents(t, r); len(ev) != 1 {
-		t.Fatalf("written again within the minute: %v", ev)
+		t.Fatalf("written again within the interval: %v", ev)
 	}
-	g.advance(30 * time.Second)
+	g.advance(time.Second)
 	tick(t, r)
 	if ev := dropEvents(t, r); len(ev) != 2 || ev[1]["count"] != "5" {
-		t.Fatalf("after the minute: %v", ev)
+		t.Fatalf("after the interval: %v", ev)
 	}
 	tick(t, r) // unchanged: nothing written
 	seq++
@@ -207,13 +207,16 @@ func TestSensorDropCounts(t *testing.T) {
 	}
 
 	// A clean stop writes what changed since, and a start reads it back.
-	// The minute has refilled the budget by a record or so, so four more
-	// flows drop at least two.
-	serve(flows(4)...)
-	want := r.sensor.Load().link.Stats().Dropped[sensorlink.DropUnresolvedBudget] // all since this start, with nothing restored
-	if want < 7 {
-		t.Fatalf("only %d dropped in all", want)
+	// The interval has refilled the budget by some records, so flows are
+	// sent until two more drop.
+	dropped := func() uint64 { return r.sensor.Load().link.Stats().Dropped[sensorlink.DropUnresolvedBudget] }
+	for i := 0; dropped() < 7; i++ {
+		if i == 1000 {
+			t.Fatalf("only %d dropped in all", dropped())
+		}
+		serve(flows(4)...)
 	}
+	want := dropped() // all since this start, with nothing restored
 	r.Close()
 	r, st = g.start()
 	defer r.Close()
@@ -380,7 +383,8 @@ func TestSensorAlertDropOtherKept(t *testing.T) {
 }
 
 // D6's B14 on #597 and D1's ruling: an alert-class drop-count event is
-// written again a minute after the first when more alerts were dropped,
+// written again SensorDropReportEvery after the first when more alerts
+// were dropped,
 // with the higher count, so the written counts are not the live ones.
 // Desk only.
 func TestSensorAlertDropEventRewritten(t *testing.T) {
@@ -398,7 +402,7 @@ func TestSensorAlertDropEventRewritten(t *testing.T) {
 	}
 	r.alertDropped(sensorlink.DropClassFull, key)
 	sensorStep(t, r)
-	g.advance(time.Minute)
+	g.advance(SensorDropReportEvery)
 	r.alertDropped(sensorlink.DropClassFull, key)
 	sensorStep(t, r)
 	if got := alertEvents(); !slices.Equal(got, []string{"1/1", "2/2"}) {
@@ -407,8 +411,8 @@ func TestSensorAlertDropEventRewritten(t *testing.T) {
 }
 
 // A drop-count write that fails raises store-commit-failed on the health
-// stream's database, once for each try, and is tried again a minute later,
-// not at every tick (D4-72, D4's low row on #568). Desk only.
+// stream's database, once for each try, and is tried again
+// SensorDropReportEvery later, not at every tick (D4-72, D4's low row on #568). Desk only.
 func TestSensorDropWriteFails(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
@@ -431,20 +435,20 @@ func TestSensorDropWriteFails(t *testing.T) {
 	}
 	sensorStep(t, r)
 	sensorStep(t, r)
-	g.advance(30 * time.Second)
+	g.advance(SensorDropReportEvery - time.Second)
 	sensorStep(t, r)
 	if n := failed(); n != 1 || len(dropEvents(t, r)) != 0 {
 		t.Fatalf("%d store-commit-failed alarms, %d events", n, len(dropEvents(t, r)))
 	}
-	g.advance(30 * time.Second)
+	g.advance(time.Second)
 	sensorStep(t, r)
 	if n := failed(); n != 2 {
-		t.Fatalf("%d store-commit-failed alarms after the minute", n)
+		t.Fatalf("%d store-commit-failed alarms after the interval", n)
 	}
 	r.state.Lock()
 	d.report.Mode = mode
 	r.state.Unlock()
-	g.advance(time.Minute)
+	g.advance(SensorDropReportEvery)
 	sensorStep(t, r)
 	if ev := dropEvents(t, r); failed() != 2 || len(ev) != 1 || ev[0]["count"] != "1" {
 		t.Fatalf("after the store recovered: %d alarms, %v", failed(), ev)

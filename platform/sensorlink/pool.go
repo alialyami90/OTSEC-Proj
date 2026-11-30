@@ -83,6 +83,8 @@ type HeldEvent struct {
 	// 6997499075 on #747).
 	Saturated []string `json:"saturated,omitempty"`
 	waited    bool
+	// fromFile: the start took it from the run file (Health.emit).
+	fromFile bool
 }
 
 func (e *HeldEvent) id() string { return e.Name + "\x00" + e.Key }

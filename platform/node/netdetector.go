@@ -217,7 +217,14 @@ type netDetector struct {
 	rc             refusedCounts
 	refusedRaised  map[string]bool
 	sessionRefused bool
+	// poison are the seqs whose detector step panicked at an earlier
+	// start, from the sensor's poison record: each is passed as refused,
+	// never judged (section 1.9 item 9).
+	poison map[uint64]bool
 }
+
+// errPoisoned is the refusal of an observation on the poison record.
+var errPoisoned = errors.New("node: the detector's step panicked on this observation at an earlier start")
 
 // unsentAlert is what the node keeps of an unsent alert beside its record:
 // whether frames_missing is above 0, and its drop key "<rule>.<asset>".
@@ -359,6 +366,14 @@ func (r *Runtime) startDetector(ctx context.Context) (err error) {
 	}
 	if err := r.restoreRefused(ctx, nd); err != nil {
 		return err
+	}
+	if h := r.opt.SensorSeams.Health; h != nil {
+		for _, seq := range h.Poisoned() {
+			if nd.poison == nil {
+				nd.poison = map[uint64]bool{}
+			}
+			nd.poison[seq] = true
+		}
 	}
 	first, err := odb.FirstRetained(ctx, nd.obs)
 	if err != nil {
@@ -806,19 +821,26 @@ func (r *Runtime) observeTo(ctx context.Context, nd *netDetector, to uint64, dv 
 			if st.Key.Seq > to || !dv.take() {
 				return
 			}
-			if f := r.opt.SensorSeams.Observe; f != nil {
-				f()
-			}
 			id := event.EventID{NodeID: r.cfg.NodeID, Stream: event.Stream(nd.obs), Seq: st.Key.Seq}
-			o, oerr := observationOf(st)
-			if oerr != nil {
-				o = nil // refused by Observe, which still takes its seq
+			var o *netobs.Observation
+			oerr := errPoisoned
+			if !nd.poison[uint64(st.Key.Seq)] {
+				// The step's seq, noted before it, for keepPoison.
+				r.smgr.observing.Store(uint64(st.Key.Seq))
+				if f := r.opt.SensorSeams.Observe; f != nil {
+					f()
+				}
+				o, oerr = observationOf(st)
+				if oerr != nil {
+					o = nil // refused by Observe, which still takes its seq
+				}
 			}
 			nd.index.note(o)
 			if nd.firstObs.IsZero() {
 				nd.firstObs = st.CommittedAt
 			}
 			alerts, err := nd.d.Observe(id, o)
+			r.smgr.observing.Store(0)
 			if err != nil {
 				r.refuseObservation(nd, st.Key.Seq, o, oerr)
 			}
@@ -842,6 +864,7 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 	}
 	reason := RefusedByDetector
 	switch {
+	case errors.Is(decodeErr, errPoisoned):
 	case errors.Is(decodeErr, netobs.ErrLaterMinor):
 		reason = RefusedLaterMinor
 	case decodeErr != nil:
@@ -854,6 +877,8 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 	nd.refusedRaised[reason] = true
 	var detail string
 	switch {
+	case errors.Is(decodeErr, errPoisoned):
+		detail = fmt.Sprintf("the detector's step panicked on a stored observation at an earlier start (the sensor's poison record), so it was passed without judging: the detector raised no network alert for it. Every such record is counted. First at seq %d.", seq)
 	case reason == RefusedLaterMinor:
 		// The stamp is named by the Field of the error ErrLaterMinor
 		// matched, which is returned alone: schema for the C4 envelope,

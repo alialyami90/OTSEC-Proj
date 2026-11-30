@@ -489,7 +489,7 @@ func (r *Runtime) Tick(ctx context.Context) {
 		if isSensorDB(x.db) {
 			// Under the platform class's ceiling, as every sensor health
 			// event is (F1).
-			r.sensorHealthEvent(ctx, x.a.Code.HealthType(), details)
+			r.heldSensorEvent(ctx, x.a.Code.HealthType(), details)
 			continue
 		}
 		r.health(ctx, x.a.Code.HealthType(), details)
