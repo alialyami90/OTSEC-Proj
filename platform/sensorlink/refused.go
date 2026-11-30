@@ -70,8 +70,10 @@ var refusalHourOnly, refusalCountFirst, refusalFutureKept, refusalFileFatal bool
 
 // The seams of run-forked's exemption from the start hold and of the hold
 // carried from a held start (C8-5; D1's 7290507679 on #809; P4-4-DE PR
-// 6c-4), each false in the node: startHoldForked (M1) holds run-forked
-// under the start hold as any key; exemptRunRegressed widens the exemption
+// 6c-4), each false in the node: StartHoldForked (M1) holds run-forked
+// under the start hold as any key, exported because platform/node's leg 8
+// sets it (D1's 7292801040 item 3 on #843; listed in node's
+// TestSensorSeamsUnsetInProduct); exemptRunRegressed widens the exemption
 // to run-regressed; exemptCountedOnly exempts a counted refusal only, not a
 // retry; carriedHoldsForked holds run-forked under a carried hold;
 // refusalHourSkipForked skips the hour for run-forked, and
@@ -80,10 +82,16 @@ var refusalHourOnly, refusalCountFirst, refusalFutureKept, refusalFileFatal bool
 // start whose database cannot be compared; capLatchEarly loads the cap at
 // a read before the start; loadRestoresHold puts back at the start a hold
 // an enrolment cleared; holdNotCarried carries no hold from a held start;
-// carriedHoldRestarts starts the carried hold afresh at the next start.
-var startHoldForked, exemptRunRegressed, exemptCountedOnly, carriedHoldsForked bool
+// carriedHoldRestarts starts the carried hold afresh at the next start;
+// heldFutureKept keeps a carried hold's time after now; heldMalformedIgnored
+// reads a carried hold's time that does not parse as no hold; enrolKeepsHeldAt
+// leaves the carried hold's time in Health at an enrolment; clearedCapOnly
+// clears a hold an enrolment before the start cleared in the cap only, not
+// in Health (D3's B1, D6's N1 on #843).
+var StartHoldForked, exemptRunRegressed, exemptCountedOnly, carriedHoldsForked bool
 var refusalHourSkipForked, refusalHourSkipForkedHeld, commitClearsHold, holdSkipsNotComparable bool
 var capLatchEarly, loadRestoresHold, holdNotCarried, carriedHoldRestarts bool
+var heldFutureKept, heldMalformedIgnored, enrolKeepsHeldAt, clearedCapOnly bool
 
 // refusalCode is the C8-4 code verdict v writes at a close for reason, or
 // "" for none.
@@ -189,11 +197,14 @@ func (l *Link) takeCapLocked() {
 		return
 	}
 	h.mu.Lock()
-	if c.cleared && !loadRestoresHold {
+	if c.cleared && !loadRestoresHold && !clearedCapOnly {
 		h.refusedHold, h.refusedHeldAt = false, time.Time{}
 	}
 	times, hold, started, heldAt := maps.Clone(h.refusedAt), h.refusedHold, h.refusedStart, h.refusedHeldAt
 	h.mu.Unlock()
+	if c.cleared && clearedCapOnly {
+		hold, heldAt = false, time.Time{} // the control: cleared in the cap only
+	}
 	now, mono := l.now(), l.opt.Monotonic()
 	at := func(t time.Time) time.Duration {
 		if t.After(now) && !refusalFutureKept {
@@ -222,7 +233,7 @@ func (c *refusalCap) holdExempt(code string, count bool) bool {
 	switch {
 	case code == audit.RefusedRunRegressed:
 		return exemptRunRegressed
-	case code != audit.RefusedRunForked, startHoldForked:
+	case code != audit.RefusedRunForked, StartHoldForked:
 		return false
 	case !count && exemptCountedOnly, c.carried && carriedHoldsForked:
 		return false
@@ -333,7 +344,10 @@ func (l *Link) enrolledCap() {
 	if h := l.opt.Health; h != nil {
 		h.mu.Lock()
 		if !h.refusedHeldAt.IsZero() {
-			h.refusedHeldAt, h.dirty = time.Time{}, true
+			if !enrolKeepsHeldAt {
+				h.refusedHeldAt = time.Time{}
+			}
+			h.dirty = true
 		}
 		h.mu.Unlock()
 	}

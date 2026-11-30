@@ -1,7 +1,6 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,19 +41,6 @@ func (d *dialLink) behindRunFile() {
 
 // runFileCause is the run file's cause at the link's start, "" when usable.
 func (d *dialLink) runFileCause() string { return d.sd.health.Status().RunFile }
-
-// heldForked is M1 at the node, emulated as noGenCap is (sensorfork_test.go),
-// because the cap is the link's: the writer keeps every run_forked record
-// out of the chain and reports it written, as the start hold kept it back
-// under M1.
-func heldForked(w *forkWriter) func(context.Context, sensorlink.Refusal) error {
-	return func(ctx context.Context, f sensorlink.Refusal) error {
-		if f.Reason == audit.RefusedRunForked {
-			return nil
-		}
-		return w.write(ctx, f)
-	}
-}
 
 // TestForkHelloRestartLoop is leg 7 (b) (D6's B1 and N2; D5's B1 on #840):
 // a hello's fork, then three node restarts, each with sensorrun.json behind
@@ -99,35 +85,76 @@ func TestForkHelloRestartLoop(t *testing.T) {
 	}, map[string]*bool{"foldIgnoresForked": &foldIgnoresForked})
 }
 
-// TestForkUnreadableRestart is leg 8 (D6's N2 on #840): sensorrun.json
-// unreadable at the start, a hello's fork inside the first hour, and every
-// write of sensors.json failing. The one run_forked record is in the chain
-// before the restart, so the leg cannot pass on another hold; the run file
-// is made unreadable again before the restart, which the start rewrote; and
-// no SYN to the forked key follows the restart, counted at the sensor's
-// listener. Control: M1, emulated (heldForked), under which the record is
-// not in the chain and the restart dials.
+// heldRunFork is legs 8's and 9's order (D6's B1 on #843; D1's 7292801040
+// item 3): run 5 accepted under generation 1, the dialer idled and the
+// node stopped, then sensorrun.json made unreadable and the node
+// restarted, so that the start hold stands and no enrolment is handed in
+// the held run; the agent forks every connection from then on. before runs
+// after the stop and before the restart. It returns the count of
+// sensor.enrolled records at the held start.
+func heldRunFork(t *testing.T, before func(w *forkWriter)) (*enrolNode, *dialLink, int) {
+	t.Helper()
+	e := newEnrolNode(t, nil)
+	d, a, w := newForkLink(t, e, nil)
+	d.enrol()
+	d.handEn()
+	sensorStep(t, e.r)
+	if err := within("run 5 accepted", func() bool { return a.acked.Load() >= 1 }); err != nil {
+		t.Fatal(err)
+	}
+	from := d.sleeps.Load()
+	d.sd.target.Store(nil)
+	if err := within("the dialer idled", func() bool { return d.sleeps.Load() >= from+2 }); err != nil {
+		t.Fatal(err)
+	}
+	e.r.Close()
+	always := func(int32) bool { return true }
+	a.forkIf.Store(&always)
+	before(w)
+	d.unreadableRunFile()
+	d.restartNode()
+	if c := d.runFileCause(); c != "unreadable" {
+		t.Fatalf("the held start's cause %q, want unreadable", c)
+	}
+	return e, d, enrolledRecords(t, e)
+}
+
+// enrolledRecords counts the chain's sensor.enrolled records.
+func enrolledRecords(t *testing.T, e *enrolNode) int {
+	t.Helper()
+	n := 0
+	for _, rec := range auditRecords(t, e.r) {
+		if rec.Action == audit.ActionSensorEnrolled {
+			n++
+		}
+	}
+	return n
+}
+
+// TestForkUnreadableRestart is leg 8 (D6's N2 on #840; D6's B1 on #843):
+// in heldRunFork's held run, with every write of sensors.json failing, the
+// dialled hello's fork is refused run-forked under the start hold, and its
+// one run_forked record is in the chain before the restart, so the leg
+// cannot pass on another hold; no sensor.enrolled record is written in
+// the held run, so no enrolment cleared the hold; the run file is made
+// unreadable again before the restart, which the start rewrote; and no
+// SYN to the forked key follows the restart, counted at the sensor's
+// listener. Control: M1, sensorlink's StartHoldForked, under which the
+// record is held back and the restart dials.
 func TestForkUnreadableRestart(t *testing.T) {
-	var m1 bool
 	withControlsNode(t, func() error {
-		e := newEnrolNode(t, nil)
-		d, a, w := newForkLink(t, e, fromSecond)
-		if m1 {
-			d.refused = heldForked(w)
-		}
-		e.r.Close()
-		d.unreadableRunFile()
-		d.restartNode()
-		if c := d.runFileCause(); c != "unreadable" {
-			t.Fatalf("the run file's cause %q, want unreadable", c)
-		}
-		d.forkFirst(a)
 		restore := failSensorsFile()
 		defer restore()
+		e, d, k0 := heldRunFork(t, func(*forkWriter) {})
+		sensorStep(t, e.r)
+		d.waitForkClose()
 		sensorStep(t, e.r)
 		var errs []error
 		if k := forkedRecords(t, e, 1); k != 1 {
 			errs = append(errs, fmt.Errorf("%d run_forked records of generation 1 before the restart, want 1", k))
+		}
+		if k := enrolledRecords(t, e); k != k0 {
+			t.Fatalf("%d sensor.enrolled records in the held run, want none: an enrolment cleared the start hold", k-k0)
 		}
 		e.r.Close()
 		d.unreadableRunFile()
@@ -135,28 +162,24 @@ func TestForkUnreadableRestart(t *testing.T) {
 		d.restartNode()
 		sensorStep(t, e.r)
 		return errors.Join(append(errs, d.turns("after the restart", 3, n))...)
-	}, map[string]*bool{"M1 (emulated: heldForked)": &m1})
+	}, map[string]*bool{"M1 (sensorlink.StartHoldForked)": &sensorlink.StartHoldForked})
 }
 
-// TestForkBothLostUnreadable is leg 9's variant (D6's N3 on #840): as
-// TestForkBothLost, with sensorrun.json unreadable at the start and every
-// audit write failing: the node dials once after the restart, so the
+// TestForkBothLostUnreadable is leg 9's variant (D6's N3 on #840; D6's B1
+// on #843): heldRunFork's held run, with every audit write and every write
+// of sensors.json failing: the node dials once after the restart, so the
 // exemption claims no more than it does. No control: the leg shows a
 // stated limit.
 func TestForkBothLostUnreadable(t *testing.T) {
-	e := newEnrolNode(t, nil)
-	d, a, w := newForkLink(t, e, fromSecond)
-	e.r.Close()
-	d.unreadableRunFile()
-	d.restartNode()
-	if c := d.runFileCause(); c != "unreadable" {
-		t.Fatalf("the run file's cause %q, want unreadable", c)
-	}
-	w.fail.Store(-1)
 	restore := failSensorsFile()
 	defer restore()
-	d.forkFirst(a)
+	e, d, k0 := heldRunFork(t, func(w *forkWriter) { w.fail.Store(-1) })
 	sensorStep(t, e.r)
+	d.waitForkClose()
+	sensorStep(t, e.r)
+	if k := enrolledRecords(t, e); k != k0 {
+		t.Fatalf("%d sensor.enrolled records in the held run, want none: an enrolment cleared the start hold", k-k0)
+	}
 	e.r.Close()
 	n := d.s.n.Load()
 	d.restartNode()

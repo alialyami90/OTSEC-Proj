@@ -794,15 +794,32 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 	h.refusedStart, h.refusedHold = h.cfg.Monotonic(), !usable && !(holdSkipsNotComparable && cause == "not-comparable")
 	if usable && e != nil && len(e.Refused) > 0 {
 		h.refusedAt = maps.Clone(e.Refused)
+		// A time after now is taken as now, and kept so: the file is
+		// written back with it, so a restart inside each hour cannot keep
+		// a future-dated key silent (C8-5; D1's 7292801040 item 2 on #843).
+		for k, s := range h.refusedAt {
+			if parseUTC(s).After(now) && !refusalFutureKept {
+				h.refusedAt[k] = canonUTC(now)
+			}
+		}
 	}
 	// The start hold lasts the hour from the held start, across a later
-	// start inside it (C8-5; D6's N5 on #840, leg 12).
+	// start inside it (C8-5; D6's N5 on #840, leg 12). A held time after
+	// now is taken as now, and one that does not parse holds from this
+	// start, as a file that cannot be used does (D3's B1 on #843).
 	h.refusedHeldAt = time.Time{}
 	switch {
 	case h.refusedHold:
 		h.refusedHeldAt = now
 	case usable && e != nil && e.RefusedHold != "" && !holdNotCarried:
-		if at := parseUTC(e.RefusedHold); now.Sub(at) < RefusalCapHour {
+		at, err := time.Parse(time.RFC3339Nano, e.RefusedHold)
+		if err != nil && heldMalformedIgnored {
+			break // the control: a value that does not parse read as no hold
+		}
+		if err != nil || at.After(now) && !heldFutureKept {
+			at = now
+		}
+		if now.Sub(at) < RefusalCapHour {
 			h.refusedHeldAt = at
 		}
 	}

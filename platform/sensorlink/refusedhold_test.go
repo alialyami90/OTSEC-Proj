@@ -128,7 +128,7 @@ func ofCode(w *refusals, code string) []Refusal {
 
 // Leg 1, the exemption: the run file unreadable at the start, and a hello
 // closed run-forked inside the first hour: one run_forked record at once,
-// counting 1. Control: M1 (startHoldForked), under which none is written.
+// counting 1. Control: M1 (StartHoldForked), under which none is written.
 func TestStartHoldForkedExempt(t *testing.T) {
 	withControls(t, func(t *testing.T) error {
 		r := newCapRig(t)
@@ -140,7 +140,7 @@ func TestStartHoldForkedExempt(t *testing.T) {
 			return fmt.Errorf("records %+v, want one run_forked of generation 2 counting 1", r.w.all())
 		}
 		return nil
-	}, control{"startHoldForked (M1)", []*bool{&startHoldForked}})
+	}, control{"StartHoldForked (M1)", []*bool{&StartHoldForked}})
 }
 
 // theFive are the codes other than run_forked (C8-4).
@@ -284,7 +284,7 @@ func TestStartForkBehind(t *testing.T) {
 			return fmt.Errorf("records %+v, want one run_forked counting 1 at the start", w.all())
 		}
 		return nil
-	}, control{"startHoldForked (M1)", []*bool{&startHoldForked}})
+	}, control{"StartHoldForked (M1)", []*bool{&StartHoldForked}})
 }
 
 // Leg 7 (a), the restart loop (D6's B1; D5's B1 on #840): three starts,
@@ -448,4 +448,192 @@ func TestHeldStartHourCarried(t *testing.T) {
 		return errors.Join(errs...)
 	}, control{"holdNotCarried", []*bool{&holdNotCarried}}, control{"carriedHoldRestarts", []*bool{&carriedHoldRestarts}},
 		control{"carriedHoldsForked", []*bool{&carriedHoldsForked}})
+}
+
+// editEntry applies edit to the sensor's entry in sensorrun.json, its
+// write number kept, so the file stays usable at the next start.
+func (r *capRig) editEntry(edit func(e *runFileSensor)) {
+	r.t.Helper()
+	b, err := os.ReadFile(r.path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var d runFileDoc
+	if err := json.Unmarshal(b, &d); err != nil {
+		r.t.Fatal(err)
+	}
+	e := d.Sensors[testSensor]
+	if e == nil {
+		r.t.Fatalf("sensorrun.json holds no entry for the sensor: %s", b)
+	}
+	edit(e)
+	if b, err = json.Marshal(&d); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(r.path, b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// fileEntry is the sensor's entry in sensorrun.json as it is on disk.
+func (r *capRig) fileEntry() runFileSensor {
+	r.t.Helper()
+	b, err := os.ReadFile(r.path)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var d runFileDoc
+	if err := json.Unmarshal(b, &d); err != nil {
+		r.t.Fatal(err)
+	}
+	if e := d.Sensors[testSensor]; e != nil {
+		return *e
+	}
+	return runFileSensor{}
+}
+
+// Leg 12's variant for a carried hold whose time is wrong (D3's B1 on
+// #843; D1's 7292801040 item 1). future: refused_hold 24 hours after the
+// node's clock, as a clock fast at the held start and then stepped back
+// leaves it; start A takes it as now and writes that back, and start B, 61
+// minutes later, carries nothing, so an expired refusal is written there.
+// Control: the future time kept, under which A writes it back and B holds
+// again. malformed: a refused_hold that does not parse holds from this
+// start, as a file that cannot be used does: a binding refusal 10 minutes
+// later is not written. Control: such a value read as no hold.
+func TestCarriedHoldClamped(t *testing.T) {
+	t.Run("future", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			r := newCapRig(t)
+			r.editEntry(func(e *runFileSensor) { e.RefusedHold = canonUTC(r.now().Add(24 * time.Hour)) })
+			r.start()
+			if c := r.cause(); c != "" {
+				t.Fatalf("start A's cause %q, want usable", c)
+			}
+			var errs []error
+			if got, want := r.fileEntry().RefusedHold, canonUTC(r.now()); got != want {
+				errs = append(errs, fmt.Errorf("start A wrote refused_hold %q, want %q (now)", got, want))
+			}
+			r.pass(10 * time.Minute)
+			r.l.refusedCode(bg, audit.RefusedExpired, 2)
+			if n := len(r.w.all()); n != 0 {
+				errs = append(errs, fmt.Errorf("start A's hour: %d records, want none", n))
+			}
+			r.pass(51 * time.Minute) // 61 minutes after A
+			r.start()
+			r.l.refusedCode(bg, audit.RefusedExpired, 2)
+			if got := ofCode(r.w, audit.RefusedExpired); len(got) != 1 || got[0].Generation != 2 {
+				errs = append(errs, fmt.Errorf("start B, 61 minutes after A: expired records %+v, want one of generation 2", got))
+			}
+			return errors.Join(errs...)
+		}, control{"heldFutureKept", []*bool{&heldFutureKept}})
+	})
+	t.Run("malformed", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			r := newCapRig(t)
+			r.editEntry(func(e *runFileSensor) { e.RefusedHold = "not a time" })
+			r.start()
+			if c := r.cause(); c != "" {
+				t.Fatalf("the start's cause %q, want usable", c)
+			}
+			r.pass(10 * time.Minute)
+			refuseOnce(t, r.rig)
+			if n := len(r.w.all()); n != 0 {
+				return fmt.Errorf("a refused_hold that does not parse: %d records 10 minutes after the start, want none", n)
+			}
+			return nil
+		}, control{"heldMalformedIgnored", []*bool{&heldMalformedIgnored}})
+	})
+}
+
+// A stored last record time after now (D3's N1 on #843; D1's 7292801040
+// item 2): a binding record commits, then its time in sensorrun.json is
+// moved three hours ahead, as a clock stepped back since the write leaves
+// it. Start A takes it as now and writes that back; at start B, 61 minutes
+// later, a binding refusal is written. Control: the clamp removed (the
+// future time kept), under which A keeps the future time in the file and
+// B holds the key for another hour.
+func TestRefusedFutureWrittenBack(t *testing.T) {
+	withControls(t, func(t *testing.T) error {
+		r := newCapRig(t)
+		refuseOnce(t, r.rig)
+		if n := len(r.w.all()); n != 1 {
+			t.Fatalf("%d records, want the first binding record", n)
+		}
+		k := refusalKey(2, audit.RefusedBinding)
+		r.editEntry(func(e *runFileSensor) { e.Refused[k] = canonUTC(r.now().Add(3 * time.Hour)) })
+		r.start()
+		if c := r.cause(); c != "" {
+			t.Fatalf("start A's cause %q, want usable", c)
+		}
+		var errs []error
+		if got, want := r.fileEntry().Refused[k], canonUTC(r.now()); got != want {
+			errs = append(errs, fmt.Errorf("start A wrote %q for %s, want %q (now)", got, k, want))
+		}
+		r.pass(61 * time.Minute)
+		r.start()
+		refuseOnce(t, r.rig)
+		if n := len(ofCode(r.w, audit.RefusedBinding)); n != 2 {
+			errs = append(errs, fmt.Errorf("start B, 61 minutes after A: %d binding records, want 2", n))
+		}
+		return errors.Join(errs...)
+	}, control{"refusalFutureKept", []*bool{&refusalFutureKept}})
+}
+
+// An enrolment ends the carried hold (D6's N1 on #843; D1's 7292801040
+// item 4). in-run: a held start (file unreadable), an enrolment to
+// generation 3 handed with Link.Enrol in that run, then a binding record of
+// generation 3, whose write carries the cleared hold; a start 15 minutes
+// after the held start, its file usable, then an expired refusal of
+// generation 3: written. Control: the enrolment leaving the carried hold's
+// time in Health (MU-C). before-start: leg 11's setup (the enrolment
+// before RunFile.Start of a held start), then the same start and refusal.
+// Control: the hold the enrolment cleared cleared in the cap only (MU-K),
+// so the start still writes refused_hold.
+func TestEnrolEndsCarriedHold(t *testing.T) {
+	en := Enrolment{SensorID: testSensor, Generation: 3, Began: 3, ConfigDigest: testDigest}
+	next := func(r *capRig) error {
+		r.pass(15 * time.Minute)
+		r.start()
+		if c := r.cause(); c != "" {
+			r.t.Fatalf("the next start's cause %q, want usable", c)
+		}
+		r.l.refusedCode(bg, audit.RefusedExpired, 3)
+		if got := ofCode(r.w, audit.RefusedExpired); len(got) != 1 || got[0].Generation != 3 {
+			return fmt.Errorf("15 minutes after the held start, after the enrolment: expired records %+v, want one of generation 3", got)
+		}
+		return nil
+	}
+	t.Run("in-run", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			r := newCapRig(t)
+			r.unreadable()
+			r.start()
+			if c := r.cause(); c != "unreadable" {
+				t.Fatalf("the held start's cause %q, want unreadable", c)
+			}
+			r.l.Enrol(bg, en)
+			r.l.refusedCode(bg, audit.RefusedBinding, 3)
+			if n := len(ofCode(r.w, audit.RefusedBinding)); n != 1 {
+				return fmt.Errorf("after the enrolment, %d binding records of generation 3, want 1", n)
+			}
+			return next(r)
+		}, control{"enrolKeepsHeldAt (MU-C)", []*bool{&enrolKeepsHeldAt}})
+	})
+	t.Run("before-start", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			r := newCapRig(t)
+			r.unreadable()
+			r.restartNoStart()
+			r.l.opt.Refused = r.w.write
+			r.l.Enrol(bg, en)
+			if err := r.file.Start(bg, r.l); err != nil {
+				t.Logf("the run file's start: %v", err)
+			}
+			if c := r.cause(); c != "unreadable" {
+				t.Fatalf("the held start's cause %q, want unreadable", c)
+			}
+			return next(r)
+		}, control{"clearedCapOnly (MU-K)", []*bool{&clearedCapOnly}})
+	})
 }
