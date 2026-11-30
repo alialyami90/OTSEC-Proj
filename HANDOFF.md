@@ -233,7 +233,7 @@ What D4-98 leaves with the owner:
 - HR-23, if its measured fix does not close the row (D4-98).
 
 8. **Authorization for any device contact:** a lab relay or switch before any H-test or Q3, and any SNMPv3 contact.
-9. **Test runs on the owner's PC** are resumed for ordinary local runs (D4-83, 2026-11-11). Agents do not download a third-party binary to the PC; a pin is read from the release's metadata or computed on a GitHub runner (D4-141 item 5.10). Runs that create Windows services stay in the owner's elevated session. Nothing is owed here.
+9. **Test runs on the owner's PC** are resumed for ordinary local runs (D4-83, 2026-11-11). Runs that create Windows services stay in the owner's elevated session. Nothing is owed here.
 10. **The branch cleanup is done** (D4-83). Nothing is owed here.
 11. **ADR-0007** (Windows site node) is still `proposed`.
 12. **D7 and D8** (D4-79): D7's first brief is done (#615, D4-84). What is still owed is in items 5 and 7 above.
@@ -266,6 +266,7 @@ Limits on the PC:
 - Install nothing beyond what the owner approved: a portable Go inside the project folder, and a Python venv inside it with `pytest` and `asyncssh==2.24.1`. No installer, no admin rights requested, no system settings, no permanent PATH change, no pip install outside the venv.
 - A run that creates Windows services happens only in the owner's own elevated session, with the owner present, or on the GitHub-hosted runner.
 - Every endpoint is the simulator on loopback. No device, and no site network.
+- Download no third-party binary to the PC. A pin is read from the release's metadata or computed on a GitHub runner (D4-141 item 5.10).
 
 Other rules that hold: re-run a failing job at most once (one exception, for D1 alone: a job that failed in a set-up step before any project code ran, with its failing line quoted on the PR, may be re-run again once the same step has passed in another run in this repository, or 60 minutes after it last failed, at most three times by the clock for one head; each such re-run is recorded on the PR, D4-85; and a job in which project code ran counts as a set-up failure under that exception when all of these hold: a set-up step of that job failed, and its failing line is quoted on the PR; every test that failed in the job failed on its own required-and-missing check for what that step installs, and the message that names the missing thing is quoted on the PR; and nothing else in the job failed: no assertion, timeout, panic, build error or connection error. A test that fails in any other way is a first result and gets the ordinary single re-run, and D6 confirms the three points from the job's log when it reviews the green run (D6 on #629, D4-88)); never push an empty commit to retrigger CI; never call a timeout or a property failure a flake; a failure in code the PR doesn't touch is a finding to reproduce against `main`; before opening a code PR, check the latest scheduled run on `main`.
 

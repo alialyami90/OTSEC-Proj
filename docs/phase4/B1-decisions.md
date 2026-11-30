@@ -3757,46 +3757,61 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
      6d is unwired and merges after 6c-4 and before W0 and R2a. R2a's rehearsal runs on a `main` that includes 6d.
   2. T-12 and `TestResultTimeoutKeepsSession` stay in INT-D5b, which merges before PR 8.
   3. SL-T13 (d)'s audit leg over the real link runs on PR 8's head: more than an hour, with at least two restarts (D3's N4 on #847). It is not R2a's "rig half" (D5's N3).
-- **3. INT-D4b's order** (D4-112 item 4; D1's 7294242785 item 2; D4's 7294532830).
+- **3. INT-D4b's order** (D4-113 item 4 and D4-112 item 8; D1's 7294242785 item 2; D4's 7294532830).
   - D4 confirms that INT-D4b has no technical dependency on HR-23's or HR-25's counted run, or on their results. The order came from D4's queue only.
-  - **INT-D4b waits only on G4 and on D4 being free.** This supersedes D4-112 item 4's "INT-D4b waits for G4 and for that work", and D4-113 item 4's restatement of it. PR 8 therefore does not wait on the owner, as D4-140 items 1.2 and 6 state.
+  - **INT-D4b waits only on G4 and on D4 being free.** This supersedes D4-113 item 4's "INT-D4b waits for G4 and for that work", and D4-112 item 8's placement of INT-D4b behind D4's HR-23 and HR-25 work. D1's 7294242785 item 2 cited D4-112 item 4 by a slip; that item is untouched. PR 8 therefore does not wait on the owner, as D4-140 items 1.2 and 6 state.
   - D4-140 item 6's count before the gate gains 6d, INT-D4b and INT-D5b.
   - G4's proposal is not drafted, and all its inputs are on `main`. It is D4's next item after #849, ahead of P4-4-C13-04-DRAFT.
   - v2's count before the gate also omitted INT-D4b and INT-D5b (D5's note on #847). PR 8 waits on INT-D5b and on 6d.
   - D5 holds no reliability objection to D4-140 item 1.2 (7294229346).
-- **4. W0-1 and S6-1** (D5's 7294229346; settled in comments under D4-99: D6's 7294588545, D7's 7294292300 and D3's 7295178938; D1's ruling 7295209685).
-  1. **W0-1 is accepted, with conditions.**
-     - **The tagged file.** One file in `platform/node`, behind `otsec_rig && !otsec_testclock`. It carries the act hand-off and the dial wiring that a real enrolment needs on the test-built node. The act enters through `applyAdminPart`'s common guards by a stub pair, never by a copy, and the file imports neither `crypto/tls` nor `crypto/x509`.
-     - **The controls:**
-       - a positive enrolment;
-       - refusals for a bad signature, another node's binding, an expired window and a spent nonce;
-       - a kind mismatch;
-       - an AST check on `nodeActKinds` and `relayKinds`.
-     - **The proof that it never reaches a product binary:**
-       - `go list` without tags on every PR;
-       - `go version -m`'s `-tags` read per binary at PR 8, R3 and release, with a `GOFLAGS` control build.
-
-       D5's `nm` check and the seam report are dropped.
-     - **What it supersedes, and what it adopts.** It supersedes D4-140 item 1.3's seam, which "skips only `relayKinds`, and never builds an acceptance", and that item's two controls. D6's conditions in 7294588545 are adopted in full, extended by D3's K1 to K5:
-       - B1, option (i);
-       - B2's replacement for the seam report: the extended `TestSensorSeamsUnsetInProduct` classes (function variables declared with a value, and tunables that are not bools, in `platform/node`, `platform/sensorlink`, `platform/store` and the collector's packages, as 7294588545 §1.2 lists them), and the harness's start check;
-       - C1 to C6, among them C2 (no `init`, no package variable, and the exact list of exports), C4 (no workflow builds a product with the tag) and C5 (a `ci.yml` step that compiles and runs the tagged code on both operating systems);
-       - G1 to G5;
-       - W0-2's correction.
-
-       D1's supplement 7295417452 on #841 states the adoption.
-     - **The narrowed meaning of "PRs 7 and 8 are the wiring step":** tagged wiring never reaches a product binary, and PRs 7 and 8 remain the only product wiring. A rehearsal finding never shortens PR 7's or PR 8's review (D3's K4). F-027's entry states this at its next change.
-  2. **S6-1 is accepted, with conditions.**
-     - S6 tests the extraction on the stock image, and every S6 result is labelled "stock". The stock tree is the control.
-     - S6's check reads its expected values in `engine.pins`'s form.
-     - No extracted tree is uploaded.
-     - R3's brief names its re-runs on (C) by name: D7's seven and D6's six.
+- **4. W0-1 and S6-1** (D5's 7294229346; settled in comments under D4-99: D6's 7294588545, D7's 7294292300 and D3's 7295178938; D1's ruling 7295209685 and supplement 7295417452).
+  1. **W0-1 is accepted.** It supersedes D4-140 item 1.3's seam ("skips only `relayKinds`, and never builds an acceptance") and that item's two controls. D6's conditions in 7294588545 are adopted, and D3's K1 to K5 extend them, as follows. W0's brief carries each one.
+     1. **The tagged file.**
+        - One file in `platform/node`, behind `//go:build otsec_rig && !otsec_testclock`.
+        - It carries the act hand-off for both kinds, `node.sensor_enrol` and `node.sensor_revoke`, and the dial wiring that a real enrolment needs on the test-built node (D6's B1, option (i)).
+        - The act enters through `applyAdminPart`'s common guards by D3's option (α): one guarded call, `if sensorRigBuild { … }`, in `applyAdminPart`'s kind switch in `admin_actions.go`. That is the only untagged line W0 adds outside `cmd/otsec`. Its stub file's build line is `!otsec_rig`, so a build with both tags fails to compile `platform/node`. W0-2's control shows that it fails.
+        - The file imports neither `crypto/tls` nor `crypto/x509`. It builds no `tls.Config`, and holds no key, pin or certificate (D3 §4 item 4).
+        - It acts only when called (C2): no `init`, no package variable, and the exact list of exports.
+     2. **The controls** (D6's B1 (i), D3's K1 and K2):
+        - **The positive control** ends in a succeeded `sensor.enrolled` written by `decideEnrol`, and then a dial.
+        - **Refusals for the collector's four checks:** a bad signature, another node's binding, an expired window and a spent nonce. Each asserts the collector's numbered refusal, not only that no sensor enrolled. The same four apply to `node.sensor_revoke`.
+        - **The act's five non-acting controls:** a refused reply, an unnamed one, one with other bytes, a tainted one, and a kind mismatch.
+        - **An AST check** on index writes to `nodeActKinds` and `relayKinds` (K5).
+     3. **The proof that it never reaches a product binary** (C1, C3 to C6; D3's K3):
+        - C1: `go list` without tags shows the file omitted on every PR, with its control.
+        - C3: `go version -m` is read for `-tags` per binary at PR 8, R3 and release. A control build sets the tag through `GOFLAGS` and shows that it is recorded. The release build sets `GOFLAGS` to empty (D3).
+        - C3's `nm` half is dropped as vacuous (D1's 7295209685 item 1.3), and so is the seam report (D6's B2).
+        - C4: `otsec_rig` appears in a workflow only with `go vet`, `go test` or `go test -c`, never with `go build` or `go install`. Its control is a `go build -tags otsec_rig` line, which is found.
+        - C5: one `ci.yml` step compiles and runs the tagged code on both operating systems.
+        - C6, and **D1's merge check:** `git grep` does not read build tags. So F-027's greps, and the `relayKinds` and `ServeSensor(` lines, exempt the one tagged path by name, and only while C1's check passes. Every other line is unchanged.
+     4. **B2's static check,** which replaces the seam report:
+        - the extended `TestSensorSeamsUnsetInProduct` classes: function variables declared with a value, and tunables that are not bools, in `platform/node`, `platform/sensorlink`, `platform/store` and the collector's packages, as 7294588545 §1.2 lists them;
+        - the harness's start check.
+     5. **The rehearsal** (G1 to G5):
+        - Every result reads "test-built node (`otsec_rig`) at <sha>", `simulated`.
+        - Legs that cross `readAdminFile`'s kind check, or the act hand-off, are marked `not-counted` mechanically when the node carries `-tags`. These legs are SL-T4's node leg, C7-5 end to end, SL-T10 and D4-111 item 4.2. D6 builds that marking and its control in R2a.
+        - The product binary is checked by its build settings as well as its hash, on PR 8's head and in R3.
+        - The tagged binary is built into the job's temporary folder, and is never uploaded or cached.
+        - Rehearsal findings carry to PRs 7 and 8 only if the moved code differs from the tagged file by no more than the build line.
+     6. **D6's P2 and P3** are one tagged D6 test in `tests/security/`, written by a named D6 instance on W0's branch or on a paired PR. P1 is a scratch probe under D4-109 item 4. D5 does not write `tests/security/`.
+     7. **The rig's collector** is the untagged product build or an `otsec_testclock` build, and the PR says which. Only test keys are used (D3 §5).
+     8. **What "PRs 7 and 8 are the wiring step" now means** (D3's K4): tagged wiring never reaches a product binary, and PRs 7 and 8 remain the only product wiring. A rehearsal finding never shortens PR 7's or PR 8's review. F-027's entry states this at its next change.
+  2. **S6-1 is accepted, with conditions** (D7's C1 to C5; D6's 7294588545 §3):
+     - S6 tests the extraction on the stock image, and every S6 result is labelled "stock". No S6 result is cited for §8.4, R6 or C-11's counted leg (D7's C2).
+     - S6's check reads its expected values in `engine.pins`'s form (D7's C1).
+     - The archive check reads the archive's own bytes before anything is written. The config's SHA-256 is the image ID, and each layer's SHA-256 is its `diff_id`. It never reads a tag or a repository digest. Its control changes one layer byte with the config untouched; the archive is refused, and nothing is extracted (D6's S1).
+     - There is one extraction and one set of units for stock and (C). `git diff` of `deploy/sensor/` from S6b's merge to R3's head prints nothing, or each change is reviewed before R3 (D6's S2).
+     - The stock image ID is recorded once, from the pull by digest, and pinned beside the digest, so that the stock leg never compares the archive with itself (D6's S3).
+     - If the stock tree has no setuid file, the setuid control is an archive with one added (D6 §3.1).
+     - No extracted tree is uploaded (D7's C4).
+     - R3's brief names its re-runs on (C), D7's seven and D6's six (D7's C3).
      - A (C) development build runs in S6b if D4's (C) target exists by then. Otherwise R3 is the first sandboxed run of the shipped tree.
-     - S6 is split into S6a and S6b. D6 writes S6's rig legs, in D6's path, and D4 joins S6's reviewers.
-  3. **D5's acceptance, owed by D4-140 item 1.8, is given** (7294229346). W0's brief is issued (item 7). S6a's and S6b's briefs are issued when S2 to S5 have merged.
+     - `deploy/sensor/` is installed only into the rig's namespaces on a CI runner, never on the owner's PC, and names no real NIC (D5's S6-5). S6 carries a static unit check in `deploy/sensor/`, with its control (D5's S6-2).
+     - S6 is split into S6a and S6b. D6 writes S6's rig legs in D6's path, and D4 joins S6's reviewers.
+  3. **D5's acceptance, owed by D4-140 item 1.8, is given** (7294229346). W0's brief is issued (item 7). S6a's and S6b's briefs are issued when S2 to S5 have merged, and they carry item 4.2.
 - **5. Records and open items.**
   1. **Owner D5:** §7 of `docs/phase4/D5-sensor-node.md` still says a TAP guarantees no transmission "by construction" (D2's N3 on #847). H-31 tests it, so the text should say it is an assumption. Fixed at D5's next change to that note.
-  2. **D1's merge check** reads `a6-sensor-rig`'s `COUNTED` line, as well as the job's conclusion. Any cited rig evidence shows 0 unknown for each counted leg (D3's N2 on #846, D5's N5). From #845 on, it also greps for callers of `sensorconfine.Confine` outside its package's tests (D3; D1's 7294248652). This grep is beside F-027's, not one of them.
+  2. **D1's merge check** reads `a6-sensor-rig`'s `COUNTED` line, as well as the job's conclusion. Any cited rig evidence shows 0 unknown for each counted leg (D3's N2 on #846, D5's N5). From #845 on, it also greps for callers of `sensorconfine.Confine` outside its package's tests (#845's body, "The new entry point"). This grep is beside F-027's, not one of them.
   3. **`TestSensorStopDialledBounded`** failed once on Windows in job 142224293275, on #851, which touches no `platform/` code. The close came 484 ms after `serve` returned, against the test's 1 s.
      - D5 reads it as the test's premise failing, not the dialer (7294229891). In the same run, `TestDialCloseBounded` held close_notify's wait on Windows.
      - The fix is in 6d, and D6 accepts it there.
@@ -3813,7 +3828,7 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
        - one field allow-list for `stream.zeek` and the agent, taken from one source (D3's N3).
      - **Owner D4, a risk:** S5's CPU ratios were measured without `stream.zeek`. They are measured again before HR-25's counted run is read (D6's N4).
      - **A placement limit, recorded in the sensor's limits:** no addresses are reused across VLANs on one sensor's span, and no flow is seen on two VLANs. Otherwise sessions merge or are decoded twice without notice (D2's N5).
-  6. **Owner D4:** HR-24's +4 slack applies only to replies that the collector decrypts (D2's N1 on #852).
+  6. **D2's N1 on #852 (the +4 slack) fell with its B1** (7295475400). The collector re-encodes the unencrypted Reports through `storedForm` as well (D6's 7295442027), so bound-13 and bound-14 stand as built, and nothing is owed.
   7. **The holder sets `PACKET_AUXDATA` before `Confine`,** and `Confine` refuses a packet socket without it (#845's fix round). The VLAN tag's TPID goes into SL-3's text in S6 (D3).
   8. **WinDivert 2.2.2** (#850, CI-only, never shipped).
      - Its hash is corroborated by two third-party manifests, but not by an author-signed source (D7's 7294214807).
@@ -3821,7 +3836,7 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
      - D3's N1: the signer is printed after the pin check and never gates the job. `WinDivert.dll` is unsigned. `WinDivert64.sys` is validly signed by a company, not under the author's name (job 142268933983; D7's row in `release.md` §4.1).
      - D3 accepts the tool's use at `417fd84e` for this job only (7295386719). Any other use needs a new D3 review, and the signature is never cited as the author's.
   9. **G1's folder list** gains `undecoded/`, for the `seen-not-decoded` labels: synthesized IEC 104, MMS, GOOSE and the OT SDN frame, on documentation addresses only. #856's two extra captures stay: `snmp-v1-get` (V-M6) and `modbus-tcp-moved-port` (plan §2B) (D1's 7295067686).
-  10. **The owner's PC:** under P4-4-HR24-S2, a D6 instance downloaded WinDivert's zip once to compute its pin, then deleted it unopened when the antivirus blocked reading it. Agents do not download a third-party binary to the PC again. Pins are read from the release's metadata or computed on a GitHub runner. `HANDOFF.md`'s limits on the PC carry the rule.
+  10. **The owner's PC:** under P4-4-HR24-S2, a D6 instance downloaded WinDivert's zip once to compute its pin, then deleted it unopened when the antivirus blocked reading it. Agents do not download a third-party binary to the PC again. Pins are read from the release's metadata or computed on a GitHub runner. `HANDOFF.md`'s "Limits on the PC", under "Test policy", carries the rule.
 - **6. In review** (each to be recorded when it merges):
   - #845 (S2-D3);
   - #846 and #851 (R1);
