@@ -55,8 +55,10 @@ var enrolNoGap, enrolGapReopen, startEnrolledEpoch, startEnrolledAny, copyNoBoun
 
 // Test seams of H-9, each false in the node: copyAnyGen takes the run
 // file's copy whatever its generation; copyNoTaken judges a hello against
-// the copy but names it in no taken.
-var copyAnyGen, copyNoTaken bool
+// the copy but names it in no taken; copyAtBeganNone reads a copy at
+// exactly the generation the position began at as none (D3's N1 and D6's
+// N2 on #831).
+var copyAnyGen, copyNoTaken, copyAtBeganNone bool
 
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.
@@ -148,14 +150,14 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 // holds no position, cur nil or its first cursor (SL-31; section 1.4, "A
 // sensor database lost where a position existed"): nil when there is no
 // copy, or when the copy is from below began, the generation at which the
-// position began, which reads as none (SL-R6). Only a start that found
-// the database lost takes the copy as the position (Health.lostCopy).
+// position began, which reads as none (SL-R6). A copy at began is the
+// position: a new enrolment's own run.
 func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
 	if cur != nil && !firstCursor(cur) || l.opt.Health == nil {
 		return nil
 	}
-	c := l.opt.Health.lostCopy()
-	if c == nil || c.Generation < began && !copyAnyGen {
+	c := l.opt.Health.copyOfRun()
+	if c == nil || (c.Generation < began || copyAtBeganNone && c.Generation == began) && !copyAnyGen {
 		return nil
 	}
 	return c

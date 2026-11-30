@@ -1000,6 +1000,11 @@ func (l *Link) writeAck(ctx context.Context, cn *conn) string {
 // a resume).
 var resumeKeepsGen bool
 
+// Test seams of SL-31's run copy, each false in the node: copyAtResume
+// writes the copy at every hello accepted, a resume's included (D6's N3 on
+// #831); copyBeforeSave writes it before the cursor's save (D6's N4).
+var copyAtResume, copyBeforeSave bool
+
 // acceptHello judges the connection's first frame (CH-13) and, when it is
 // accepted, saves what it changes before acting on it.
 func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte) string {
@@ -1113,6 +1118,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	if onset {
 		l.skewOnset(ctx)
 	}
+	if copyBeforeSave && v.Accept == netobs.HelloNewRun && l.opt.Health != nil {
+		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
+	}
 	if err := l.saveCursor(ctx, next); err != nil {
 		l.raise(AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the position for run %s was not saved: %v", h.SensorID, h.RunID, err))
 		return netobs.ClosePositionNotSaved
@@ -1123,7 +1131,7 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 			return netobs.ClosePositionNotSaved
 		}
 	}
-	if v.Accept == netobs.HelloNewRun && l.opt.Health != nil {
+	if (v.Accept == netobs.HelloNewRun || copyAtResume) && !copyBeforeSave && l.opt.Health != nil {
 		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
 	}
 	// Accepted: C8-5's stretch ends (refused.go).

@@ -1,12 +1,16 @@
 package sensorlink
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"otsec.local/otsec/contracts/asset"
 	"otsec.local/otsec/contracts/netobs"
 )
 
@@ -304,6 +308,67 @@ func (lr *limitRig) lostHelloChecks(what string) error {
 	return nil
 }
 
+// lostPrior is the status line of section 1.4 for a position taken from
+// the run file: a prior owed in the lost position may be lost.
+const lostPrior = "a prior owed in the lost position"
+
+// namesLost checks that status names run 5 as the position taken from the
+// run file, and that a prior owed in it may be lost (section 1.4).
+func (lr *limitRig) namesLost(what string) error {
+	st := lr.h.Status()
+	if st.PositionFromRunFile != testRun {
+		return fmt.Errorf("%s: status names the position from the run file as %q, want %s", what, st.PositionFromRunFile, testRun)
+	}
+	if !slices.Contains(st.PossiblyLost, lostPrior) {
+		return fmt.Errorf("%s: possibly lost %v, want %q", what, st.PossiblyLost, lostPrior)
+	}
+	return nil
+}
+
+// olderRun is a run below the copy's run 5 that the agent offers as new.
+var olderRun = agentRun{3, fmt.Sprintf("1c9e4c6d-1a2f-4e3b-8c7d-%012x", 3), "0"}
+
+// refusesOlder checks that node-hello under en names the copy's run 5 at
+// seq 0, and that run 3, offered as new, closes as run-regressed: a lost
+// database brings back no older run as new (SL-31).
+func (lr *limitRig) refusesOlder(what string, en Enrolment) error {
+	lr.t.Helper()
+	nh, err := lr.l.NodeHello(bg, en)
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	var errs []error
+	if nh.Taken == nil || nh.Taken.RunID != testRun || nh.Taken.Seq != "0" || nh.Taken.RunCounter != "5" {
+		errs = append(errs, fmt.Errorf("%s: node-hello's taken %+v, want run 5 at seq 0", what, nh.Taken))
+	}
+	r := lr.outcome(en, olderRun.hello(nh, strconv.FormatUint(en.Generation, 10)))
+	if r != netobs.CloseRunRegressed && r != "closed "+netobs.CloseRunRegressed {
+		errs = append(errs, fmt.Errorf("%s: run 3 offered as new: %q (\"\" is accepted), want closed %s", what, r, netobs.CloseRunRegressed))
+	}
+	return errors.Join(errs...)
+}
+
+// otherSensor is a second sensor's link on lr's run file, over a database
+// of its own whose cursor carries write number n.
+func (lr *limitRig) otherSensor(n uint64) *Link {
+	lr.t.Helper()
+	s2 := openNet(lr.t, 64<<20)
+	clk := &aclock{}
+	quiet := func(string, string) {}
+	h := NewHealth(HealthConfig{SensorID: secondSensor, Sink: lr.sink, Monotonic: clk.mono, Now: lr.now, Raise: quiet, File: lr.file})
+	l, err := New(Config{NodeID: testNode, SensorID: secondSensor, EvidenceClass: asset.Simulated, OutageHours: 1,
+		ObservationQuota: 64 << 20, Stream: obsStream},
+		Options{Assets: testAssets(), Store: s2, Monotonic: clk.mono, Received: received, Cursor: &cursorStore{s: s2},
+			Pins: newPins(), Now: lr.now, Raise: quiet, Health: h, Timeouts: ConnTimeouts{Hello: 10 * time.Second, Idle: rigIdle}})
+	if err != nil {
+		lr.t.Fatal(err)
+	}
+	if err := l.saveStart(bg, &Cursor{Generation: 2, RunCounter: 1, RunID: testRun2, WriteNo: n}); err != nil {
+		lr.t.Fatal(err)
+	}
+	return l
+}
+
 // TestLostDatabaseHello is H-9, the lost-database hello (C13 0.2 §15;
 // section 1.4, "A sensor database lost where a position existed"; SL-31;
 // SL-T24 (f)), its link half. The run file keeps the run's second copy,
@@ -313,9 +378,26 @@ func (lr *limitRig) lostHelloChecks(what string) error {
 //     the run file, node-hello names the copy at seq 0, and the agent's
 //     resume of run 5 is accepted. Controls: a node that reads the counts
 //     from the unchecked file (lostDBTrusted), which dials without a
-//     re-arm; and a node that keeps the copy and names it in no taken
+//     re-arm; a node that keeps the copy and names it in no taken
 //     (copyNoTaken), under which the agent offers run 5 as new and the
-//     node closes the hello as hello;
+//     node closes the hello as hello; and a status that does not say a
+//     prior owed in the lost position may be lost (copyNoLostPrior);
+//   - with the copy at exactly the generation the position began at, a new
+//     enrolment's own run: node-hello names the copy, and an older run 3
+//     offered as new closes as run-regressed. Control: a copy at that
+//     generation read as none (copyAtBeganNone; D3's N1 and D6's N2 on
+//     #831);
+//   - restarted once more after the refused dial committed the first
+//     cursor, before the re-arm, and on a node of two sensors whose run
+//     file is behind the other sensor's database: in each, status still
+//     names the position and its lost prior, node-hello names the copy,
+//     and run 3 offered as new closes as run-regressed. Control, for both:
+//     #831's rule at 192cb15c, the copy taken only at a start that found
+//     no cursor and read the sensor as not comparable (copyStartOnly; D3's
+//     and D6's B1 on #831);
+//   - with the database unreadable: the position unread, and status names
+//     nothing from the run file. Control: copyStartOnly, under which it
+//     does (D6's N1 on #831);
 //   - with the copy from generation 1 and the position begun at generation
 //     2 by a rekey: no taken, and the agent's run 1 is accepted as a new
 //     run. Control: a copy taken whatever its generation (copyAnyGen),
@@ -343,8 +425,8 @@ func TestLostDatabaseHello(t *testing.T) {
 			}
 			lr.loseDatabase()
 			lr.restartNode()
-			if got := lr.h.Status().PositionFromRunFile; got != testRun {
-				return fmt.Errorf("status names the position from the run file as %q, want %s", got, testRun)
+			if err := lr.namesLost("current"); err != nil {
+				return err
 			}
 			if made, _ := lr.dials(2); made != 0 {
 				return fmt.Errorf("%d dials made before a re-arm", made)
@@ -369,7 +451,80 @@ func TestLostDatabaseHello(t *testing.T) {
 				return fmt.Errorf("the cursor after the resume: %+v", c)
 			}
 			return lr.lostHelloChecks("current")
-		}, control{"lostDBTrusted", []*bool{&lostDBTrusted}}, control{"copyNoTaken", []*bool{&copyNoTaken}})
+		}, control{"lostDBTrusted", []*bool{&lostDBTrusted}}, control{"copyNoTaken", []*bool{&copyNoTaken}},
+			control{"copyNoLostPrior", []*bool{&copyNoLostPrior}})
+	})
+	t.Run("the copy at the generation the position began at", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			en := enrolment()
+			en.Began = 2 // a new enrolment's own run
+			lr.helloAccepted(en, hello02())
+			lr.loseDatabase()
+			lr.restartNode()
+			return lr.refusesOlder("at began", en)
+		}, control{"copyAtBeganNone", []*bool{&copyAtBeganNone}})
+	})
+	t.Run("restarted before the re-arm, its first cursor committed", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.loseDatabase()
+			lr.restartNode()
+			if made, _ := lr.dials(1); made != 0 {
+				return fmt.Errorf("restarted: %d dials made before a re-arm", made)
+			}
+			if c := cursorNow(t, lr.cs); c == nil || !firstCursor(c) {
+				return fmt.Errorf("restarted: the database after the refused dial holds %+v, want its first cursor", c)
+			}
+			lr.restartNode()
+			if made, _ := lr.dials(1); made != 0 {
+				return fmt.Errorf("restarted: %d dials made after the second start, before a re-arm", made)
+			}
+			return errors.Join(lr.namesLost("restarted"), lr.refusesOlder("restarted", enrolment()))
+		}, control{"copyStartOnly", []*bool{&copyStartOnly}})
+	})
+	t.Run("the file behind another sensor's database", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			fw := OpenRunFile(lr.path).doc.WriteNo
+			lr.loseDatabase()
+			lr.openFile()
+			lr.restart()
+			if err := lr.file.Start(bg, lr.l, lr.otherSensor(fw+3)); err != nil {
+				t.Logf("the run file's start: %v", err)
+			}
+			if got := lr.h.Status().RunFile; got != "behind" {
+				return fmt.Errorf("behind: the run file reads %q for the first sensor, want behind", got)
+			}
+			return errors.Join(lr.namesLost("behind"), lr.refusesOlder("behind", enrolment()))
+		}, control{"copyStartOnly", []*bool{&copyStartOnly}})
+	})
+	t.Run("the database unreadable", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			if err := lr.cs.SaveSourceCursor(bg, []byte("not a cursor")); err != nil {
+				t.Fatal(err)
+			}
+			lr.restartNode()
+			if err := lr.l.PositionRead(bg); err == nil {
+				t.Fatal("unreadable: the position read, want the cursor's form refused")
+			}
+			if st := lr.h.Status(); st.PositionFromRunFile != "" || slices.Contains(st.PossiblyLost, lostPrior) {
+				return fmt.Errorf("unreadable: status names %q from the run file, possibly lost %v; want neither, the position unread", st.PositionFromRunFile, st.PossiblyLost)
+			}
+			return nil
+		}, control{"copyStartOnly", []*bool{&copyStartOnly}})
 	})
 	t.Run("the copy below the generation the position began at", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
@@ -427,5 +582,70 @@ func TestLostDatabaseHello(t *testing.T) {
 		if err := lr.lostHelloChecks("deleted"); err != nil {
 			t.Fatal(err)
 		}
+	})
+}
+
+// TestRunCopyWrites is SL-31's two rules for when the run's copy is
+// written (section 1.4, "A second copy of the run"; D6's N3 and N4 on
+// #831):
+//   - never at a resume: run 5 accepted under generation 2, then a renew's
+//     first resume of it under generation 3 (row 5b's save): the file's
+//     copy stays run 5 under generation 2. Control: a copy written at every
+//     hello accepted (copyAtResume);
+//   - after the cursor's save: run 6 offered as new with the cursor's saves
+//     made to fail closes as position-not-saved, and the copy stays run 5.
+//     Control: a copy written before the save (copyBeforeSave), which
+//     leaves in the file run 6, a run the node never accepted, above the
+//     cursor's run 5.
+func TestRunCopyWrites(t *testing.T) {
+	copyIs := func(lr *limitRig, what string) error {
+		e := OpenRunFile(lr.path).doc.Sensors[testSensor]
+		if e == nil || e.Run == nil || *e.Run != (runCopy{2, 5, testRun}) {
+			var got *runCopy
+			if e != nil {
+				got = e.Run
+			}
+			return fmt.Errorf("%s: the run file's copy %+v, want run 5 under generation 2", what, got)
+		}
+		return nil
+	}
+	t.Run("never at a resume", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.target(3, s.addr(), s.pin)
+			lr.enrol(false)
+			en := enrolment()
+			en.Generation = 3
+			h := resume(1, 20)
+			h.Generation = "3"
+			lr.helloAccepted(en, h) // row 5b
+			if c := cursorNow(t, lr.cs); c.Generation != 3 || c.RunCounter != 5 {
+				t.Fatalf("the cursor after the renew's resume: %+v, want run 5 under generation 3", c)
+			}
+			return copyIs(lr, "resume")
+		}, control{"copyAtResume", []*bool{&copyAtResume}})
+	})
+	t.Run("after the cursor's save", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.cs.failNext(1 << 10)
+			p := lr.rig.dial(enrolment())
+			p.send(run6())
+			why := p.closed()
+			lr.cs.failNext(0)
+			if why != netobs.ClosePositionNotSaved {
+				t.Fatalf("run 6 with the saves failing: closed %q, want %q", why, netobs.ClosePositionNotSaved)
+			}
+			if c := cursorNow(t, lr.cs); c.RunCounter != 5 {
+				t.Fatalf("the cursor after the failed save: %+v, want run 5", c)
+			}
+			return copyIs(lr, "failed save")
+		}, control{"copyBeforeSave", []*bool{&copyBeforeSave}})
 	})
 }

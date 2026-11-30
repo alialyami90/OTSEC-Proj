@@ -435,7 +435,7 @@ func TestStartCaptureOtherRun(t *testing.T) {
 	f := newFoldRig(t)
 	five, three := uint64(5), uint64(3)
 	e := &runFileSensor{Capture: &captureState{RunID: testRun, Key: "1", Totals: map[string]uint64{"drops_driver": five}}}
-	f.h.start(e, true, true, "", &Cursor{RunID: testRun2, DropsDriver: &three})
+	f.h.start(e, true, true, "", &Cursor{RunID: testRun2, DropsDriver: &three}, false)
 	if w := f.h.Status().Waiting; len(w) != 1 || w[0].Rises["drops_driver"] != 3 || w[0].Key != startKey(testRun2) {
 		t.Fatalf("waiting %+v", w)
 	}

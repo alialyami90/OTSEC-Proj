@@ -203,15 +203,17 @@ func writeSynced(path string, b []byte) error {
 // cursor's. A cursor that cannot be read makes its sensor not comparable.
 func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 	type db struct {
-		l   *Link
-		cur *Cursor
-		ok  bool // a cursor read, with its write number
+		l     *Link
+		cur   *Cursor
+		ok    bool // a cursor read, with its write number
+		noPos bool // read without error, with no cursor or its first cursor only
 	}
 	var dbs []db
 	var top uint64
 	for _, l := range links {
 		c, err := l.readCursor(ctx)
-		d := db{l: l, cur: c, ok: err == nil && (c != nil || noCursorTrusted) && !(c != nil && firstCursorReadsLost && firstCursor(c))}
+		d := db{l: l, cur: c, ok: err == nil && (c != nil || noCursorTrusted) && !(c != nil && firstCursorReadsLost && firstCursor(c)),
+			noPos: err == nil && (c == nil || firstCursor(c))}
 		if d.ok && c != nil {
 			top = max(top, c.WriteNo)
 		}
@@ -256,7 +258,7 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 			c = "not-comparable" // its database lost, absent, unread or without a cursor
 		}
 		e := doc.Sensors[d.l.cfg.SensorID]
-		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur)
+		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur, d.noPos)
 		if next != nil {
 			errs = append(errs, d.l.saveStart(ctx, next))
 		}

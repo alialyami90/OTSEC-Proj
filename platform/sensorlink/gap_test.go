@@ -2008,7 +2008,17 @@ func secondOn(t *testing.T, g *gsrc, sharedHealth bool) *gsrc {
 		o.Timeouts.Idle = r2.idleDeadline()
 	}
 	r2.rig.restart()
-	return &gsrc{t: t, r: r2, p: r2.accepted(live02()), run: testRun, counter: 5, carrier: "up"}
+	if !sharedHealth {
+		return &gsrc{t: t, r: r2, p: r2.accepted(live02()), run: testRun, counter: 5, carrier: "up"}
+	}
+	// One Health for both is the control's fault, and with it the second
+	// link, its database holding no position, takes the first sensor's run
+	// copy, run 5, as its position (SL-31; H-9). Its agent offers run 6 as
+	// new, which that copy does not contest, so the control fails on its
+	// gap check and not at this hello (D1's ruling on #831, B1).
+	h := live02()
+	h.RunCounter, h.RunID, h.Prior.RunsSkipped = "6", testRun2, "0"
+	return &gsrc{t: t, r: r2, p: r2.accepted(h), run: testRun2, counter: 6, carrier: "up"}
 }
 
 // TestHealthRigIdleDeadline (D6's N6 on #788; brief P4-NODE-WINTIME): a

@@ -213,13 +213,23 @@ func (h *Health) newRun(ctx context.Context, c runCopy) {
 	_ = h.persist(ctx, true)
 }
 
-// lostCopy returns the run's second copy when this process's start found
-// the sensor's database lost with the copy in the run file (fromFile), nil
-// otherwise.
-func (h *Health) lostCopy() *runCopy {
+// copyStartOnly is a test seam, false in the node: the copy is the
+// position, and status names it, only where the start found no cursor and
+// read the sensor as not comparable (#831 at 192cb15c; the control of D3's
+// and D6's B1 and of D6's N1 on #831).
+var copyStartOnly bool
+
+// copyNoLostPrior is a test seam, false in the node: the start names the
+// position as taken from the run file but does not say that a prior owed
+// in it may be lost (D6's N5 on #831).
+var copyNoLostPrior bool
+
+// copyOfRun returns the run's second copy, nil when there is none. Whether
+// it is the position is Link.fileCopy's: the database holds none.
+func (h *Health) copyOfRun() *runCopy {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.runCopy == nil || h.fromFile == "" {
+	if h.runCopy == nil || copyStartOnly && h.fromFile == "" {
 		return nil
 	}
 	c := *h.runCopy
@@ -682,9 +692,10 @@ func rise(v, base *uint64) uint64 {
 // file's values for the sensor stand; held says whether its held events
 // and capture totals are taken (a usable file, or one that is behind);
 // cause is why it is not usable. cur is the sensor's cursor, nil when
-// none. It returns the cursor's capture baselines raised to the file's
+// none; noPos says that the sensor's database was read without error and
+// holds no position (no cursor, or its first cursor only). It returns the cursor's capture baselines raised to the file's
 // totals for the cursor's run, nil when they did not change.
-func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *Cursor) *Cursor {
+func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *Cursor, noPos bool) *Cursor {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.cfg.Now()
@@ -700,11 +711,18 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 		// The run's copy stands even where the file's other values for the
 		// sensor read as lost: a copy from a file that is behind can only
 		// be lower than the truth (section 1.4; SL-31's exception).
+		// With the database read and holding no position, the file current
+		// or behind, status names the copy as the position taken from the
+		// file, at this start and at each later one until a hello is
+		// accepted (section 1.4). A database that cannot be read leaves the
+		// position unread (SL-31), and names none.
 		c := *e.Run
 		h.runCopy = &c
-		if cause == "not-comparable" && cur == nil {
+		if !copyStartOnly && noPos || copyStartOnly && cause == "not-comparable" && cur == nil {
 			h.fromFile = c.RunID
-			h.possiblyLost = append(h.possiblyLost, "a prior owed in the lost position")
+			if !copyNoLostPrior {
+				h.possiblyLost = append(h.possiblyLost, "a prior owed in the lost position")
+			}
 		}
 	}
 	if !usable {
