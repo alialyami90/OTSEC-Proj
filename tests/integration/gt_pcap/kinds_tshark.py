@@ -1,30 +1,34 @@
 """The pinned tshark's reading of every label row kinds.py writes (D6, brief
 P4-4-SB-G1; GT-PCAP plan section 1).
 
-kinds.py writes its labels from its own construction. This script is the
-independent decoder's check of each row: it reads each capture with the
-pinned tshark (PDML, with the IPv4, TCP and UDP checksums checked) and the
-capture's bytes with pcapfile.py, and fails on any row tshark reads
-differently. Content is taken from the frame's bytes at the range tshark
-gives a field, so no check rests on how tshark prints a string. What each
-row kind must show:
+kinds.py and its later parts' modules write their labels from their own
+construction. This script is the independent decoder's check of each row:
+it reads each capture with the pinned tshark (PDML, with the IPv4, TCP and
+UDP checksums checked) and the capture's bytes with pcapfile.py, and fails
+on any row tshark reads differently. Content is taken from the frame's
+bytes at the range tshark gives a field, so no check rests on how tshark
+prints a string. A row belongs to the conversation that holds its first
+frame. What each row kind must show:
 
 - every frame: good IPv4, TCP or UDP checksums, and nothing malformed;
 - `flow`: tshark's frames for that address and port pair, in order, their
-  count and the sum of frame.len; `client-server` when the first frame is the
-  client's SYN without ACK, and for UDP the first datagram is `src`'s. Every
-  conversation tshark reads has a flow row;
+  count and the sum of frame.len (with PRP copies, one copy of each: the
+  LAN A copy, by tshark's PRP trailer); `client-server` when the first frame
+  is the client's SYN without ACK, and for UDP the first datagram is `src`'s.
+  Every conversation tshark reads has a flow row;
 - `service`, `insecure`, `encrypted`: tshark decodes the row's protocol in the
   row's frames (`mbtcp` for modbus). A service's version is the banner line
-  (telnet.data, or ftp.response.arg after 220), http.server, snmp.version
-  (v1, v2c) or snmp.msgVersion (v3),
-  or ServerHello's supported_version, else its handshake version;
+  (the first telnet.data line of an opened flow's first server frame, or
+  ftp.response.arg after 220), http.server, snmp.version (v1, v2c) or
+  snmp.msgVersion (v3), or ServerHello's supported_version, else its
+  handshake version;
 - `insecure`: the reason's protocol (snmp-v1 and snmp-v2c by snmp.version; for
   http-plain no TLS in the flow); `attempts` is the password lines tshark's
   fields show (a telnet line after "Password: ?", FTP PASS, an Authorization
-  Basic); `user` is USER's argument or the Basic value's user;
-  `redirect_only` holds when every response is a 301, 302, 303, 307 or 308
-  to an https:// Location and no request carries a credential;
+  Basic), and `login` is not-placed where a telnet line cannot be placed;
+  `user` is USER's argument or the Basic value's user; `redirect_only` holds
+  when every response is a 301, 302, 303, 307 or 308 to an https:// Location
+  and no request carries a credential;
 - `encrypted`: TLS's version and SNI from the handshake; SNMPv3's engine ID,
   user, boots and time from the USM header, and the level from msgFlags,
   with snmp.encryptedPDU present exactly at authPriv;
@@ -32,11 +36,9 @@ row kind must show:
   "FID=<value>" and the like, the banner, http.server, the sysDescr varbind,
   msgAuthoritativeEngineID);
 - `function`: modbus.func_code and mbtcp.unit_id in a frame to the server;
-- `secret-slot`: the slot's offset and length are the range tshark gives the
-  slot's field (telnet.data less its line end, ftp.request.arg after PASS,
-  snmp.community, the Basic value in http.authorization, a cookie_pair's
-  value, a Set-Cookie value, http.file_data), and the set of slots tshark's
-  fields show equals the label's, so no slot is unlabelled;
+- `secret-slot`: the set of slots in the capture, each (frame, offset,
+  length, slot, reason), equals the set tshark's fields give, so no slot is
+  unlabelled and none is placed wrong (slots_seen below);
 - `case` (the own Telnet runs): each to-device marker is a password slot's
   bytes, and the from-device marker is in the cited frames from the relay
   and in no frame to it.
@@ -55,6 +57,7 @@ passes)
 import base64
 import collections
 import csv
+import functools
 import os
 import subprocess
 import sys
@@ -62,12 +65,16 @@ import xml.etree.ElementTree as ET
 
 import kinds
 import pcapfile
+import prp_check
 from gtlabel import TSHARK
 
 PROTO = {"telnet": "telnet", "ftp": "ftp", "http": "http", "tls": "tls", "snmp": "snmp", "modbus": "mbtcp"}
 SNMP_VERSIONS = {0: "v1", 1: "v2c", 3: "v3"}
 REDIRECTS = {301, 302, 303, 307, 308}
 LINE_ENDS = (b"\r\n", b"\r\x00", b"\n", b"\r", b"")
+PROMPT = b"Password: ?"
+MAX_REDACTIONS = 16  # C13 0.1 section 14: a frame with more slots fails closed as one slot-not-placed
+CREDENTIAL_HEADERS = (b"cookie:", b"set-cookie:", b"authorization:")
 
 
 class Packet:
@@ -100,8 +107,10 @@ class Packet:
         return any(s in ("1", "True") for s in self.shows(name))
 
 
-def read(path, decode):
+def read(path, decode, enable=()):
     opts = ["-o", "ip.check_checksum:TRUE", "-o", "tcp.check_checksum:TRUE", "-o", "udp.check_checksum:TRUE"]
+    for e in enable:
+        opts += ["--enable-protocol", e]
     for d in decode:
         opts += ["-d", d]
     xml = subprocess.run(["tshark", *opts, "-r", path, "-T", "pdml"], check=True, capture_output=True).stdout
@@ -121,6 +130,61 @@ def ends(p):
 
 def conv_key(e):
     return (e[0],) + tuple(sorted([(e[1], e[2]), (e[3], e[4])]))
+
+
+def payload_range(p):
+    """(offset, length) of the frame's TCP or UDP payload, from where tshark
+    puts the IPv4 header and the header lengths it reads."""
+    if "ip" not in p.fields:
+        return 0, 0
+    at = int(p.fields["ip"][0]["pos"]) + p.ints("ip.hdr_len")[0]
+    if "tcp" in p.protos:
+        return at + p.ints("tcp.hdr_len")[0], p.ints("tcp.len")[0]
+    if "udp" in p.protos:
+        return at + 8, p.ints("udp.length")[0] - 8
+    return 0, 0
+
+
+@functools.lru_cache(maxsize=None)
+def prp_lan_field():
+    return prp_check.prp_fields()[0]
+
+
+def prp_trailer(p):
+    """(LAN, sequence number) of a frame's PRP RCT, as tshark's PRP dissector reads it."""
+    pick = prp_lan_field()
+    lan, seq = p.ints(pick["lan"]), p.ints(pick["seq"])
+    return (lan[0] if lan else None, seq[0] if seq else None)
+
+
+class Conv:
+    """One conversation tshark reads, and its flow row's ends: its frames in
+    order, its client, server and protocol, whether the capture holds its
+    SYN, and each frame whose TCP segment repeats an earlier one's (the same
+    sender, sequence number and payload: a retransmission or a PRP copy),
+    mapped to that earlier frame."""
+
+    def __init__(self, frames, row, pkts):
+        self.frames = frames
+        self.client = (row["src"], int(row["sport"]))
+        self.server = (row["dst"], int(row["dport"]))
+        self.proto = PROTO.get(row["protocol"], row["protocol"])
+        first = pkts[frames[0] - 1] if frames else None
+        self.opened = bool(first and first.flag("tcp.flags.syn") and not first.flag("tcp.flags.ack"))
+        self.dup, seen = {}, {}
+        for n in frames:
+            p = pkts[n - 1]
+            off, ln = payload_range(p)
+            if "tcp" not in p.protos or not ln:
+                continue
+            key = (ends(p)[1:3], p.ints("tcp.seq_raw")[0], p.data[off:off + ln])
+            if key in seen:
+                self.dup[n] = seen[key]
+            else:
+                seen[key] = n
+
+    def from_client(self, p):
+        return ends(p)[1:3] == self.client
 
 
 def label_rows(path):
@@ -158,62 +222,198 @@ def first_line(p):
     return ""
 
 
-def password_lines(pkts, flow_frames, client):
-    """Telnet lines the client sent after the server's "Password: ?", as
-    (frame, offset, length), from tshark's telnet.data ranges."""
-    out, waiting = [], False
-    for n in flow_frames:
+def line_end(data, start, stop):
+    found = [i for i in (data.find(b"\r\n", start, stop), data.find(b"\r\x00", start, stop),
+                         data.find(b"\n", start, stop)) if i >= 0]
+    return min(found) if found else stop
+
+
+def outside(data, start, end, text):
+    """The first octet of [start, end) that is in no telnet.data range and is
+    not one of an escaped 0xFF's two octets, or None."""
+    i = start
+    while i < end:
+        if any(pos <= i < pos + size for pos, size in text):
+            i += 1
+        elif i + 2 <= end and data[i:i + 2] == b"\xff\xff":
+            i += 2
+        else:
+            return i
+    return None
+
+
+def telnet_slots(pkts, c):
+    """A Telnet flow's password slots, as (frame, offset, length, slot,
+    reason), the password lines placed, and any problem, from tshark's
+    telnet.data ranges. A password line is the client's text after the
+    server's last data ended with "Password: ?", up to its line end, across
+    frames; its octets that are no telnet.data are escaped 0xFFs (option
+    bytes before it are not in it). Server text while the line is open is
+    the relay's echo of it, a slot of its own. A client frame fails closed
+    (slot-not-placed over its payload) when it is a line sent after ACC
+    before any server reply (a password before its prompt), or when the
+    capture holds no SYN and no server data has been seen (a login joined
+    midstream). Repeated segments (Conv.dup) are skipped here."""
+    out, bad, lines = [], [], 0
+    waiting = line_open = after_acc = server_seen = False
+    for n in c.frames:
         p = pkts[n - 1]
-        e = ends(p)
-        lines = p.ranges("telnet.data")
-        if not lines:
+        off, ln = payload_range(p)
+        if not ln or n in c.dup:
             continue
-        if (e[1], e[2]) != client:
-            waiting = strip_end(p.data[lines[-1][0]:sum(lines[-1])]).endswith(b"Password: ?")
-            continue
-        for pos, size in lines:
+        text = p.ranges("telnet.data")
+        if c.from_client(p):
             if waiting:
-                out.append((n, pos, len(strip_end(p.data[pos:pos + size]))))
-                waiting = False
+                start = text[0][0] if text else off
+                end = line_end(p.data, start, off + ln)
+                gap = outside(p.data, start, end, text)
+                if gap is not None:
+                    bad.append(f"frame {n}: octet {gap} of the password line is neither telnet.data nor an escaped 0xFF")
+                if end > start:
+                    out.append((n, start, end - start, "telnet-password", "credential"))
+                if end < off + ln:
+                    lines += 1
+                    waiting = line_open = False
+                else:
+                    line_open = True
+            elif after_acc or not (c.opened or server_seen):
+                out.append((n, off, ln, "telnet-password", "slot-not-placed"))
+                after_acc = False
+            else:
+                after_acc = strip_end(b"".join(p.bytes_of("telnet.data"))).upper() == b"ACC"
+        elif line_open:
+            for pos, size in text:
+                v = strip_end(p.data[pos:pos + size])
+                if v:
+                    out.append((n, pos, len(v), "telnet-password", "credential"))
+        else:
+            server_seen, after_acc = True, False
+            if text:
+                waiting = strip_end(p.data[text[-1][0]:sum(text[-1])]).endswith(PROMPT)
+    return out, lines, bad
+
+
+def bursts(pkts, c):
+    """The flow's payload frames as runs from one side, in order, each
+    (from_client, frames); bare ACKs and repeated segments are skipped."""
+    out = []
+    for n in c.frames:
+        p = pkts[n - 1]
+        if not payload_range(p)[1] or n in c.dup:
+            continue
+        side = c.from_client(p)
+        if not out or out[-1][0] != side:
+            out.append((side, []))
+        out[-1][1].append(n)
     return out
 
 
-def slots_seen(pkts, flow_frames, client):
-    """Every credential slot tshark's fields show in a flow, as (frame,
-    offset, length, slot): what the labels must hold, no more and no less."""
-    out = [(n, o, ln, "telnet-password") for n, o, ln in password_lines(pkts, flow_frames, client)]
-    for n in flow_frames:
+def joined(pkts, burst):
+    data, cuts = b"", []
+    for n in burst:
+        off, ln = payload_range(pkts[n - 1])
+        data += pkts[n - 1].data[off:off + ln]
+        cuts.append(len(data))
+    return data, cuts[:-1]
+
+
+def unplaceable(pkts, burst):
+    """Why an HTTP message's slots cannot be placed, or '': a segment lost
+    before one of its frames (tcp.analysis.lost_segment); a credential header
+    line split across the segments tshark reassembles it from (tcp.segment);
+    or a form body sent chunked (Transfer-Encoding in http.request.line)."""
+    if any(pkts[n - 1].fields.get("tcp.analysis.lost_segment") for n in burst):
+        return "lost segment"
+    data, cuts = joined(pkts, burst)
+    if any(len(set(pkts[n - 1].ints("tcp.segment"))) > 1 for n in burst):
+        pos = 0
+        for line in data.split(b"\r\n"):
+            start, pos = pos, pos + len(line) + 2
+            if line.lower().startswith(CREDENTIAL_HEADERS) and any(start < cut < pos for cut in cuts):
+                return "header line split"
+    for n in burst:
+        lines = [b.lower() for b in pkts[n - 1].bytes_of("http.request.line")]
+        if any(ln.startswith(b"transfer-encoding:") and b"chunked" in ln for ln in lines) and \
+                any(ln.startswith(b"content-type:") and (b"x-www-form-urlencoded" in ln or b"multipart/form-data" in ln)
+                    for ln in lines):
+            return "chunked form body"
+    return ""
+
+
+def burst_slot(data, from_client):
+    d = data.lower()
+    if not from_client:
+        return "http-set-cookie"
+    if b"x-www-form-urlencoded" in d or b"multipart/form-data" in d:
+        return "http-form-body"
+    return "http-cookie" if b"\r\ncookie:" in d else "http-basic"
+
+
+def field_slots(p, n):
+    """The credential slots tshark's fields show in one frame: FTP PASS's
+    argument, an SNMPv1 or v2c community, the Basic value, each cookie_pair's
+    value, each Set-Cookie value, and a form POST's file_data."""
+    out = []
+    if "PASS" in p.shows("ftp.request.command"):
+        out += [(n, pos, size, "ftp-pass") for pos, size in p.ranges("ftp.request.arg")]
+    if snmp_version(p) in (0, 1):
+        out += [(n, pos, size, "snmp-community") for pos, size in p.ranges("snmp.community")]
+    for pos, size in p.ranges("http.authorization"):
+        line = p.data[pos:pos + size]
+        at = line.find(b"Basic ")
+        if at >= 0:
+            value = strip_end(line[at + 6:])
+            out.append((n, pos + at + 6, len(value), "http-basic"))
+    for pos, size in p.ranges("http.cookie_pair"):
+        pair = p.data[pos:pos + size]
+        eq = pair.index(b"=")
+        out.append((n, pos + eq + 1, len(pair) - eq - 1, "http-cookie"))
+    for pos, size in p.ranges("http.set_cookie"):
+        line = p.data[pos:pos + size]
+        colon = line.find(b": ")
+        start = colon + 2 if line[:colon].lower() == b"set-cookie" else 0
+        eq = line.index(b"=", start)
+        end = min(i for i in (line.find(b";", eq), len(strip_end(line))) if i >= 0)
+        out.append((n, pos + eq + 1, end - eq - 1, "http-set-cookie"))
+    ctype = b"".join(p.bytes_of("http.content_type")).lower()
+    if b"x-www-form-urlencoded" in ctype or b"multipart/form-data" in ctype:
+        out += [(n, pos, size, "http-form-body") for pos, size in p.ranges("http.file_data")]
+    return [s + ("credential",) for s in out]
+
+
+def slots_seen(pkts, c):
+    """Every slot tshark's fields show in a conversation, as (frame, offset,
+    length, slot, reason): what the labels must hold, no more and no less,
+    and any problem found placing them. An HTTP message whose slots cannot be
+    placed (unplaceable) fails closed over its side's payload in each of its
+    frames; a frame with more than MAX_REDACTIONS slots fails closed over its
+    side's payload. A repeated segment carries its first copy's slots."""
+    out, bad, skip = [], [], set()
+    if any("telnet" in pkts[n - 1].protos for n in c.frames):
+        out, _, bad = telnet_slots(pkts, c)
+    if any("http" in pkts[n - 1].protos for n in c.frames):
+        for side, burst in bursts(pkts, c):
+            if unplaceable(pkts, burst):
+                name = burst_slot(joined(pkts, burst)[0], side)
+                out += [(n, *payload_range(pkts[n - 1]), name, "slot-not-placed") for n in burst]
+                skip.update(burst)
+    for n in c.frames:
+        if n in c.dup or n in skip:
+            continue
         p = pkts[n - 1]
-        if "PASS" in p.shows("ftp.request.command"):
-            out += [(n, pos, size, "ftp-pass") for pos, size in p.ranges("ftp.request.arg")]
-        if snmp_version(p) in (0, 1):
-            out += [(n, pos, size, "snmp-community") for pos, size in p.ranges("snmp.community")]
-        for pos, size in p.ranges("http.authorization"):
-            line = p.data[pos:pos + size]
-            at = line.find(b"Basic ")
-            if at >= 0:
-                value = strip_end(line[at + 6:])
-                out.append((n, pos + at + 6, len(value), "http-basic"))
-        for pos, size in p.ranges("http.cookie_pair"):
-            pair = p.data[pos:pos + size]
-            eq = pair.index(b"=")
-            out.append((n, pos + eq + 1, len(pair) - eq - 1, "http-cookie"))
-        for pos, size in p.ranges("http.set_cookie"):
-            line = p.data[pos:pos + size]
-            colon = line.find(b": ")
-            start = colon + 2 if line[:colon].lower() == b"set-cookie" else 0
-            eq = line.index(b"=", start)
-            end = min(i for i in (line.find(b";", eq), len(strip_end(line))) if i >= 0)
-            out.append((n, pos + eq + 1, end - eq - 1, "http-set-cookie"))
-        ctype = b"".join(p.bytes_of("http.content_type")).lower()
-        if b"x-www-form-urlencoded" in ctype or b"multipart/form-data" in ctype:
-            out += [(n, pos, size, "http-form-body") for pos, size in p.ranges("http.file_data")]
-    return sorted(out)
+        found = field_slots(p, n)
+        if len(found) > MAX_REDACTIONS:
+            found = [(n, *payload_range(p), found[0][3], "slot-not-placed")]
+        out += found
+    for m, n in c.dup.items():
+        shift = payload_range(pkts[m - 1])[0] - payload_range(pkts[n - 1])[0]
+        out += [(m, o + shift, ln, s, why) for k, o, ln, s, why in list(out) if k == n]
+    return sorted(out), bad
 
 
 def check_capture(kind, cap, d, log):
     path = os.path.join(d, kind, cap.name + ".pcap")
-    pkts = read(path, cap.decode)
+    pkts = read(path, cap.decode, cap.enable)
     rows = label_rows(os.path.join(d, kind, cap.name + ".tsv"))
     bad = []
 
@@ -227,48 +427,51 @@ def check_capture(kind, cap, d, log):
                     bad.append(f"{cap.name}: frame {i}: {name} {s!r}")
         if "_ws.malformed" in p.protos:
             bad.append(f"{cap.name}: frame {i}: tshark reads it as malformed")
-    convs = collections.OrderedDict()
+    if cap.prp:
+        bad += [f"{cap.name}: {b}" for b in prp_pairs(pkts)]
+    frames_of, conv_of = collections.OrderedDict(), {}
     for i, p in enumerate(pkts, 1):
         e = ends(p)
         if e:
-            convs.setdefault(conv_key(e), []).append(i)
-    flow_rows = [r for r in rows if r["kind"] == "flow"]
-    row_keys = {conv_key((r["l4"], r["src"], int(r["sport"]), r["dst"], int(r["dport"]))): r for r in flow_rows}
-    for k in convs:
-        if k not in row_keys:
+            frames_of.setdefault(conv_key(e), []).append(i)
+            conv_of[i] = conv_key(e)
+    flow_rows = {conv_key((r["l4"], r["src"], int(r["sport"]), r["dst"], int(r["dport"]))): r
+                 for r in rows if r["kind"] == "flow"}
+    for k in frames_of:
+        if k not in flow_rows:
             bad.append(f"{cap.name}: tshark reads a conversation {k} that no flow row holds")
-    the_flow = flow_rows[0]
-    flow_frames = convs.get(conv_key((the_flow["l4"], the_flow["src"], int(the_flow["sport"]), the_flow["dst"],
-                                      int(the_flow["dport"]))), [])
-    client = (the_flow["src"], int(the_flow["sport"]))
-    server = (the_flow["dst"], int(the_flow["dport"]))
-    proto = PROTO[the_flow["protocol"]]
-
-    def has_proto(r):
-        if not any(proto in pkts[n - 1].protos for n in nums(r)):
-            fail(r, f"tshark decodes no {proto} in the row's frames")
+    convs = {k: Conv(frames_of.get(k, []), r, pkts) for k, r in flow_rows.items()}
 
     for r in rows:
         nt, ns, got = note(r), nums(r), ""
+        c = convs.get(conv_of.get(ns[0])) if ns else None
+        if c is None:
+            fail(r, "its first frame is in no conversation a flow row holds")
+            log.append([cap.name, r["kind"], r["frames"][:60], "no conversation"])
+            continue
+
+        def has_proto():
+            if not any(c.proto in pkts[n - 1].protos for n in ns):
+                fail(r, f"tshark decodes no {c.proto} in the row's frames")
+
         if r["kind"] == "flow":
-            k = conv_key((r["l4"], r["src"], int(r["sport"]), r["dst"], int(r["dport"])))
-            fr = convs.get(k, [])
-            size = sum(int(pkts[n - 1].shows("frame.len")[0]) for n in fr)
-            got = f"frames {len(fr)}, bytes {size}"
-            if fr != ns or str(len(fr)) != r["packets"] or str(size) != r["bytes"]:
+            fr = c.frames
+            kept = [n for n in fr if not cap.prp or prp_trailer(pkts[n - 1])[0] == 0xA]
+            size = sum(int(pkts[n - 1].shows("frame.len")[0]) for n in kept)
+            got = f"frames {len(fr)}, kept {len(kept)}, bytes {size}"
+            if fr != ns or str(len(kept)) != r["packets"] or str(size) != r["bytes"]:
                 fail(r, f"tshark reads {got} with frames {fr}")
             first = pkts[fr[0] - 1] if fr else None
             if first and ends(first)[1:3] != (r["src"], int(r["sport"])):
                 fail(r, f"the first frame is {ends(first)[1:3]}'s, not src's")
-            syn = first and first.flag("tcp.flags.syn") and not first.flag("tcp.flags.ack")
-            if (r["direction"] == "client-server") != bool(syn) or (r["l4"] == "udp") != (r["direction"] == "none"):
-                fail(r, f"direction {r['direction']}, but the first frame's SYN-without-ACK is {bool(syn)}")
-            has_proto(r)
+            if (r["direction"] == "client-server") != c.opened or (r["l4"] == "udp") != (r["direction"] == "none"):
+                fail(r, f"direction {r['direction']}, but the first frame's SYN-without-ACK is {c.opened}")
+            has_proto()
         elif r["kind"] == "service":
-            has_proto(r)
-            if (r["dst"], int(r["dport"])) != server:
-                fail(r, f"the server is {server}")
-            got = service_version(r, pkts, proto)
+            has_proto()
+            if (r["dst"], int(r["dport"])) != c.server:
+                fail(r, f"the server is {c.server}")
+            got = service_version(r, pkts, c)
             if got != r["version"]:
                 fail(r, f"tshark reads version {got!r}")
         elif r["kind"] == "identity":
@@ -276,49 +479,68 @@ def check_capture(kind, cap, d, log):
             if got != nt["value"]:
                 fail(r, f"tshark reads {nt['attribute']} {got!r}")
         elif r["kind"] == "insecure":
-            has_proto(r)
-            got = insecure(nt, pkts, flow_frames, client)
+            has_proto()
+            got = insecure(nt, pkts, c)
             want = {k: nt[k] for k in ("reason", "login", "attempts", "user", "redirect_only") if k in nt}
             if got != want:
                 fail(r, f"tshark reads {got}")
         elif r["kind"] == "encrypted":
-            has_proto(r)
-            got = encrypted(nt, pkts, flow_frames)
+            has_proto()
+            got = encrypted(nt, pkts, c.frames)
             if got != nt:
                 fail(r, f"tshark reads {got}")
         elif r["kind"] == "function":
             p = pkts[ns[0] - 1]
             got = f"code {p.ints('modbus.func_code')}, unit {p.ints('mbtcp.unit_id')}"
             if p.ints("modbus.func_code")[:1] != [int(r["code"])] or p.ints("mbtcp.unit_id")[:1] != [int(nt["unit"])] \
-                    or (ends(p)[3], ends(p)[4]) != server:
+                    or (ends(p)[3], ends(p)[4]) != c.server:
                 fail(r, f"tshark reads {got}")
         elif r["kind"] == "secret-slot":
-            got = f"{nt['slot']} at {nt['offset']}+{nt['length']}"
+            got = f"{nt['slot']} {nt['reason']} at {nt['offset']}+{nt['length']}"
         elif r["kind"] == "case":
-            got = case(r, nt, pkts, flow_frames, client, rows, fail)
+            got = case(r, nt, pkts, c, rows, fail)
         else:
             fail(r, "a row kind this checker does not know")
         log.append([cap.name, r["kind"], r["frames"][:60], got])
-    labelled = sorted((nums(r)[0], int(note(r)["offset"]), int(note(r)["length"]), note(r)["slot"])
-                      for r in rows if r["kind"] == "secret-slot")
-    seen = slots_seen(pkts, flow_frames, client)
-    if labelled != seen:
-        bad.append(f"{cap.name}: tshark places the slots {seen}, the label {labelled}")
+    labelled = sorted((n, int(note(r)["offset"]), int(note(r)["length"]), note(r)["slot"], note(r)["reason"])
+                      for r in rows if r["kind"] == "secret-slot" for n in nums(r))
+    seen = []
+    for c in convs.values():
+        found, problems = slots_seen(pkts, c)
+        seen += found
+        bad += [f"{cap.name}: {b}" for b in problems]
+    if labelled != sorted(seen):
+        bad.append(f"{cap.name}: tshark places the slots {sorted(seen)}, the label {labelled}")
     return bad
 
 
-def service_version(r, pkts, proto):
+def prp_pairs(pkts):
+    """Every frame is one of a pair: a LAN A copy, then a LAN B copy with the
+    same RCT sequence number and the same octets before the RCT."""
+    bad = []
+    if len(pkts) % 2:
+        return [f"{len(pkts)} frames: not pairs"]
+    for i in range(0, len(pkts), 2):
+        a, b = pkts[i], pkts[i + 1]
+        (la, sa), (lb, sb) = prp_trailer(a), prp_trailer(b)
+        if (la, lb) != (0xA, 0xB) or sa is None or sa != sb or a.data[:-6] != b.data[:-6]:
+            bad.append(f"frames {i + 1} and {i + 2}: tshark's PRP trailers read ({la}, {sa}) and ({lb}, {sb})")
+    return bad
+
+
+def service_version(r, pkts, c):
     for n in nums(r):
         p = pkts[n - 1]
-        if proto == "telnet":
-            return first_line(p)
-        if proto == "ftp":
+        if c.proto == "telnet":
+            first = next((m for m in c.frames if payload_range(pkts[m - 1])[1] and not c.from_client(pkts[m - 1])), 0)
+            return first_line(p) if c.opened and n == first else ""
+        if c.proto == "ftp":
             return b"".join(p.bytes_of("ftp.response.arg")).decode() if 220 in p.ints("ftp.response.code") else ""
-        if proto == "http":
+        if c.proto == "http":
             return b"".join(p.bytes_of("http.server")).decode().split(": ", 1)[-1].strip()
-        if proto == "snmp":
+        if c.proto == "snmp":
             return SNMP_VERSIONS.get(snmp_version(p), "?")
-        if proto == "tls":
+        if c.proto == "tls":
             v = p.ints("tls.handshake.extensions.supported_version") or p.ints("tls.handshake.version")
             return "0x%04x" % v[0] if v else ""
     return ""
@@ -347,8 +569,8 @@ def identity(r, nt, pkts):
     return ""
 
 
-def insecure(nt, pkts, flow_frames, client):
-    ps = [pkts[n - 1] for n in flow_frames]
+def insecure(nt, pkts, c):
+    ps = [pkts[n - 1] for n in c.frames]
     reason = nt["reason"]
     if reason.startswith("snmp-"):
         versions = {SNMP_VERSIONS.get(snmp_version(p)) for p in ps if "snmp" in p.protos}
@@ -360,9 +582,11 @@ def insecure(nt, pkts, flow_frames, client):
         want = {"telnet": "telnet", "ftp": "ftp", "modbus-tcp": "mbtcp"}[reason]
         got = {"reason": reason if any(want in p.protos for p in ps) else f"no {want}"}
     if reason == "telnet":
-        lines = password_lines(pkts, flow_frames, client)
-        if lines:
-            got["attempts"] = str(len(lines))
+        slots, lines, _ = telnet_slots(pkts, c)
+        if any(why == "slot-not-placed" for *_, why in slots):
+            got["login"] = "not-placed"
+        elif lines:
+            got["attempts"] = str(lines)
     elif reason == "ftp":
         passes = sum(p.shows("ftp.request.command").count("PASS") for p in ps)
         if passes:
@@ -376,10 +600,10 @@ def insecure(nt, pkts, flow_frames, client):
         if basics:
             got["attempts"] = str(len(basics))
             got["user"] = base64.b64decode(basics[0]).split(b":", 1)[0].decode()
-        codes = [c for p in ps for c in p.ints("http.response.code")]
+        codes = [c_ for p in ps for c_ in p.ints("http.response.code")]
         locations = [b"".join(p.bytes_of("http.location")) for p in ps if p.ints("http.response.code")]
         credential = any(p.fields.get(f) for p in ps for f in ("http.authorization", "http.cookie", "http.file_data"))
-        if codes and all(c in REDIRECTS for c in codes) and all(b"https://" in loc for loc in locations) \
+        if codes and all(c_ in REDIRECTS for c_ in codes) and all(b"https://" in loc for loc in locations) \
                 and not credential:
             got["redirect_only"] = "true"
     if "attempts" in got:
@@ -414,7 +638,7 @@ def encrypted(nt, pkts, flow_frames):
     return got
 
 
-def case(r, nt, pkts, flow_frames, client, rows, fail):
+def case(r, nt, pkts, c, rows, fail):
     """The own Telnet runs' markers (SL-T25 (b))."""
     passwords = {bytes(pkts[int(s["frames"]) - 1].data[int(note(s)["offset"]):int(note(s)["offset"]) + int(note(s)["length"])])
                  for s in rows if s["kind"] == "secret-slot"}
@@ -422,15 +646,15 @@ def case(r, nt, pkts, flow_frames, client, rows, fail):
         if m.encode() not in passwords:
             fail(r, f"to-device marker {m} is not a password slot's bytes")
     marker = nt["marker_from_device"].encode()
-    for n in flow_frames:
+    for n in c.frames:
         p = pkts[n - 1]
-        sent_by_client = ends(p)[1:3] == client
+        sent_by_client = c.from_client(p)
         in_data = any(marker in b for b in p.bytes_of("telnet.data"))
         if sent_by_client and marker in p.data:
             fail(r, f"the from-device marker is in frame {n}, to the relay")
         if n in nums(r) and not sent_by_client and not in_data:
             fail(r, f"tshark's telnet.data in cited frame {n} holds no from-device marker")
-    return f"password_lines {len(password_lines(pkts, flow_frames, client))}"
+    return f"password_lines {telnet_slots(pkts, c)[1]}"
 
 
 # The controls: each mutates one committed row as a wrong label would read,
@@ -451,6 +675,23 @@ CONTROLS = [
     ("telnet", "telnet-own-run", "identity", "value=SEL-751-R301", "value=SEL-751-R302"),
     ("modbus", "modbus-tcp", "function", "\t6\t", "\t5\t"),
     ("modbus", "modbus-tcp", "flow", "\tclient-server\t", "\tmidstream\t"),
+    # The secret set (part 2): each wrong reading of plan section 2D a
+    # redaction could make.
+    ("secret", "secret-telnet-byte-per-frame", "secret-slot", None, None),
+    ("secret", "secret-telnet-iac", "secret-slot", "length=13", "length=11"),
+    ("secret", "secret-telnet-iac", "secret-slot", "offset=63;length=13", "offset=54;length=22"),
+    ("secret", "secret-telnet-retransmit", "secret-slot", "\t10,11\t", "\t10\t"),
+    ("secret", "secret-telnet-prp", "flow", "\t20\t1420\t", "\t40\t1420\t"),
+    ("secret", "secret-telnet-echo", "secret-slot", "\t192.0.2.40\t192.0.2.60\t", None),
+    ("secret", "secret-telnet-midstream", "insecure", "login=not-placed", "login=placed;attempts=1"),
+    ("secret", "secret-telnet-before-prompt", "secret-slot", "reason=slot-not-placed", "reason=credential"),
+    ("secret", "secret-http-chunked", "secret-slot", "slot=http-form-body", "slot=http-cookie"),
+    ("secret", "secret-http-lost-segment", "secret-slot", None, None),
+    ("secret", "secret-http-cookie-split", "secret-slot", "reason=slot-not-placed", "reason=credential"),
+    ("secret", "secret-http-cookies-16", "secret-slot", None, None),
+    ("secret", "secret-http-cookies-17", "secret-slot", "reason=slot-not-placed", "reason=credential"),
+    ("secret", "secret-http-set-cookies-17", "secret-slot", None, None),
+    ("secret", "secret-http-set-cookie-lost", "secret-slot", "slot=http-set-cookie", "slot=http-cookie"),
 ]
 
 
@@ -460,7 +701,7 @@ def controls(d):
     import tempfile
     bad = []
     for kind, name, start, old, new in CONTROLS:
-        cap = next(c for c in kinds.BUILDERS[kind]() if c.name == name)
+        cap = next(c for c in kinds.builder(kind)() if c.name == name)
         with tempfile.TemporaryDirectory() as t:
             shutil.copytree(os.path.join(d, kind), os.path.join(t, kind))
             path = os.path.join(t, kind, name + ".tsv")
@@ -490,7 +731,7 @@ def main(d, wanted):
         return 1 if controls(d) else 0
     bad, log = [], [["capture", "kind", "frames", "tshark reads"]]
     for kind in wanted:
-        for cap in kinds.BUILDERS[kind]():
+        for cap in kinds.builder(kind)():
             problems = check_capture(kind, cap, d, log)
             bad += problems
             print(f"kinds_tshark: {cap.name}: {'ok' if not problems else f'{len(problems)} problems'}")
