@@ -3269,3 +3269,146 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: `a6-windows-restart-marker.yml`; options 3 and 4; any other test.
 - Uncertainty or safety risks: a test that runs in neither shard is silently lost. The guard and the single step line are what prevent that, and review of that shape is the backstop.
 - Scratch files: `d5-shard-*`
+
+## After D4-140: the sensor's build (issue #841)
+
+The plan is D4's v2 on #841 (7291718967), adopted by D1's ruling 7291744068 (D4-140). Each brief below cites the plan's section for its detail, which is not restated here. Every brief carries these exclusions:
+- no device or network contact; everything runs on loopback and in the rig's namespaces;
+- no real NIC used as a monitoring interface;
+- no new action, and no new Go module without its own pin or inventory step (D7's finding 6);
+- from R1 on, no image, extracted engine tree or sensor root filesystem uploaded as an artifact before the source bundle is reviewed;
+- no product wiring of any sensor path: F-027's gate, with its merge-check greps in each PR body;
+- no item held under D4-112 item 1.3 named.
+
+Every implementer runs the self-check list. Results are `simulated` at best, and `CI-Linux` where they run in CI.
+
+### P4-4-O6TEXT (D3; records-auditor first, then D4 and D6 review): the O-6 text for the link's own interface
+
+- Objective and rationale: the link has its own interface beside a management interface (O-6; D4-98). Six rows need that text before S5b-2 and S6 are briefed (plan v2 §1, "Records owed before the briefs").
+- Owner, and the reviewers: D3 writes it. records-auditor reads it first, then D4 and a D6 instance.
+- Required inputs and dependencies: `docs/phase4/D3-sensor-link.md`; D4-98; D3's 7291412974 on #841 (B3 item 3).
+- Files or modules each role may modify: D3 may modify `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: none. No C7, C8 or C13 text changes.
+- Deliverable: one documents-only PR with the O-6 text for SL-18, SL-23, SL-28, SL-T7, SL-T16 and SL-T19. SL-T19 states its four namespaces.
+- Acceptance tests: the reviewers find each row consistent with O-6 and with the rig's namespaces in plan v2's R1.
+- Owed: none.
+- Explicit exclusions: any contract text.
+- Uncertainty or safety risks: none beyond the text.
+- Scratch files: `d3-o6-*`
+
+### P4-4-F27REC (D6; records-auditor first, then D5 and D3 review): F-027's record brought up to date
+
+- Objective and rationale: F-027's entry in `docs/verification.md` stops at 2026-11-15. R2a needs the remaining owed list in one place (plan v2 §1; D6's 7291562876 §1).
+- Owner, and the reviewers: a D6 instance writes it. records-auditor reads it first, then D5 and D3. No D6 instance reviews it.
+- Required inputs and dependencies: the decision log from D4-111 to D4-140; the merged P4-4-INT, P4-4-DE (PRs 1 to 6c-3) and P4-4-INT-D5-BLIND PRs; plan v2's orphan list.
+- Files or modules each role may modify: D6 may modify `docs/verification.md`. In the same PR, D6 also writes the H-rows that D4-140 item 4 numbers.
+- Expected interfaces: none.
+- Deliverable: one documents-only PR. It gives F-027's closings since 2026-11-15, each with its PR, test and control, and the remaining owed tests, each with the plan v2 cut that lands it. It adds the H-rows H-26 to H-36 as D4-140 item 4 lists them.
+- Acceptance tests: records-auditor finds each closing's PR, test and control on `main`; no owed test of §1.9 is missing from the list.
+- Owed: none.
+- Explicit exclusions: code.
+- Uncertainty or safety risks: a closing recorded without its control shown failing. The reviewers check each.
+- Scratch files: `d6-f27rec-*`
+
+### P4-4-SB-S1 (D4; D6, D2, D3 and D7 review): the engine's live form
+
+- Objective and rationale: measure C13 0.2 §14's [S2] clauses on the pinned stock image, and settle the output form before HR-23's or HR-25's counted run is dispatched (plan v2 §1, S1).
+- Owner, and the reviewers: D4 writes it. A D6 instance, D2, D3 and D7 review it.
+- Required inputs and dependencies: plan v2 §1 S1 and §2.6; C13 0.2 §14; GT-PCAP; the stock image's pin.
+- Files or modules each role may modify: D4 may modify `modules/telemetry/experiments/engine-stream/` and its dispatch job. That job is a new workflow file, `a6-`-style, with pinned actions only.
+- Expected interfaces: the [S2] answers as C13 text, for D1's approval. The stream writer is a separate script loaded after the counted set.
+- Deliverable: the measurement and its result, labelled as run on the stock image only; the stream writer script; and the byte-equal test that the counted scripts' logs are unchanged with and without it loaded, over GT-PCAP and both case sets.
+- Acceptance tests: W-7's design leg; the byte-equal test with its control (a stream script that changes a counted log fails it).
+- Owed: the [S2] clauses (C13 0.2 §14).
+- Explicit exclusions: the FIFO's mode, which is S2's; any change to the counted scripts.
+- Uncertainty or safety risks: a stream script that changes what the counted runs measured. The byte-equal test is the guard.
+- Scratch files: `d4-sbs1-*`
+
+### P4-4-SB-S2D3 (D3; D4 and D6 review): the sensor's confinement package
+
+- Objective and rationale: the socket holder's call filter and privilege drop, as a D3 package that the holder calls (plan v2 §1, S2-D3).
+- Owner, and the reviewers: D3 writes it. D4 and a D6 instance review it.
+- Required inputs and dependencies: plan v2 §1 S2-D3; SL-3; SL-T21 and SL-T22.
+- Files or modules each role may modify: D3 may modify a new package in `modules/security/`, which D3 names in the PR.
+- Expected interfaces: one call that the holder makes after opening its socket, which installs the filter and drops privileges, with the allowed descriptors passed in.
+- Deliverable: the package, with unit tests on synthetic `seccomp_data` through a BPF interpreter, and the allow-list with each call's reason, measured on the pinned Go version with `CGO_ENABLED=0`.
+- Acceptance tests: plan v2 §1 S2-D3's three tests, each with its control: the architecture check, `SECCOMP_RET_KILL_PROCESS` as the default action, and the per-argument checks.
+- Owed: SL-T22's filter half.
+- Explicit exclusions: the holder itself (S2).
+- Uncertainty or safety risks: a Go toolchain bump that changes the runtime's calls. Every bump runs the holder under the filter over a full GT-PCAP replay before it merges, which S2 wires.
+- Scratch files: `d3-sbs2d3-*`
+
+### P4-4-SB-S2 (D4; D3 first, then D6 review): the socket holder
+
+- Objective and rationale: the holder as SL-3 item 1 sets it, with pipe 1's format and the pipe and FIFO handoff (plan v2 §1, S2).
+- Owner, and the reviewers: D4 writes it. D3 reviews it first, then a D6 instance.
+- Required inputs and dependencies: P4-4-SB-S2D3 merged; plan v2 §1 S2; SL-3; D3's B3 (7291412974).
+- Files or modules each role may modify: D4 may modify `cmd/otsec-sensor-holder/` and `modules/telemetry/sensor/holder`, with pipe 1's format package under `modules/telemetry/sensor/`. D7 adds a records-only commit to the branch for `docs/release.md`.
+- Expected interfaces: pipe 1's format, as one Go type in an internal package that imports only `encoding/binary`. It has a leading magic and version record, golden tests and a fuzz target.
+- Deliverable: the holder; pipe 1's format; and the pipe and FIFO handoff as a design paragraph. D3 reviews that paragraph first, on the PR, before the code is reviewed.
+- Acceptance tests: plan v2 §1 S2's owed tests, each with its control:
+  - SL-T21 and SL-T22 on the real holder, where a holder mutant that writes once to the socket's descriptor is killed and no frame arrives;
+  - the per-thread reading on the rig;
+  - W-1, W-3, W-5 and P-4.
+
+  The `go tool nm` check stays as a cheap guard, labelled as one.
+- Owed: SL-T22's "holder killed: the stages end" leg, once S3a exists.
+- Explicit exclusions: the frame stage (S3a).
+- Uncertainty or safety risks: a stray write end held by the service manager. The handoff design rules it out, and S6 measures it.
+- Scratch files: `d4-sbs2-*`
+
+### P4-4-HR24-S2 (D6; D4, D3 and D2 review): HR-24's stage 2, the cases as data
+
+- Objective and rationale: HR-24 closes only on stage 3's counted run, and stage 3 needs stage 2's pinned cases (`docs/phase4/D4-hr24-design.md` §6; plan v2 §4).
+- Owner, and the reviewers: a D6 instance writes the cases. D4 and D3 pass them (P4-4-HR24), and D2 reviews the C2 results' shape.
+- Required inputs and dependencies: the design's §6.1 to §6.7; C13 0.3 and C2 0.10, both on `main`; plan v2 §4's nine points.
+- Files or modules each role may modify: D6 may modify `tests/fixtures/network/gt-pcap/hr24/` (authorized here on D4's path; D4 accepts each label file), `tests/integration/`, and `docs/verification.md`.
+- Expected interfaces: the named entry point that stage 3's driver provides. Stage 2 pins data only.
+- Deliverable: the cases as C13 observation streams, C2 results and full expected sets, pinned by hash against C13 0.3 and C2 0.10. **Case ids:** each is `hr24-<cell>-<nn>`, where `<cell>` is the design's cell name (§6.3 to §6.6) and `<nn>` is two digits from 01. The Telnet own-run captures are `hr24-ownrun-<nn>`, and G1 uses them, so they are built once. The cells are the control, the tie preconditions, the sole-witness, boundary, route, attacker-state, overlap, `no-profile` and known-miss cases, and the mutants. The own runs are at *n* = 12,000 seeded, with the generator and seeds pinned by hash. Also: the Windows `BytesRetrans` measurement under loss, on a GitHub-hosted runner only, with D7's pin and inventory step and D3's review for its packet-dropping tool; and §6.7's pass conditions, with each path's latency bound.
+- Acceptance tests: the pins verify; `a6-gt-pcap` is green; D4 and D3 pass the cases.
+- Owed: stage 3's counted run, which reads these cases.
+- Explicit exclusions: session content read, SSH, and any device; the owner's PC for the Windows measurement.
+- Uncertainty or safety risks: a smaller *n* needs D1's ruling with its stated ceiling.
+- Scratch files: `d6-hr24s2-*`
+
+### P4-4-SB-G1 (D6; D4 and D2 review the labels): the missing GT-PCAP kinds
+
+- Objective and rationale: V-M6 cannot be judged on GT-PCAP's one `insecure` row. These captures must merge before S3b (plan v2 §1 G1; D6's 7291562876 §2).
+- Owner, and the reviewers: a D6 instance writes them. D4 and D2 review the labels, and `a6-gt-pcap` is green.
+- Required inputs and dependencies: plan v2 §1 G1; `docs/phase4/D6-gt-pcap-plan.md`; HR-24 stage 2's own-run captures, for Telnet.
+- Files or modules each role may modify: D6 may modify `tests/fixtures/network/gt-pcap/<kind>/`, authorized here on D4's path (D4 accepts each label file), and `tests/integration/gt_pcap/`.
+- Expected interfaces: none.
+- Deliverable: captures and labels for Telnet (unless stage 2's serve), SNMPv2c and v3, FTP, plain HTTP with the redirect-only server and logins, TLS 1.2 and 1.3, the synthesized Modbus pair with functions 3, 6 and 16, Modbus/TLS on 802, the secret-slot cases, `seen-not-decoded` labels, and AP-30's malformed and oversized frames. **Case ids:** `<kind>-<case>`, in a new folder for each kind: `telnet`, `snmp`, `ftp`, `http`, `tls`, `modbus` (the existing folder), `secret` and `ap30`.
+- Acceptance tests: `a6-gt-pcap` green; each label file accepted by D4.
+- Owed: none.
+- Explicit exclusions: a capture from any real network.
+- Uncertainty or safety risks: none beyond the labels.
+- Scratch files: `d6-sbg1-*`
+
+### P4-4-SB-R1 (D6; D4, D5 and D3 review): the rig for the real link
+
+- Objective and rationale: the rig that R2a, R2b and R3 run on (plan v2 §1 R1).
+- Owner, and the reviewers: a D6 instance writes it. D4, D5 and D3 review it.
+- Required inputs and dependencies: plan v2 §1 R1, its five items in D6's order; the rig merged as #626.
+- Files or modules each role may modify: D6 may modify `tests/integration/sensor_rig/` and `.github/workflows/a6-sensor-rig.yml` (new, with pinned actions only), and `docs/verification.md`.
+- Expected interfaces: none.
+- Deliverable: plan v2 §1 R1's items 1 to 4. Item 5, the sensor's root filesystem, comes with S6. Each item has a self-test that fails when the rig is broken. The rig installs from `deploy/sensor/` itself once that exists, never from a copy.
+- Acceptance tests: each self-test with its negative control. A leg on a runner without device-mapper is a counted skip that says `unknown`, never a pass.
+- Owed: none in this brief.
+- Explicit exclusions: any sensor code.
+- Uncertainty or safety risks: a rig that passes vacuously. The negative controls guard it.
+- Scratch files: `d6-sbr1-*`
+
+### P4-4-C13-04-DRAFT (D4; D3, D5, D6, D2 and D7 review; records-auditor first): the C13 minor's proposal before S4
+
+- Objective and rationale: plan v2 §2.3, adopted in D4-140 item 1.4. One C13 minor before the first sensor build, while it costs only the node's reader and a §7.1 floor.
+- Owner, and the reviewers: D4 drafts it. records-auditor reads it first, then D3, D5, a D6 instance, D2 and D7. D1 approves it before code.
+- Required inputs and dependencies: D4-98 (R6.7's decided list); D4-120 item 2.2's conditions 1 to 6; HR-23's mapping item; HR-25's per-flow failure count.
+- Files or modules each role may modify: D4 may add a proposal document under `docs/phase4/`.
+- Expected interfaces: the minor's text: R6.7's decided list, HR-23's both-ends and no-server cause if S4 needs one, and HR-25's per-flow failure count.
+- Deliverable: one documents-only PR with the proposal, and each of D4-120 item 2.2's conditions shown met.
+- Acceptance tests: the reviewers accept it, and D1 approves it.
+- Owed: the code, briefed after approval.
+- Explicit exclusions: code; D4-73's "MAC changed within a flow", which stays AP-35's residual.
+- Uncertainty or safety risks: a minor that a node rolled back cannot read. The §7.1 floor and D4-120 item 2.2 cover it.
+- Scratch files: `d4-c1304-*`
