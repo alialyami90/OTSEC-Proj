@@ -692,12 +692,12 @@ func TestSensorRearm(t *testing.T) {
 // the run file or the sensor's database, after the stores close (D6's N7
 // on #830). The serve function, once its context ends, is held until the
 // test releases it, so the dialer cannot return before Close has had the
-// chance to: Close must not return while it is held. The TCP send buffer
-// is of a fixed size, so it is still full when serve returns, and the
-// dialer's close waits on close_notify's write: Close returns at least
-// CloseBound, and within the bound and a margin, after serve returns, and
-// after the dialer (D6's B1 on #833: with the buffer left to the kernel's
-// autotuning, CI's close did not wait). Control: the manager ends without
+// chance to: Close must not return while it is held. Serve fills the TCP
+// send buffer under the TLS connection, and fills it again just before it
+// returns, so the dialer's close waits on close_notify's write: Close
+// returns at least CloseBound, and within the bound and a margin, after
+// serve returns, and after the dialer (D6's B1 on #833: a fill through
+// the TLS connection left close_notify room in CI). Control: the manager ends without
 // waiting for the dialers (endDialsNoWait), under which Close returns while
 // the dialer is still held. That holds while such a Close returns within
 // the one second the test waits after the cancel (7.9 ms in main's ci job
@@ -713,27 +713,31 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		defer releaseServe()
 		var returned atomic.Int64 // when serve returned, in Unix nanoseconds
 		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
-			// The TCP send buffer set to a fixed size first: the kernel
-			// grows one left to itself (Linux and Windows autotuning), so a
-			// buffer full when the fill stopped could take close_notify's
-			// few bytes by the time the dialer closed, which then did not
-			// wait (D6's B1 on #833, CI's 8 ms and 75 ms).
-			if tc, ok := conn.(interface{ NetConn() net.Conn }).NetConn().(*net.TCPConn); ok {
-				_ = tc.SetWriteBuffer(16 << 10)
-			}
-			dl := conn.(interface{ SetWriteDeadline(time.Time) error })
+			// The buffer is filled on the TCP connection under the TLS one:
+			// a TLS write that times out fails every later TLS write, so a
+			// second fill through it writes nothing, and the kernel can make
+			// room in a buffer left full for a second (D6's B1 on #833, CI's
+			// 8 ms and 75 ms). A TCP write that times out fails nothing
+			// after it, so the buffer is filled again just before serve
+			// returns, and close_notify meets it full.
+			raw := conn.(interface{ NetConn() net.Conn }).NetConn()
+			_ = raw.(*net.TCPConn).SetWriteBuffer(16 << 10)
 			buf := make([]byte, 64<<10)
-			for {
-				_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-				if _, err := conn.Write(buf); err != nil {
-					break
+			fill := func() {
+				for {
+					_ = raw.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+					if _, err := raw.Write(buf); err != nil {
+						break
+					}
 				}
+				_ = raw.SetWriteDeadline(time.Time{})
 			}
-			_ = dl.SetWriteDeadline(time.Time{})
+			fill()
 			once.Do(func() { close(full) })
 			<-ctx.Done()
 			close(cancelled)
 			<-release
+			fill()
 			returned.Store(time.Now().UnixNano())
 			return ctx.Err()
 		}
