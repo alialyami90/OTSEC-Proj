@@ -392,10 +392,12 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //     node closes the hello as hello; and a status that does not say a
 //     prior owed in the lost position may be lost (copyNoLostPrior);
 //   - with the copy at exactly the generation the position began at, a new
-//     enrolment's own run: node-hello names the copy, and an older run 3
-//     offered as new closes as run-regressed. Control: a copy at that
-//     generation read as none (copyAtBeganNone; D3's N1 and D6's N2 on
-//     #831);
+//     enrolment's own run, the enrolment handed before the start: status
+//     names the copy and its lost prior, node-hello names the copy, and
+//     an older run 3 offered as new closes as run-regressed. Controls: a
+//     copy at that generation read as none (copyAtBeganNone; D3's N1 and
+//     D6's N2 on #831); status naming it only above Began
+//     (copyStatusAboveOnly; D6's N11, M16);
 //   - restarted once more after the refused dial committed the first
 //     cursor, before the re-arm, and on a node of two sensors whose run
 //     file is behind the other sensor's database: in each, status still
@@ -478,9 +480,13 @@ func TestLostDatabaseHello(t *testing.T) {
 			en.Began = 2 // a new enrolment's own run
 			lr.helloAccepted(en, hello02())
 			lr.loseDatabase()
-			lr.restartNode()
-			return lr.refusesOlder("at began", en)
-		}, control{"copyAtBeganNone", []*bool{&copyAtBeganNone}})
+			// The node's start, with the enrolment handed before it.
+			lr.openFile()
+			lr.restart()
+			lr.l.SetEnrolment(en)
+			lr.start()
+			return errors.Join(lr.namesLost("at began"), lr.refusesOlder("at began", en))
+		}, control{"copyAtBeganNone", []*bool{&copyAtBeganNone}}, control{"copyStatusAboveOnly", []*bool{&copyStatusAboveOnly}})
 	})
 	t.Run("restarted before the re-arm, its first cursor committed", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {

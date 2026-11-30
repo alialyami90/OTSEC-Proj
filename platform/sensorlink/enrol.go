@@ -63,8 +63,9 @@ var copyAnyGen, copyNoTaken, copyAtBeganNone bool
 // Test seams of the start's status, each false in the node:
 // copyStatusAnyGen names the run file's copy whatever its generation
 // (D6's N8 on #831); noPosAnyRead reads any database read without error as
-// holding no position (D6's N9, mutant M14).
-var copyStatusAnyGen, noPosAnyRead bool
+// holding no position (D6's N9, mutant M14); copyStatusAboveOnly names it
+// only above the handed Began, not at it (D6's N11, mutant M16).
+var copyStatusAnyGen, noPosAnyRead, copyStatusAboveOnly bool
 
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.

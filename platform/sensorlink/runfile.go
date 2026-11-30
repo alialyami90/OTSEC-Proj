@@ -261,7 +261,7 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 		// Status names the copy only where a hello would take it: at or
 		// above the Began of the enrolment handed before the start
 		// (Link.fileCopy, SL-R6); with none handed, Began reads 0.
-		noPos := d.noPos && (e == nil || e.Run == nil || e.Run.Generation >= d.l.handedBegan() || copyStatusAnyGen)
+		noPos := d.noPos && (e == nil || e.Run == nil || e.Run.Generation >= d.l.handedBegan() && !(copyStatusAboveOnly && e.Run.Generation == d.l.handedBegan()) || copyStatusAnyGen)
 		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur, noPos)
 		if next != nil {
 			errs = append(errs, d.l.saveStart(ctx, next))
