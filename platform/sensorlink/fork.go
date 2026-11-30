@@ -38,9 +38,11 @@ func (l *Link) Forked() []uint64 {
 // count that C8-5's cap holds, after a write that failed (K1) or one the
 // cap held back, when the cap allows a record now. It counts no new refusal. The manager calls
 // it at each full step, so the record the fold derives the hold from is
-// written once the audit stream takes it (D1's 7267209461 item 3). A count
-// held back by the start hold or the hour waits, as any refusal's does
-// (D1's 7267209461 item 6).
+// written once the audit stream takes it (D1's 7267209461 item 3). The
+// start hold never holds run_forked, so a count whose write failed under
+// it is written at the next step; a count held back by the stretch or the
+// hour waits, as any refusal's does (D1's 7290507679 items 1 and 3 on
+// #809).
 func (l *Link) RetryForked(ctx context.Context) {
 	for _, g := range l.Forked() {
 		l.writeRefused(ctx, audit.RefusedRunForked, g, false)
@@ -69,6 +71,10 @@ var retryRaisesAgain, retryNeverRaises, retryIgnoresCap bool
 // higherCopyBelowBegan takes one for a cursor below Began.
 var startForkBelowBegan, startForkAnyRunID, startForkNoHold, higherCopyAnyGen, higherCopyBelowBegan bool
 
+// startForkCapSkipped, false in the node, writes a fork a start found
+// whatever C8-5's hour holds (leg 7 (a)'s control; P4-4-DE PR 6c-4).
+var startForkCapSkipped bool
+
 // startFork is section 1.4's rule at a start for a database that holds a
 // position: a copy of the cursor's own generation, at or above the Began
 // of the enrolment handed, at the cursor's run counter under another
@@ -92,6 +98,11 @@ func (l *Link) forkAtStart(ctx context.Context, gen uint64) {
 	l.forked(gen)
 	if !startForkNoHold {
 		l.Hold(ctx)
+	}
+	if startForkCapSkipped {
+		l.rcap.mu.Lock()
+		delete(l.rcap.last, refusalKey(gen, audit.RefusedRunForked)) // the control
+		l.rcap.mu.Unlock()
 	}
 	l.refusedCode(ctx, audit.RefusedRunForked, gen)
 }

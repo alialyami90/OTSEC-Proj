@@ -297,21 +297,24 @@ func TestStartHigherCopy(t *testing.T) {
 //     refusal, not again for the retry; the next retry writes the record
 //     once, with the count held, and a third writes nothing. Control: a
 //     retry that raises again (retryRaisesAgain);
-//   - D6's B1 probe: a run file unreadable at the start, so C8-5's start
-//     hold holds the fork's count unwritten and unraised. A retry inside
-//     the hold writes nothing; past the hour, a retry whose write fails
-//     raises once, since nothing was raised for that count; the next
-//     retry writes one record counting 1. Controls: the retry not under
-//     the cap (retryIgnoresCap), and a retry's failure never raising
-//     (retryNeverRaises, the head of 318cc61d).
+//   - a count the hour holds (D6's TestD6ProbeRetryByHour; D6's B4, D1's
+//     7290507679 item 3 on #809; leg 5 of C8-5's exemption test, P4-4-DE
+//     PR 6c-4), since the start hold no longer holds run_forked: a
+//     committed record, a stretch end, a second refusal inside the hour,
+//     held unwritten and unraised. A retry inside the hour writes nothing;
+//     past it, a retry whose write fails raises once, since nothing was
+//     raised for that count; the next retry writes one record counting 1.
+//     Controls: the retry not under the cap (retryIgnoresCap), and a
+//     retry's failure never raising (retryNeverRaises, the head of
+//     318cc61d).
 //
 // The manager's half and its control are platform/node's TestForkHeldInRun.
 func TestRetryForked(t *testing.T) {
 	t.Run("a failed retry after a failed refusal", func(t *testing.T) {
 		withControlOn(t, "retryRaisesAgain", &retryRaisesAgain, func() error { return retryForked(t) })
 	})
-	t.Run("a count the start hold held", func(t *testing.T) {
-		withControls(t, func(t *testing.T) error { return retryHeldByStart(t) },
+	t.Run("a count the hour held", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error { return retryHeldByHour(t) },
 			control{"retryIgnoresCap", []*bool{&retryIgnoresCap}}, control{"retryNeverRaises", []*bool{&retryNeverRaises}})
 	})
 }
@@ -372,20 +375,23 @@ func retryForked(t *testing.T) error {
 	return nil
 }
 
-func retryHeldByStart(t *testing.T) error {
+func retryHeldByHour(t *testing.T) error {
 	lr, w := forkRig(t)
-	lr.unreadableRestart()
+	lr.restartNode()
 	forkHelloRefused(t, lr)
-	if got := lr.l.Forked(); !slices.Equal(got, []uint64{2}) {
-		t.Fatalf("forked %v, want [2]", got)
+	if got := forkedOf(w); len(got) != 1 {
+		t.Fatalf("the first fork wrote %+v, want one record", got)
 	}
-	if n := raisedNotDurable(lr); n != 0 || len(forkedOf(w)) != 0 {
-		t.Fatalf("a count the start hold holds: %d raises, records %+v; want none", n, forkedOf(w))
+	lr.l.stretchEnd() // an accepted hello, as the renew race's
+	lr.pass(10 * time.Minute)
+	forkHelloRefused(t, lr)
+	if n := raisedNotDurable(lr); n != 0 || len(forkedOf(w)) != 1 {
+		t.Fatalf("a count the hour holds: %d raises, records %+v; want none past the first", n, forkedOf(w))
 	}
 	var errs []error
 	lr.l.RetryForked(bg)
-	if got := forkedOf(w); len(got) != 0 {
-		errs = append(errs, fmt.Errorf("a retry inside the start hold wrote %+v, want none", got))
+	if got := forkedOf(w); len(got) != 1 {
+		errs = append(errs, fmt.Errorf("a retry inside the hour wrote %+v, want nothing past the first", got[1:]))
 	}
 	lr.pass(61 * time.Minute)
 	w.mu.Lock()
@@ -396,8 +402,8 @@ func retryHeldByStart(t *testing.T) error {
 		errs = append(errs, fmt.Errorf("a retry past the hour whose write failed raised sensor-state-not-durable %d times, want 1", n))
 	}
 	lr.l.RetryForked(bg)
-	if got := forkedOf(w); len(got) != 1 || got[0].Count != 1 || got[0].Generation != 2 {
-		errs = append(errs, fmt.Errorf("the records after the retries %+v, want one of generation 2, count 1", got))
+	if got := forkedOf(w); len(got) != 2 || got[1].Count != 1 || got[1].Generation != 2 {
+		errs = append(errs, fmt.Errorf("the records after the retries %+v, want a second of generation 2, count 1", got))
 	}
 	return errors.Join(errs...)
 }

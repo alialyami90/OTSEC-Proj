@@ -2,6 +2,7 @@ package sensorlink
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,6 +68,31 @@ var refusalMap = map[string]map[verdict]string{
 var refusalByClose, refusalNoPlace, refusalReplaceAll bool
 var refusalHourOnly, refusalCountFirst, refusalFutureKept, refusalFileFatal bool
 
+// The seams of run-forked's exemption from the start hold and of the hold
+// carried from a held start (C8-5; D1's 7290507679 on #809; P4-4-DE PR
+// 6c-4), each false in the node: StartHoldForked (M1) holds run-forked
+// under the start hold as any key, exported because platform/node's leg 8
+// sets it (D1's 7292801040 item 3 on #843; listed in node's
+// TestSensorSeamsUnsetInProduct); exemptRunRegressed widens the exemption
+// to run-regressed; exemptCountedOnly exempts a counted refusal only, not a
+// retry; carriedHoldsForked holds run-forked under a carried hold;
+// refusalHourSkipForked skips the hour for run-forked, and
+// refusalHourSkipForkedHeld skips it under a hold only; commitClearsHold
+// clears the hold at a commit; holdSkipsNotComparable puts no hold on a
+// start whose database cannot be compared; capLatchEarly loads the cap at
+// a read before the start; loadRestoresHold puts back at the start a hold
+// an enrolment cleared; holdNotCarried carries no hold from a held start;
+// carriedHoldRestarts starts the carried hold afresh at the next start;
+// heldFutureKept keeps a carried hold's time after now; heldMalformedIgnored
+// reads a carried hold's time that does not parse as no hold; enrolKeepsHeldAt
+// leaves the carried hold's time in Health at an enrolment; clearedCapOnly
+// clears a hold an enrolment before the start cleared in the cap only, not
+// in Health (D3's B1, D6's N1 on #843).
+var StartHoldForked, exemptRunRegressed, exemptCountedOnly, carriedHoldsForked bool
+var refusalHourSkipForked, refusalHourSkipForkedHeld, commitClearsHold, holdSkipsNotComparable bool
+var capLatchEarly, loadRestoresHold, holdNotCarried, carriedHoldRestarts bool
+var heldFutureKept, heldMalformedIgnored, enrolKeepsHeldAt, clearedCapOnly bool
+
 // refusalCode is the C8-4 code verdict v writes at a close for reason, or
 // "" for none.
 func refusalCode(v verdict, reason string) string {
@@ -106,11 +132,10 @@ const RefusalCapHour = time.Hour
 // refusalCap is C8-5's cap for one sensor, by generation and code: at most
 // once in a stretch and once an hour. Within a run the hour is on the
 // monotonic clock; across a start it starts from the run file's last
-// record time for each key. A stretch ends at the next accepted hello and
+// record time for each key, taken at RunFile.Start. A stretch ends at the next accepted hello and
 // at a node start, so it is kept in memory.
 type refusalCap struct {
 	mu      sync.Mutex
-	loaded  bool
 	stretch map[string]bool
 	last    map[string]time.Duration
 	held    map[string]uint64
@@ -118,39 +143,102 @@ type refusalCap struct {
 	// until a record commits; a retry raises only for a count not yet
 	// raised (D1's 7279228398 item 2 on #837).
 	raised map[string]bool
-	// hold: the run file could not be used at the start, so no key writes
-	// a record within the hour from started (C8-5).
+	// hold: the run file could not be used at the start, or at a held
+	// start whose hour has not ended (carried), so no key but run-forked
+	// writes a record within the hour from started (C8-5).
 	hold    bool
+	carried bool
 	started time.Duration
+	// loaded: the run file's times and the start hold are taken, at
+	// RunFile.Start (startCap); cleared: an enrolment before then cleared
+	// the hold, which the start does not put back.
+	loaded  bool
+	cleared bool
 }
 
 func refusalKey(gen uint64, code string) string { return strconv.FormatUint(gen, 10) + " " + code }
 
-// loadLocked takes the run file's last record times, once: each as a
-// monotonic time, a time after now taken as now. The caller holds c.mu.
+// loadCapLocked makes the cap's maps. It takes nothing from the run file:
+// a read or a write before RunFile.Start neither loads the cap nor fixes
+// it, so the start still applies the file's times or the hold (C8-5; D6's
+// B5 and D1's 7290507679 item 3 on #809). The caller holds c.mu.
 func (l *Link) loadCapLocked() {
 	c := &l.rcap
-	if c.loaded {
-		return
+	if c.stretch == nil {
+		c.stretch, c.last, c.held, c.raised = map[string]bool{}, map[string]time.Duration{}, map[string]uint64{}, map[string]bool{}
 	}
+	if capLatchEarly && !c.loaded && l.opt.Health != nil {
+		l.takeCapLocked() // the control: the cap latched at an early read
+	}
+}
+
+// startCap is RunFile.Start's, after Health.start: the cap takes the run
+// file's last record times and the start hold, once.
+func (l *Link) startCap() {
+	c := &l.rcap
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	l.loadCapLocked()
+	if !c.loaded {
+		l.takeCapLocked()
+	}
+}
+
+// takeCapLocked takes Health's last record times, each as a monotonic time,
+// a time after now taken as now, and its hold: the start's own, or one
+// carried from a held start whose hour has not ended. A count, a stretch or
+// a time already in the maps is kept, and a hold an enrolment cleared stays
+// cleared. The caller holds c.mu.
+func (l *Link) takeCapLocked() {
+	c := &l.rcap
 	c.loaded = true
-	c.stretch, c.last, c.held, c.raised = map[string]bool{}, map[string]time.Duration{}, map[string]uint64{}, map[string]bool{}
 	h := l.opt.Health
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	times, hold, started := h.refusedAt, h.refusedHold, h.refusedStart
-	h.mu.Unlock()
-	c.hold, c.started = hold, started
-	now, mono := l.now(), l.opt.Monotonic()
-	for k, s := range times {
-		at := parseUTC(s)
-		if at.After(now) && !refusalFutureKept {
-			at = now
-		}
-		c.last[k] = mono - now.Sub(at)
+	if c.cleared && !loadRestoresHold && !clearedCapOnly {
+		h.refusedHold, h.refusedHeldAt = false, time.Time{}
 	}
+	times, hold, started, heldAt := maps.Clone(h.refusedAt), h.refusedHold, h.refusedStart, h.refusedHeldAt
+	h.mu.Unlock()
+	if c.cleared && clearedCapOnly {
+		hold, heldAt = false, time.Time{} // the control: cleared in the cap only
+	}
+	now, mono := l.now(), l.opt.Monotonic()
+	at := func(t time.Time) time.Duration {
+		if t.After(now) && !refusalFutureKept {
+			t = now
+		}
+		return mono - now.Sub(t)
+	}
+	c.hold, c.carried, c.started = hold, false, started
+	if !hold && !heldAt.IsZero() {
+		c.hold, c.carried, c.started = true, true, at(heldAt)
+		if carriedHoldRestarts {
+			c.started = mono // the control: the carried hold restarted
+		}
+	}
+	for k, s := range times {
+		if _, ok := c.last[k]; !ok {
+			c.last[k] = at(parseUTC(s))
+		}
+	}
+}
+
+// holdExempt reports whether code is out of the start hold and of a hold
+// carried from a held start: run-forked alone (C8-5; D1's 7290507679 item
+// 1 on #809). Its stretch and its hour still hold it.
+func (c *refusalCap) holdExempt(code string, count bool) bool {
+	switch {
+	case code == audit.RefusedRunRegressed:
+		return exemptRunRegressed
+	case code != audit.RefusedRunForked, StartHoldForked:
+		return false
+	case !count && exemptCountedOnly, c.carried && carriedHoldsForked:
+		return false
+	}
+	return true
 }
 
 // refused writes verdict v's sensor.link_refused at a close for reason,
@@ -187,10 +275,13 @@ func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count 
 	}
 	mono := l.opt.Monotonic()
 	last, ok := c.last[k]
-	if !ok && c.hold {
+	if !ok && c.hold && !c.holdExempt(code, count) {
 		last, ok = c.started, true
 	}
 	capped := c.stretch[k] && !refusalHourOnly || ok && mono-last < RefusalCapHour
+	if code == audit.RefusedRunForked && (refusalHourSkipForked || refusalHourSkipForkedHeld && c.hold) {
+		capped = c.stretch[k] // the controls: the hour skipped
+	}
 	if retryIgnoresCap && !count {
 		capped = false
 	}
@@ -219,6 +310,9 @@ func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count 
 	c.held[k] = 0
 	delete(c.raised, k)
 	c.stretch[k], c.last[k] = true, mono
+	if commitClearsHold {
+		c.hold = false // the control
+	}
 	if h := l.opt.Health; h != nil {
 		h.keepRefused(ctx, k, l.now())
 	}
@@ -235,13 +329,28 @@ func (l *Link) stretchEnd() {
 
 // enrolledCap is a succeeded enrolment handed to the link: C8-5's hour
 // starts again (the generation changes, so its keys are new), and the hold
-// a run file that could not be used put on the start no longer applies.
+// a run file that could not be used put on the start no longer applies,
+// nor is it carried to the next start. Before the start, the start does
+// not put it back (D5's N2 on #840).
 func (l *Link) enrolledCap() {
 	c := &l.rcap
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	l.loadCapLocked()
-	c.hold = false
+	if !c.loaded {
+		c.cleared = true
+	}
+	c.hold, c.carried = false, false
+	if h := l.opt.Health; h != nil {
+		h.mu.Lock()
+		if !h.refusedHeldAt.IsZero() {
+			if !enrolKeepsHeldAt {
+				h.refusedHeldAt = time.Time{}
+			}
+			h.dirty = true
+		}
+		h.mu.Unlock()
+	}
 }
 
 // RefusalHeld is the count the cap holds for gen and code, for status and
