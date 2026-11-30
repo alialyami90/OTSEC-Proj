@@ -226,4 +226,3 @@ func withinCap(recs []*audit.Record) error {
 	}
 	return nil
 }
-

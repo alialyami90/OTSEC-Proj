@@ -253,4 +253,3 @@ func TestHeldPoolEventWrittenOnce(t *testing.T) {
 	}
 	withControlOn(t, "heldWrittenLate", &heldWrittenLate, check)
 }
-
