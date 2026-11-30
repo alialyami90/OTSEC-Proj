@@ -3777,9 +3777,9 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
        - `go version -m`'s `-tags` read per binary at PR 8, R3 and release, with a `GOFLAGS` control build.
 
        D5's `nm` check and the seam report are dropped.
-     - **What it supersedes, and what it adopts.** It supersedes D4-140 item 1.3's seam, which "bypasses only the relay hop", and that item's two controls. D6's conditions in 7294588545 are adopted in full, extended by D3's K1 to K5:
+     - **What it supersedes, and what it adopts.** It supersedes D4-140 item 1.3's seam, which "skips only `relayKinds`, and never builds an acceptance", and that item's two controls. D6's conditions in 7294588545 are adopted in full, extended by D3's K1 to K5:
        - B1, option (i);
-       - B2's replacement for the seam report: the extended `TestSensorSeamsUnsetInProduct` classes, and the harness's start check;
+       - B2's replacement for the seam report: the extended `TestSensorSeamsUnsetInProduct` classes (function variables declared with a value, and tunables that are not bools, in `platform/node`, `platform/sensorlink`, `platform/store` and the collector's packages, as 7294588545 §1.2 lists them), and the harness's start check;
        - C1 to C6, among them C2 (no `init`, no package variable, and the exact list of exports), C4 (no workflow builds a product with the tag) and C5 (a `ci.yml` step that compiles and runs the tagged code on both operating systems);
        - G1 to G5;
        - W0-2's correction.

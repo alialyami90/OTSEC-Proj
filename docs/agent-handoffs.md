@@ -3560,6 +3560,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - one new file in `platform/node`, behind `//go:build otsec_rig && !otsec_testclock`;
   - a stub pair on `advisory_release.go`'s pattern, where the act hand-off needs one in an untagged file;
   - `cmd/otsec/*_test.go` for the harness itself;
+  - one step in `.github/workflows/ci.yml`, D6's C5: it compiles and runs the tagged code on both operating systems, and adds no secret, no new action and no wider permission (D4-140 item 1.6: a `ci.yml` line comes only through D1's brief);
   - D5's notes.
 - **Expected interfaces:** none outside the tagged file. `relayKinds` and `nodeActKinds` are unchanged in the untagged build.
 - **Deliverable:**
@@ -3575,7 +3576,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - on every PR, `go list` without tags shows the tagged file omitted, with its control;
   - per binary, `go version -m` is read for `-tags`, and a control build that sets the tag through `GOFLAGS` shows it recorded (D3's K3). That read runs again at PR 8, R3 and the release;
   - D6's `relayKinds` probe re-run on W0's head;
-  - D6's conditions in 7294588545, each with its control as that comment states it: B2's static check, which replaces the seam report (the extended `TestSensorSeamsUnsetInProduct` classes, and the harness's start check); C1 to C6; and W0-2's correction (the harness is tagged, or has an untagged stub that skips);
+  - D6's conditions in 7294588545, each with its control as that comment states it: B2's static check, which replaces the seam report (the extended `TestSensorSeamsUnsetInProduct` classes: function variables declared with a value, and tunables that are not bools, in `platform/node`, `platform/sensorlink`, `platform/store` and the collector's packages, as 7294588545 §1.2 lists them; and the harness's start check); C1 to C6; and W0-2's correction (the harness is tagged, or has an untagged stub that skips);
   - F-027's greps give the same product lines on `main` and the head.
 - **Owed:** R2a's legs, which D6 runs on this harness.
 - **Explicit exclusions:**
