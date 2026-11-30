@@ -644,14 +644,22 @@ func TestSensorRearm(t *testing.T) {
 // TestDialCloseBounded: it takes close_notify's 5 s there. When Close
 // returns, the dialer has returned too, so no dialer is in BeforeDial, on
 // the run file or the sensor's database, after the stores close (D6's N7
-// on #830). Control: the manager ends without waiting for the dialers
-// (endDialsNoWait).
+// on #830). The serve function, once its context ends, is held until the
+// test releases it, so the dialer cannot return before Close has had the
+// chance to: Close must not return while it is held, and once it is
+// released, Close returns within the bound, after the dialer. Control: the
+// manager ends without waiting for the dialers (endDialsNoWait), under
+// which Close returns while the dialer is still held, whatever the timing
+// (main's ci job 141589718371 at d1e8ce3e: the control passed when the
+// dialer happened to end first).
 func TestSensorStopDialledBounded(t *testing.T) {
 	withControl(t, "endDialsNoWait", &endDialsNoWait, func() error {
 		e := newEnrolNode(t, nil)
 		d := newDialLink(t, e, newDialEnd(t, false))
-		full := make(chan struct{})
-		var once sync.Once
+		full, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var once, relOnce sync.Once
+		releaseServe := func() { relOnce.Do(func() { close(release) }) }
+		defer releaseServe()
 		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
 			dl := conn.(interface{ SetWriteDeadline(time.Time) error })
 			buf := make([]byte, 64<<10)
@@ -664,6 +672,8 @@ func TestSensorStopDialledBounded(t *testing.T) {
 			_ = dl.SetWriteDeadline(time.Time{})
 			once.Do(func() { close(full) })
 			<-ctx.Done()
+			close(cancelled)
+			<-release
 			return ctx.Err()
 		}
 		d.enrol()
@@ -676,19 +686,37 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		sensorStep(t, e.r) // a step is not held by the connection
 		var done chan struct{}
 		heldManager(e.r, func() { done = d.sd.done })
+		closed := make(chan struct{})
+		go func() {
+			e.r.Close()
+			close(closed)
+		}()
+		select {
+		case <-cancelled:
+		case <-time.After(30 * time.Second):
+			t.Fatal("Close did not cancel the dialer")
+		}
+		// The dialer is held in serve: a Close that waits for it cannot
+		// return now; one that does not returns at once.
+		select {
+		case <-closed:
+			releaseServe()
+			<-done // so the control's dialer ends before the next run
+			return errors.New("Close returned with the dialer still running")
+		case <-time.After(time.Second):
+		}
 		start := time.Now()
-		e.r.Close()
+		releaseServe()
+		<-closed
 		took := time.Since(start)
 		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
-			t.Fatalf("Close took %s with a dialled connection held, past %s", took, bound)
+			t.Fatalf("Close took %s after the dialer's release, with a dialled connection held, past %s", took, bound)
 		}
-		t.Logf("Close took %s", took)
+		t.Logf("Close took %s after the dialer's release", took)
 		select {
 		case <-done:
 		default:
-			// Wait for it, so the control's dialer ends before the next run.
-			<-done
-			return errors.New("Close returned with the dialer still running")
+			return errors.New("Close returned before the dialer")
 		}
 		return nil
 	})
