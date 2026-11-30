@@ -3,8 +3,10 @@ v2 section 1 R1 on #841): the second monitoring interface, LAN A and LAN
 B, and the fault-injecting disk. Each fails when its rig is broken, and
 each has a control that runs the same check on a rig broken on purpose
 and must see it fail: a bridge that joins the two LANs, a misconfigured
-second port, a power cut that drops nothing, a refusal that refuses
-nothing, a delay of nothing.
+second port, frames above the default MTU, a power cut that drops
+nothing, a refusal that refuses nothing, a delay of nothing, a writer
+whose files are off the disk, and a disk healed after a refusal but not
+restarted.
 
 They need Linux and root, so they run in a6-sensor-rig.yml's `rig` job,
 where OTSEC_RIG_REQUIRED=1 turns a test that can't run into a failure.
@@ -17,6 +19,7 @@ Evidence class when they pass in CI: CI-Linux, simulated.
 """
 
 import errno
+import hashlib
 import os
 import subprocess
 import sys
@@ -98,6 +101,47 @@ def test_two_lans_control_a_bridge_joining_the_lans_is_caught():
     print(f"CONTROL two LANs joined by a bridge: the check reports {problems}")
     assert problems, "a bridge between the LANs went unseen: the check cannot tell the LANs apart"
     assert any(p.startswith(TAP_B) for p in problems), problems
+
+
+JUMBO = 9000
+
+
+def jumbo_sent():
+    """The two largest frames a pair at MTU 9000 carries, 9014 and 9018
+    octets, on each LAN."""
+    return [(TAP, d) for d in rig_netns.largest_frames(JUMBO)] + [(TAP_B, d) for d in rig_netns.largest_frames(JUMBO, b"B")]
+
+
+def test_mtu_a_jumbo_mtu_carries_its_largest_frames_whole_on_both_lans():
+    """D4's N1 on #846: the rig at MTU 9000 delivers frames far above 1518
+    octets, tagged and untagged, byte for byte, each on its own LAN. The
+    job's log also gets each monitoring interface's receive offloads."""
+    sent = jumbo_sent()
+    with rig_netns.Rig(lans=2, mtu=JUMBO) as rig:
+        rig.up()
+        time.sleep(0.3)
+        seen = rig_netns.send_by_lan(rig, sent)
+        offloads = rig.offloads()
+    problems = rig_netns.lan_problems(sent, seen)
+    print(f"MEASURED MTU {JUMBO}: frames of {[len(d) for _, d in sent]} octets sent; {MON} received "
+          f"{[len(d) for d in seen[MON]]}, {MON_B} {[len(d) for d in seen[MON_B]]}; sends refused {seen['refused']}; "
+          f"problems: {problems}")
+    print(f"MEASURED receive offloads (ethtool -k): {offloads}")
+    assert problems == [] and seen["refused"] == []
+
+
+def test_mtu_control_the_default_mtu_refuses_the_same_frames():
+    """The control: the same frames on a rig at the default MTU, 1500. The
+    tap refuses each send, and the same check must fail on both LANs."""
+    sent = jumbo_sent()
+    with rig_netns.Rig(lans=2) as rig:
+        rig.up()
+        time.sleep(0.3)
+        seen = rig_netns.send_by_lan(rig, sent)
+    problems = rig_netns.lan_problems(sent, seen)
+    print(f"CONTROL MTU 1500: the same frames: sends refused {seen['refused']}; the check reports {problems}")
+    assert {p.split()[0] for p in problems} == {MON, MON_B}, problems
+    assert len(seen["refused"]) == len(sent), seen["refused"]
 
 
 RUNNING = []
@@ -297,3 +341,104 @@ def test_disk_control_a_delay_of_nothing_is_caught(disk_ready):
         unknown_on_this_runner(e)
     print(f"CONTROL a delay of nothing: the check reports {got}")
     assert got, "a disk with no delay passed as slow"
+
+
+class Writer:
+    """rig_disk.py's `hold` writer: a process of its own, with one file held
+    open in its directory. sync() writes new bytes over it and syncs, and
+    returns what that was told, the milliseconds it took and the bytes'
+    SHA-256."""
+
+    def __init__(self, directory):
+        self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "rig_disk.py"), "hold", directory],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        RUNNING.append(self.p)
+        self.pid, self.path = self.p.pid, os.path.join(directory, "held")
+        assert self.p.stdout.readline().strip() == "ready"
+
+    def sync(self):
+        self.p.stdin.write("write\n")
+        self.p.stdin.flush()
+        told, ms, digest = self.p.stdout.readline().split()
+        return told, int(ms), digest
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(30)
+
+
+FAULTS = {"power cut": lambda d: d.cut_power(), "refused writes": lambda d: d.refuse_writes(),
+          "slow writes": lambda d: d.slow_writes(SLOW_MS)}
+
+
+def fault_met(fault, told, ms, digest, kept):
+    """Whether a fault met a writer: what its write and sync after the fault
+    were told and took, and, for a power cut, whether the bytes it wrote
+    then are what its file holds after the restart."""
+    if fault == "power cut":
+        return told == "accepted" and kept != digest
+    if fault == "refused writes":
+        return told in ("EIO", "EROFS")
+    return told == "accepted" and ms >= SLOW_MS
+
+
+@pytest.mark.parametrize("fault", sorted(FAULTS))
+def test_disk_each_fault_meets_the_files_of_a_writer_on_the_disk_and_no_other(disk_ready, tmp_path, fault):
+    """D5's N2 on #846: open_files(), the witness that a fault met the files
+    the program under test writes. A writer holding its file on the disk
+    is named as on it, with nothing off it, and its write after the fault
+    shows the fault. The control: the same writer with its directory off
+    the disk, at the same moment: the witness names its file as off the
+    disk, and its write shows no fault."""
+    try:
+        with rig_disk.FaultDisk() as disk:
+            writers = {"on": Writer(disk.mnt), "off": Writer(str(tmp_path))}
+            try:
+                for w in writers.values():
+                    w.sync()
+                FAULTS[fault](disk)
+                files = {k: rig_disk.open_files(w.pid, disk.mnt) for k, w in writers.items()}
+                after = {k: w.sync() for k, w in writers.items()}
+            finally:
+                for w in writers.values():
+                    w.close()
+            if fault == "power cut":
+                disk.restart()
+            kept = {k: hashlib.sha256(rig_disk.read(w.path) or b"").hexdigest() for k, w in writers.items()}
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    met = {k: fault_met(fault, *after[k], kept[k]) for k in writers}
+    print(f"MEASURED {fault}: the writer on the disk holds {files['on']}, and its write after the fault was told "
+          f"{after['on'][0]} in {after['on'][1]} ms; fault met: {met['on']}")
+    print(f"CONTROL {fault}, the writer off the disk: the witness names {files['off']} (on, off), and its write was "
+          f"told {after['off'][0]} in {after['off'][1]} ms; fault met: {met['off']}")
+    assert files["on"][0] and files["on"][1] == [], files["on"]
+    assert files["off"][1] and files["off"][0] == [], "the witness did not name a file off the disk"
+    assert met == {"on": True, "off": False}, met
+
+
+def test_disk_after_a_refusal_heal_alone_leaves_ext4_read_only_and_restart_gives_it_back(disk_ready):
+    """D5's N3 on #846: a refusal that meets a journal commit (here a sync of
+    the file system while writes are refused) aborts ext4's journal. heal()
+    gives back the device, and a write is still told EROFS: the check that
+    a write is accepted fails on a healed disk. restart() gives back a
+    writable file system, with what was synced before the refusal."""
+    told, before = {}, os.urandom(32768)
+    try:
+        with rig_disk.FaultDisk() as disk:
+            rig_disk.write(os.path.join(disk.mnt, "before"), before)
+            disk.refuse_writes()
+            told["refused"] = attempt_write(os.path.join(disk.mnt, "during"), os.urandom(4096))
+            subprocess.run(["sync", "-f", disk.mnt], capture_output=True)
+            disk.heal()
+            told["healed"] = attempt_write(os.path.join(disk.mnt, "healed"), os.urandom(4096))
+            disk.restart()
+            told["restarted"] = attempt_write(os.path.join(disk.mnt, "restarted"), os.urandom(4096))
+            kept = rig_disk.read(os.path.join(disk.mnt, "before")) == before
+    except rig_netns.Unavailable as e:
+        unknown_on_this_runner(e)
+    print(f"MEASURED after a refusal and a sync under it: a write was told {told['refused']} while refused, "
+          f"{told['healed']} after heal(), and {told['restarted']} after restart(); the file synced before "
+          f"the refusal read back whole: {kept}")
+    assert told["refused"] in ("EIO", "EROFS") and told["healed"] == "EROFS", told
+    assert told["restarted"] == "accepted" and kept, told

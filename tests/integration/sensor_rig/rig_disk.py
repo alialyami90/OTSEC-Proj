@@ -27,8 +27,11 @@ B-2 stays an H-row (H-28). Nothing here touches a disk but the loop file it
 makes, and it is removed afterwards. Used by no product code.
 """
 
+import errno
+import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -128,6 +131,12 @@ class FaultDisk:
         self._load(f"0 {self.sectors} delay {self.loop} 0 0 {self.loop} 0 {ms}", f"slow {ms} ms")
 
     def heal(self):
+        """The table back to linear, so the device takes writes again. The
+        file system may not: a refusal that met a journal commit (a sync,
+        or ext4's own commit every 5 s) has aborted ext4's journal, and
+        ext4 is then read-only, each write told EROFS, until restart().
+        So a leg that recovers from a refusal calls restart() (D5's N3 on
+        #846; the self-test after a refusal shows both)."""
         self._load(self._linear(), "ok")
 
     def restart(self):
@@ -184,6 +193,49 @@ def read(path):
         return None
 
 
+def open_files(pid, mnt):
+    """The regular files process pid holds open, read from /proc/<pid>/fd,
+    as (on, off): the paths on the file system mounted at mnt, and those
+    off it. A disk leg asserts, at the moment of its fault, that the
+    program under test holds files on the disk and none off it, so that
+    the fault met the files it writes (D5's N2 on #846). A program left at
+    its default data directory, or a store that writes beside the
+    directory it was given, would otherwise take its fault on an idle
+    disk, and pass."""
+    dev, on, off = os.stat(mnt).st_dev, [], []
+    fds = f"/proc/{pid}/fd"
+    for fd in os.listdir(fds):
+        try:
+            st, path = os.stat(os.path.join(fds, fd)), os.readlink(os.path.join(fds, fd))
+        except OSError:  # closed meanwhile
+            continue
+        if stat.S_ISREG(st.st_mode):
+            (on if st.st_dev == dev else off).append(path)
+    return sorted(on), sorted(off)
+
+
+def hold(directory):
+    """The writer of open_files()'s self-test (`python rig_disk.py hold
+    DIR`): one file, DIR/held, made and synced, then held open. Each line
+    on stdin writes 4 KiB of new bytes over it and syncs, and prints what
+    the write and its sync were told, the milliseconds they took, and the
+    bytes' SHA-256. It closes the file and ends when stdin ends."""
+    path = os.path.join(directory, "held")
+    write(path, b"")
+    fd = os.open(path, os.O_WRONLY)
+    print("ready", flush=True)
+    for _ in sys.stdin:
+        data, t = os.urandom(4096), time.monotonic()
+        try:
+            os.pwrite(fd, data, 0)
+            os.fsync(fd)
+            told = "accepted"
+        except OSError as e:
+            told = errno.errorcode.get(e.errno, str(e.errno))
+        print(told, round((time.monotonic() - t) * 1000), hashlib.sha256(data).hexdigest(), flush=True)
+    os.close(fd)
+
+
 def power_cut_problems(kept, synced, after, unsynced):
     """The check on a power cut. `kept` is {name: bytes or None} read after
     restart(); `synced` is {name: bytes} written and synced before the cut,
@@ -198,4 +250,7 @@ def power_cut_problems(kept, synced, after, unsynced):
 
 
 if __name__ == "__main__":
-    print(why_not() or "device-mapper available", file=sys.stderr)
+    if sys.argv[1:2] == ["hold"]:
+        hold(sys.argv[2])
+    else:
+        print(why_not() or "device-mapper available", file=sys.stderr)
