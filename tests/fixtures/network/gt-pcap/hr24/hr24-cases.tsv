@@ -17,9 +17,9 @@ hr24-sole-12	6.4 item 1	snmp	T5	spoofed	router	no	R1>R1	first:comparison M3	R1
 hr24-sole-13	6.4 item 1	snmp	T5	spoofed	fresh	no	R1>R1	first:comparison M4	R1
 hr24-sole-14	6.4 item 1	snmp	T5	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:comparison M3 | summary:comparison M3 M4	E1,E2,E3,E4,R1
 hr24-sole-15	6.4 item 1	snmp	T5	spoofed	router	no	R1>R1	first:comparison M4	R1
-hr24-sole-16	6.4 item 1	telnet	T1-late	spoofed	fresh	no	S>R1	first:comparison M5	S
-hr24-sole-17	6.4 item 1	telnet	T1-late	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,S>R1	first:unjudged M6b:no-profile | summary:comparison M5 unjudged M6b:no-profile	S
-hr24-sole-18	6.4 item 1	telnet	T1-late	spoofed	router	no	S>R1	first:comparison M5	S
+hr24-sole-16	6.4 item 1	telnet	T1-late	spoofed	fresh	yes	S>R1	first:comparison M5	S
+hr24-sole-17	6.4 item 1	telnet	T1-late	spoofed	after-four	yes	E1>E1,E2>E2,E3>E3,E4>E4,S>R1	first:unjudged M6b:no-profile | summary:comparison M5 unjudged M6b:no-profile	S
+hr24-sole-18	6.4 item 1	telnet	T1-late	spoofed	router	yes	S>R1	first:comparison M5	S
 hr24-sole-19	6.4 item 1	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M6a	R1
 hr24-sole-20	6.4 item 1	telnet	T5	spoofed	after-four	yes	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:unjudged M6b:no-profile | summary:comparison M6a unjudged M6b:no-profile	R1
 hr24-sole-21	6.4 item 1	telnet	T5	spoofed	router	yes	R1>R1	first:comparison M6a	R1

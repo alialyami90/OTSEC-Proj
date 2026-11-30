@@ -21,8 +21,10 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
 3. Engine connections (Zeek 9.0.1, as the design reads it; `desk`). A TCP
    connection starts at the first frame on a key; after FINs both ways or
    an RST it is removed at the first frame, on any flow, at or after
-   tcp_close_delay (5 s) past the close, or at a SYN on its key, which
-   starts the next connection. Every `end` is written on frame time (CH-57).
+   tcp_close_delay (5 s) past the close, or at a SYN on its key with
+   another ISN, which starts the next connection. A SYN with the
+   connection's own ISN stays in it (CH-53, "A SYN on a key whose entry is
+   tracked or kept"). Every `end` is written on frame time (CH-57).
    A UDP conversation ends `idle` at the first frame at or after its last
    frame plus flow_idle_s. A background datagram every second keeps frame
    time moving, as traffic on a site does.
@@ -34,28 +36,47 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    payloads. Packets per direction count frames after the PRP discard.
 5. CH-53. The frame stage tracks a TCP key from a node address to a listed
    endpoint once it saw the node's SYN, the device's SYN-ACK, and the
-   node's ACK of the device's ISN + 1; its start is the first SYN's time.
-   The count is, for each segment toward the device, its payload octets at
-   or below the highest end seen before it, less a one-octet segment at
-   the highest end - 1. A SYN on a kept entry neither ends nor replaces it;
-   a completed handshake replaces it, with the held SYN's time. An `end`
-   that no record joined carries `incomplete`, and no count.
+   node's plain ACK (no SYN, FIN or RST, no payload) of the device's ISN +
+   1; its start is the first SYN's time. The count is, for each segment
+   toward the device, its payload octets at or below the highest end seen
+   before it, less a one-octet segment at the highest end - 1. A SYN on a
+   kept entry neither ends nor replaces it; a completed handshake replaces
+   it, with the held SYN's time. After an `idle` cut the next portion
+   starts at the next frame on the key (CH-53, "The record's start is the
+   portion's start"). An `end` that no record joined carries `incomplete`,
+   and no count. The model frees no entry at a timer: neither an entry
+   whose flow carried no payload at MaxConnectTimeoutMS (30 s), a
+   half-open one included, nor any entry after 2 x flow_idle_s with no
+   frame on its key (CH-53, "An ended entry is kept for 2 x flow_idle_s").
+   A case whose frames on a key would reach either timer fails its build.
 6. CH-54. Per direction the engine holds the bytes not yet acknowledged by
    the peer. A segment wholly at or below the peer's acknowledgement is
    dropped unread; one that overlaps held bytes with different content
    raises one rexmit_inconsistency. Both directions are summed.
-7. CH-55. password_lines counts the client's lines the case marks as
-   credential lines, once per sequence range, on a joined record without
-   `incomplete`.
+7. CH-55. On a tracked entry, a segment from the device that carries the
+   SEL-751's password prompt `Password: ?` (S22 p. 7.32) opens a credential
+   slot, and the client's next line, up to its line end, is a password
+   line. password_lines counts those lines, once each however many copies
+   carry them, on a joined record without `incomplete`. A prompt the
+   client does not answer adds nothing. The model writes no
+   `slot-not-placed`: no case sends a password before its prompt.
 8. Records. A `start` is emitted at its connection's first frame and an
-   `end` when the connection is removed (rule 3). A key's first `start` in
-   a sensor run is a first sight and carries its first frame's bytes. Every
-   record cites frames by their number in the case's capture. Heartbeats
-   and ticks come every SensorTickInterval (10 s) of sensor time.
+   `end` when the connection is removed (rule 3). A TCP `end`'s last_utc
+   is its last frame time while one end has not closed: the engine stops
+   moving it once both ends sent a FIN or an RST, so after FINs both ways
+   it is the second FIN's time (CH-53, "An `end`'s span", its Why). A key's
+   first `start` in a sensor run is a first sight and carries its first
+   frame's bytes. Every record cites frames by their number in the case's
+   capture. Heartbeats and ticks come every SensorTickInterval (10 s) of
+   sensor time.
 9. The C2 run. A run's result is a committed C2 0.10 example
    (contracts/adapter/testdata) with its invocation, its times, its local
    address and its Telnet counts set by the case, so it decodes under
-   contracts/adapter. Its wire form follows the design's section 3: the
+   contracts/adapter. An SNMPv3 invocation's limits are the collector's
+   (snmpLimits, modules/security/collector/snmp.go): step_timeout_ms the
+   longest timeout_ms of the run's steps, and deadline_ms and
+   max_response_bytes the run's, from the committed register example. Its
+   wire form follows the design's section 3: the
    stored credential `[REDACTED]\\r\\n` is p octets of secret and CR LF on
    the wire, each refusal is 3 octets, the relay's commands are
    command_octets_received octets in its first reply, and an SNMPv3
@@ -87,6 +108,7 @@ INV_TEMPLATES = {
     "telnet": os.path.join(REPO, "contracts", "adapter", "testdata", "invocations", "valid", "sel-ser-read.json"),
     "snmp": os.path.join(REPO, "contracts", "adapter", "testdata", "snmp", "invocation.json"),
 }
+SNMP_REGISTER = os.path.join(REPO, "contracts", "adapter", "testdata", "snmp", "register.json")
 
 C13 = "otsec.netobs/0.3"
 C2 = "otsec.adapter/0.10"
@@ -116,6 +138,8 @@ TICK_NS = 10_000_000_000  # C13's SensorTickInterval
 CLOSE_DELAY_NS = 5_000_000_000  # Zeek's tcp_close_delay
 SECOND = 1_000_000_000
 MS = 1_000_000
+MAX_CONNECT_NS = 30 * SECOND  # CH-53's MaxConnectTimeoutMS
+PROMPT = b"Password: ?"  # the SEL-751's password prompt (S22 p. 7.32)
 
 FIN, SYN, RST, PSH, ACK = synth.FIN, synth.SYN, synth.RST, synth.PSH, synth.ACK
 
@@ -143,12 +167,12 @@ class Frame:
     """One built frame: who sent it, its fields, and whether the sensor sees it."""
 
     def __init__(self, ns, src, dst, l4, sport, dport, payload=b"", seq=0, ack=0, flags=0, smac=None, dmac=None,
-                 vlan=None, seen=True, cred=False, who="own", ident=1, prp_pair=False):
+                 vlan=None, seen=True, who="own", ident=1, prp_pair=False):
         self.ns, self.src, self.dst, self.l4 = ns, src, dst, l4
         self.sport, self.dport, self.payload = sport, dport, bytes(payload)
         self.seq, self.ack, self.flags = seq, ack, flags
         self.smac, self.dmac, self.vlan = smac, dmac, vlan
-        self.seen, self.cred, self.who, self.ident = seen, cred, who, ident
+        self.seen, self.who, self.ident = seen, who, ident
         self.prp_pair = prp_pair
         self.lan = None  # set on PRP copies: "A" or "B"
         self.rct_seq = None
@@ -232,15 +256,15 @@ class TCP:
         self.ident = {True: 0x1000 + (cport & 0xFFF), False: 0x9000 + (cport & 0xFFF)}
         self.who, self.vlan, self.prp_pair = who, vlan, prp_pair
 
-    def frame(self, client, flags, payload=b"", seq=None, ack=None, gap=MS, seen=True, cred=False, who=None,
-              smac=None, prp_pair=None):
+    def frame(self, client, flags, payload=b"", seq=None, ack=None, gap=MS, seen=True, who=None, smac=None,
+              prp_pair=None):
         a, b = (self.c, self.s) if client else (self.s, self.c)
         ap, bp = (self.cport, self.sport) if client else (self.sport, self.cport)
         am, bm = (self.cmac, self.smac) if client else (self.smac, self.cmac)
         s = self.nxt[client] if seq is None else seq
         k = self.nxt[not client] if ack is None else ack
         f = Frame(self.clock.at(gap), a[0], b[0], "tcp", ap, bp, payload, s & 0xFFFFFFFF,
-                  (k & 0xFFFFFFFF) if flags & ACK else 0, flags, smac or am, bm, self.vlan, seen, cred,
+                  (k & 0xFFFFFFFF) if flags & ACK else 0, flags, smac or am, bm, self.vlan, seen,
                   who or self.who, self.ident[client], self.prp_pair if prp_pair is None else prp_pair)
         self.ident[client] += 1
         self.frames.append(f)
@@ -253,8 +277,8 @@ class TCP:
         self.nxt[False] += 1
         self.frame(True, ACK)
 
-    def send(self, client, data, gap=MS, cred=False, seen=True, who=None):
-        f = self.frame(client, PSH | ACK, data, gap=gap, cred=cred, seen=seen, who=who)
+    def send(self, client, data, gap=MS, seen=True, who=None):
+        f = self.frame(client, PSH | ACK, data, gap=gap, seen=seen, who=who)
         self.nxt[client] += len(data)
         return f
 
@@ -325,7 +349,15 @@ def c2_run(proto, inv_id, asset_id, started_ns, seg_ns, ended_ns, local, connect
     inv["invocation_id"] = inv_id
     inv["asset_id"] = asset_id
     inv["requested_at"] = utc((requested_ns or started_ns - SECOND), 0)
-    inv["limits"]["step_timeout_ms"] = step_ms
+    if proto == "snmp":
+        # snmpLimits: the longest step timeout, and the run's deadline and bytes, from the register.
+        reg = _load(SNMP_REGISTER)
+        ops = {o["id"]: o for o in reg["snmp_operations"]}
+        run = next(r for r in reg["runs"] if r["id"] == inv["operation_id"])
+        inv["limits"].update(step_timeout_ms=max(ops[s]["limits"]["timeout_ms"] for s in run["steps"]),
+                             deadline_ms=run["deadline_ms"], max_response_bytes=run["max_total_bytes"])
+    else:
+        inv["limits"]["step_timeout_ms"] = step_ms
     res = _load(C2_TEMPLATES[proto])
     res["invocation_id"] = inv_id
     res["started_at"] = utc(started_ns, 6)
@@ -415,7 +447,10 @@ class Conn:
         self.key, self.frames = key, [first]
         self.syn = first.l4 == "tcp" and first.flags & SYN and not first.flags & ACK
         self.client = (first.src, first.sport)
+        self.isn = first.seq if self.syn else None
         self.fin = {}
+        self.closed_by = set()  # the ends that sent a FIN or an RST (rule 8)
+        self.last_ns = first.ns
         self.closed_ns = None
         self.end_reason = None
         self.end_ns = None
@@ -482,9 +517,10 @@ class FrameStage:
     (rule 5), with CH-55's password lines (rule 7). Records are
     (key, start_ns, overlap, password_lines, incomplete)."""
 
-    def __init__(self, node_ips, endpoints):
+    def __init__(self, node_ips, endpoints, idle_ns=60 * SECOND):
         self.node_ips, self.endpoints = set(node_ips), set(endpoints)
         self.entries, self.records = {}, []
+        self.idle_ns = idle_ns
 
     def _tracked_key(self, f):
         if f.src in self.node_ips and (f.dst, f.dport) in self.endpoints:
@@ -503,10 +539,20 @@ class FrameStage:
         if key is None or f.l4 != "tcp":
             return
         e = self.entries.get(key)
+        if e is not None:
+            # Rule 5's limits: the model frees no entry at a timer, so a frame
+            # that would meet a freed entry fails the build, unlabelled.
+            if f.ns - e["last"] >= 2 * self.idle_ns or (not e["payload"] and f.ns - e["made"] >= MAX_CONNECT_NS):
+                raise AssertionError(f"rule 5: a frame at {f.ns} on {key} after a timer the model does not apply")
+            e["last"] = f.ns
+            e["payload"] = e["payload"] or bool(f.payload)
+            if e["start"] is None:
+                e["start"] = f.ns  # the portion after an idle cut starts at the key's next frame
         syn = f.flags & SYN and not f.flags & ACK
         if to_dev and syn:
             if e is None:
-                self.entries[key] = {"state": "half", "start": f.ns, "isn": f.seq, "dev_isn": None}
+                self.entries[key] = {"state": "half", "start": f.ns, "isn": f.seq, "dev_isn": None, "made": f.ns,
+                                     "last": f.ns, "payload": False}
             elif e["state"] == "kept" and e.get("held_syn") is None:
                 e["held_syn"], e["isn_next"] = f.ns, f.seq
             return
@@ -515,17 +561,20 @@ class FrameStage:
         if not to_dev and f.flags & SYN and f.flags & ACK:
             e["dev_isn"] = f.seq
             return
-        if e["state"] in ("half", "kept") and to_dev and f.flags & ACK and e.get("dev_isn") is not None \
-                and f.ack == (e["dev_isn"] + 1) & 0xFFFFFFFF and not f.payload:
+        plain_ack = f.flags & ACK and not f.flags & (SYN | FIN | RST) and not f.payload
+        if e["state"] in ("half", "kept") and to_dev and plain_ack and e.get("dev_isn") is not None \
+                and f.ack == (e["dev_isn"] + 1) & 0xFFFFFFFF:
             isn = e["isn"] if e["state"] == "half" else e.get("isn_next")
             if e["state"] == "kept" and e.get("held_syn") is None:
                 return
             start = e["start"] if e["state"] == "half" else e["held_syn"]
             self.entries[key] = {"state": "tracked", "start": start, "hi": isn + 1, "count": 0, "pw": 0,
-                                 "incomplete": False, "pw_seqs": set(), "fin": set(),
-                                 "dev_isn": None}
+                                 "incomplete": False, "slot": None, "fin": set(), "dev_isn": None,
+                                 "made": start, "last": f.ns, "payload": False}
             return
         if e["state"] == "tracked":
+            if not to_dev and PROMPT in f.payload:
+                e["slot"] = "prompt"  # rule 7: a credential slot opens
             if to_dev and f.payload:
                 hi = e["hi"]
                 d = (hi - f.seq) & 0xFFFFFFFF
@@ -537,9 +586,10 @@ class FrameStage:
                 end = f.seq + len(f.payload)
                 if ((end - hi) & 0xFFFFFFFF) < 1 << 31:
                     e["hi"] = end & 0xFFFFFFFF
-                if f.cred and f.seq not in e["pw_seqs"]:
-                    e["pw_seqs"].add(f.seq)
-                    e["pw"] += 1
+                if e["slot"] == "prompt":  # the client's next line after the prompt: one password line
+                    e["pw"], e["slot"] = e["pw"] + 1, "line"
+                if e["slot"] == "line" and (b"\r" in f.payload or b"\n" in f.payload):
+                    e["slot"] = None  # its line end closes the slot, so a copy adds nothing
             if f.flags & FIN:
                 e["fin"].add(to_dev)
             if f.flags & RST or e["fin"] == {True, False}:
@@ -551,11 +601,11 @@ class FrameStage:
             self._write(e, key)
             del self.entries[key]
 
-    def idle_cut(self, key, at_ns):
+    def idle_cut(self, key):
         e = self.entries.get(key)
         if e and e["state"] == "tracked":
             self._write(e, key)
-            e["start"] = at_ns
+            e["start"] = None  # set at the key's next frame (rule 5)
 
 
 def citation(run_id, frames, total, n_of):
@@ -583,7 +633,7 @@ def derive(frames, case):
     captured = sorted((f for f in frames if f.seen), key=lambda f: f.ns)
     for i, f in enumerate(captured, 1):
         n_of[id(f)] = i
-    stage = FrameStage([NODE[0]], case["endpoints"])
+    stage = FrameStage([NODE[0]], case["endpoints"], idle_ns)
     conns, live, last_on = [], {}, {}
 
     def end_conn(c, ns, reason):
@@ -597,11 +647,11 @@ def derive(frames, case):
                 end_conn(c, f.ns, c.end_reason_pending)
             elif f.ns >= last_on[k] + idle_ns:
                 end_conn(c, f.ns, "idle")
-                stage.idle_cut(k, f.ns)
+                stage.idle_cut(k)
         k = f.key()
         c = live.get(k)
         syn = f.l4 == "tcp" and f.flags & SYN and not f.flags & ACK
-        if c is not None and syn and c.closed_ns is not None:
+        if c is not None and syn and c.closed_ns is not None and f.seq != c.isn:
             end_conn(c, f.ns, c.end_reason_pending)
             c = None
         if c is None:
@@ -611,6 +661,10 @@ def derive(frames, case):
         else:
             c.frames.append(f)
         last_on[k] = f.ns
+        if len(c.closed_by) < 2:
+            c.last_ns = f.ns
+        if f.l4 == "tcp" and f.flags & (FIN | RST):
+            c.closed_by.add((f.src, f.sport))
         stage.frame(f)
         if f.l4 == "tcp" and c.closed_ns is None:
             if f.flags & RST:
@@ -658,7 +712,6 @@ def derive(frames, case):
         recs.append((f0.ns, 1, "start", c, start))
         if c.end_ns is None:
             continue
-        fl = c.frames[-1]
         flow = {"phase": "end", "packets": len(c.frames), "bytes": sum(len(f.to_bytes()) for f in c.frames),
                 "end": c.end_reason}
         if f0.l4 == "tcp":
@@ -674,7 +727,7 @@ def derive(frames, case):
         flow["resp_pkts"] = len(c.frames) - flow["orig_pkts"]
         if f0.l4 == "tcp":
             flow["rexmit_inconsistent"] = _rexmit_inconsistent(c.frames)
-        end = dict(base, first_sight=False, first_utc=utc(f0.ns), last_utc=utc(fl.ns), coverage=cv(c.end_ns),
+        end = dict(base, first_sight=False, first_utc=utc(f0.ns), last_utc=utc(c.last_ns), coverage=cv(c.end_ns),
                    citation=citation(run_id, c.frames, len(c.frames), n_of), flow=flow)
         recs.append((c.end_ns, 0, "end", c, end))
 
