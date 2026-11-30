@@ -963,15 +963,19 @@ func TestLostDatabaseAndFileRearm(t *testing.T) {
 
 // TestRedialGrantedUnderCeiling is F-027's F1 dial leg (section 1.9 item
 // 5; #809's line table, "the platform ceiling's events that need
-// sensor.redial-granted"): with the platform class at the sensor's ceiling,
-// a re-arm's sensor.redial-granted goes under the ceiling: it is not
-// written to the health stream, health_held counts it, and the re-arm
-// grants nothing, so no dial follows and sensor-redial-refused stands (the
-// request spent, its record not written: the act fails safe). Control: the
-// ceiling removed (ceilingOff), under which the record is written past it
-// and the grant's dials follow. Elevated.
+// sensor.redial-granted") and SL-T23 (l)'s case with the platform class at
+// the sensor's ceiling (D1's ruling on #833): a re-arm's
+// sensor.redial-granted goes under the ceiling: it is not written to the
+// health stream, and health_held counts it; it is held in sensorrun.json,
+// naming the request's hash, before the first granted dial; three dials
+// follow, then none, with no sensor-redial-refused. With room again, the
+// record is written once, naming the hash. Controls: the ceiling removed
+// (ceilingOff), under which the record is written past it; a grant only
+// once the record is written (rearmHeldRefused, #833 at d4122c35), under
+// which nothing is dialled and the record is written later all the same
+// (D3's N1, D6's B2 on #833). Elevated.
 func TestRedialGrantedUnderCeiling(t *testing.T) {
-	withControl(t, "ceilingOff", &ceilingOff, func() error {
+	withControlsNode(t, func() error {
 		e := adminNode(t)
 		s := newDialEnd(t, true)
 		d := &dialLink{t: t, e: e, s: s, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}},
@@ -983,37 +987,71 @@ func TestRedialGrantedUnderCeiling(t *testing.T) {
 			t.Fatal(err)
 		}
 		db := e.r.Store(HealthStream)
+		var quota int64
 		heldManager(e.r, func() {
 			used, err := db.ClassBytes(bg, c5.ClassPlatform)
 			if err != nil {
 				t.Fatal(err)
 			}
 			col, _ := e.r.cfg.PlatformFloor()
+			quota = e.r.cfg.Store.Quotas["platform"]
 			e.r.cfg.Store.Quotas["platform"] = used + col + 1 // nothing fits beneath it
 		})
+		granted := func() (hashes []string) {
+			recs, err := db.Read(bg, HealthStream, 0, 10000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range recs {
+				if ev, err := event.Decode(r.Event); err == nil && ev.Health != nil && ev.Health.Type == sensorlink.EventRedialGranted {
+					hashes = append(hashes, ev.Health.Details["request_sha256"])
+				}
+			}
+			return hashes
+		}
 		held := e.r.sensorHeld.Load()
-		d.rearm("sensor-redial-1.json")
-		sensorStep(t, e.r)
-		recs, err := db.Read(bg, HealthStream, 0, 10000)
+		req, err := json.Marshal(redialRequest{Schema: RedialRequestSchema, Address: d.s.addr().Addr().String(), Pin: d.s.pin,
+			At: time.Now().UTC().Format(time.RFC3339Nano), By: "test-admin"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, r := range recs {
-			if ev, err := event.Decode(r.Event); err == nil && ev.Health != nil && ev.Health.Type == sensorlink.EventRedialGranted {
-				return errors.New("sensor.redial-granted was written past the ceiling")
+		sum := sha256.Sum256(req)
+		hash := hex.EncodeToString(sum[:])
+		var heldAtFirst atomic.Bool
+		d.s.onAccept = func() {
+			if d.s.n.Load() == 4 {
+				b, _ := os.ReadFile(d.path)
+				// The record held: its name, and the request's hash in its key
+				// and its details, beside the spent set's.
+				heldAtFirst.Store(strings.Count(string(b), hash) >= 3 && strings.Contains(string(b), sensorlink.EventRedialGranted))
 			}
+		}
+		writeAdminBytes(t, e.nc, "sensor-redial-1.json", req)
+		sensorStep(t, e.r)
+		if g := granted(); len(g) != 0 {
+			return fmt.Errorf("sensor.redial-granted written past the ceiling: %v", g)
 		}
 		if e.r.sensorHeld.Load() == held {
 			return errors.New("health_held did not count the held record")
 		}
-		if err := d.quiet("past the ceiling", 3); err != nil {
+		if err := d.limitAt("past the ceiling, the re-arm's dials", 6); err != nil {
 			return err
 		}
-		if n := countAlarms(e.st, AlarmSensorRedialRefused); n != 1 {
-			return fmt.Errorf("%d %s alarms, want 1", n, AlarmSensorRedialRefused)
+		if !heldAtFirst.Load() {
+			return errors.New("sensorrun.json did not hold the re-arm's record at the first granted dial")
+		}
+		if n := countAlarms(e.st, AlarmSensorRedialRefused); n != 0 {
+			return fmt.Errorf("%d %s alarms, want none", n, AlarmSensorRedialRefused)
+		}
+		heldManager(e.r, func() { e.r.cfg.Store.Quotas["platform"] = quota })
+		if err := d.sd.health.Flush(bg); err != nil {
+			return fmt.Errorf("with room again: %v", err)
+		}
+		if g := granted(); len(g) != 1 || g[0] != hash {
+			return fmt.Errorf("with room again, sensor.redial-granted naming %v, want %s once", g, hash)
 		}
 		return nil
-	})
+	}, map[string]*bool{"ceilingOff": &ceilingOff, "rearmHeldRefused": &rearmHeldRefused})
 }
 
 // TestRearmCapSpent is SL-T23 (l)'s case with the sensor's health-event

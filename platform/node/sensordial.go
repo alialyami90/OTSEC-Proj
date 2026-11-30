@@ -279,17 +279,21 @@ func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context
 // and pin equal the live enrolment of the sensor, in this order: the
 // file's hash spent in sensorrun.json, written and synced; then a
 // sensor.redial-granted health event naming the hash and the claimed
-// person, written or held durably; then the grant; then the file removed.
-// A crash between the spend and the grant leaves the act spent with no
-// grant, which fails safe: a person acts again. It writes no audit record
-// (C8-7).
+// person, written or held durably, past the platform ceiling too; then the
+// grant; then the file removed. A record neither written nor held grants
+// nothing and is withdrawn, so no later write names a grant that was not
+// made (sensorlink's Health.Record; D1's ruling on #833). A grant whose own
+// file write fails stands in memory, and the next dial's count write
+// carries it before that dial, so it is not refused. A crash between the
+// spend and the grant leaves the act spent with no grant, which fails
+// safe: a person acts again. It writes no audit record (C8-7).
 
 // RedialRequestSchema is the re-arm request file's schema, the node's own.
 const RedialRequestSchema = "otsec.node-sensor-redial/0.1"
 
 // AlarmSensorRedialRefused: a re-arm request was refused: spent before,
-// older than the spent set or malformed, or its record or grant was not
-// written.
+// older than the spent set or malformed, or its record neither written
+// nor held.
 const AlarmSensorRedialRefused = "sensor-redial-refused"
 
 // redialRequest is a re-arm request file. At is its own time (RFC 3339,
@@ -311,8 +315,10 @@ var rearmNoCompare, rearmStateOnly bool
 // the node: rearmUnspent grants without spending the request's hash, so
 // the act put back grants again; rearmGrantBeforeRecord grants before the
 // record and writes none, as a kill between the grant and the record
-// leaves it.
-var rearmUnspent, rearmGrantBeforeRecord bool
+// leaves it; rearmHeldRefused grants only once the record is written, and
+// leaves a record that waits to be written later, as #833 at d4122c35 did
+// past the platform ceiling (D6's B2 on #833).
+var rearmUnspent, rearmGrantBeforeRecord, rearmHeldRefused bool
 
 // stepRearm reads admin_dir's re-arm requests and grants each one that
 // names sensor id's live enrolment. A request that names no live
@@ -376,12 +382,25 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 			continue
 		}
 		_ = os.Remove(path) // spent: whatever follows, it grants nothing again
-		if err := sd.health.Event(ctx, sensorlink.EventRedialGranted, map[string]string{"request_sha256": hash, "claimed_by": q.By}); err != nil {
-			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its record was not written, so nothing is granted: %v", id, name, err))
+		details := map[string]string{"request_sha256": hash, "claimed_by": q.By}
+		record := func() error { return sd.health.Record(ctx, sensorlink.EventRedialGranted, hash, details) }
+		if rearmHeldRefused {
+			record = func() error {
+				err := sd.health.Event(ctx, sensorlink.EventRedialGranted, details)
+				for _, w := range sd.health.Status().Waiting {
+					if w.Name == sensorlink.EventRedialGranted {
+						return errors.Join(err, errors.New("node: the record waits, not written"))
+					}
+				}
+				return err
+			}
+		}
+		if err := record(); err != nil {
+			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its record is neither written nor held in sensorrun.json, so nothing is granted and the record is withdrawn: %v", id, name, err))
 			continue
 		}
 		if err := sd.file.RearmGrant(ctx, id, addr, e.SensorSPKI); err != nil {
-			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its grant was not written: %v", id, name, err))
+			r.raiseOnceSensor(sensorlink.AlarmStateNotDurable, fmt.Sprintf("sensor %s: re-arm request %s is granted, and its grant is in memory only: sensorrun.json was not written (%v); the next dial's count write carries it, before that dial", id, name, err))
 			continue
 		}
 		// The stretch of sensor-dial-limit ends at the next dial allowed

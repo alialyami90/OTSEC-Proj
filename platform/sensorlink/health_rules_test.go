@@ -2,6 +2,7 @@ package sensorlink
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"testing"
@@ -151,6 +152,101 @@ func TestRunFileWriteFailsLoud(t *testing.T) {
 	}
 	if g := OpenRunFile(f.path); g.readErr != nil || len(g.doc.Sensors[testSensor].Held) != 1 || g.doc.Sensors[testSensor].Held[0].Merged != 3 {
 		t.Fatalf("the file holds %+v", g.doc.Sensors[testSensor])
+	}
+}
+
+// TestRecordHeldOrWithdrawn (D1's ruling on #833; D3's N1, D6's B2): a
+// re-arm's sensor.redial-granted through Record, keyed by the request's
+// hash. (a) The sink refuses it, as the platform ceiling does: Record
+// returns nil, the run file holds it, and with room again it is written
+// once. (b) The sink refuses it and the run file's write fails: Record
+// returns the error, nothing waits, and with the fault gone and room again
+// no write names it, in the stream or in the file. (c) The sink writes it
+// at once and the run file's write fails: Record returns nil. Control: #833
+// at d4122c35's Event, which returns the sink's error and withdraws
+// nothing (eventPoolErr): (a) and (c) return an error, and in (b) a later
+// write names the grant.
+func TestRecordHeldOrWithdrawn(t *testing.T) {
+	const hash = "5e5d0f3c"
+	granted := func(f *foldRig) (n int) {
+		f.sink.mu.Lock()
+		defer f.sink.mu.Unlock()
+		for _, e := range f.sink.events {
+			if e.typ == EventRedialGranted && e.d["request_sha256"] == hash {
+				n++
+			}
+		}
+		return n
+	}
+	fileHolds := func(f *foldRig) bool {
+		g := OpenRunFile(f.path)
+		if g.readErr != nil || g.doc.Sensors[testSensor] == nil {
+			return false
+		}
+		for _, w := range g.doc.Sensors[testSensor].Held {
+			if w.Name == EventRedialGranted && w.Key == hash {
+				return true
+			}
+		}
+		return false
+	}
+	record := func(f *foldRig) error {
+		return f.h.Record(bg, EventRedialGranted, hash, map[string]string{"request_sha256": hash, "claimed_by": "test-admin"})
+	}
+	t.Cleanup(func() { runFileFault = nil })
+	a := func() error {
+		f := newFoldRig(t)
+		f.sink.fail = map[string]error{EventRedialGranted: errDown}
+		if err := record(f); err != nil {
+			return fmt.Errorf("(a) past the ceiling: %v, want nil, the record held", err)
+		}
+		if !fileHolds(f) || granted(f) != 0 {
+			return fmt.Errorf("(a) past the ceiling: the file holds it %v, written %d; want held, not written", fileHolds(f), granted(f))
+		}
+		f.sink.fail = nil
+		if err := f.h.Flush(bg); err != nil || granted(f) != 1 {
+			return fmt.Errorf("(a) with room again: %v, written %d, want once", err, granted(f))
+		}
+		return nil
+	}
+	b := func() error {
+		f := newFoldRig(t)
+		f.sink.fail = map[string]error{EventRedialGranted: errDown}
+		runFileFault = func() error { return errors.New("test: the disk is full") }
+		if err := record(f); err == nil {
+			return errors.New("(b) the file write failed: Record returned nil")
+		}
+		runFileFault = nil
+		f.sink.fail = nil
+		f.clk.add(time.Minute)
+		if err := f.h.Flush(bg); err != nil {
+			return fmt.Errorf("(b) with room again: %v", err)
+		}
+		if n := granted(f); n != 0 || fileHolds(f) {
+			return fmt.Errorf("(b) a refused grant: written %d, the file holds it %v; want neither", n, fileHolds(f))
+		}
+		return nil
+	}
+	c := func() error {
+		f := newFoldRig(t)
+		runFileFault = func() error { return errors.New("test: the disk is full") }
+		defer func() { runFileFault = nil }()
+		if err := record(f); err != nil || granted(f) != 1 {
+			return fmt.Errorf("(c) written at once, the file failing: %v, written %d; want nil, once", err, granted(f))
+		}
+		return nil
+	}
+	for _, leg := range []func() error{a, b, c} {
+		if err := leg(); err != nil {
+			t.Fatal(err)
+		}
+		eventPoolErr = true
+		err := leg()
+		eventPoolErr, runFileFault = false, nil
+		if err == nil {
+			t.Fatal("control eventPoolErr: the check passed")
+		}
+		t.Logf("control eventPoolErr fails: %v", err)
 	}
 }
 

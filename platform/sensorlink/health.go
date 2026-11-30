@@ -447,22 +447,70 @@ func (h *Health) emit(ctx context.Context, e *HeldEvent) error {
 }
 
 // Event makes a pool event due: a node-only event (CH-45's list), held as
-// its facts until it is written. It returns the pool's or the run file's
-// error: nil means the event is written, or waits held in the run file,
-// which an event that waits writes at once (section 1.1's re-arm waits on
-// that).
+// its facts until it is written. nil means the event is written, or waits
+// held in the run file, which an event that waits writes at once (section
+// 1.1's re-arm waits on that, through Record): whatever the sink answered,
+// past the platform ceiling among them. Otherwise it returns the run
+// file's error.
 func (h *Health) Event(ctx context.Context, name string, details map[string]string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.event(ctx, name, "", details)
+}
+
+// eventPoolErr is a test seam, false in the node: Event and Record return
+// the sink's error whether or not the event is held in the run file, and
+// Record withdraws nothing, as #833 at d4122c35 did (D3's N1 and D6's B2
+// on #833).
+var eventPoolErr bool
+
+// errNoRunFile: an event that waits has no run file to hold it.
+var errNoRunFile = errors.New("sensorlink: no run file holds the waiting event")
+
+// event is Event for an event of name and key. A sink that refuses it, past
+// the platform ceiling among them, leaves it waiting; nil then means a run
+// file write that holds it succeeded. The caller holds h.mu.
+func (h *Health) event(ctx context.Context, name, key string, details map[string]string) error {
 	d := maps.Clone(details)
 	if d == nil {
 		d = map[string]string{}
 	}
 	d["sensor_id"] = h.cfg.SensorID
-	h.pool.Due(HeldEvent{Name: name, Details: d})
+	h.pool.Due(HeldEvent{Name: name, Key: key, Details: d})
 	h.dirty = true
-	err := h.pool.Write(ctx, h.cfg.Monotonic(), h.emit)
-	return errors.Join(err, h.persist(ctx, h.pool.waiting(name, "")))
+	werr := h.pool.Write(ctx, h.cfg.Monotonic(), h.emit)
+	waits := h.pool.waiting(name, key)
+	perr := h.persist(ctx, waits)
+	switch {
+	case eventPoolErr:
+		return errors.Join(werr, perr)
+	case !waits:
+		return nil // written; a failed file write is raised by persist
+	case h.cfg.File == nil:
+		return errors.Join(werr, errNoRunFile)
+	}
+	return perr
+}
+
+// Record is Event for an event that stands for an act its caller makes
+// only when Record returns nil: section 1.1's re-arm, whose
+// sensor.redial-granted names a grant (D1's ruling on #833). key keeps it
+// apart from every other event of its name, so it never merges and its
+// withdrawal takes only its own. When it is neither written nor held in a
+// run file write that succeeded, it is withdrawn, from the pool and from
+// what the run file next writes, so no later write names an act that was
+// not made, and the error is returned.
+func (h *Health) Record(ctx context.Context, name, key string, details map[string]string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	err := h.event(ctx, name, key, details)
+	if err == nil || eventPoolErr {
+		return err
+	}
+	h.pool.withdraw(name, key)
+	h.dirty = true
+	_ = h.persist(ctx, true) // the file's entry is put without it, whether or not this write succeeds
+	return err
 }
 
 // Flush writes what waits while the pool has room, and writes the run
