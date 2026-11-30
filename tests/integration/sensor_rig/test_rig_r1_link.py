@@ -397,7 +397,8 @@ def burst_under_stall(rig, node, limit):
             except socket.timeout:
                 continue
 
-    threading.Thread(target=count, daemon=True).start()
+    counter = threading.Thread(target=count, daemon=True)
+    counter.start()
     try:
         node.stall(STALL_S, limit=limit)
         with node.inside():
@@ -414,6 +415,7 @@ def burst_under_stall(rig, node, limit):
         return got[0], counts
     finally:
         stop.set()
+        counter.join()  # before the close, so the count never reads a closed socket
         sink.close()
 
 
