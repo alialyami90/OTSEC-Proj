@@ -22,6 +22,7 @@ run; the findings are read from the table, not from the exit code.
 
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -309,10 +310,37 @@ def norm(v):
     return v
 
 
-def row_diff(rec, row):
-    """The first field in which a stream rec, flattened, differs from its log row, or None."""
+# to_json writes an interval in Zeek's text form ("8.0 msecs 0.135422 usecs"),
+# where the log writer writes seconds (run 46535355857).
+UNITS = {"day": 86400, "hr": 3600, "min": 60, "sec": 1, "msec": 1e-3, "usec": 1e-6}
+INTERVAL = re.compile(r"(-?[0-9.]+) (day|hr|min|sec|msec|usec)s?")
+
+
+def seconds(text):
+    """An interval's text form in seconds, or None if text is not one."""
+    parts = text.split(" ")
+    if len(parts) % 2 or not parts[0]:
+        return None
+    total = 0.0
+    for i in range(0, len(parts), 2):
+        m = INTERVAL.fullmatch(parts[i] + " " + parts[i + 1])
+        if not m:
+            return None
+        total += float(m.group(1)) * UNITS[m.group(2)]
+    return total
+
+
+def row_diff(rec, row, counts=None):
+    """The first field in which a stream rec, flattened, differs from its log
+    row, or None. A stream string that is an interval's text form, where the
+    log has a number, is read as seconds, and counted in counts."""
     x = {k: norm(v) for k, v in flat(rec).items()}
     y = {k: norm(v) for k, v in row.items()}
+    for k, v in x.items():
+        if isinstance(v, str) and isinstance(y.get(k), (int, float)) and seconds(v) is not None:
+            x[k] = norm(seconds(v))
+            if counts is not None:
+                counts["intervals"] += 1
     return next((k for k in sorted(set(x) | set(y)) if x.get(k) != y.get(k)), None)
 
 
@@ -348,7 +376,7 @@ def stream_check(a, cap, rc, s):
             continue
         for rec, row in zip(st, log):
             s["rows"] += 1
-            k = row_diff(rec, row)
+            k = row_diff(rec, row, s)
             if k is not None:
                 s["content_bad"].append(f"{cap}: {f} field {k}")
                 s["fields"][f"{f[:-4]}.{k}"] = s["fields"].get(f"{f[:-4]}.{k}", 0) + 1
@@ -361,7 +389,7 @@ def stream_check(a, cap, rc, s):
 def new_stats():
     return {"caps": 0, "lines": 0, "longest": 0, "not_utf8": 0, "not_obj": 0, "unknown": 0, "rows": 0,
             "done_bad": [], "count_bad": [], "content_bad": [], "paths": set(), "pair": None,
-            "fields": {}, "examples": []}
+            "fields": {}, "examples": [], "intervals": 0}
 
 
 def summary(s):
@@ -371,7 +399,8 @@ def summary(s):
             f"{s['unknown']} not a known kind with its keys, longest {s['longest']} bytes; done not exactly once "
             f"and last in {few(s['done_bad'])}; log files whose row count differs from the stream's: "
             f"{few(s['count_bad'])}; of {s['rows']} rows compared field by field (the stream's rec flattened), "
-            f"rows that differ: {few(s['content_bad'])}; first field that differs, by log and field: "
+            f"rows that differ: {few(s['content_bad'])}; interval fields read from Zeek's text form as seconds "
+            f"(6 decimal places): {s['intervals']}; first field that differs, by log and field: "
             f"{', '.join(f'{k} {v}' for k, v in sorted(s['fields'].items())) or 'none'}; examples: "
             f"{'; '.join(s['examples']) or 'none'}; logs written: {', '.join(sorted(s['paths']))}")
 

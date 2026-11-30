@@ -10,7 +10,9 @@
 ##! - "log": every record written to any log stream, as Log::write passes it,
 ##!   with the stream's ID and path. "rec" holds the record's loggable (&log)
 ##!   fields only, to_json(rec, T), nested as the record is (a conn_id is an
-##!   object, a port is {"port":N,"proto":P}); the log writer flattens them;
+##!   object, a port is {"port":N,"proto":P}, an interval is Zeek's text form
+##!   such as "8.0 msecs 0.135422 usecs"); the log writer flattens them and
+##!   writes an interval in seconds;
 ##! - "done": zeek_done, the marker of a clean end.
 ##! It names no port, address or capture, and writes no file.
 
