@@ -758,6 +758,8 @@ def bound_m3_snmp_from(case, above):
     if above:
         extra[rx[-1]] = 5
     run = snmp_run(case, "R1", rx_extra=extra)
+    formula = sum(len(m.snmp_wire(x)) for d, _, x in m.c2_segments("snmp") if d == "rx")
+    case.expect_flow("R1", "resp_payload", formula + 4 * len(rx) + (1 if above else 0))
     case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
     if above:
         case.expected.append(alert("switch", "comparison M3", ["R1.start", "R1.end"]))
