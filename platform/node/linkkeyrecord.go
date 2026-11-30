@@ -71,7 +71,7 @@ func (r *Runtime) stepLinkKeyRecords(ctx context.Context) {
 		m.linkDone = map[string]bool{}
 		f, err := readNodeKeys(path, linkKeysSchema)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			r.raiseLinkUnrecorded("unreadable", LinkKeysFileName + " unreadable, every link key entry is recorded again: " + err.Error())
+			r.raiseLinkUnrecorded("unreadable", LinkKeysFileName+" unreadable, every link key entry is recorded again: "+err.Error())
 		}
 		for _, k := range f.Recorded {
 			m.linkDone[k] = true
@@ -95,7 +95,7 @@ func (r *Runtime) stepLinkKeyRecords(ctx context.Context) {
 	}
 	if wrote && !linkRecordsInMemory {
 		if err := writeNodeKeys(path, linkKeysSchema, m.linkDone); err != nil {
-			r.raiseLinkUnrecorded("keep", "the recorded link key entries are not kept, so they are recorded again at the next start: " + err.Error())
+			r.raiseLinkUnrecorded("keep", "the recorded link key entries are not kept, so they are recorded again at the next start: "+err.Error())
 		}
 	}
 	m.linkRecorded = left == 0
