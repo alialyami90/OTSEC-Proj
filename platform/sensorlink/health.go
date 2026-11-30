@@ -242,6 +242,11 @@ func (h *Health) copyOfRun() *runCopy {
 // takes unnamed (#831 at d1e8ce3e; D3's N4 on #831).
 var copyNamedAtStartOnly bool
 
+// nameCopyUnguarded is a test seam, false in the node: nameCopy names the
+// copy again at each read, so status's lost prior grows by one line at
+// each of the manager's steps (D6's N2 on #833).
+var nameCopyUnguarded bool
+
 // nameCopy names c in status as the position taken from the run file, with
 // the prior owed in the lost position, when no start named it (section
 // 1.4): Link.fileCopy calls it for each copy the link takes, so a start
@@ -250,7 +255,7 @@ var copyNamedAtStartOnly bool
 func (h *Health) nameCopy(c *runCopy) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if copyNamedAtStartOnly || h.fromFile == c.RunID {
+	if copyNamedAtStartOnly || h.fromFile == c.RunID && !nameCopyUnguarded {
 		return
 	}
 	h.fromFile = c.RunID

@@ -909,10 +909,19 @@ func (l *Link) saveFirstCursor(ctx context.Context, n uint64) error {
 func (l *Link) PositionRead(ctx context.Context) error {
 	cur, err := l.readCursor(ctx)
 	if err == nil {
-		l.fileCopy(cur, l.handedBegan())
+		began := l.handedBegan()
+		if positionReadAtZero {
+			began = 0
+		}
+		l.fileCopy(cur, began)
 	}
 	return err
 }
+
+// positionReadAtZero is a test seam, false in the node: PositionRead reads
+// the copy at generation 0, whatever the handed enrolment's Began, so it
+// names a copy from below it (D6's N1 on #833).
+var positionReadAtZero bool
 
 // readCursor reads the position for RunFile.Start, nil when none.
 func (l *Link) readCursor(ctx context.Context) (*Cursor, error) {
