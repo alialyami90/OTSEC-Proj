@@ -6,6 +6,7 @@ no disk and no root. The same checks run against the real rig in
 test_rig_r1_selftest.py and test_rig_r1_node.py."""
 
 import os
+import struct
 import sys
 
 import pytest
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "gt_pcap"))
 import rig_counts  # noqa: E402
 import rig_disk  # noqa: E402
 import rig_terms  # noqa: E402
+import rig_netns  # noqa: E402
 from rig_netns import MON, MON_B, TAP, TAP_B, lan_problems  # noqa: E402
 
 A1, A2, B1 = b"a" * 60, b"A" * 60, b"b" * 60
@@ -38,6 +40,30 @@ def test_lan_check_passes_each_lan_carried_to_its_own_port():
 def test_lan_check_names_each_way_the_lans_can_go_wrong(seen, names):
     got = lan_problems(SENT, seen)
     assert [p.split()[0] for p in got] == names, got
+
+
+UNTAGGED = bytes.fromhex("020000000001020000000002") + bytes.fromhex("0800") + bytes(46)
+
+
+def aux(status, tci=0, tpid=0):
+    return [(rig_netns.SOL_PACKET, rig_netns.PACKET_AUXDATA, rig_netns.AUXDATA.pack(status, 60, 60, 0, 14, tci, tpid))]
+
+
+@pytest.mark.parametrize("anc, tag", [
+    ([], b""),                                                                      # nothing beside the frame
+    (aux(0), b""),                                                                  # auxdata, no tag in it
+    (aux(rig_netns.TP_STATUS_VLAN_VALID, 0x400A), struct.pack("!HH", 0x8100, 0x400A)),  # 802.1Q, TPID not given
+    (aux(rig_netns.TP_STATUS_VLAN_VALID | rig_netns.TP_STATUS_VLAN_TPID_VALID, 0x0014, 0x88A8),
+     struct.pack("!HH", 0x88A8, 0x0014)),                                           # 802.1ad, TPID given
+    (aux(rig_netns.TP_STATUS_VLAN_VALID, 0), struct.pack("!HH", 0x8100, 0)),        # a priority tag, VID 0
+])
+def test_the_capture_puts_back_the_tag_the_kernel_took_out(anc, tag):
+    assert rig_netns.with_tag(UNTAGGED, anc) == UNTAGGED[:12] + tag + UNTAGGED[12:]
+
+
+def test_frames_are_classified_after_their_tags():
+    arp = UNTAGGED[:12] + bytes.fromhex("0806") + UNTAGGED[14:]
+    assert rig_netns.classify(arp[:12] + struct.pack("!HH", 0x8100, 10) + arp[12:]) == "arp"
 
 
 SYNCED, AFTER, UNSYNCED = {"s": b"1" * 10}, {"a": b"2" * 10}, {"u": b"3" * 10}

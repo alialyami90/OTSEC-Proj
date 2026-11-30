@@ -38,7 +38,10 @@ ETH_P_ALL = 0x0003
 SOL_PACKET = 263
 PACKET_QDISC_BYPASS = 20
 PACKET_STATISTICS = 6
+PACKET_AUXDATA = 8
 PACKET_OUTGOING = 4
+TP_STATUS_VLAN_VALID, TP_STATUS_VLAN_TPID_VALID = 0x10, 0x40
+AUXDATA = struct.Struct("IIIHHHH")  # struct tpacket_auxdata
 TAP, MON = "tap0", "mon0"
 TAP_B, MON_B = "tap1", "mon1"  # LAN B
 MON_TEST_ADDR = "192.0.2.99/24"  # TEST-NET-1; only the misconfigured control gets an address
@@ -115,10 +118,18 @@ def packet_socket(ns, ifname, bypass=False):
 class Capture:
     """Everything a packet socket on one interface sees, from start() to
     stop(): (monotonic ns at receipt, wall ns at receipt, packet type,
-    frame bytes)."""
+    frame bytes).
+
+    The kernel takes a received frame's 802.1Q or 802.1ad tag out of the
+    frame before a packet socket sees it, and gives it beside the frame in
+    PACKET_AUXDATA (measured on the rig: item 1's first run, where every
+    tagged PRP copy arrived without its tag). The capture puts the tag back
+    where it was, as libpcap does, so that a frame is compared with what
+    was sent byte for byte, tag included."""
 
     def __init__(self, ns, ifname):
         self.sock = packet_socket(ns, ifname)
+        self.sock.setsockopt(SOL_PACKET, PACKET_AUXDATA, 1)
         self.sock.settimeout(0.05)
         self.frames, self._stop, self.error = [], threading.Event(), None
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -126,7 +137,7 @@ class Capture:
     def _loop(self):
         while not self._stop.is_set():
             try:
-                data, addr = self.sock.recvfrom(65535)
+                data, anc, _, addr = self.sock.recvmsg(65535, socket.CMSG_SPACE(AUXDATA.size))
             except socket.timeout:
                 continue
             except OSError as e:
@@ -136,7 +147,7 @@ class Capture:
                     continue
                 self.error = e  # raised by stop(): a dead capture must not read as zero frames
                 return
-            self.frames.append((time.monotonic_ns(), time.time_ns(), addr[2], data))
+            self.frames.append((time.monotonic_ns(), time.time_ns(), addr[2], with_tag(data, anc)))
 
     def start(self):
         self._thread.start()
@@ -293,6 +304,18 @@ class Rig:
             raise RuntimeError(f"nft: exit {p.returncode}: {p.stderr.strip()}")
 
 
+def with_tag(data, anc):
+    """The frame with the VLAN tag the kernel gave in PACKET_AUXDATA put
+    back after the source MAC."""
+    for level, kind, value in anc:
+        if level == SOL_PACKET and kind == PACKET_AUXDATA and len(value) >= AUXDATA.size:
+            status, _, _, _, _, tci, tpid = AUXDATA.unpack(value[:AUXDATA.size])
+            if status & TP_STATUS_VLAN_VALID:
+                tpid = tpid if status & TP_STATUS_VLAN_TPID_VALID else 0x8100
+                return data[:12] + struct.pack("!HH", tpid, tci) + data[12:]
+    return data
+
+
 def marker_frame(tag):
     """A frame no protocol stack sends: a local experimental EtherType
     (0x88B5) from a locally administered MAC, carrying the tag."""
@@ -325,7 +348,10 @@ def reach_neighbour(ns, addr="192.0.2.1"):
 
 
 def classify(frame):
-    """A name for a frame the monitoring interface sent, for the report."""
+    """A name for a frame the monitoring interface sent, for the report,
+    read after any VLAN tags."""
+    while struct.unpack("!H", frame[12:14])[0] in (0x8100, 0x88A8):
+        frame = frame[:12] + frame[16:]
     ethertype = struct.unpack("!H", frame[12:14])[0]
     if ethertype == 0x0806:
         return "arp"
