@@ -114,6 +114,10 @@ type refusalCap struct {
 	stretch map[string]bool
 	last    map[string]time.Duration
 	held    map[string]uint64
+	// raised: the key's held count has raised sensor-state-not-durable,
+	// until a record commits; a retry raises only for a count not yet
+	// raised (D1's 7279228398 item 2 on #837).
+	raised map[string]bool
 	// hold: the run file could not be used at the start, so no key writes
 	// a record within the hour from started (C8-5).
 	hold    bool
@@ -130,7 +134,7 @@ func (l *Link) loadCapLocked() {
 		return
 	}
 	c.loaded = true
-	c.stretch, c.last, c.held = map[string]bool{}, map[string]time.Duration{}, map[string]uint64{}
+	c.stretch, c.last, c.held, c.raised = map[string]bool{}, map[string]time.Duration{}, map[string]uint64{}, map[string]bool{}
 	h := l.opt.Health
 	if h == nil {
 		return
@@ -166,8 +170,12 @@ func (l *Link) refusedCode(ctx context.Context, code string, gen uint64) {
 }
 
 // writeRefused is refusedCode, with count false for a retry
-// (Link.RetryForked): no new refusal is counted, and nothing is written
-// when the cap holds no count for the key.
+// (Link.RetryForked): no new refusal is counted, nothing is written when
+// the cap holds no count for the key, and a retry is under the same cap.
+// sensor-state-not-durable is raised at a counted refusal's failed write,
+// and at a retry's only when nothing has been raised for the count it
+// holds: a count the cap held back was never written, so its first
+// failure may be a retry's (D1's 7279228398 item 2 on #837).
 func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count bool) {
 	k := refusalKey(gen, code)
 	c := &l.rcap
@@ -182,7 +190,11 @@ func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count 
 	if !ok && c.hold {
 		last, ok = c.started, true
 	}
-	if c.stretch[k] && !refusalHourOnly || ok && mono-last < RefusalCapHour || l.opt.Refused == nil {
+	capped := c.stretch[k] && !refusalHourOnly || ok && mono-last < RefusalCapHour
+	if retryIgnoresCap && !count {
+		capped = false
+	}
+	if capped || l.opt.Refused == nil {
 		if count {
 			c.held[k]++
 		}
@@ -197,13 +209,15 @@ func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count 
 		if !refusalCountFirst {
 			c.held[k] = n // K1: kept until a record commits
 		}
-		if !count && !retryRaisesAgain {
-			return // a retry's failure: the first one raised the alarm
+		if !count && (c.raised[k] && !retryRaisesAgain || retryNeverRaises) {
+			return // a retry's later failure: the count's alarm is raised
 		}
+		c.raised[k] = true
 		l.raise(AlarmStateNotDurable, "sensor "+l.cfg.SensorID+": sensor.link_refused ("+code+") was not written; its count is kept for the next: "+err.Error())
 		return
 	}
 	c.held[k] = 0
+	delete(c.raised, k)
 	c.stretch[k], c.last[k] = true, mono
 	if h := l.opt.Health; h != nil {
 		h.keepRefused(ctx, k, l.now())

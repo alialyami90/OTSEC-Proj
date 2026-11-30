@@ -35,8 +35,8 @@ func (l *Link) Forked() []uint64 {
 }
 
 // RetryForked writes, for each generation named as forked, the run_forked
-// count that C8-5's cap holds back after a write that failed (K1), when
-// the cap allows a record now. It counts no new refusal. The manager calls
+// count that C8-5's cap holds, after a write that failed (K1) or one the
+// cap held back, when the cap allows a record now. It counts no new refusal. The manager calls
 // it at each full step, so the record the fold derives the hold from is
 // written once the audit stream takes it (D1's 7267209461 item 3). A count
 // held back by the start hold or the hour waits, as any refusal's does
@@ -54,9 +54,20 @@ func (l *Link) RetryForked(ctx context.Context) {
 // false too, writes the cursor's run over the copy at the start.
 var startForkOff, higherCopyOff, startCopyFromCursor bool
 
-// retryRaisesAgain is a test seam, false in the node: a retry whose write
-// fails raises sensor-state-not-durable again, once a step.
-var retryRaisesAgain bool
+// The retry's seams, each false in the node: retryRaisesAgain raises
+// sensor-state-not-durable at each failed retry, once a step;
+// retryNeverRaises raises nothing at a retry's failure, even the first
+// for the count held; retryIgnoresCap writes a retry whatever C8-5's cap
+// holds (D6's B1 on #837).
+var retryRaisesAgain, retryNeverRaises, retryIgnoresCap bool
+
+// The seams of section 1.4's guards at a start, each false in the node
+// (D3's N2 and D6's B2 and N1 on #837): startForkBelowBegan names a fork
+// for a cursor below Began; startForkAnyRunID names one under the
+// cursor's own run_id too; startForkNoHold opens no held gap for a fork a
+// start found; higherCopyAnyGen takes a higher copy of any generation;
+// higherCopyBelowBegan takes one for a cursor below Began.
+var startForkBelowBegan, startForkAnyRunID, startForkNoHold, higherCopyAnyGen, higherCopyBelowBegan bool
 
 // startFork is section 1.4's rule at a start for a database that holds a
 // position: a copy of the cursor's own generation, at or above the Began
@@ -65,10 +76,10 @@ var retryRaisesAgain bool
 // D1's 7267209461 item 4). It reports the generation that forked, 0 for
 // none.
 func startFork(cur *Cursor, c *runCopy, began uint64) uint64 {
-	if startForkOff || cur == nil || firstCursor(cur) || c == nil || c.Generation != cur.Generation || cur.Generation < began {
+	if startForkOff || cur == nil || firstCursor(cur) || c == nil || c.Generation != cur.Generation || cur.Generation < began && !startForkBelowBegan {
 		return 0
 	}
-	if c.RunCounter == cur.RunCounter && c.RunID != cur.RunID {
+	if c.RunCounter == cur.RunCounter && (c.RunID != cur.RunID || startForkAnyRunID) {
 		return cur.Generation
 	}
 	return 0
@@ -79,7 +90,9 @@ func startFork(cur *Cursor, c *runCopy, began uint64) uint64 {
 // under the same cap (D1's 7267677077 item 3).
 func (l *Link) forkAtStart(ctx context.Context, gen uint64) {
 	l.forked(gen)
-	l.Hold(ctx)
+	if !startForkNoHold {
+		l.Hold(ctx)
+	}
 	l.refusedCode(ctx, audit.RefusedRunForked, gen)
 }
 
@@ -90,11 +103,11 @@ func (l *Link) forkAtStart(ctx context.Context, gen uint64) {
 // resume of the copy's run starts from seq 0 with a D of 0 and no spans,
 // as a lost database's does (SL-31). nil otherwise.
 func (l *Link) higherCopy(cur *Cursor, began uint64) *runCopy {
-	if higherCopyOff || cur == nil || firstCursor(cur) || cur.Generation < began || l.opt.Health == nil {
+	if higherCopyOff || cur == nil || firstCursor(cur) || cur.Generation < began && !higherCopyBelowBegan || l.opt.Health == nil {
 		return nil
 	}
 	c := l.opt.Health.copyOfRun()
-	if c == nil || c.Generation != cur.Generation || c.RunCounter <= cur.RunCounter {
+	if c == nil || c.Generation != cur.Generation && !higherCopyAnyGen || c.RunCounter <= cur.RunCounter {
 		return nil
 	}
 	l.opt.Health.nameCopy(c)
