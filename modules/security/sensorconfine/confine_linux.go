@@ -68,7 +68,7 @@ import (
 //     godebug block in go.mod: each changes the runtime's defaults, and so
 //     its calls, where the GODEBUG check cannot see it.
 func Confine(socketFD, pipeFD int) error {
-	return confine(socketFD, pipeFD, auxdataSet, dropCapabilities, nil)
+	return confine(socketFD, pipeFD, func(int) error { return nil }, dropCapabilities, nil)
 }
 
 // confine is Confine with its socket check and capability drop given, so
@@ -92,6 +92,9 @@ func confine(socketFD, pipeFD int, checkSocket func(int) error, drop func() erro
 		return err
 	}
 	if err := drop(); err != nil {
+		return err
+	}
+	if err := noCoreDump(); err != nil {
 		return err
 	}
 	return lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
@@ -226,7 +229,7 @@ func dropCapabilities() error {
 	}
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var data [2]unix.CapUserData
-	if _, _, e := syscall.Syscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); e != 0 {
+	if _, _, e := allThreadsSyscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0); e != 0 {
 		return fmt.Errorf("sensorconfine: clear capability sets: %w", e)
 	}
 	return nil
@@ -254,9 +257,12 @@ func lock(prog []instr, flags uintptr) error {
 		filter[i] = unix.SockFilter{Code: in.code, Jt: in.jt, Jf: in.jf, K: in.k}
 	}
 	fprog := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	_, _, e := syscall.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, flags, uintptr(unsafe.Pointer(&fprog)))
+	r, _, e := syscall.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, flags, uintptr(unsafe.Pointer(&fprog)))
 	if e != 0 {
 		return fmt.Errorf("sensorconfine: install the filter: %w", e)
+	}
+	if r != 0 {
+		return fmt.Errorf("sensorconfine: thread %d could not take the filter", r)
 	}
 	return nil
 }
