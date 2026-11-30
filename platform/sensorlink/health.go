@@ -693,7 +693,8 @@ func rise(v, base *uint64) uint64 {
 // and capture totals are taken (a usable file, or one that is behind);
 // cause is why it is not usable. cur is the sensor's cursor, nil when
 // none; noPos says that the sensor's database was read without error and
-// holds no position (no cursor, or its first cursor only). It returns the cursor's capture baselines raised to the file's
+// holds no position (no cursor, or its first cursor only), with any copy
+// in e at or above the handed enrolment's Began. It returns the cursor's capture baselines raised to the file's
 // totals for the cursor's run, nil when they did not change.
 func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *Cursor, noPos bool) *Cursor {
 	h.mu.Lock()

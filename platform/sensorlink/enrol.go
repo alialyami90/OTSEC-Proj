@@ -60,6 +60,12 @@ var enrolNoGap, enrolGapReopen, startEnrolledEpoch, startEnrolledAny, copyNoBoun
 // N2 on #831).
 var copyAnyGen, copyNoTaken, copyAtBeganNone bool
 
+// Test seams of the start's status, each false in the node:
+// copyStatusAnyGen names the run file's copy whatever its generation
+// (D6's N8 on #831); noPosAnyRead reads any database read without error as
+// holding no position (D6's N9, mutant M14).
+var copyStatusAnyGen, noPosAnyRead bool
+
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.
 func (l *Link) SetEnrolment(en Enrolment) {
@@ -68,6 +74,15 @@ func (l *Link) SetEnrolment(en Enrolment) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.wt.en = en
+}
+
+// handedBegan is the Began of the enrolment handed to the link, 0 when
+// none was.
+func (l *Link) handedBegan() uint64 {
+	s := &l.skew
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wt.en.Began
 }
 
 // Enrol hands the link an enrolment applied while the node runs, and opens

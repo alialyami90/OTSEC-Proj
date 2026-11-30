@@ -325,6 +325,15 @@ func (lr *limitRig) namesLost(what string) error {
 	return nil
 }
 
+// namesNothing checks that status names no position taken from the run
+// file and no lost prior.
+func (lr *limitRig) namesNothing(what string) error {
+	if st := lr.h.Status(); st.PositionFromRunFile != "" || slices.Contains(st.PossiblyLost, lostPrior) {
+		return fmt.Errorf("%s: status names %q from the run file, possibly lost %v; want neither", what, st.PositionFromRunFile, st.PossiblyLost)
+	}
+	return nil
+}
+
 // olderRun is a run below the copy's run 5 that the agent offers as new.
 var olderRun = agentRun{3, fmt.Sprintf("1c9e4c6d-1a2f-4e3b-8c7d-%012x", 3), "0"}
 
@@ -406,6 +415,12 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //     netobs.JudgeHello itself reads a position below the generation the
 //     position began at as none (SL-R6), so the agent's run 1 is still
 //     accepted and the control fails on the taken alone;
+//     With the enrolment handed before the start, status names nothing
+//     from the run file either. Its second control: status naming the
+//     copy whatever its generation (copyStatusAnyGen; D6's N8 on #831);
+//   - an ordinary restart, the database kept: status names nothing from
+//     the run file. Control: any database read without error taken as
+//     holding no position (noPosAnyRead, D6's M14 and N9 on #831);
 //   - with sensorrun.json deleted too: no dial, no taken, and the agent's
 //     run 5 is accepted as a new run. H-9 names no control of its own for
 //     this case.
@@ -542,7 +557,14 @@ func TestLostDatabaseHello(t *testing.T) {
 			en2 := enrolment()
 			en2.Began = 2
 			lr.loseDatabase()
-			lr.restartNode()
+			// The node's start, with the enrolment handed before it.
+			lr.openFile()
+			lr.restart()
+			lr.l.SetEnrolment(en2)
+			lr.start()
+			if err := lr.namesNothing("rekey"); err != nil {
+				return err
+			}
 			nh, err := lr.l.NodeHello(bg, en2)
 			if err != nil {
 				t.Fatal(err)
@@ -554,7 +576,17 @@ func TestLostDatabaseHello(t *testing.T) {
 				return fmt.Errorf("node-hello's taken %+v under a rekey, want none", nh.Taken)
 			}
 			return lr.lostHelloChecks("rekey")
-		}, control{"copyAnyGen", []*bool{&copyAnyGen}})
+		}, control{"copyAnyGen", []*bool{&copyAnyGen}}, control{"copyStatusAnyGen", []*bool{&copyStatusAnyGen}})
+	})
+	t.Run("an ordinary restart, the database kept", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.restartNode()
+			return lr.namesNothing("ordinary restart")
+		}, control{"noPosAnyRead", []*bool{&noPosAnyRead}})
 	})
 	t.Run("sensorrun.json deleted too", func(t *testing.T) {
 		s := newSensorSide(t, nil)

@@ -213,7 +213,7 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 	for _, l := range links {
 		c, err := l.readCursor(ctx)
 		d := db{l: l, cur: c, ok: err == nil && (c != nil || noCursorTrusted) && !(c != nil && firstCursorReadsLost && firstCursor(c)),
-			noPos: err == nil && (c == nil || firstCursor(c))}
+			noPos: err == nil && (c == nil || firstCursor(c) || noPosAnyRead)}
 		if d.ok && c != nil {
 			top = max(top, c.WriteNo)
 		}
@@ -258,7 +258,11 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 			c = "not-comparable" // its database lost, absent, unread or without a cursor
 		}
 		e := doc.Sensors[d.l.cfg.SensorID]
-		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur, d.noPos)
+		// Status names the copy only where a hello would take it: at or
+		// above the Began of the enrolment handed before the start
+		// (Link.fileCopy, SL-R6); with none handed, Began reads 0.
+		noPos := d.noPos && (e == nil || e.Run == nil || e.Run.Generation >= d.l.handedBegan() || copyStatusAnyGen)
+		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur, noPos)
 		if next != nil {
 			errs = append(errs, d.l.saveStart(ctx, next))
 		}
