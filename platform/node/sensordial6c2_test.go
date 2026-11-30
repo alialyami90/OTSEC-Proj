@@ -840,16 +840,20 @@ func TestGapHeldOpenDialLimitSpent(t *testing.T) {
 }
 
 // withControlsNode runs run, which must pass, then once under each
-// control, under which it must fail.
+// control, under which it must fail. Each control is reset with defer, so a
+// t.Fatal inside run under it leaves no package-level seam set for the tests
+// after it (D6's O1.2 on #809).
 func withControlsNode(t *testing.T, run func() error, controls map[string]*bool) {
 	t.Helper()
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range controls {
-		*c = true
-		err := run()
-		*c = false
+		err := func() error {
+			*c = true
+			defer func() { *c = false }()
+			return run()
+		}()
 		if err == nil {
 			t.Fatalf("control %s: the check passed", name)
 		}

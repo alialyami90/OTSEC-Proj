@@ -41,9 +41,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 60 minutes on Windows, so a package that starts late still reaches its
     # own -timeout below and dumps its stacks before the job is killed (B1
-    # and B6, #252; D4-44). platform/node starts last, after the other
-    # packages; the arithmetic is above its go test step (D1's ruling on
-    # #717).
+    # and B6, #252; D4-44). platform/node runs in the go-node-windows job
+    # below, not here (brief P4-NODE-SHARD, D1's ruling on #809).
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 15 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,9 +75,10 @@ jobs:
       # dumps its goroutine stacks when it passes 30m; the 60-minute job
       # limit leaves room for packages that start late on a slow runner (B1,
       # #230, #252, D4-22, D4-44 and D1's ruling on #717). A green
-      # platform/node over 12m is still a finding (D4-22, D4-44). On Windows
-      # -v gives each test's time to the budget step below, and tee keeps the
-      # log for it.
+      # platform/node shard over 12m is still a finding (D4-22, D4-44, with
+      # the budget per shard by D1's ruling on #809). On Windows -v gives each
+      # test's time to the shard job's budget step, and tee keeps the log for
+      # it.
       # The forwarder's own rsyslog tests (modules/telemetry/forward/
       # rsyslog_test.go) skip unless rsyslogd with imrelp is installed, and
       # the runner comes without imrelp. So it is installed here, and
@@ -123,36 +123,132 @@ jobs:
         env:
           OTSEC_RSYSLOG_REQUIRED: "1"
         run: go test -count=1 -run 'TestRsyslog' -v ./modules/telemetry/forward
-      # On Windows, platform/node runs in a go test of its own, after every
-      # other package and with the same flags, so that the other packages'
-      # disk use does not fall on its tests' time bounds (D1's ruling on
-      # #711, brief P4-NODE-WT deliverable 3). The first step tests every
-      # package that go list ./... names except platform/node. The second
-      # tests platform/node alone, also when the first fails, so every
-      # package still runs. Each step runs under bash -e -o pipefail, so a
-      # failed go list or go test fails its step, and so the job; the second
-      # step's tee does not hide it. platform/node's test binary now starts
-      # only in the second step, so its 30m dump comes later in the job. In
-      # #717's run 1 the binary started 9.3 minutes in, which puts a hang's
-      # dump at about 39.3 minutes. With the first step at three times that
-      # run's 384 s, the binary would start at about 22 minutes and dump at
-      # about 52, inside the 60-minute job limit (D1's ruling on #717).
+      # On Windows, platform/node runs in the go-node-windows job below, in
+      # two shards on runners of their own, so that the other packages' disk
+      # use does not fall on its tests' time bounds (D1's ruling on #711,
+      # brief P4-NODE-WT deliverable 3) and each shard's binary has half the
+      # package's time against its 30m -timeout (D1's ruling on #809, brief
+      # P4-NODE-SHARD). This step tests every package that go list ./... names
+      # except platform/node, under bash -e -o pipefail, so a failed go list
+      # or go test fails the step, and so the job.
       - name: go test, every package but platform/node
-        id: gotest
         if: runner.os == 'Windows'
         shell: bash
         run: |
           pkgs=$(go list ./... | grep -vxF otsec.local/otsec/platform/node)
           go test -v -timeout 30m $pkgs
-      - name: go test, platform/node alone
-        if: runner.os == 'Windows' && !cancelled() && steps.gotest.outcome != 'skipped'
+      # The test clock's own tests compile only with its tag (D4-40, V-M4).
+      # The release build's refusal of the clock runs in the step above
+      # (tests/security, TestC6ReleaseBuildsRefuseTheTestClock).
+      - name: test clock (C6)
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -tags otsec_testclock -run TestTestClock ./platform/node ./cmd/...
+  # platform/node on Windows, in two shards (brief P4-NODE-SHARD; D5's
+  # 7273257194, D6's S1 to S7 in 7273550205 and D1's ruling 7273567240 on
+  # #809). One matrix job and one step line, so the pattern and the timeout
+  # are written once (S1): the run shard runs the tests NODE_SHARD selects,
+  # and the skip shard every other one, so a new test whose name matches no
+  # prefix runs in the skip shard. On job 141699958107 (b88234bc) the split
+  # is 230 tests and 297.4 s, against 434 tests and 270.9 s. The guard step
+  # checks what each shard actually ran (S2). Both names are in the merge
+  # check in CLAUDE.md, "Testing and merging" (S7). Linux still runs the
+  # whole package in one binary, in the go job's go test ./... above.
+  #
+  # The job limit (S4). -timeout 30m applies to the shard's binary from its
+  # own start. Before it, job 141699958107 measured 2 s to set up the job,
+  # 7 s for checkout and 21 s for setup-go, and go vet ./... compiled every
+  # package with an empty cache in 60 s; a shard compiles less than that
+  # (its test binary and the SQLite driver), with cache: false. That is
+  # under 1.5 minutes, so a hang dumps its stacks at about 31.5 minutes.
+  # The dump, the guard (whose go test -list builds hit the cache), the
+  # budget and start-time steps and the post steps took under 1 minute
+  # there. 30 + 3 x 1.5 + 1 = 35.5, rounded up to 40 minutes.
+  go-node-windows:
+    strategy:
+      # A red shard does not cancel the other one (D1, on #619; S1).
+      fail-fast: false
+      matrix:
+        mode: [run, skip]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      # No "/": go test splits -run and -skip on it, and -list does not
+      # (D6's S2). The guard fails if one is added.
+      NODE_SHARD: '^Test(Sensor|Dial|Link|Enrol|Fork|NoDial|Revoke|Detector|Net|Refused|Intake|Observation|Findings|C6)'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # Under bash -e -o pipefail, so a failed go test fails the step, and
+      # tee does not hide it. -v gives each test's --- line to the guard and
+      # the budget step.
+      - name: go test, platform/node shard
         shell: bash
-        run: go test -v -timeout 30m ./platform/node 2>&1 | tee gotest-node.txt
-      # The platform/node budget is 720 s on a green Windows run (D4-22,
-      # D4-44). This prints the package's time and its ten slowest tests, and
-      # warns when it is over the budget. It never fails the job.
+        run: go test -v -timeout 30m "-${{ matrix.mode }}" "$NODE_SHARD" ./platform/node 2>&1 | tee gotest-node.txt
+      # The shard guard (D6's S2). It checks what this shard actually ran
+      # against what it should select. The full set is go test -list . and
+      # the run shard's set is go test -list "$NODE_SHARD"; the skip shard's
+      # set is their difference. What ran is the top-level --- PASS, FAIL or
+      # SKIP lines of this shard's own -v log, with \r stripped. It fails on a
+      # "/" in NODE_SHARD, a listed name other than Test* and Fuzz*, an empty
+      # shard, a name selected but not run, and a name run but not selected,
+      # and prints its counts. It is inline because the Windows runner checks
+      # files out with CRLF line ends, which bash would not read.
+      - name: platform/node shard guard (S2)
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
+          NODE_LOG: gotest-node.txt
+        run: |
+          set -euo pipefail
+          if [[ $NODE_SHARD == */* ]]; then
+            echo "::error::shard guard ($MODE): NODE_SHARD $NODE_SHARD has a /, which go test -run and -skip split on and -list does not"
+            exit 1
+          fi
+          d=$(mktemp -d)
+          list() {
+            go test -list "$1" ./platform/node | tr -d '\r' | { grep -vE '^(ok|FAIL|\?)[[:space:]]' || true; } | sort -u
+          }
+          list . > "$d/full"
+          list "$NODE_SHARD" > "$d/runsel"
+          if [ "$MODE" = run ]; then
+            cp "$d/runsel" "$d/selected"
+          else
+            comm -23 "$d/full" "$d/runsel" > "$d/selected"
+          fi
+          tr -d '\r' < "$NODE_LOG" | { grep -E '^--- (PASS|FAIL|SKIP): ' || true; } | awk '{ print $3 }' | sort -u > "$d/ran"
+          { grep -vE '^(Test|Fuzz)' "$d/full" || true; } > "$d/kinds"
+          comm -23 "$d/selected" "$d/ran" > "$d/missing"
+          comm -13 "$d/selected" "$d/ran" > "$d/extra"
+          bad=0
+          while read -r f why; do
+            while read -r name; do
+              bad=1
+              echo "::error::shard guard ($MODE): $why: $name"
+            done < "$d/$f"
+          done <<'END'
+          kinds a listed name that is not Test* or Fuzz*
+          missing selected but not run
+          extra run but not selected
+          END
+          if [ ! -s "$d/selected" ]; then
+            bad=1
+            echo "::error::shard guard ($MODE): the shard selects no test"
+          fi
+          full=$(wc -l < "$d/full")
+          sel=$(wc -l < "$d/selected")
+          echo "shard guard ($MODE): $full listed, $sel selected by this shard, $((full - sel)) by the other, $(wc -l < "$d/ran") run, $(wc -l < "$d/missing") selected but not run, $(wc -l < "$d/extra") run but not selected"
+          exit $bad
+      # The platform/node budget is 720 s per shard on a green Windows run
+      # (D4-22, D4-44, per binary by D1's ruling on #809). This prints the
+      # shard's time and its ten slowest tests, and warns when it is over the
+      # budget. It never fails the job. The package's time is the two
+      # shards' sum.
       - name: platform/node time budget (C5)
-        if: runner.os == 'Windows' && !cancelled()
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           awk -F'\t' -v pkg=otsec.local/otsec/platform/node '
@@ -160,21 +256,21 @@ jobs:
             /^(ok|FAIL|\?)[ \t]/ { if ($2 == pkg) { for (i = 0; i < n; i++) print t[i] > "node-tests.txt"; print $3 > "node-total.txt" } n = 0 }
           ' gotest-node.txt
           if [ ! -s node-total.txt ]; then
-            echo "::warning::platform/node has no time in the go test log"
+            echo "::warning::platform/node shard ${{ matrix.mode }} has no time in the go test log"
             exit 0
           fi
           total=$(tr -d 's\r\n' < node-total.txt)
-          echo "platform/node took ${total} s on Windows. Its ten slowest tests, in seconds:"
+          echo "platform/node shard ${{ matrix.mode }} took ${total} s on Windows. Its ten slowest tests, in seconds:"
           sort -rn node-tests.txt | head -n 10
           if awk -v t="$total" 'BEGIN { exit !(t + 0 > 720) }'; then
-            echo "::warning::platform/node took ${total} s on Windows, over its 720 s budget (D4-22, D4-44)"
+            echo "::warning::platform/node shard ${{ matrix.mode }} took ${total} s on Windows, over its 720 s budget (D4-22, D4-44; per shard, D1 on #809)"
           fi
       # The node start timing lines (P4-H2, authorized by D1): each start in
-      # platform/node's go test log with its per-phase times, their count,
-      # and the ten slowest by total. Only platform/node's tests print the
-      # line. It never fails the job.
+      # this shard's go test log with its per-phase times, their count, and
+      # the ten slowest by total. Only platform/node's tests print the line.
+      # It never fails the job.
       - name: platform/node start times (P4-H2)
-        if: runner.os == 'Windows' && !cancelled()
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set +e +o pipefail
@@ -184,12 +280,6 @@ jobs:
           echo "Every start line:"
           cat node-starts.txt
           exit 0
-      # The test clock's own tests compile only with its tag (D4-40, V-M4).
-      # The release build's refusal of the clock runs in the step above
-      # (tests/security, TestC6ReleaseBuildsRefuseTheTestClock).
-      - name: test clock (C6)
-        if: ${{ !cancelled() }}
-        run: go test -count=1 -tags otsec_testclock -run TestTestClock ./platform/node ./cmd/...
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 15
