@@ -131,14 +131,13 @@ func in(idx int, values ...uint64) argIn { return argIn{idx, values} }
 // (io_uring_setup, io_setup).
 func rules(l layout) []rule {
 	sock, pipe, event := uint64(l.socketFD), uint64(l.pipeFD), uint64(l.eventFD)
-	_ = pipe // CONTROL: the write rule below no longer uses it
 	return []rule{
 		// What the holder does (SL-3 item 1).
 		{"recvfrom", nrRecvfrom, "receive a frame, on the socket only", []argIn{in(0, sock)}},
 		{"recvmsg", nrRecvmsg, "receive a frame with the kernel's metadata, on the socket only", []argIn{in(0, sock)}},
 		{"recvmmsg", nrRecvmmsg, "receive several frames with their metadata, on the socket only", []argIn{in(0, sock)}},
 		{"getsockopt", nrGetsockopt, "read the kernel's drop count: PACKET_STATISTICS on the socket only", []argIn{in(0, sock), in(1, solPacket), in(2, packetStatistics)}},
-		{"write", nrWrite, "write frames and counts to pipe 1; the runtime's netpollBreak writes its eventfd", nil}, // CONTROL: no argument check
+		{"write", nrWrite, "write frames and counts to pipe 1; the runtime's netpollBreak writes its eventfd", []argIn{in(0, pipe, event)}},
 		// What the Go runtime does after start-up.
 		{"read", nrRead, "the runtime's netpoll drains its eventfd", []argIn{in(0, event)}},
 		{"epoll_pwait", nrEpollPwait, "the runtime's netpoll waits for its timers", nil},
@@ -245,7 +244,9 @@ func assemble(rs []rule) ([]instr, error) {
 		return nil, errors.New("sensorconfine: no rules")
 	}
 	a := &asm{labels: map[string]int{}}
-	a.load(offNr) // CONTROL: the architecture check removed
+	a.load(offArch)
+	a.jeq(auditArchX8664, "", "kill")
+	a.load(offNr)
 	for i, r := range rs {
 		target := "allow"
 		if len(r.args) > 0 {
@@ -253,7 +254,7 @@ func assemble(rs []rule) ([]instr, error) {
 		}
 		a.jeq(r.nr, target, "")
 	}
-	a.ret(retKillProcess)
+	a.ret(0) // CONTROL: SECCOMP_RET_KILL_THREAD as the default
 	for i, r := range rs {
 		if len(r.args) == 0 {
 			continue

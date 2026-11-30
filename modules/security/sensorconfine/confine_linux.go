@@ -57,7 +57,7 @@ func confine(socketFD, pipeFD int, drop func() error, edit func([]rule) []rule) 
 	if err := drop(); err != nil {
 		return err
 	}
-	return lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
+	return lock(prog, 0) // CONTROL: no TSYNC
 }
 
 // prepare checks the inputs and settles the runtime, so that its calls
@@ -78,7 +78,7 @@ func prepare(socketFD, pipeFD int) (layout, error) {
 	// A GOMAXPROCS set by hand stops sysmon's re-reading of the CPU count
 	// and the cgroup limit once a second (sysmonUpdateGOMAXPROCS), which
 	// would call sched_getaffinity and read files.
-	runtime.GOMAXPROCS(0) // CONTROL: reads GOMAXPROCS and sets nothing
+	runtime.GOMAXPROCS(runtime.GOMAXPROCS(0))
 	// A timer starts the runtime's netpoll (timers.addHeap), so that its
 	// epoll descriptor and eventfd exist before the filter, and are never
 	// created after it.
