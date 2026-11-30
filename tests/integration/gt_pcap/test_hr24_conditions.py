@@ -26,7 +26,7 @@ HASHES = os.path.join(FIX, "hr24.sha256")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
     CONDITIONS: "61972a25af6ef0a022b004a715a7fe990958562abb4a0a9a8a2b30af135cd98a",
-    LABELS: "7181ee6093f4192f2f37c345d018297bd203bd9dcc71da2d93004e7c95b30a32",
+    LABELS: "2124767a7f39e77fb877b3eeb3484a321dfe4f937196cca0559d9e4638a24179",
 }
 ID_FORM = re.compile(r"^hr24-(?:ownrun-)?([a-z0-9]+(?:-[a-z0-9]+)*?)-(\d\d)$")
 
@@ -102,6 +102,9 @@ def check_pinned(ids, hash_lines):
 
 def check_heads(label_rows):
     for r in label_rows:
+        if r["candidate"] == "none":  # a boundary case at its bound expects nothing
+            assert r["kind"] == "boundary", r["id"]
+            continue
         for part in r["candidate"].split(" | "):
             via, head = part.split(":", 1)
             assert via in ("first", "summary"), r["id"]
@@ -149,6 +152,7 @@ CONTROLS = {
     "a case pinned without its capture": lambda: check_pinned(["hr24-sole-01"], ["x  hr24-sole-01.json"]),
     "a head out of CH-51's order": lambda: check_heads([{"id": "x", "candidate": "first:comparison M6b M3"}]),
     "a head with a cause not in the set": lambda: check_heads([{"id": "x", "candidate": "first:unjudged M1:incomplete"}]),
+    "no alert outside a boundary case": lambda: check_heads([{"id": "x", "kind": "spoofed", "candidate": "none"}]),
     "reason before unjudged": lambda: check_heads(
         [{"id": "x", "candidate": "first:reason prp-table-full unjudged M3:incomplete"}]),
 }

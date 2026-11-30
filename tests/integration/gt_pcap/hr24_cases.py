@@ -56,6 +56,13 @@ class Case:
         self.ports = iter(range(49152 + (k % 64) * 16, 49152 + (k % 64) * 16 + 16))
         self.checks = []
         self.spoofed = set()  # the flows that carry a spoofed frame (design section 6.3)
+        self.flow_checks = []  # (record name, field, value): checked on the derived records
+
+    def expect_flow(self, name, field, value):
+        """A check on the model's derived `end` records of a flow (the sum of
+        `field` over them), so that a label never rests on arithmetic the
+        model does not give."""
+        self.flow_checks.append((name, field, value))
 
     def check(self, what, got, want):
         """A construction check: the case built what it states (never a
@@ -133,12 +140,14 @@ def snmp_retry(res, i):
 # Runs as the collector makes them (design section 2), and their frames
 
 
-def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=False):
+def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=False, closer=None):
     """An own SEL-751 SER read over Telnet (the C2 example's dialogue). The
     wire carries the secret's p octets and CR LF where the transcript holds
     `[REDACTED]\\r\\n`, the relay's three offers (9 octets) ahead of its
     first reply, and the client's refusals after it. Returns the run and the
-    connection, open after the close, so a case can reuse its key."""
+    connection, open after the close, so a case can reuse its key. A
+    `closer` replaces the close: it is given the connection after the
+    collector's last read."""
     sport = sport or next(case.ports)
     conn = m.TCP(case.frames, case.clock, m.NODE, sport, m.RELAY, m.TELNET_PORT, who=name,
                  prp_pair=case.prp, **case.node_end())
@@ -162,7 +171,10 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
                 first_rx = False
         seg_ns.append(f.ns)
     conn.ack_only(True)
-    conn.close(gap=20 * m.MS)
+    if closer:
+        closer(conn)
+    else:
+        conn.close(gap=20 * m.MS)
     ended = case.clock.ns
     facts = {"refusals": refusals, "command_octets_received": len(IAC_OFFERS), "read_to_eof": read_to_eof}
     if rexmit.isdigit():
@@ -182,11 +194,12 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
     return run, conn
 
 
-def snmp_run(case, name, sport=None, lose=None, retry=None, at_end=None):
+def snmp_run(case, name, sport=None, lose=None, rx_extra=None):
     """An own SNMPv3 identity read (the C2 example's eight messages). `lose`
     names a sent segment (template index) lost upstream of the sensor; the
     collector retries it with a fresh msgID (`retry`, its transcript
-    segment), and the agent answers the retry."""
+    segment), and the agent answers the retry. `rx_extra` maps a received
+    segment (template index) to the octets its outer length form adds."""
     sport = sport or next(case.ports)
     conv = m.UDP(case.frames, case.clock, m.NODE, sport, m.SWITCH, m.SNMP_PORT, who=name, prp_pair=case.prp,
                  **({"cmac": case.node_mac} if case.variant == "router" else {}))
@@ -205,6 +218,7 @@ def snmp_run(case, name, sport=None, lose=None, retry=None, at_end=None):
                 seg_ns.append(f2.ns)
                 sent_wire.append(len(wire))
         else:
+            wire = m.long_form(wire, (rx_extra or {}).get(i, 0))
             f = conv.send(False, wire, gap=30 * m.MS)
             seg_ns.append(f.ns)
             recv_wire.append(len(wire))
@@ -321,7 +335,8 @@ def spoof_datagram(case, run, who, length, gap=None, at=None):
     """A datagram to the agent from the node's address and port on the
     run's 5-tuple, not the collector's (the agent answers none)."""
     conv = run["_conv"]
-    f = conv.send(True, bytes([0x30]) + b"\x5a" * (length - 1), gap=gap or 15 * m.MS, who=who, at=at)
+    f = conv.send(True, bytes([0x30]) + b"\x5a" * (length - 1), gap=gap or 15 * m.MS, who=who, at=at,
+                  prp_pair=False)
     return f
 
 
@@ -608,6 +623,295 @@ NOPROF = [("noprof", "telnet", "own", noprof_unheld, "a tied flow with no profil
 
 
 # ---------------------------------------------------------------------------
+# Section 6.4 item 2: the boundary pairs (D6's N3, N4)
+
+
+def inject_close(k):
+    """A closer: k octets and a FIN from the node's address and MAC at the
+    relay's rcv_nxt, after the collector's last read and before its own FIN
+    (who X), so the relay takes k octets the collector never sent. The FIN
+    rides on the injected segment, so the span to the relay is the run's
+    plus k (design section 7.1 item 2 (a): the FIN octet is not counted).
+    The collector's own FIN then comes below the relay's rcv_nxt."""
+    def closer(conn):
+        x = conn.nxt[True]
+        if k:
+            conn.frame(True, m.FIN | m.PSH | m.ACK, b"x" * k, seq=x, gap=20 * m.MS, who="X", prp_pair=False)
+            conn.nxt[True] = x + k + 1
+            conn.frame(False, m.FIN | m.ACK)
+            conn.nxt[False] += 1
+            conn.frame(True, m.FIN | m.ACK, seq=x)
+            conn.frame(True, m.ACK)
+        else:
+            conn.close(gap=20 * m.MS)
+    return closer
+
+
+def relay_close(extra):
+    """A closer for a run that reads to the relay's EOF: the relay closes
+    first, the collector reads its EOF and closes. With extra, a segment of
+    extra octets from the relay's address and MAC follows the relay's FIN
+    (who X): on the wire past what the collector read."""
+    def closer(conn):
+        conn.frame(False, m.FIN | m.ACK, gap=20 * m.MS)
+        conn.nxt[False] += 1
+        if extra:
+            conn.frame(False, m.PSH | m.ACK, b"y" * extra, gap=2 * m.MS, who="X", prp_pair=False)
+        conn.frame(True, m.FIN | m.ACK, gap=2 * m.MS)
+        conn.nxt[True] += 1
+        conn.frame(False, m.ACK)
+    return closer
+
+
+def bound_m3_to(case, p, above):
+    """M3 to the relay at its margin (design 6.4 item 2): an own run with a
+    p-octet secret sits 12 - p under its bound; an injection of 12 - p
+    octets reaches it (no alert) and 13 - p passes it by one (alert)."""
+    k = 12 - p + (1 if above else 0)
+    run, _ = telnet_run(case, "R1", p=p, closer=inject_close(k))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    case.expect_flow("R1", "orig_payload", run["_bound_to"] + (1 if above else 0))
+    case.expect_flow("R1", "to_device_overlap_octets", 0)
+    if above:
+        case.expected.append(alert("relay", "comparison M3", ["R1.start", "R1.end"]))
+
+
+def bound_m3_from(case, above):
+    """M3 from the relay, on a run that read to the relay's EOF: the bound
+    is the transcript's received octets + command_octets_received + 2 x the
+    echoes (none here), which the run meets exactly; one octet from the
+    relay's address past its FIN passes it (alert)."""
+    run, _ = telnet_run(case, "R1", read_to_eof=True, closer=relay_close(1 if above else 0))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    stored_rx = sum(len(x) for d, _, x in m.c2_segments("telnet") if d == "rx")
+    case.expect_flow("R1", "resp_payload", stored_rx + len(IAC_OFFERS) + (1 if above else 0))
+    if above:
+        case.expected.append(alert("relay", "comparison M3", ["R1.start", "R1.end"]))
+
+
+def spoof_from_agent(case, run, length, gap=None):
+    """A datagram to the node from the agent's address, port and MAC on the
+    run's 5-tuple, that the agent did not send (who X)."""
+    return run["_conv"].send(False, bytes([0x30]) + b"\x5a" * (length - 1), gap=gap or 15 * m.MS, who="X",
+                             prp_pair=False)
+
+
+def snmp_counts(case, run, above_to=(0, 0)):
+    n, o = snmp_sent(run)
+    case.check("R1: datagrams and octets to the agent, seen against sent", snmp_seen(case, run),
+               (n + above_to[0], o + above_to[1]))
+
+
+def bound_m2_to(case, above):
+    """M2 to the agent, exactly the sent datagrams: one collector datagram
+    lost upstream and retried, and one spoofed datagram as long (at the
+    bound), or two summing to it (one above)."""
+    run = snmp_run(case, "R1", lose=4)
+    lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
+    if above:
+        spoof_datagram(case, run, "S", lost // 2)
+        spoof_datagram(case, run, "S", lost - lost // 2)
+        case.expected.append(alert("switch", "comparison M2", ["R1.start", "R1.end"]))
+    else:
+        spoof_datagram(case, run, "S", lost)
+    snmp_counts(case, run, (1 if above else 0, 0))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+
+
+def bound_m2_from(case, above):
+    """M2 from the agent: at most the received datagrams + U + R. One
+    request is lost upstream and retried (R = 1), so one datagram from the
+    agent's address beyond those received meets the bound, and two pass it.
+    Their octets stay within M3's (U + R) x max_reply_bytes."""
+    run = snmp_run(case, "R1", lose=4)
+    for _ in range(2 if above else 1):
+        spoof_from_agent(case, run, 60)
+    lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
+    snmp_counts(case, run, (-1, -lost))
+    case.expect_flow("R1", "resp_pkts", 4 + (2 if above else 1))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    if above:
+        case.expected.append(alert("switch", "comparison M2", ["R1.start", "R1.end"]))
+
+
+def bound_m3_snmp_to(case, above):
+    """M3 to the agent, exactly the sent octets by D2's formula: one
+    collector datagram lost upstream and retried, and a spoofed one as long
+    (at the bound) or one octet longer."""
+    run = snmp_run(case, "R1", lose=4)
+    lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
+    spoof_datagram(case, run, "S", lost + (1 if above else 0))
+    snmp_counts(case, run, (0, 1 if above else 0))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    if above:
+        case.expected.append(alert("switch", "comparison M3", ["R1.start", "R1.end"]))
+
+
+def bound_m3_snmp_from(case, above):
+    """M3 from the agent: each received datagram's formula length + 4, with
+    U + R = 0. The agent writes every reply's outer length in a long form 4
+    octets longer than the minimal one (at the bound); one reply's 5 longer
+    passes it by one. The + 4 is the design's inference, so this pair pins
+    it as the bound the detector uses."""
+    rx = [i for i, (d, _, _) in enumerate(m.c2_segments("snmp")) if d == "rx"]
+    extra = {i: 4 for i in rx}
+    if above:
+        extra[rx[-1]] = 5
+    run = snmp_run(case, "R1", rx_extra=extra)
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    if above:
+        case.expected.append(alert("switch", "comparison M3", ["R1.start", "R1.end"]))
+
+
+def bound_m4(case, step, above):
+    """M4 at its bound and 1 us above it. With the step timeout: one request
+    lost upstream and retried (U + R = 1), and a spoofed datagram as long as
+    the lost one, so M2 and M3 stay within. Without it: no loss, so the
+    spoofed datagram also passes M2 and M3, which this pair names too; the
+    pair tests M4's edge either way."""
+    case.settings["tie_grace_s"] = 10
+    run = snmp_run(case, "R1", lose=4 if step else None)
+    g = case.settings["tie_grace_s"] * m.SECOND
+    bound = run["_ended"] - run["_connected"] + 2 * g + case.settings["max_skew_ms"] * m.MS
+    if step:
+        bound += run["invocation"]["limits"]["step_timeout_ms"] * m.MS
+    at = run["_connected"] + bound + (1000 if above else 0)
+    lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
+    spoof_datagram(case, run, "S", lost, at=at)
+    case.clock.ns = at
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    head = [] if step else ["M2", "M3"]
+    head += ["M4"] if above else []
+    if head:
+        case.expected.append(alert("switch", "comparison " + " ".join(head), ["R1.start", "R1.end"]))
+
+
+def bound_m5(case, above):
+    """M5 at the expected count and one above: the run's own records lost
+    and declared, so a session on its key is the only tied flow; it sends
+    one password line (the run's count) or two, within the run's bound."""
+    run, conn = telnet_run(case, "R1")
+    case.lost += ["R1.start", "R1.end"]
+    s = reuse(case, run, conn, "S")
+    lines = [b"\r\n", b"ACC\r\n", b"s" * 8 + CRLF] + ([b"2AC" + CRLF, b"t" * 8 + CRLF] if above else [])
+    _, sent = telnet_session(case, s, "S", lines, who_cred=(2, 4))
+    case.check("S: octets to the relay within the bound", sent <= run["_bound_to"], True)
+    case.expect_flow("S", "password_lines", 2 if above else 1)
+    case.ties.append({"flow": "S", "run": "R1", "tie": "connection"})
+    if above:
+        case.expected.append(alert("relay", "comparison M5", ["S.start", "S.end"]))
+
+
+def overlap_close(n):
+    """A closer: after the collector's last read, a segment of the last n
+    octets the collector sent, as it sent them, from the node's address and
+    MAC (who X), then the run's close. n = 1 is the keep-alive shape CH-53
+    leaves out; n = 2 is counted."""
+    def closer(conn):
+        if n:
+            last = [f for f in conn.frames if f.src == m.NODE[0] and f.dport == conn.sport and f.payload][-1]
+            conn.frame(True, m.PSH | m.ACK, last.payload[-n:], seq=conn.nxt[True] - n, gap=20 * m.MS, who="X",
+                       prp_pair=False)
+        conn.close(gap=20 * m.MS)
+    return closer
+
+
+def bound_m6b(case, n):
+    """M6b: an excess of 0 (the own run), a one-octet segment at the highest
+    end - 1 (left out), and a two-octet segment (counted). Each copies the
+    collector's own octets, so M6a and M3 stay silent."""
+    run, _ = telnet_run(case, "R1", closer=overlap_close(n))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    case.expect_flow("R1", "to_device_overlap_octets", 2 if n == 2 else 0)
+    case.expect_flow("R1", "rexmit_inconsistent", 0)
+    if n == 2:
+        case.expected.append(alert("relay", "comparison M6b", ["R1.start", "R1.end"]))
+
+
+def bound_m1(case, kind):
+    """M1: after the run's FINs, a second flow on its key: a client SYN and
+    the relay's RST (syn_only), a SYN, SYN-ACK and client RST, or a second
+    session (handshake and FINs). The first two carry no payload and end
+    rst, so they are no session for M1; but no record joins their `end`
+    (no handshake completed), so the agent marks it incomplete (CH-53), and
+    the key alerts as a designed fail-closed `unjudged M5:incomplete
+    M6b:incomplete`, with no `comparison M1`. The third is M1."""
+    run, conn = telnet_run(case, "R1")
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    s = reuse(case, run, conn, "S")
+    if kind == "syn-rst":
+        s.frame(True, m.SYN, gap=2 * m.SECOND)
+        s.frame(False, m.RST | m.ACK, ack=s.nxt[True] + 1)
+        case.expect_flow("S", "syn_only", True)
+        head, cls = "unjudged M5:incomplete M6b:incomplete", "designed-fail-closed"
+    elif kind == "synack-rst":
+        s.frame(True, m.SYN, gap=2 * m.SECOND)
+        s.nxt[True] += 1
+        s.frame(False, m.SYN | m.ACK)
+        s.nxt[False] += 1
+        s.frame(True, m.RST)
+        case.expect_flow("S", "syn_only", False)
+        head, cls = "unjudged M5:incomplete M6b:incomplete", "designed-fail-closed"
+    else:
+        s.handshake(gap=2 * m.SECOND)
+        s.close(gap=50 * m.MS)
+        head, cls = "comparison M1", "detection"
+    case.ties.append({"flow": "S", "run": "R1", "tie": "connection"})
+    case.expected.append(alert("relay", head, ["S.end"], cls=cls))
+
+
+def bound_prp(case, above):
+    """The doubled PRP bound (design section 4): the table full for the whole
+    run, so both LANs' copies pass and SNMPv3's M2 and M3 are judged against
+    twice the run's bound. Both copies of one collector datagram are lost
+    upstream and the request retried; a spoofed datagram on one LAN, twice
+    the lost one's length (at twice the bound) or one octet more."""
+    case.prp = True
+    run = snmp_run(case, "R1", lose=4)
+    case.prp_full.append((run["_started"] - m.SECOND, case.clock.ns + 2 * m.SECOND))
+    lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
+    spoof_datagram(case, run, "S", 2 * lost + (1 if above else 0))
+    n, o = snmp_sent(run)
+    case.expect_flow("R1", "orig_pkts", 2 * n - 1)
+    case.expect_flow("R1", "orig_payload", 2 * o + (1 if above else 0))
+    case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
+    if above:
+        case.expected.append(alert("switch", "comparison M3 reason prp-table-full", ["R1.start", "R1.end"]))
+
+
+BOUND = [
+    ("M3 to the relay, p = 12, at the margin", "telnet", lambda c: bound_m3_to(c, 12, False)),
+    ("M3 to the relay, p = 12, one above", "telnet", lambda c: bound_m3_to(c, 12, True)),
+    ("M3 to the relay, p = 1, at the margin", "telnet", lambda c: bound_m3_to(c, 1, False)),
+    ("M3 to the relay, p = 1, one above", "telnet", lambda c: bound_m3_to(c, 1, True)),
+    ("M3 from the relay, read to EOF, at the bound", "telnet", lambda c: bound_m3_from(c, False)),
+    ("M3 from the relay, read to EOF, one above", "telnet", lambda c: bound_m3_from(c, True)),
+    ("M2 to the agent, at the bound", "snmp", lambda c: bound_m2_to(c, False)),
+    ("M2 to the agent, one above", "snmp", lambda c: bound_m2_to(c, True)),
+    ("M2 from the agent, at the bound", "snmp", lambda c: bound_m2_from(c, False)),
+    ("M2 from the agent, one above", "snmp", lambda c: bound_m2_from(c, True)),
+    ("M3 to the agent, at the bound", "snmp", lambda c: bound_m3_snmp_to(c, False)),
+    ("M3 to the agent, one above", "snmp", lambda c: bound_m3_snmp_to(c, True)),
+    ("M3 from the agent, at the bound", "snmp", lambda c: bound_m3_snmp_from(c, False)),
+    ("M3 from the agent, one above", "snmp", lambda c: bound_m3_snmp_from(c, True)),
+    ("M4 at 2g + max_skew_ms", "snmp", lambda c: bound_m4(c, False, False)),
+    ("M4 at 2g + max_skew_ms, 1 us above", "snmp", lambda c: bound_m4(c, False, True)),
+    ("M4 with the step timeout, at the bound", "snmp", lambda c: bound_m4(c, True, False)),
+    ("M4 with the step timeout, 1 us above", "snmp", lambda c: bound_m4(c, True, True)),
+    ("M5 at the expected count", "telnet", lambda c: bound_m5(c, False)),
+    ("M5 one above", "telnet", lambda c: bound_m5(c, True)),
+    ("M6b, an excess of 0", "telnet", lambda c: bound_m6b(c, 0)),
+    ("M6b, a one-octet segment at the highest end - 1", "telnet", lambda c: bound_m6b(c, 1)),
+    ("M6b, a two-octet segment", "telnet", lambda c: bound_m6b(c, 2)),
+    ("M1, a syn_only second flow", "telnet", lambda c: bound_m1(c, "syn-rst")),
+    ("M1, a SYN, SYN-ACK, RST second flow", "telnet", lambda c: bound_m1(c, "synack-rst")),
+    ("M1, a second session", "telnet", lambda c: bound_m1(c, "session")),
+    ("the doubled PRP bound, at twice the bound", "snmp", lambda c: bound_prp(c, False)),
+    ("the doubled PRP bound, one above", "snmp", lambda c: bound_prp(c, True)),
+]
+
+
+# ---------------------------------------------------------------------------
 # Assembly
 
 
@@ -624,6 +928,12 @@ def assemble():
             c.comparison = comp
             cases.append((c, fn))
             k += 1
+    for i, (title, proto, fn) in enumerate(BOUND, 1):
+        c = Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 2", proto, "T5", "boundary", False)
+        fn(c)
+        c.comparison = "-"
+        cases.append((c, fn))
+        k += 1
     for i, (slug, proto, route, fn, title) in enumerate(NOPROF, 1):
         c = Case(f"hr24-{slug}-{i:02d}", k, title, "6.4 item 6", proto, route, "no-profile", False)
         fn(c)
@@ -657,6 +967,16 @@ def write_case(c, out):
     frames = m.prp_double(sorted(c.frames, key=lambda f: f.ns))
     stream, names, captured, _, spoofed = m.stream(frames, spec)
     c.spoofed |= spoofed
+    by_seq = {e["frame"]["seq"]: e["frame"] for e in stream if "seq" in e["frame"]}
+    for name, field, value in c.flow_checks:
+        ends = [by_seq[q] for q in names.get(name + ".end", []) if q in by_seq]
+        if not ends:
+            got = None
+        elif isinstance(value, bool):
+            got = all(e["flow"].get(field) is True for e in ends)
+        else:
+            got = sum(e["flow"].get(field, 0) for e in ends)
+        c.check(f"{name}: {field} over its end records", got, value)
     pcapfile.write(os.path.join(out, c.id + ".pcap"), [pcapfile.Frame(f.ns, f.to_bytes()) for f in captured])
     doc = {
         "id": c.id, "title": c.title, "cell": c.cell, "protocol": c.protocol, "route": c.route,
@@ -686,6 +1006,7 @@ def write_case(c, out):
             "control_cites_none_of": sorted(c.spoofed),
         },
         "construction_checks": [{"what": w, "built": str(g), "stated": str(s)} for w, g, s in c.checks],
+        "expected_none": not c.expected,
         "notes": c.notes,
     }
     with open(os.path.join(out, c.id + ".json"), "w", encoding="utf-8", newline="\n") as f:
