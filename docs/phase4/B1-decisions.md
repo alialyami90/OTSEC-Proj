@@ -2923,7 +2923,8 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   1. D1 resumed a finished D3 agent for a narrow confirm on #769 while another D3 instance was reviewing #770, so two D3 instances ran at once (D4-89). D1 stopped the resumed one within about a minute; it had posted nothing, and D1 sent the confirm again once the other had finished. **Before resuming any role's agent, D1 checks that no other instance of that role is running.**
   2. Where a fix after acceptance was one line or a few words, each reviewer confirmed only that diff on a resumed agent (D4-99), so every merge is at a head each reviewer named.
   3. A wording slip in this records PR's first commit was caught by records-auditor before review and removed before merge; D1 holds the details privately, as D4-120 item 4 provides.
-- **6. Next, in order:**
+- **6. A slip by D1.** D1 resumed the D5 agent that proposed 6c-2's cut to build 6c-2, when that agent was over 200,000 tokens and the work was more than 20 steps; the working rules send such work to a fresh agent (D4-99). D1 stopped it before it wrote or pushed anything and started a fresh D5 with the brief. D1 now reads an agent's size from its last notice before resuming it for new work.
+- **7. Next, in order:**
   1. #772 (step 1): D3 and D6 have confirmed `01760048`; D5's confirm when free, then D1's merge check and merge.
   2. 2e-1 (D5, #774), then 2e-2 and 2e-3, each to a fresh D5 agent; then C4 0.6 step 2 (D5), then step 3 (D4 with D5).
   3. P4-4-HR23-JUDGE (D4, running): D1 rules on its held-row options.
@@ -3468,4 +3469,39 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   2. P4-4-DE PR 6b (D5), with item 7.1.1's widening and the legs of item 3.
   3. The open items of item 7.
   4. D7's check of the pins, due on 2026-12-22.
-- **Next decision number:** D4-136.
+
+## D4-136: work resumed; #830 and #831 merged (P4-4-DE PRs 6b and 6c-1); 6c cut in three; #823 reopened, its diagnosis waiting on the owner (D1, 2026-11-30)
+
+Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` for the merges, each on D1's merge check. Times are UTC. Nothing was run against a device. It follows D4-135.
+
+- **1. The owner's words.** "Continue work" (2026-11-29), ending D4-135's pause. D1 resumed with D4-135 item 8 in order.
+- **2. Merged** (each by D1, after D1's merge check on the reviewed head: every check run completed, none failed, was cancelled or timed out in its latest attempt, each expected name has a `success` that GitHub Actions posted, and a skipped run counted for nothing; the twenty `integration-long` legs under `full-ci`):
+  1. **#830 (P4-4-DE PR 6b, D5) as `e29a2c8b` at `0b5a95ed`.** D3 (7263593514) and D6 (7263596434) accept that head; D4 finds `sensor.redial-granted`'s new detail keys `request_sha256` and `claimed_by` free, under C4's rule for health events, as for #813 (7262332678). It carries D4-135 item 7.1.1's widening: `TestPeerOnlyFromHandshake` reads exported results with `holdsPeer` and every exported method's results whatever its receiver, with D3's mutants (7257718617 and its review) and D6's as controls. The reviews found by probe, and the PR fixed: a collector-decided revocation or a re-enrolment's close not stopping the dial (D3's B1, 7262487633); a live cursor not proving its pair after an unusable run file, the first cursor committed after a failed write, and dialling after `sensor-failed` (D6's B1 to B3, 7262686134). D1 authorized D5's edit of SL-30 and SL-T23 (r) in `docs/phase4/D3-sensor-link.md` (D6's N13, 7263490122), which D3 accepted with one clause added (7263548472).
+  2. **#831 (P4-4-DE PR 6c-1, D5) as `d1e8ce3e` at `272a588b`.** D3 (7266399447) and D6 (7266411102) accept that head. It carries SL-31's run copy in `sensorrun.json` and H-9's link half. Both reviewers found by probe that the copy was dropped after a first cursor committed and a restart before the re-arm, and when a file was behind another sensor's database (D3's B1, 7264694321; D6's B1, 7265038432); D1 ruled option (a), the rule as at `9ba97111`, with `TestLostGapNotBehindOtherGaps`'s shared controls repaired in the test rig (7265052592).
+  3. **`main` after each:** `ci`, `ci-long`, `a6-c2-old-reader` and `a6-c2-netns` `success` on `e29a2c8b`; on `d1e8ce3e`, `ci-long`, `a6-c2-old-reader` and `a6-c2-netns` `success`, and `ci` **failed** in `go (ubuntu-latest)` (run 46340174137, job 141589718371): `TestSensorStopDialledBounded`, from #830, failed because its control `endDialsNoWait` passed (Close took 7.9 ms under it). The check itself held (Close 1.01 s). The control races: under it Close returns without waiting, but the dialer can still finish before the test's non-blocking read of `done`. D1 assigned the fix to D5, in 6c-2, with the control shown failing over repeated runs (item 5.1.6).
+  4. On #831's first head, `go (windows-latest)` failed once in `platform/node`'s `TestSensorPanicContainedFinalStep` (`runSent`'s 2 s bound, 4.67 s), a path #831 does not touch; it passed on every later head (0.78 s to 1.01 s) and was not re-run.
+- **3. P4-4-DE rulings since D4-135, on issue #809.**
+  1. **#830 merged as built; the rest of 6b became 6c** (7262310244). 6c states the Windows time before adding a leg.
+  2. **6c cut in three** on D5's plan (7264103680; D1's 7264115762): 6c-1 (`platform/sensorlink`, merged as #831), 6c-2 (`platform/node`, the rest of #830's "Not built" list, NK-4 among them), 6c-3 (NK-3). The Windows plan is placement only, with a stop rule: a 6c head that puts `platform/node` over 690 s on Windows adds no more node legs. (b)'s drop-every-packet case is a rig leg, owed by the sensor's brief and D6's rig brief.
+  3. **NK-3 needs no contract change** (D3, 7264177725): C8 0.13's `policy.apply` admits a link-key entry under its own reason code, as `RecordNodeKeys` writes the register's records; D3 states five writer checks for 6c-3's review.
+  4. **Assigned to 6c-2:** §1.4's rule for a database that is present (D3's N3 on #831); D3's N4 on #831 (7265711477), a failed start read followed by a later readable lost database giving the right hello with no status line; the `enrolStep3` mutant and the control for a database whose existence is taken as live; the manager's alarm halves (D6's N6 on #831).
+  5. On #830, where D3's N2 asked to fix one more `Peer` shape in the PR and D6's N11 asked to record it, D1 ruled it fixed in the PR.
+  6. **6c-2 cut again** on D5's finding that the node's fork hold is not on `main` (7267028586; D1's 7267038402): 6c-2 carries the tests and seams only, with D3's N4 status fix; **6c-2b** carries H-4's restart leg, SL-T9 (l), `TestForkHoldOwnGeneration` and §1.4's higher copy, after the mechanism by which the manager learns of a fork while the node runs is agreed in comments (D4-99), D5's option (i) against a fold-only option, with D3 (7267113233) and D6 (7267202050) commenting. **D1 ruled option (i) with conditions** (7267209461): the hold is checked at the dial and keyed by pin, so no later step restores a dial, and the pin joins `ForkPins`, which `enrol` honours; the hold covers every generation from `Began` to the live one; the `run-forked` record is retried at each step; §1.4's higher copy compares only copies of the same generation; the legs are D6's table. C8-5's start-hold exemption for `run_forked` is a C8 question D3 proposes on #809, settled before PR 8.
+  7. PRs 7 and 8 stay after 6c-3, held under D4-133 item 4.1.
+- **4. HR25-B3 (#823).** D1 reopened #823 at `68871aed` (7260937120). D4 diagnosed smoke run 46253557550 and proposed a job layout (three build jobs, then one fuzz job), a new mechanism to be agreed in comments first. **The session's permission check refused D4's comment, and D1 did not post it in D4's place;** D1 vetted the draft privately against the held-rows file and found nothing held named, and it waits for the owner to post it or not. Nothing was pushed and no workflow was dispatched. D4-135 item 5.3 stands until the diagnosis is on #823 and the reviewers agree a layout.
+- **5. Open items.**
+  1. **Recorded as risks:**
+     1. **Owner D5, before PR 8:** the dialer's goroutine has no `recover` (D6's N8 on #830).
+     2. **Owner D5:** a nil target pushes the dial back-off to 60 s, so a first dial can wait up to 72 s (D6's N9 on #830).
+     3. **Owner D3:** while the fold is unknown, a `replace` could list a pair at 0 again after a run-file loss; it needs three faults and an administrator's signed act (D3, 7263282135).
+     4. **Owner D5, with D4-135 item 7.1.3:** Windows `platform/node` ranged from 512.5 s to 704.4 s across #830's and #831's heads against the 720 s warning; 6c's stop rule is item 3.2.
+     5. **Owner D3, until C8-5's question is settled (item 3.6):** a node restarted while both of the fork's writes still fail, and a superseded forked pin that a restart's fold cannot learn, are not held (D3, 7267113233).
+     6. **Owner D5, in 6c-2:** `TestSensorStopDialledBounded`'s control can pass by timing, so `main`'s `go` jobs can fail on it (item 2.3).
+  2. **Owner D4, the next C13 text:** C13 §15's control text for H-9's `copyAnyGen` says run 1 closes `run-regressed`; that outcome is reached only when `JudgeHello`'s SL-R6 check is removed (D3's N2 and D6's N7 on #831; D5 on #831).
+  3. **Standing:** D4-135 item 7.
+- **6. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis; then the layout agreed on #823, D4's fix commit, the second smoke run on D6's conditions, merge, D1's campaign dispatch, a D6 judgement, and the brief for HR-25's runs.
+  2. P4-4-DE PR 6c-2 (D5, in progress); 6c-2b after the fork-hold ruling; then 6c-3, then PRs 7 and 8.
+  3. The open items of item 5 and D4-135 item 7.
+  4. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-137.
