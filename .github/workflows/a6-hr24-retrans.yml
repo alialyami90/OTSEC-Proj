@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 20
     env:
       WINDIVERT_URL: https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
-      WINDIVERT_SHA256: ''
+      WINDIVERT_SHA256: '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

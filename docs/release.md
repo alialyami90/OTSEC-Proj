@@ -220,6 +220,14 @@ Security duties beside the licence duties, all **open** (from D3's review of #61
 - **Npcap's driver signature, and its installer,** which runs with administrator rights.
 - **Nothing fetched at run time:** no rule set, signature update or package (zkg for ICSNPP, for example) is downloaded by a node. Each comes in the signed release.
 
+### 4.1 Tools that run only in CI, never shipped
+
+A tool here runs only on a GitHub-hosted runner, is fetched by its workflow at a pinned SHA-256, and is in no binary, image or release, so no distribution duty is owed for it while that holds. Read on 2026-12-01 (`desk`, except where a row says `CI-Windows`).
+
+| Tool | Artifact, and what runs it | SPDX (file read) | SHA-256 of the artifact | Where the hash comes from |
+| --- | --- | --- | --- | --- |
+| WinDivert 2.2.2 (P4-4-HR24-S2, #850) | `WinDivert-2.2.2-A.zip`, the asset of release `v2.2.2` of `basil00/WinDivert` (tag at commit `1789526ecfb9ff5397c94f9f54c1a3dc2fb60440`, published 2022-09-21). Fetched and loaded only by `a6-hr24-retrans.yml`'s `bytes-retrans` job, on `windows-latest` | LGPL-3.0 OR GPL-2.0, the user's choice (the text; whether source files say "or later" was not checked): `LICENSE` at the tag, SHA-256 `14a0cb5214d536e4fdae6aa3f5696f981eeda106cd026e9794bba489ee79d628` | `63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15` | The author publishes no hash, and the GitHub API gives the asset's `digest` as `null`. #850's runner computed this value (job 142220641272, `CI-Windows`). Two third-party Scoop manifests pin the same value, one for this GitHub URL (`xrgzs/sdoog`) and one for the author's own `reqrypt.org` download (`anderlli0053/DEV-tools`) (`desk`). No hash signed by the author exists. The workflow checks the zip's hash only: it checks no Authenticode signature on `WinDivert.dll` or `WinDivert64.sys`, and their signer was not read |
+
 ## 5. What does not exist yet
 
 A list only. No design is in this brief.
