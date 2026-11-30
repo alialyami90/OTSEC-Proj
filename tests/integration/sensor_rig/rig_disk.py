@@ -201,10 +201,15 @@ def open_files(pid, mnt):
     the fault met the files it writes (D5's N2 on #846). A program left at
     its default data directory, or a store that writes beside the
     directory it was given, would otherwise take its fault on an idle
-    disk, and pass."""
+    disk, and pass. Descriptors 0 to 2 are left out: they are the streams
+    the harness gave the process, such as the slice's log files, and not
+    files the program chose (the rig's first run showed a writer's stderr,
+    pytest's capture file, there)."""
     dev, on, off = os.stat(mnt).st_dev, [], []
     fds = f"/proc/{pid}/fd"
     for fd in os.listdir(fds):
+        if int(fd) <= 2:
+            continue
         try:
             st, path = os.stat(os.path.join(fds, fd)), os.readlink(os.path.join(fds, fd))
         except OSError:  # closed meanwhile
