@@ -37,12 +37,16 @@ import (
 // forkMarkMemOnly marks nothing in the sensor state, so the hold is the
 // dial's, in memory only; forkNoRetry tries no record again; forkFieldUnread
 // marks from the kept pins only, never from the link's forked generations;
-// foldIgnoresForked folds no sensor.link_refused, as main did; forkAnyGen
-// holds an enrolment on a fork of any generation; forkOwnGenOnly holds it
-// only on a fork of its own generation; enrolIgnoresForkPins enrols a pin in
-// ForkPins live.
-var forkClearOnly, forkDialByBool, forkMarkMemOnly, forkNoRetry, forkFieldUnread bool
-var foldIgnoresForked, forkAnyGen, forkOwnGenOnly, enrolIgnoresForkPins bool
+// forkKeptPinsUnread marks from the link's forked generations only, never
+// from the kept pins (D3's B1 on #837); foldIgnoresForked folds no
+// sensor.link_refused, as main did; enrolIgnoresForkPins enrols a pin in
+// ForkPins live. The span's, one site each (D6's B3 on #837): foldAnyGen
+// and markAnyGen hold an enrolment on a fork of any generation, in the fold
+// and at the step's mark of the link's field; foldOwnGenOnly and
+// markOwnGenOnly hold it only on a fork of its own generation.
+var forkClearOnly, forkDialByBool, forkMarkMemOnly, forkNoRetry, forkFieldUnread, forkKeptPinsUnread bool
+var foldIgnoresForked, enrolIgnoresForkPins bool
+var foldAnyGen, markAnyGen, foldOwnGenOnly, markOwnGenOnly bool
 
 // forkServe is the dialer's serve function: sd's, then, when the link names
 // the Peer's generation as forked, the Peer's pin kept for the rest of the
@@ -97,13 +101,13 @@ func (r *Runtime) stepForks(ctx context.Context) {
 		}
 		sd := m.sdials[id]
 		var pins []string
-		if sd != nil {
+		if sd != nil && !forkKeptPinsUnread {
 			pins = sd.keptForkPins()
 		}
 		if st != nil && st.loaded && !forkFieldUnread {
 			if e := st.file.Sensors[id]; e != nil {
 				for _, g := range l.Forked() {
-					if forkSpan(e, g) {
+					if forkSpan(e, g, markAnyGen, markOwnGenOnly) {
 						pins = append(pins, e.SensorSPKI)
 					}
 				}
@@ -127,12 +131,12 @@ func (r *Runtime) stepForks(ctx context.Context) {
 // forkSpan reports whether a fork of generation g holds enrolment e: g is
 // of e's key, from e's Began to e's generation, since a renew keeps the
 // pin and Began and a new, a rekey and a replace begin again (D1's
-// 7267209461 item 2).
-func forkSpan(e *sensorEnrolment, g uint64) bool {
+// 7267209461 item 2). anyGen and ownGenOnly are a site's test seams.
+func forkSpan(e *sensorEnrolment, g uint64, anyGen, ownGenOnly bool) bool {
 	switch {
-	case forkAnyGen:
+	case anyGen:
 		return true
-	case forkOwnGenOnly:
+	case ownGenOnly:
 		return g == e.Generation
 	}
 	return e.Began <= g && g <= e.Generation
@@ -157,8 +161,14 @@ func (st *sensorState) holdForkPin(pin string) bool {
 }
 
 // forkRecord folds a sensor.link_refused (run_forked) record: the
-// enrolment its sensor holds at that point in the chain, when the record's
-// generation is of its key, is held, and its pin joins ForkPins.
+// enrolment its sensor holds when the fold reads the record, when the
+// record's generation is of its key, is held, and its pin joins ForkPins.
+// At a restart's fold that is the enrolment at that point in the chain. In
+// the run it can be a later one: the manager applies its own
+// sensor.enrolled at once, so a rekey decided after a fork and before the
+// fold reads the fork's record leaves the record below the new Began, and
+// the fold holds nothing. The forked pin then reaches ForkPins from the
+// pin the dial kept, at the step (stepForks; D3's B1 on #837).
 func (st *sensorState) forkRecord(rec *audit.Record) {
 	if foldIgnoresForked || rec.ReasonCode != audit.RefusedRunForked || rec.Target == nil || rec.Sensor == nil {
 		return
@@ -167,7 +177,7 @@ func (st *sensorState) forkRecord(rec *audit.Record) {
 	if err != nil {
 		return // checked by Validate
 	}
-	if e := st.file.Sensors[rec.Target.SensorID]; e != nil && forkSpan(e, g) {
+	if e := st.file.Sensors[rec.Target.SensorID]; e != nil && forkSpan(e, g, foldAnyGen, foldOwnGenOnly) {
 		st.holdForkPin(e.SensorSPKI)
 	}
 }

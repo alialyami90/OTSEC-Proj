@@ -350,11 +350,13 @@ func TestSensorReplaceTailFails(t *testing.T) {
 
 // TestSensorSeamsUnsetInProduct (D6's N3 on #813): every package-level bool
 // of platform/node and platform/sensorlink is declared with no value, and
-// no file outside the tests assigns one, takes its address, or sets the
-// manager's slinks or sdials (P4-4-DE PR 6b), so each test seam is false,
-// and slinks and sdials empty, in a node built without tests. Control: the
-// same check over a product file that sets one, one that fills slinks and
-// one that fills sdials, each of which it finds.
+// no file outside the tests assigns one or a package-level func declared
+// with no value (sensorsFileFault, rawConnSeam; D3's N6 on #837), takes its
+// address, or sets the manager's slinks or sdials (P4-4-DE PR 6b), so each
+// test seam is false or nil, and slinks and sdials empty, in a node built
+// without tests. Control: the same check over a product file that sets one,
+// one that fills slinks, one that fills sdials and one that sets a func
+// seam, each of which it finds.
 func TestSensorSeamsUnsetInProduct(t *testing.T) {
 	var found []string
 	for _, dir := range []string{".", filepath.Join("..", "sensorlink")} {
@@ -392,6 +394,7 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 			"package node\nvar enrolKill = true\n",
 			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.slinks[\"x\"] = nil }\n",
 			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.sdials[\"x\"] = nil }\n",
+			"package node\nvar enrolKill bool\nvar fault func() error\nfunc f() { fault = nil }\n",
 		} {
 			if got, _, err := seamWrites([]seamSrc{{"product.go", src}}); err != nil || len(got) == 0 {
 				t.Fatalf("the check found nothing in %q (%v)", src, err)
@@ -403,8 +406,9 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 type seamSrc struct{ name, src string }
 
 // seamWrites finds, in srcs, each package-level bool declared with a value,
-// and each assignment to one, address taken of one, or write to a field
-// named slinks; n is the number of package-level bools declared.
+// and each assignment to one, or to a package-level func declared with no
+// value (D3's N6 on #837), address taken of one, or write to a field named
+// slinks; n is the number of package-level bools and such funcs declared.
 func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 	fset := token.NewFileSet()
 	var files []*ast.File
@@ -430,7 +434,8 @@ func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 						continue
 					}
 				}
-				if typ == nil || typ.Name != "bool" || len(vs.Values) != 0 {
+				_, fn := vs.Type.(*ast.FuncType)
+				if typ == nil && !fn || typ != nil && typ.Name != "bool" || len(vs.Values) != 0 {
 					continue
 				}
 				for _, nm := range vs.Names {

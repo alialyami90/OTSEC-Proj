@@ -280,30 +280,35 @@ func TestForkSecondRecordAfterRekey(t *testing.T) {
 }
 
 // TestForkHoldOwnGeneration is section 1.9 item 6's leg (ruling 6 on #633
-// and #634; D6's B2 on #633), with its in-run half (D6's table): a fork at
-// generation 1 with the write of sensors.json failing, so that only the
-// run_forked record remains; a rekey to generation 2 with a new key, which
-// is dialled in the same run; then a node restart, after which generation
-// 2 is dialled again. Controls: a fold and a mark that take a hold from any
-// generation's fork (forkAnyGen), which hold generation 2; and a check at
-// the dial keyed by the link's ForkHeld alone (forkDialByBool), which
-// holds generation 2 in the run.
+// and #634; D6's B2 on #633), with its in-run half (D6's table), in the
+// order of D6's rekey race (B3 on #837), so that the restart's fold reaches
+// the span rule: a fork at generation 1 whose record's write fails once; a
+// rekey to generation 2 with a new key, decided before any step; then, with
+// the write of sensors.json failing, the step, whose retry writes the
+// generation-1 record after the rekey's sensor.enrolled. Generation 2 is
+// dialled in the same run, and after a node restart, whose fold reads the
+// generation-1 record against generation 2's enrolment (Began 2). Controls,
+// one site each: the fold holding on a fork of any generation (foldAnyGen),
+// which holds generation 2 after the restart; the step's mark of the link's
+// field doing so (markAnyGen), which holds it in the run; and a check at the
+// dial keyed by the link's ForkHeld alone (forkDialByBool), which holds it
+// in the run.
 func TestForkHoldOwnGeneration(t *testing.T) {
 	withControlsNode(t, func() error {
 		e := newEnrolNode(t, nil)
-		d, a, _ := newForkLink(t, e, func(n int32) bool { return n == 2 })
+		d, a, w := newForkLink(t, e, func(n int32) bool { return n == 2 })
+		w.fail.Store(1)
 		d.forkFirst(a)
+		pinB := d.s.rekey(t)
+		d.setEntryPin(pinB)
+		d.decide(41, "2", pinB, authz.SensorEnrolRekey)
 		restore := failSensorsFile()
 		defer restore()
+		n := d.s.n.Load()
 		sensorStep(t, e.r)
 		if k := forkedRecords(t, e, 1); k != 1 {
 			t.Fatalf("%d run_forked records of generation 1, want 1", k)
 		}
-		pinB := d.s.rekey(t)
-		d.setEntryPin(pinB)
-		d.decide(41, "2", pinB, authz.SensorEnrolRekey)
-		n := d.s.n.Load()
-		sensorStep(t, e.r)
 		if err := d.dialled("generation 2 in the run", n); err != nil {
 			return err
 		}
@@ -313,7 +318,35 @@ func TestForkHoldOwnGeneration(t *testing.T) {
 		d.restartNode()
 		sensorStep(t, e.r)
 		return d.dialled("generation 2 after the restart", n)
-	}, map[string]*bool{"forkAnyGen": &forkAnyGen, "forkDialByBool": &forkDialByBool})
+	}, map[string]*bool{"foldAnyGen": &foldAnyGen, "markAnyGen": &markAnyGen, "forkDialByBool": &forkDialByBool})
+}
+
+// TestForkKeptPinAtStep is D3's B1 on #837 (D1's 7267209461 item 1, "at
+// the hold the pin joins ForkPins"): a fork on key A at generation 1, a
+// rekey to key B at generation 2 decided before the next step, the step,
+// then a rekey back to A at generation 3, which is refused forked_key. The
+// fold cannot learn A in the run (forkRecord), so A reaches ForkPins only
+// from the pin the dial kept. Control: the step reading no kept pin
+// (forkKeptPinsUnread), under which A is enrolled again.
+func TestForkKeptPinAtStep(t *testing.T) {
+	withControlsNode(t, func() error {
+		e := newEnrolNode(t, nil)
+		d, a, _ := newForkLink(t, e, func(n int32) bool { return n == 2 })
+		pinA := d.s.pin
+		d.forkFirst(a)
+		pinB := d.s.rekey(t)
+		d.setEntryPin(pinB)
+		d.decide(41, "2", pinB, authz.SensorEnrolRekey)
+		sensorStep(t, e.r)
+		d.setEntryPin(pinA)
+		dec := enrolDecision(42, "3", pinA, authz.SensorEnrolRekey, e.pin)
+		dec.Body.SensorAddress = d.s.addr().String()
+		p := e.decide(dec)
+		if p.state == partDone || !strings.Contains(p.detail, audit.DeniedForkedKey) {
+			return fmt.Errorf("the rekey back to A at generation 3: %+v, fork pins %v; want refused %s", p, e.state().ForkPins, audit.DeniedForkedKey)
+		}
+		return nil
+	}, map[string]*bool{"forkKeptPinsUnread": &forkKeptPinsUnread})
 }
 
 // TestForkRenewRace is D6's renew race (the table's fifth row; D1's
@@ -322,8 +355,10 @@ func TestForkHoldOwnGeneration(t *testing.T) {
 // before any step, so check (4) passes it; the step then writes the
 // record, after the renew's in the chain. Generation 2 is held and not
 // dialled in the run, nor after a restart with the write of sensors.json
-// failing. Control: a mark and a fold keyed by the generation alone
-// (forkOwnGenOnly), under which the restarted node dials generation 2.
+// failing. Control: the fold keyed by the generation alone
+// (foldOwnGenOnly), under which the restarted node dials generation 2. The
+// step's mark is held in the run by the pin the dial kept, so its own
+// generation's control is TestForkFoundAfterRenew's.
 func TestForkRenewRace(t *testing.T) {
 	withControlsNode(t, func() error {
 		e := newEnrolNode(t, nil)
@@ -350,7 +385,7 @@ func TestForkRenewRace(t *testing.T) {
 		d.restartNode()
 		sensorStep(t, e.r)
 		return errors.Join(append(errs, heldIn("after the restart", e.state(), 2, d.s.pin), d.turns("after the restart", 3, n))...)
-	}, map[string]*bool{"forkOwnGenOnly": &forkOwnGenOnly})
+	}, map[string]*bool{"foldOwnGenOnly": &foldOwnGenOnly})
 }
 
 // TestForkPinsHonoured is D3's sequence for condition 3 (7267113233; D1's
@@ -382,9 +417,9 @@ func TestForkPinsHonoured(t *testing.T) {
 
 // TestForkBothLost is C8-5's stated limit (D6's table's sixth row; D1's
 // 7267209461 item 6): the fork's record not written and the write of
-// sensors.json failing, then a restart: the node dials, and the second
-// source's hello is refused run-forked again and held. No control: the leg
-// shows a stated limit.
+// sensors.json failing, then a restart: the node dials once, and the
+// second source's hello is refused run-forked again and held, with no
+// further SYN (D6's N2 on #837). No control: the leg shows a stated limit.
 func TestForkBothLost(t *testing.T) {
 	e := newEnrolNode(t, nil)
 	d, a, w := newForkLink(t, e, fromSecond)
@@ -401,7 +436,7 @@ func TestForkBothLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.waitForkClose()
-	if err := d.turns("after the second fork", 3, d.s.n.Load()); err != nil {
+	if err := d.turns("after the second fork: one SYN since the restart", 3, n+1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -474,4 +509,44 @@ func TestForkFoundAtStart(t *testing.T) {
 		}
 		return errors.Join(append(errs, heldIn("the second start", e.state(), 1, d.s.pin), d.turns("the second start", 3, n))...)
 	}, map[string]*bool{"forkFieldUnread": &forkFieldUnread})
+}
+
+// TestForkFoundAfterRenew is (B) after a renew (D6's B3 on #837; D1's
+// 7267209461 item 2): run 5 accepted under generation 1, the dialer idled,
+// a same-pin renew to generation 2 with no hello under it, the node
+// stopped and the run file's copy put at run 5 under another run_id. With
+// the fork's record and the write of sensors.json failing, the restarted
+// node holds generation 2 fork-held with no SYN: the start names
+// generation 1, which is in generation 2's span, and no Peer kept a pin.
+// Control: the step's mark of the link's field by its own generation
+// (markOwnGenOnly), under which the restarted node dials.
+func TestForkFoundAfterRenew(t *testing.T) {
+	withControlsNode(t, func() error {
+		e := newEnrolNode(t, nil)
+		d, a, w := newForkLink(t, e, nil)
+		d.enrol()
+		d.handEn()
+		sensorStep(t, e.r)
+		if err := within("run 5 accepted", func() bool { return a.acked.Load() >= 1 }); err != nil {
+			t.Fatal(err)
+		}
+		from := d.sleeps.Load()
+		d.sd.target.Store(nil)
+		if err := within("the dialer idled", func() bool { return d.sleeps.Load() >= from+2 }); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.turns("the dialer idled", 3, d.s.n.Load()); err != nil {
+			t.Fatal(err)
+		}
+		d.decide(41, "2", d.s.pin, authz.SensorEnrolRenew)
+		e.r.Close()
+		d.setRunCopyID(handRun6)
+		w.fail.Store(-1)
+		restore := failSensorsFile()
+		defer restore()
+		n := d.s.n.Load()
+		d.restartNode()
+		sensorStep(t, e.r)
+		return errors.Join(heldIn("after the restart", e.state(), 2, d.s.pin), d.turns("after the restart", 3, n))
+	}, map[string]*bool{"markOwnGenOnly": &markOwnGenOnly})
 }
