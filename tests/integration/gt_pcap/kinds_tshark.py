@@ -16,9 +16,10 @@ row kind must show:
   conversation tshark reads has a flow row;
 - `service`, `insecure`, `encrypted`: tshark decodes the row's protocol in the
   row's frames (`mbtcp` for modbus). A service's version is the banner line
-  (telnet.data, or ftp.response.arg after 220), http.server, snmp.msgVersion,
+  (telnet.data, or ftp.response.arg after 220), http.server, snmp.version
+  (v1, v2c) or snmp.msgVersion (v3),
   or ServerHello's supported_version, else its handshake version;
-- `insecure`: the reason's protocol (snmp-v1 and snmp-v2c by msgVersion; for
+- `insecure`: the reason's protocol (snmp-v1 and snmp-v2c by snmp.version; for
   http-plain no TLS in the flow); `attempts` is the password lines tshark's
   fields show (a telnet line after "Password: ?", FTP PASS, an Authorization
   Basic); `user` is USER's argument or the Basic value's user;
@@ -143,6 +144,12 @@ def strip_end(b):
     return b
 
 
+def snmp_version(p):
+    """The message version: snmp.version in v1 and v2c, snmp.msgVersion in v3."""
+    v = p.ints("snmp.version") or p.ints("snmp.msgVersion")
+    return v[0] if v else None
+
+
 def first_line(p):
     """The first telnet.data line in a frame that is not empty."""
     for line in p.bytes_of("telnet.data"):
@@ -179,7 +186,7 @@ def slots_seen(pkts, flow_frames, client):
         p = pkts[n - 1]
         if "PASS" in p.shows("ftp.request.command"):
             out += [(n, pos, size, "ftp-pass") for pos, size in p.ranges("ftp.request.arg")]
-        if p.ints("snmp.msgVersion") and p.ints("snmp.msgVersion")[0] in (0, 1):
+        if snmp_version(p) in (0, 1):
             out += [(n, pos, size, "snmp-community") for pos, size in p.ranges("snmp.community")]
         for pos, size in p.ranges("http.authorization"):
             line = p.data[pos:pos + size]
@@ -310,7 +317,7 @@ def service_version(r, pkts, proto):
         if proto == "http":
             return b"".join(p.bytes_of("http.server")).decode().split(": ", 1)[-1].strip()
         if proto == "snmp":
-            return SNMP_VERSIONS.get(p.ints("snmp.msgVersion")[0], "?")
+            return SNMP_VERSIONS.get(snmp_version(p), "?")
         if proto == "tls":
             v = p.ints("tls.handshake.extensions.supported_version") or p.ints("tls.handshake.version")
             return "0x%04x" % v[0] if v else ""
@@ -344,7 +351,7 @@ def insecure(nt, pkts, flow_frames, client):
     ps = [pkts[n - 1] for n in flow_frames]
     reason = nt["reason"]
     if reason.startswith("snmp-"):
-        versions = {SNMP_VERSIONS.get(v) for p in ps for v in p.ints("snmp.msgVersion")}
+        versions = {SNMP_VERSIONS.get(snmp_version(p)) for p in ps if "snmp" in p.protos}
         got = {"reason": "snmp-" + versions.pop() if len(versions) == 1 else f"snmp versions {versions}"}
     elif reason == "http-plain":
         got = {"reason": "http-plain" if any("http" in p.protos for p in ps) and not any("tls" in p.protos for p in ps)
