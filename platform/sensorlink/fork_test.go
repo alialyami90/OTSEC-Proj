@@ -87,7 +87,12 @@ func forkedRecords(w *refusals, gen uint64) int {
 //     copy's run resumes. Control: the cursor taken whatever the copy
 //     (higherCopyOff), which accepts the replay;
 //   - a copy of another generation (generation 1, the cursor's counter):
-//     none, no fork named, and the cursor's run resumes.
+//     none, no fork named, and the cursor's run resumes;
+//   - the copy forked at the generation the position began at, with the
+//     enrolment handed before the start (Began 2): the fork is named, and a
+//     higher copy there is the position node-hello names;
+//   - the copy equal to the cursor, run 5 taken through seq 10: node-hello
+//     names the cursor's seq 10, not the copy at seq 0.
 func TestStartHigherCopy(t *testing.T) {
 	t.Run("the copy forked", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
@@ -155,6 +160,46 @@ func TestStartHigherCopy(t *testing.T) {
 		}
 		if r := lr.outcome(enrolment(), agentRun{5, testRun, "4"}.hello(nh, "2")); r != "" {
 			t.Fatalf("the cursor's run 5 resumed: %s, want accepted", r)
+		}
+	})
+	t.Run("the copy forked at Began", func(t *testing.T) {
+		lr, _ := forkRig(t)
+		lr.setCopy(runCopy{2, 5, testRun2})
+		en := enrolment()
+		en.Began = 2
+		lr.openFile()
+		lr.restart()
+		lr.l.SetEnrolment(en) // handed before the start
+		lr.start()
+		if got := lr.l.Forked(); !slices.Equal(got, []uint64{2}) {
+			t.Fatalf("a fork at Began named %v, want [2]", got)
+		}
+		lr.setCopy(runCopy{2, 6, testRun2})
+		lr.openFile()
+		lr.restart()
+		lr.l.SetEnrolment(en)
+		lr.start()
+		nh, err := lr.l.NodeHello(bg, en)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nh.Taken == nil || nh.Taken.RunID != testRun2 || nh.Taken.Seq != "0" {
+			t.Fatalf("a higher copy at Began: node-hello's taken %+v, want run 6 at seq 0", nh.Taken)
+		}
+	})
+	t.Run("the copy equal to the cursor", func(t *testing.T) {
+		lr, _ := forkRig(t)
+		taken := &netobs.NodeHello{Taken: &netobs.Taken{RunID: testRun}}
+		if r := lr.outcome(enrolment(), agentRun{5, testRun, "4"}.hello(taken, "2")); r != "" {
+			t.Fatalf("run 5 resumed through seq 10: %s", r)
+		}
+		lr.restartNode()
+		nh, err := lr.l.NodeHello(bg, enrolment())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if nh.Taken == nil || nh.Taken.RunID != testRun || nh.Taken.Seq != "10" {
+			t.Fatalf("node-hello's taken %+v, want the cursor's run 5 at seq 10", nh.Taken)
 		}
 	})
 }
