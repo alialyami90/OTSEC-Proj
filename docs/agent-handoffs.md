@@ -3327,7 +3327,7 @@ Every implementer runs the self-check list. Results are `simulated` at best, and
 - Deliverable:
   - the measurement and its result, labelled as run on the stock image only;
   - the stream writer script;
-  - the byte-equal test that the counted scripts' logs are unchanged with and without the stream script loaded, over GT-PCAP and both case sets.
+  - the byte-equal test that the counted scripts' logs are unchanged with and without the stream script loaded, over GT-PCAP and both case sets. It runs on the stock image and on the (C) image as `zeek-patch/` builds it, so that it covers the image the counted runs use.
 - Acceptance tests: W-7's design leg; the byte-equal test. D1's addition: its control, a stream script that changes a counted log, fails it.
 - Owed: none. S1 runs all it lands.
 - Explicit exclusions:
@@ -3364,7 +3364,8 @@ Every implementer runs the self-check list. Results are `simulated` at best, and
 - Files or modules each role may modify:
   - D4 may modify `cmd/otsec-sensor-holder/` and `modules/telemetry/sensor/holder`, with pipe 1's format package under `modules/telemetry/sensor/`;
   - the D6 instance may modify `tests/integration/sensor_rig/`, including widening `rig_caps.py`;
-  - D7 adds a records-only commit to the branch for `docs/release.md`'s §1 inventory lines, §1.1, §1.2 and §6.
+  - D7 adds a records-only commit to the branch for `docs/release.md`'s §1 inventory lines, §1.1, §1.2 and §6;
+  - D4 may add `.github/workflows/d4-sensor-holder-replay.yml`, with pinned actions only, for the toolchain-bump guard. It is triggered by changes to `go.mod` and the holder's paths.
 - Expected interfaces: pipe 1's format, as one Go type in an internal package that imports only `encoding/binary`. It has a leading magic and version record, golden tests and a fuzz target. D3 reviews every change to it.
 - Deliverable:
   - the holder and pipe 1's format;
@@ -3377,7 +3378,8 @@ Every implementer runs the self-check list. Results are `simulated` at best, and
   - The symbol check and every build check run on a binary built as `docs/release.md` §1 builds it, and the sensor's test build is set by a build tag (D7's finding 3). The `go tool nm` check stays as a cheap guard, labelled as one.
 - Owed:
   - W-1's `drops_decoder` leg and P-4's pause and PRP check, by S3a;
-  - W-5's bring-up leg, by S4;
+  - W-5's bring-up leg, by S4, and its node part (`sensor-transmitted`), by R2b;
+  - SL-T22's "frames arrive complete and in order" leg, by S3a;
   - SL-T22's "holder killed: the stages end" leg, by S6 (v2 S6).
 - Explicit exclusions: the frame stage.
 - Uncertainty or safety risks: a stray write end held by the service manager. The handoff design rules it out, and S6 measures it.
