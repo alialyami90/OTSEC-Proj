@@ -158,6 +158,13 @@ type sensorManager struct {
 	// when none stands (linkkey.go).
 	linkKey   *sensorlink.LinkKey
 	linkFault string
+	// linkDone are the link key entry states recorded as policy.apply,
+	// linkRecorded is set once every entry of the loaded key's is, and
+	// linkUnrecorded is the condition AlarmNodeKeyNotRecorded was last
+	// raised for the link key, "" before any (linkkeyrecord.go).
+	linkDone       map[string]bool
+	linkRecorded   bool
+	linkUnrecorded string
 	// sstate is the sensor state and sfold its fold of the audit stream,
 	// made at the first step (sensorenrol.go).
 	sstate *sensorState
@@ -402,6 +409,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	}
 	r.startIntake(ctx)
 	r.stepLinkKey()
+	r.stepLinkKeyRecords(ctx)
 	r.stepSensorState(ctx)
 	r.stepForks(ctx)
 	r.stepRevokeFastPath(ctx)

@@ -331,35 +331,54 @@ func TestEditedEntryClosesShutdown(t *testing.T) {
 	})
 }
 
-// TestLinkKeyPinSeenAtHandshake (NK-4; section 1.9 item 11, "Owed"):
-// status's link key pin is the pin of the key the dial offered, as the
-// sensor's end saw it in the handshake. Control: a dial with another key
-// than the one loaded (dialOtherKey), whose pin status does not show. This
-// is a control on the dial's side. Section 11.4's named control for NK-3
-// and NK-4, a status whose pin comes from the configuration and differs
-// from the handshake's after the key is replaced, needs a replaced key:
-// it comes with NK-3's leg in 6c-3, which writes policy.apply for each
-// state of the entry (D6's N3 and D3's N5 on #833, the latter recorded by
-// D1).
+// TestLinkKeyPinSeenAtHandshake (NK-4; section 1.9 item 11): the sensor
+// enrolled under link key version 1, and the key then replaced across a
+// restart (its file holding version 1 retired and version 2 active), so
+// the stored enrolment's node_spki is the old pin. Status's link key pin
+// is then the pin of the key the dial offered, as the sensor's end saw it
+// in the handshake, and that is version 2's (option 1 of D6's N3 on #833;
+// D6's N2 on #839). Controls: section 11.4's named control, a status whose
+// pin comes from the file and not the key (linkPinFirstEntry, the first
+// entry's), which differs from the handshake's once the key is replaced
+// (D3's N5 and D6's N3 on #833, recorded by D1 in D4-137 item 4.2); a
+// status whose pin is the stored enrolment's node_spki
+// (linkPinFromEnrolment, D6's M16b on #839); and a dial with another key
+// than the one loaded (dialOtherKey), whose pin status does not show.
 func TestLinkKeyPinSeenAtHandshake(t *testing.T) {
 	other := testLinkKey(t, "site-a-node1")
-	withControl(t, "dialOtherKey", &dialOtherKey, func() error {
-		e := newEnrolNode(t, nil)
+	withControlsNode(t, func() error {
+		nc, dir := enrolConfig(t, nil)
+		h := &linkKeyHistory{dir: t.TempDir(), nodeID: nc.NodeID}
+		e := &enrolNode{nc: nc, dir: dir, key: h.next(t)}
+		e.pin = e.key.Pin()
+		old := e.pin
+		e.start(t)
+		defer func() { e.r.Close() }()
 		s := newDialEnd(t, false)
 		d := newDialLink(t, e, s)
-		heldManager(e.r, func() { d.sd.ctlKey = other })
 		d.enrol()
+		e.key = h.next(t)
+		if e.key.Pin() == old {
+			t.Fatal("the replaced key's pin is the old one's")
+		}
+		e.restart(t)
+		s.seen.Store(nil)
+		d.make()
+		heldManager(e.r, func() { d.sd.ctlKey = other })
 		sensorStep(t, e.r)
-		if err := within("the handshake", func() bool { return s.seen.Load() != nil }); err != nil {
+		if err := within("the handshake after the replace", func() bool { return s.seen.Load() != nil }); err != nil {
 			t.Fatal(err)
 		}
 		sensorStep(t, e.r)
 		seen, got := *s.seen.Load(), linkPin(e.st)
+		if en := e.state().Sensors[sensorID]; en == nil || en.NodeSPKI != old {
+			t.Fatalf("the stored enrolment %+v, want node_spki %s, the old key's", en, old)
+		}
 		if got == "" || got != seen {
 			return fmt.Errorf("status shows the link key pin %q; the handshake offered %q", got, seen)
 		}
 		return nil
-	})
+	}, map[string]*bool{"linkPinFirstEntry": &linkPinFirstEntry, "linkPinFromEnrolment": &linkPinFromEnrolment, "dialOtherKey": &dialOtherKey})
 }
 
 // TestDialLimitEntryRemoved (SL-T23 (j); SL-30, "the count is the pair's"):

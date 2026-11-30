@@ -60,6 +60,34 @@ func (k *LinkKey) Pin() string {
 	return k.key.Pin
 }
 
+// KeyEntry is one entry of the link key file as the node's policy.apply
+// record names it (NK-3): public data only, never key material (NK-1).
+// Fingerprint is the lowercase hex SHA-256 of the entry's public key, which
+// linkkey recomputed on read.
+type KeyEntry struct {
+	Ref         string
+	Kind        string
+	Version     uint32
+	State       string
+	Fingerprint string
+	InstalledBy string
+	InstalledAt string
+}
+
+// Entries are the file's entries, in its order, once the key has loaded,
+// or nil when it did not.
+func (k *LinkKey) Entries() []KeyEntry {
+	if k.err != nil {
+		return nil
+	}
+	out := make([]KeyEntry, 0, len(k.key.Entries))
+	for _, e := range k.key.Entries {
+		out = append(out, KeyEntry{Ref: e.Ref, Kind: string(e.Kind), Version: e.Version, State: string(e.State),
+			Fingerprint: e.Fingerprint, InstalledBy: e.InstalledBy, InstalledAt: e.InstalledAt})
+	}
+	return out
+}
+
 // Err is the fault that holds back the sensor links: it wraps one of
 // linkkey's Err values, which name its cause. It is nil once the key has
 // loaded.
