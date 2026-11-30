@@ -60,6 +60,15 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    carry them, on a joined record without `incomplete`. A prompt the
    client does not answer adds nothing. The model writes no
    `slot-not-placed`: no case sends a password before its prompt.
+   This rule is a shortcut, not CH-55 itself: it finds the prompt within
+   one segment, and takes the client's next data segment as the password
+   line, where CH-55 places the slots on the stream after reassembly
+   (C13 0.1 section 3.2's `credential` slot). The two agree on every case
+   built here, because each prompt and each password line sits whole in
+   one segment, with no client data between them. A later case that
+   splits a prompt or a line across segments, or puts a refusal or other
+   client data between the prompt and the line, is not labelled by this
+   rule until the rule reads the reassembled stream.
 8. Records. A `start` is emitted at its connection's first frame and an
    `end` when the connection is removed (rule 3). A TCP `end`'s last_utc
    is its last frame time while one end has not closed: the engine stops
