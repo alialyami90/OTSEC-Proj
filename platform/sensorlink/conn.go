@@ -994,6 +994,17 @@ func (l *Link) writeAck(ctx context.Context, cn *conn) string {
 	return ""
 }
 
+// resumeKeepsGen is a test seam, false in the node: a resume saves the
+// cursor under the generation it held, row 5b's save of the new one
+// skipped (SL-T23 (n)'s second run's control: a node that saves nothing on
+// a resume).
+var resumeKeepsGen bool
+
+// Test seams of SL-31's run copy, each false in the node: copyAtResume
+// writes the copy at every hello accepted, a resume's included (D6's N3 on
+// #831); copyBeforeSave writes it before the cursor's save (D6's N4).
+var copyAtResume, copyBeforeSave bool
+
 // acceptHello judges the connection's first frame (CH-13) and, when it is
 // accepted, saves what it changes before acting on it.
 func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte) string {
@@ -1009,6 +1020,17 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	st := netobs.HelloState{SensorID: cn.en.SensorID, Generation: cn.en.Generation, Began: cn.en.Began,
 		PinnedBy: pinned, ConfigDigest: cn.en.ConfigDigest}
 	live := cur != nil && cur.Generation >= cn.en.Began
+	// With the sensor's database lost, the run file's copy is the saved
+	// run, at seq 0 and a D of 0, with no spans (SL-31; H-9).
+	var fromCopy *Cursor
+	if c := l.fileCopy(cur, cn.en.Began); !live && c != nil {
+		fromCopy = cur.clone()
+		if fromCopy == nil {
+			fromCopy = &Cursor{}
+		}
+		fromCopy.Generation, fromCopy.RunCounter, fromCopy.RunID = c.Generation, c.RunCounter, c.RunID
+		st.Position = &netobs.Position{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID}
+	}
 	if live {
 		st.Position = &netobs.Position{Generation: cur.Generation, RunCounter: cur.RunCounter, RunID: cur.RunID, Taken: cur.Taken, D: cur.D}
 		st.Spans, st.Ds = cur.stated(), cur.Ds
@@ -1023,6 +1045,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 		}
 		cn.verdict = verdictHello
 		return v.Close
+	}
+	if fromCopy != nil && v.Accept != netobs.HelloNewRun {
+		cur = fromCopy // the resume of the copy's run
 	}
 	recv := l.now()
 	first, newest, drops := num(h.FirstSeq), num(h.NewestSeq), num(h.DropsChannel)
@@ -1063,7 +1088,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 		}
 	} else {
 		next = cur.clone()
-		next.Generation = cn.en.Generation // row 5b's save
+		if !resumeKeepsGen {
+			next.Generation = cn.en.Generation // row 5b's save
+		}
 		next.D, next.NewestSeq = max(next.D, drops), newest
 		if next.Digest == "" {
 			next.Digest = h.ConfigDigest
@@ -1091,6 +1118,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	if onset {
 		l.skewOnset(ctx)
 	}
+	if copyBeforeSave && v.Accept == netobs.HelloNewRun && l.opt.Health != nil {
+		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
+	}
 	if err := l.saveCursor(ctx, next); err != nil {
 		l.raise(AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the position for run %s was not saved: %v", h.SensorID, h.RunID, err))
 		return netobs.ClosePositionNotSaved
@@ -1100,6 +1130,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 			l.raise(AlarmPositionNotSaved, fmt.Sprintf("sensor %s: pinned_by was not kept: %v", h.SensorID, err))
 			return netobs.ClosePositionNotSaved
 		}
+	}
+	if (v.Accept == netobs.HelloNewRun || copyAtResume) && !copyBeforeSave && l.opt.Health != nil {
+		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
 	}
 	// Accepted: C8-5's stretch ends (refused.go).
 	l.stretchEnd()
