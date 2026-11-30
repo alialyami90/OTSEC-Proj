@@ -68,6 +68,13 @@ const (
 	protNone      = 0x0 // PROT_NONE
 	protReadWrite = 0x3 // PROT_READ|PROT_WRITE
 
+	// The only futex operations Go 1.27.3's runtime passes on linux/amd64:
+	// futexsleep and futexwakeup in runtime/os_linux.go, which runtime·futex
+	// moves with MOVL, so the upper half is zero. x/sys has no FUTEX_
+	// constants; TestRuntimeLivesUnderFilter measures these on the kernel.
+	futexWaitPrivate = 0x80 // FUTEX_WAIT|FUTEX_PRIVATE_FLAG
+	futexWakePrivate = 0x81 // FUTEX_WAKE|FUTEX_PRIVATE_FLAG
+
 	// runtimeCloneFlags is what Go 1.27.3's runtime·clone passes on
 	// linux/amd64 for every new thread: cloneFlags in runtime/os_linux.go
 	// (CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_SYSVSEM|
@@ -141,7 +148,7 @@ func rules(l layout) []rule {
 		// What the Go runtime does after start-up.
 		{"read", nrRead, "the runtime's netpoll drains its eventfd", []argIn{in(0, event)}},
 		{"epoll_pwait", nrEpollPwait, "the runtime's netpoll waits for its timers", nil},
-		{"futex", nrFutex, "the runtime's locks and thread sleeps", nil},
+		{"futex", nrFutex, "the runtime's locks and thread sleeps: private wait and wake only", []argIn{in(1, futexWaitPrivate, futexWakePrivate)}},
 		{"nanosleep", nrNanosleep, "sysmon's usleep", nil},
 		{"sched_yield", nrSchedYield, "the runtime's osyield in spin loops", nil},
 		{"restart_syscall", nrRestartSyscall, "the kernel restarts a sleep a signal interrupted", nil},

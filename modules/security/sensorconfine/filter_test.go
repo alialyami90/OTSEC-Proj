@@ -304,7 +304,13 @@ func argCases(l layout) []argCase {
 		{"prctl PR_SET_VMA, another sub-option", call(nrPrctl, prSetVMA, 1), retKillProcess},
 		{"prctl raising an ambient capability", call(nrPrctl, 47, 2, 13), retKillProcess},
 		{"prctl PR_SET_NO_NEW_PRIVS", call(nrPrctl, 38, 1), retKillProcess},
-		{"futex", call(nrFutex, 0x1234, 0), retAllow},
+		{"prctl PR_SET_DUMPABLE 0 (the option alone differs)", call(nrPrctl, 4, prSetVMAAnonName), retKillProcess},
+		{"futex wait, private", call(nrFutex, 0x1234, futexWaitPrivate), retAllow},
+		{"futex wake, private", call(nrFutex, 0x1234, futexWakePrivate), retAllow},
+		{"futex wait, shared", call(nrFutex, 0x1234, 0), retKillProcess},
+		{"futex lock PI, private", call(nrFutex, 0x1234, 0x86), retKillProcess},
+		{"futex compare and requeue, private", call(nrFutex, 0x1234, 0x84), retKillProcess},
+		{"futex wait, private, with the upper word set", call(nrFutex, 0x1234, futexWaitPrivate|hi), retKillProcess},
 		{"exit_group", call(nrExitGroup, 0), retAllow},
 	}
 }
@@ -322,7 +328,7 @@ func argsOK(t *testing.T, prog []instr, l layout) error {
 // allowed on its own descriptor only (write on the pipe and the runtime's
 // eventfd, the receive calls and getsockopt(PACKET_STATISTICS) on the
 // socket), fcntl is refused whatever its command, and the runtime's mmap,
-// clone, tgkill and prctl are held to what the runtime passes. Control: a
+// clone, tgkill, prctl and futex are held to what the runtime passes. Control: a
 // filter whose write rule checks no argument allows write on the socket.
 func TestPerArgumentChecks(t *testing.T) {
 	for _, l := range []layout{testLayout, {socketFD: 9, pipeFD: 3, eventFD: 4, pid: 1}} {

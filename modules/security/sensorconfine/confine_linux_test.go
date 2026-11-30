@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -140,8 +142,92 @@ func runChild(mode string) {
 		unix.Write(4, []byte{markReady})
 		waitGo()
 		syscall.Exit(0)
+	case "confine-unix":
+		fail(confine(3, 4, noAux, dropCapabilities, nil))
+	case "confine-packet", "confine-packet-noaux":
+		// A packet socket of protocol 0 receives no frame: it is bound to
+		// no protocol, so it touches no network.
+		fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			fail(err)
+		}
+		if name == "confine-packet" {
+			if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA, 1); err != nil {
+				fail(err)
+			}
+		}
+		if err := unix.Dup3(fd, 3, 0); err != nil { // in place of the stand-in socket
+			fail(err)
+		}
+		unix.Close(fd)
+		block := make(chan struct{})
+		for range 4 { // threads that exist before Confine, each to be dropped
+			go func() { runtime.LockOSThread(); <-block }()
+		}
+		time.Sleep(50 * time.Millisecond)
+		if err := Confine(3, 4); err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markReady})
+		waitGo() // no frame comes; the parent kills the child
+		syscall.Exit(0)
 	case "swap":
 		fail(Confine(4, 3))
+	case "term", "term-nonotify", "term-dumpable":
+		stop := make(chan os.Signal, 1)
+		if name == "term" {
+			signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+		}
+		var err error
+		if name == "term-dumpable" { // confine without noCoreDump
+			var l layout
+			if l, err = prepare(3, 4); err == nil {
+				var prog []instr
+				if prog, err = assemble(rules(l)); err == nil {
+					err = lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
+				}
+			}
+		} else {
+			err = confine(3, 4, noAux, noDrop, nil)
+		}
+		if err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markReady})
+		if name == "term" {
+			<-stop
+			os.Exit(0)
+		}
+		waitGo()
+		syscall.Exit(0)
+	case "tsync-fail":
+		// One thread takes a filter of its own that allows everything,
+		// without TSYNC. The kernel then cannot give that thread confine's
+		// filter, and confine must refuse.
+		own := make(chan error)
+		go func() {
+			runtime.LockOSThread()
+			if _, _, e := syscall.Syscall(unix.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0); e != 0 {
+				own <- e
+				return
+			}
+			allow := []unix.SockFilter{{Code: opRetK, K: retAllow}}
+			fprog := unix.SockFprog{Len: 1, Filter: &allow[0]}
+			if _, _, e := syscall.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, 0, uintptr(unsafe.Pointer(&fprog))); e != 0 {
+				own <- e
+				return
+			}
+			own <- nil
+			select {} // keep the thread
+		}()
+		if err := <-own; err != nil {
+			fail(err)
+		}
+		if err := confine(3, 4, noAux, noDrop, nil); err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markReady})
+		syscall.Exit(0)
 	case "live", "live-notsync", "live-nofutex":
 		block := make(chan struct{})
 		for range 4 { // threads that exist before the filter, for TSYNC
@@ -158,7 +244,7 @@ func runChild(mode string) {
 		syscall.Exit(0)
 	case "send", "send-open":
 		if name == "send" {
-			if err := confine(3, 4, noDrop, nil); err != nil {
+			if err := confine(3, 4, noAux, noDrop, nil); err != nil {
 				fail(err)
 			}
 		}
@@ -176,13 +262,17 @@ func runChild(mode string) {
 // cannot make: its bounding set is full and it lacks CAP_SETPCAP.
 func noDrop() error { return nil }
 
+// noAux stands in for the PACKET_AUXDATA check, which the stand-in's
+// AF_UNIX socket cannot pass.
+func noAux(int) error { return nil }
+
 // confineLive confines a live mode's child as Confine does, without the
 // capability drop, or as its control: without futex in the list, or
 // without TSYNC.
 func confineLive(mode string) error {
 	switch mode {
 	case "live-nofutex":
-		return confine(3, 4, noDrop, func(rs []rule) []rule {
+		return confine(3, 4, noAux, noDrop, func(rs []rule) []rule {
 			return slices.DeleteFunc(rs, func(r rule) bool { return r.nr == nrFutex })
 		})
 	case "live-notsync":
@@ -196,7 +286,7 @@ func confineLive(mode string) error {
 		}
 		return lock(prog, 0)
 	}
-	return confine(3, 4, noDrop, nil)
+	return confine(3, 4, noAux, noDrop, nil)
 }
 
 func waitGo() {
@@ -569,18 +659,42 @@ func holdsSetpcap(t *testing.T) bool {
 	return eff&(1<<unix.CAP_SETPCAP) != 0
 }
 
-// TestConfine runs Confine itself. As an unprivileged user, whose bounding
-// set is full and who lacks CAP_SETPCAP (the hosted runner's case), it
-// must refuse at the bounding set and leave no filter, so the holder exits
-// before its first frame. A process that holds CAP_SETPCAP must instead
-// end with all five capability sets empty on every thread, Seccomp: 2 and
-// NoNewPrivs: 1. Confine also refuses a set GODEBUG and swapped
-// descriptors.
+// requireSetpcapEnv, set to 1, makes TestConfine's privileged branch fail
+// rather than skip when the process lacks CAP_SETPCAP: ci.yml's root step
+// sets it.
+const requireSetpcapEnv = "OTSEC_SENSORCONFINE_REQUIRE_SETPCAP"
+
+// TestConfine runs Confine itself.
+//
+// privileged: a process that holds CAP_SETPCAP (root, as in ci.yml's root
+// step) confines a child that holds a packet socket with PACKET_AUXDATA set
+// and four threads made before Confine. Every thread must end with all five
+// capability sets empty, Seccomp: 2 and NoNewPrivs: 1; the log shows each
+// thread's reading. The same child without PACKET_AUXDATA set is refused.
+//
+// unprivileged: a user whose bounding set is full and who lacks
+// CAP_SETPCAP (the hosted runner's case) is refused at the bounding set,
+// and left with no filter, so the holder exits before its first frame.
+//
+// inputs: Confine refuses a set GODEBUG, swapped descriptors, and a socket
+// that is not a packet socket.
 func TestConfine(t *testing.T) {
-	c := start(t, "confine")
-	if holdsSetpcap(t) {
+	t.Run("privileged", func(t *testing.T) {
+		if !holdsSetpcap(t) {
+			if os.Getenv(requireSetpcapEnv) == "1" {
+				t.Fatalf("%s=1, and this process lacks CAP_SETPCAP", requireSetpcapEnv)
+			}
+			t.Skip("needs CAP_SETPCAP; ci.yml's Linux go job runs it as root")
+		}
+		c := start(t, "confine-packet")
 		c.await(t, markReady)
-		for _, s := range tasks(t, c.cmd.Process.Pid) {
+		ts := tasks(t, c.cmd.Process.Pid)
+		if len(ts) < 5 {
+			t.Fatalf("%d threads; the child started at least five before Confine", len(ts))
+		}
+		for _, s := range ts {
+			t.Logf("thread %s: CapInh %s CapPrm %s CapEff %s CapBnd %s CapAmb %s Seccomp %s NoNewPrivs %s",
+				s["tid"], s["CapInh"], s["CapPrm"], s["CapEff"], s["CapBnd"], s["CapAmb"], s["Seccomp"], s["NoNewPrivs"])
 			for _, k := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
 				if s[k] != "0000000000000000" {
 					t.Errorf("thread %s: %s %s", s["tid"], k, s[k])
@@ -590,32 +704,144 @@ func TestConfine(t *testing.T) {
 				t.Errorf("thread %s: Seccomp %q, NoNewPrivs %q", s["tid"], s["Seccomp"], s["NoNewPrivs"])
 			}
 		}
-	} else {
-		if b, _ := c.next(t); b != markError {
-			t.Fatalf("Confine succeeded without CAP_SETPCAP (mark %q)", b)
+
+		c = start(t, "confine-packet-noaux")
+		refusedWith(t, c, "PACKET_AUXDATA is not set")
+	})
+	t.Run("unprivileged", func(t *testing.T) {
+		if holdsSetpcap(t) {
+			t.Skip("this process holds CAP_SETPCAP")
 		}
-		if msg := c.rest(); !strings.Contains(msg, "drop bounding capability") {
-			t.Fatalf("Confine refused for another reason: %s", msg)
+		refusedWith(t, start(t, "confine-unix"), "drop bounding capability")
+	})
+	t.Run("inputs", func(t *testing.T) {
+		for _, tc := range []struct {
+			mode string
+			env  []string
+			want string
+		}{
+			{"confine", []string{"GODEBUG="}, "GODEBUG is set"},
+			{"swap", nil, "has type"},
+			{"confine", nil, "read PACKET_AUXDATA"}, // the stand-in's AF_UNIX socket
+		} {
+			t.Run(tc.mode+" "+tc.want, func(t *testing.T) {
+				refusedWith(t, start(t, tc.mode, tc.env...), tc.want)
+			})
 		}
-		if ws := c.status(t); !ws.Exited() || ws.ExitStatus() != 7 {
-			t.Fatalf("the child ended with %v", ws)
+	})
+}
+
+// refusedWith checks that the child's first mark is an error that contains
+// want, and that it exits 7 without a filter kill.
+func refusedWith(t *testing.T, c *child, want string) {
+	t.Helper()
+	if b, _ := c.next(t); b != markError {
+		t.Fatalf("Confine did not refuse (mark %q)", b)
+	}
+	if msg := c.rest(); !strings.Contains(msg, want) {
+		t.Fatalf("refused with %q, want %q", msg, want)
+	}
+	if ws := c.status(t); !ws.Exited() || ws.ExitStatus() != 7 {
+		t.Fatalf("the child ended with %v", ws)
+	}
+}
+
+// TestTSYNCFailure: when one thread already holds a filter of its own, the
+// kernel cannot give it confine's filter with TSYNC, returns that thread's
+// id, and confine must refuse rather than report the process confined.
+// The child never writes its ready mark.
+func TestTSYNCFailure(t *testing.T) {
+	refusedWith(t, start(t, "tsync-fail"), "could not take the filter")
+}
+
+// coreChecks reports whether pid's core limit is 0, soft and hard, and,
+// when this test is not root, whether /proc/<pid> belongs to root, which
+// the kernel does for a process that is not dumpable.
+func coreChecks(t *testing.T, pid int) error {
+	t.Helper()
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var soft, hard string
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Max core file size"); ok {
+			if f := strings.Fields(rest); len(f) >= 2 {
+				soft, hard = f[0], f[1]
+			}
 		}
 	}
+	t.Logf("child %d: core limit %q/%q", pid, soft, hard)
+	if soft != "0" || hard != "0" {
+		return fmt.Errorf("core limit %q/%q, want 0/0", soft, hard)
+	}
+	if os.Getuid() != 0 {
+		var st unix.Stat_t
+		if err := unix.Stat(fmt.Sprintf("/proc/%d", pid), &st); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("child %d: /proc/%d owned by %d", pid, pid, st.Uid)
+		if st.Uid != 0 {
+			return fmt.Errorf("/proc/%d is owned by %d, so the child is dumpable", pid, st.Uid)
+		}
+	}
+	return nil
+}
 
+// TestNoCoreDump: a confined child is not dumpable and has a core limit of
+// 0, and when the filter kills it, no core is dumped. The kill comes from
+// SIGTERM with no signal.Notify (TestStopNeedsNotify). Control: the same
+// child confined without noCoreDump fails coreChecks.
+func TestNoCoreDump(t *testing.T) {
+	c := start(t, "term-nonotify")
+	c.await(t, markReady)
+	if err := coreChecks(t, c.cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	ws := c.status(t)
+	if !ws.Signaled() || ws.Signal() != syscall.SIGSYS {
+		t.Fatalf("the child ended with %v, want killed by SIGSYS", ws)
+	}
+	if ws.CoreDump() {
+		t.Fatal("the confined child dumped core")
+	}
+
+	t.Run("control: without noCoreDump", func(t *testing.T) {
+		c := start(t, "term-dumpable")
+		c.await(t, markReady)
+		if err := coreChecks(t, c.cmd.Process.Pid); err == nil {
+			t.Fatal("coreChecks passed for a child confined without noCoreDump")
+		}
+		c.cmd.Process.Signal(syscall.SIGTERM)
+		t.Logf("without noCoreDump the child ended with %v", c.status(t))
+	})
+}
+
+// TestStopNeedsNotify: a confined child that called signal.Notify for
+// SIGTERM before the filter ends on SIGTERM with exit status 0. Control:
+// without signal.Notify the runtime's default handling calls rt_sigaction,
+// and the filter kills the child with SIGSYS.
+func TestStopNeedsNotify(t *testing.T) {
 	for _, tc := range []struct {
 		mode string
-		env  []string
+		ok   func(syscall.WaitStatus) bool
 		want string
 	}{
-		{"confine", []string{"GODEBUG="}, "GODEBUG is set"},
-		{"swap", nil, "has type"},
+		{"term", func(ws syscall.WaitStatus) bool { return ws.Exited() && ws.ExitStatus() == 0 }, "exit status 0"},
+		{"term-nonotify", func(ws syscall.WaitStatus) bool { return ws.Signaled() && ws.Signal() == syscall.SIGSYS }, "killed by SIGSYS (control)"},
 	} {
-		c := start(t, tc.mode, tc.env...)
-		if b, _ := c.next(t); b != markError {
-			t.Fatalf("%s %s: Confine did not refuse (mark %q)", tc.mode, tc.env, b)
-		}
-		if msg := c.rest(); !strings.Contains(msg, tc.want) {
-			t.Fatalf("%s %s: refused with %q, want %q", tc.mode, tc.env, msg, tc.want)
-		}
+		t.Run(tc.mode, func(t *testing.T) {
+			c := start(t, tc.mode)
+			c.await(t, markReady)
+			if err := c.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			if ws := c.status(t); !tc.ok(ws) {
+				t.Fatalf("the child ended with %v, want %s; stderr:\n%s", ws, tc.want, c.stderr)
+			}
+		})
 	}
 }

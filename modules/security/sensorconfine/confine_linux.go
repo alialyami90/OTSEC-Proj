@@ -27,23 +27,60 @@ import (
 //     that a swap cannot allow a write on the socket;
 //   - a runtime with no netpoll eventfd, or more than one;
 //   - a kernel without SECCOMP_RET_KILL_PROCESS;
+//   - a socket without PACKET_AUXDATA set, or one that is not a packet
+//     socket: without it the kernel strips the VLAN tag and the holder
+//     cannot recover it (D6's finding on #846);
 //   - a bounding set it cannot empty: the holder's unit grants CAP_SETPCAP
 //     beside CAP_NET_RAW, and Confine drops both;
 //   - a binary linked with cgo, where syscall.AllThreadsSyscall reports
 //     ENOTSUP.
 //
-// After it returns nil the process holds no capability in any of its
-// four sets, has no_new_privs set, and cannot make a call outside rules.
+// Before the filter, Confine also makes the process not dumpable and sets
+// RLIMIT_CORE to 0, soft and hard, and checks that both took effect. The
+// filter's kill is SIGSYS, which dumps core whatever handler is installed,
+// and the holder's memory holds frames that are not yet redacted.
+//
+// After it returns nil the process holds no capability in any of its five
+// sets (bounding, ambient, inheritable, permitted, effective), has
+// no_new_privs set, and cannot make a call outside rules.
+//
+// The holder's rules, which the filter makes binding (any other call kills
+// the process):
+//   - Before Confine, set every socket and pipe option: PACKET_AUXDATA,
+//     SO_TIMESTAMPNS, the promiscuous membership, the pipe's O_NONBLOCK and
+//     size. setsockopt and fcntl are refused after it.
+//   - Before Confine, call signal.Notify for SIGTERM, SIGINT and SIGHUP, and
+//     end on them with os.Exit. Without it, the runtime's default handling
+//     of those signals calls rt_sigaction, which the filter refuses, so
+//     every stop ends as a SIGSYS kill (D6's measurement on #853;
+//     TestStopNeedsNotify).
+//   - After Confine, receive with blocking recvmsg, recvmmsg or recvfrom on
+//     the socket only. No poll, ppoll or select: a receive ring that needs
+//     ppoll is a change D3 reviews.
+//   - Never wrap the socket or the pipe in an os.File or register either
+//     with the runtime's netpoll after Confine (epoll_ctl is refused).
+//   - Write to the pipe with write only, one record from one buffer
+//     (writev is refused), and never to stdout or stderr: a panic's trace
+//     is lost, and the panic ends as a SIGSYS kill.
+//   - Read the kernel's drop count with getsockopt(SOL_PACKET,
+//     PACKET_STATISTICS) on the socket, and make no other getsockopt.
+//   - Build with CGO_ENABLED=0, and with no //go:debug directive and no
+//     godebug block in go.mod: each changes the runtime's defaults, and so
+//     its calls, where the GODEBUG check cannot see it.
 func Confine(socketFD, pipeFD int) error {
-	return confine(socketFD, pipeFD, dropCapabilities, nil)
+	return confine(socketFD, pipeFD, auxdataSet, dropCapabilities, nil)
 }
 
-// confine is Confine with its capability drop given, so that the tests run
-// the rest of it as an unprivileged user, and with edit, if not nil, applied
-// to the rules, for a test's control.
-func confine(socketFD, pipeFD int, drop func() error, edit func([]rule) []rule) error {
+// confine is Confine with its socket check and capability drop given, so
+// that the tests run the rest of it as an unprivileged user on a stand-in
+// socket, and with edit, if not nil, applied to the rules, for a test's
+// control.
+func confine(socketFD, pipeFD int, checkSocket func(int) error, drop func() error, edit func([]rule) []rule) error {
 	l, err := prepare(socketFD, pipeFD)
 	if err != nil {
+		return err
+	}
+	if err := checkSocket(socketFD); err != nil {
 		return err
 	}
 	rs := rules(l)
@@ -55,6 +92,9 @@ func confine(socketFD, pipeFD int, drop func() error, edit func([]rule) []rule) 
 		return err
 	}
 	if err := drop(); err != nil {
+		return err
+	}
+	if err := noCoreDump(); err != nil {
 		return err
 	}
 	return lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
@@ -101,6 +141,38 @@ func fdType(fd int, want uint32) error {
 	}
 	if st.Mode&unix.S_IFMT != want {
 		return fmt.Errorf("sensorconfine: descriptor %d has type %#o, want %#o", fd, st.Mode&unix.S_IFMT, want)
+	}
+	return nil
+}
+
+// auxdataSet checks that PACKET_AUXDATA is set on the packet socket fd.
+// On any other socket the read fails, and Confine refuses that too.
+func auxdataSet(fd int) error {
+	v, err := unix.GetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA)
+	if err != nil {
+		return fmt.Errorf("sensorconfine: descriptor %d: read PACKET_AUXDATA: %w", fd, err)
+	}
+	if v == 0 {
+		return fmt.Errorf("sensorconfine: descriptor %d: PACKET_AUXDATA is not set", fd)
+	}
+	return nil
+}
+
+// noCoreDump makes the process not dumpable and its core limit 0, and
+// checks both. Both are process-wide.
+func noCoreDump() error {
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return fmt.Errorf("sensorconfine: PR_SET_DUMPABLE: %w", err)
+	}
+	if d, err := unix.PrctlRetInt(unix.PR_GET_DUMPABLE, 0, 0, 0, 0); err != nil || d != 0 {
+		return fmt.Errorf("sensorconfine: the process is still dumpable (%d, %v)", d, err)
+	}
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}); err != nil {
+		return fmt.Errorf("sensorconfine: RLIMIT_CORE: %w", err)
+	}
+	var lim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &lim); err != nil || lim.Cur != 0 || lim.Max != 0 {
+		return fmt.Errorf("sensorconfine: RLIMIT_CORE is %d/%d (%v), want 0/0", lim.Cur, lim.Max, err)
 	}
 	return nil
 }
