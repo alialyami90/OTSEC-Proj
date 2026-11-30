@@ -55,9 +55,18 @@ type dialEnd struct {
 	onAccept func()
 	mu       sync.Mutex
 	open     []net.Conn
+	// script, when set, runs on each connection after the handshake, with
+	// its accept number from 1, in place of the one byte (P4-4-DE PR
+	// 6c-2: the sensor's end of a hello). seen is the pin of the key the
+	// node offered at the last handshake (NK-4). dropped, while set, closes
+	// each connection at once, as drop does.
+	script  func(n int32, c *tls.Conn)
+	seen    atomic.Pointer[string]
+	dropped atomic.Bool
 }
 
-func newDialEnd(t *testing.T, drop bool) *dialEnd {
+// endCert makes a sensor's end's key and its certificate's TLS config.
+func endCert(t *testing.T) (*tls.Config, string) {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -72,13 +81,28 @@ func newDialEnd(t *testing.T, drop bool) *dialEnd {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sensorlink.ALPN}, ClientAuth: tls.RequireAnyClientCert,
+		Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}}}, sensorlink.PinOf(leaf)
+}
+
+// rekey gives the sensor's end a new key at the same address, as a rekey's
+// new host does, and returns its pin.
+func (s *dialEnd) rekey(t *testing.T) string {
+	cfg, pin := endCert(t)
+	s.mu.Lock()
+	s.cfg, s.pin = cfg, pin
+	s.mu.Unlock()
+	return pin
+}
+
+func newDialEnd(t *testing.T, drop bool) *dialEnd {
+	t.Helper()
+	cfg, pin := endCert(t)
 	ln, err := net.Listen("tcp", dialEndHost+":0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &dialEnd{ln: ln, pin: sensorlink.PinOf(leaf), drop: drop,
-		cfg: &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{sensorlink.ALPN}, ClientAuth: tls.RequireAnyClientCert,
-			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: k, Leaf: leaf}}}}
+	s := &dialEnd{ln: ln, pin: pin, drop: drop, cfg: cfg}
 	t.Cleanup(func() {
 		_ = ln.Close()
 		s.mu.Lock()
@@ -93,22 +117,32 @@ func newDialEnd(t *testing.T, drop bool) *dialEnd {
 			if err != nil {
 				return
 			}
-			s.n.Add(1)
+			n := s.n.Add(1)
 			if s.onAccept != nil {
 				s.onAccept()
 			}
-			if s.drop {
+			if s.drop || s.dropped.Load() {
 				_ = c.Close()
 				continue
 			}
 			s.mu.Lock()
 			s.open = append(s.open, c)
+			cfg := s.cfg
 			s.mu.Unlock()
 			go func() {
-				tc := tls.Server(c, s.cfg)
-				if tc.Handshake() == nil {
-					_, _ = tc.Write([]byte{1})
+				tc := tls.Server(c, cfg)
+				if tc.Handshake() != nil {
+					return
 				}
+				if cs := tc.ConnectionState(); len(cs.PeerCertificates) > 0 {
+					p := sensorlink.PinOf(cs.PeerCertificates[0])
+					s.seen.Store(&p)
+				}
+				if s.script != nil {
+					s.script(n, tc)
+					return
+				}
+				_, _ = tc.Write([]byte{1})
 			}()
 		}
 	}()
@@ -143,6 +177,14 @@ type dialLink struct {
 	// sleeps counts the dialer's back-off sleeps: each follows an attempt,
 	// so a test waits on it for the dialer's progress, never on a time.
 	sleeps atomic.Int64
+	// en, closes and hellos are serveHellos' (sensordial6c2_test.go): the
+	// enrolment its serve function hands the link, the close reasons, and
+	// whether it is set.
+	en     atomic.Pointer[sensorlink.Enrolment]
+	closes chan string
+	hellos bool
+	// hsink, when set, is the health's sink in place of sink.
+	hsink sensorlink.HealthSink
 }
 
 func (d *dialLink) sid() string {
@@ -181,7 +223,11 @@ func (d *dialLink) make() {
 	} else {
 		d.file = sensorlink.OpenRunFile(d.path)
 	}
-	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: id, Sink: d.sink, Monotonic: r.opt.Mono,
+	var sink sensorlink.HealthSink = d.sink
+	if d.hsink != nil {
+		sink = d.hsink
+	}
+	h := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: id, Sink: sink, Monotonic: r.opt.Mono,
 		Now: func() time.Time { return time.Now().UTC() }, Raise: func(string, string) {}, File: d.file})
 	stream := NetObservationStream(id)
 	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: id, EvidenceClass: asset.Simulated, OutageHours: 1,
@@ -644,26 +690,61 @@ func TestSensorRearm(t *testing.T) {
 // TestDialCloseBounded: it takes close_notify's 5 s there. When Close
 // returns, the dialer has returned too, so no dialer is in BeforeDial, on
 // the run file or the sensor's database, after the stores close (D6's N7
-// on #830). Control: the manager ends without waiting for the dialers
-// (endDialsNoWait).
+// on #830). The serve function, once its context ends, is held until the
+// test releases it, so the dialer cannot return before Close has had the
+// chance to: Close must not return while it is held. A writer blocked on
+// the full TCP send buffer under the TLS connection holds its writes, so
+// the dialer's close waits on close_notify's write: Close returns at least
+// CloseBound, and within the bound and a margin, after serve returns, and
+// after the dialer (D6's B1 on #833). Control: the manager ends without
+// waiting for the dialers (endDialsNoWait), under which Close returns while
+// the dialer is still held. That holds while such a Close returns within
+// the one second the test waits after the cancel (7.9 ms in main's ci job
+// 141589718371 at d1e8ce3e, where the old leg's control passed when the
+// dialer happened to end first).
 func TestSensorStopDialledBounded(t *testing.T) {
 	withControl(t, "endDialsNoWait", &endDialsNoWait, func() error {
 		e := newEnrolNode(t, nil)
 		d := newDialLink(t, e, newDialEnd(t, false))
-		full := make(chan struct{})
-		var once sync.Once
+		full, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var once, relOnce sync.Once
+		releaseServe := func() { relOnce.Do(func() { close(release) }) }
+		defer releaseServe()
+		var returned atomic.Int64 // when serve returned, in Unix nanoseconds
 		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
-			dl := conn.(interface{ SetWriteDeadline(time.Time) error })
-			buf := make([]byte, 64<<10)
-			for {
-				_ = dl.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-				if _, err := conn.Write(buf); err != nil {
-					break
+			// A writer on the TCP connection under the TLS one, with no
+			// deadline, fills the send buffer and stays blocked on it: the
+			// connection's writes are serialised, so close_notify's write
+			// waits behind it until the dialer's bound closes the
+			// connection, whatever room the kernel makes in the buffer.
+			// A fill that stopped at a write deadline left that to the
+			// kernel, and in CI close_notify found room (D6's B1 on #833:
+			// 8 ms, 10.9 ms and 75 ms on Linux and Windows). A blocked TLS
+			// write would not do: tls.Conn.Close skips close_notify while
+			// a write is in flight.
+			raw := conn.(interface{ NetConn() net.Conn }).NetConn()
+			var wrote atomic.Int64
+			go func() {
+				buf := make([]byte, 64<<10)
+				for {
+					if _, err := raw.Write(buf); err != nil {
+						return
+					}
+					wrote.Add(1)
 				}
+			}()
+			for last := int64(-1); ; time.Sleep(200 * time.Millisecond) {
+				n := wrote.Load()
+				if n == last {
+					break // no write returned in 200 ms: the writer is blocked
+				}
+				last = n
 			}
-			_ = dl.SetWriteDeadline(time.Time{})
 			once.Do(func() { close(full) })
 			<-ctx.Done()
+			close(cancelled)
+			<-release
+			returned.Store(time.Now().UnixNano())
 			return ctx.Err()
 		}
 		d.enrol()
@@ -676,19 +757,43 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		sensorStep(t, e.r) // a step is not held by the connection
 		var done chan struct{}
 		heldManager(e.r, func() { done = d.sd.done })
-		start := time.Now()
-		e.r.Close()
-		took := time.Since(start)
-		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
-			t.Fatalf("Close took %s with a dialled connection held, past %s", took, bound)
+		closed := make(chan struct{})
+		go func() {
+			e.r.Close()
+			close(closed)
+		}()
+		select {
+		case <-cancelled:
+		case <-time.After(30 * time.Second):
+			t.Fatal("Close did not cancel the dialer")
 		}
-		t.Logf("Close took %s", took)
+		// The dialer is held in serve: a Close that waits for it cannot
+		// return now; one that does not returns at once.
+		select {
+		case <-closed:
+			releaseServe()
+			<-done // so the control's dialer ends before the next run
+			return errors.New("Close returned with the dialer still running")
+		case <-time.After(time.Second):
+		}
+		releaseServe()
+		select {
+		case <-closed:
+		case <-time.After(sensorlink.CloseBound + 30*time.Second):
+			t.Fatal("Close did not return after the dialer's release")
+		}
+		took := time.Since(time.Unix(0, returned.Load()))
+		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
+			t.Fatalf("Close took %s after serve returned, with a dialled connection held, past %s", took, bound)
+		}
+		if took < sensorlink.CloseBound {
+			t.Fatalf("Close took %s after serve returned, under %s: the dialer's close did not reach close_notify's wait", took, sensorlink.CloseBound)
+		}
+		t.Logf("Close took %s after serve returned", took)
 		select {
 		case <-done:
 		default:
-			// Wait for it, so the control's dialer ends before the next run.
-			<-done
-			return errors.New("Close returned with the dialer still running")
+			return errors.New("Close returned before the dialer")
 		}
 		return nil
 	})

@@ -65,8 +65,9 @@ func rank(name string) int {
 type HeldEvent struct {
 	Name string `json:"name"`
 	// Key keeps apart what must not merge: the run, for sensor.run-loss;
-	// the position generation, for sensor.counters (countersKey); empty
-	// otherwise.
+	// the position generation, for sensor.counters (countersKey); the
+	// request's hash, for a re-arm's sensor.redial-granted (Health.Record);
+	// empty otherwise.
 	Key     string            `json:"key,omitempty"`
 	Merged  uint64            `json:"merged"`
 	Details map[string]string `json:"details,omitempty"`
@@ -204,6 +205,9 @@ func (p *Pool) waiting(name, key string) bool {
 	_, ok := p.held[(&HeldEvent{Name: name, Key: key}).id()]
 	return ok
 }
+
+// withdraw removes the waiting event of name and key (Health.Record).
+func (p *Pool) withdraw(name, key string) { delete(p.held, (&HeldEvent{Name: name, Key: key}).id()) }
 
 // fits reports whether an event of name may be written at now.
 func (p *Pool) fits(name string, now time.Duration) bool {

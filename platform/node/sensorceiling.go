@@ -42,6 +42,10 @@ const (
 // platform class would hold quota less collection's need or more after it.
 var errPastCeiling = errors.New("node: the platform class is at the sensor's ceiling, so the sensor's health event is held")
 
+// ceilingOff is a test seam, false in the node: the ceiling removed (section
+// 1.9 item 8's control 1), for F1's dial leg (P4-4-DE PR 6c-2).
+var ceilingOff bool
+
 // PlatformFloor is collection's need over the outage, C, and the sensor's
 // share, S, in bytes (section 1.9 item 5): C = R x 2 x 4,096 x H, where R
 // is the schedule's runs an hour and H the sensor's outage_hours, and S =
@@ -107,7 +111,7 @@ func (r *Runtime) sensorHealth(ctx context.Context, he event.Health) (c5.Key, er
 		return c5.Key{}, err
 	}
 	col, _ := r.cfg.PlatformFloor()
-	if !ceilingFits(used, rec.Bytes(), r.cfg.Store.Quotas[string(c5.ClassPlatform)], col) {
+	if !ceilingFits(used, rec.Bytes(), r.cfg.Store.Quotas[string(c5.ClassPlatform)], col) && !ceilingOff {
 		r.sensorHeld.Add(1)
 		return c5.Key{}, errPastCeiling
 	}

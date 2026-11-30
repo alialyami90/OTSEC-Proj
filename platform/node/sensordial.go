@@ -77,6 +77,20 @@ type sensorDial struct {
 var dialAnyState, dialEntryUnchecked, dialPositionUnchecked, dialAddrAtDialOff, dialNoKeyCheck bool
 var dialStateUnchecked, dialRevokedUnchecked, dialEntryAddrOnly bool
 
+// Test seams of P4-4-DE PR 6c-2, each false in the node: dialLimitUnchecked
+// dials without SL-30's count (RunFile.BeforeDial); dialLimitNoAlarm raises
+// no sensor-dial-limit; dialCountWithEntry begins the pair's count afresh
+// at each dialer made, as a count kept with the entry does (SL-T23 (j));
+// dialUnlistedAsNew lists the entry's pair at no dial when the run file
+// does not list it, as a new node's file reads (V-9's re-arm leg);
+// dialUnderFile dials on sensors.json before a fold has read the audit
+// stream (TestSensorUnreadAtStartDialsNothing); dialDBExistsLive takes a
+// readable sensor database with no enrolment for a live enrolment of
+// generation 1 at the entry (SL-T23 (r) case 3); dialOtherKey dials with
+// the test's ctlKey whether or not the link key has loaded (NK-4).
+var dialLimitUnchecked, dialLimitNoAlarm, dialCountWithEntry, dialUnlistedAsNew bool
+var dialUnderFile, dialDBExistsLive, dialOtherKey bool
+
 // decideKeepsTarget is a test seam, false in the node: a revocation or an
 // enrolment decided leaves the dialer's target set until the next full step
 // (D3's B1 on #830). failKeepsDials, false too, is a sensor-failed that
@@ -142,13 +156,18 @@ func (r *Runtime) dialTarget(ctx context.Context, id string, sd *sensorDial) (*s
 	st := m.sstate
 	// unknownFor holds byRecord; for any other cause it holds only with no
 	// enrolment of id, which the check below refuses too.
-	if !dialAnyState && (st == nil || !st.loaded || !st.read || st.unknownFor(id)) {
+	if !dialAnyState && (st == nil || !st.loaded || !st.read && !dialUnderFile || st.unknownFor(id)) {
 		return nil, "the sensor state is not read, or is unknown"
 	}
 	if st == nil {
 		return nil, "the sensor state is not read"
 	}
 	e := st.file.Sensors[id]
+	if e == nil && dialDBExistsLive {
+		if l := m.slinks[id]; l != nil && l.PositionRead(ctx) == nil {
+			return &sensorlink.DialTarget{SensorID: id, Generation: 1, Addr: sd.addr, Pin: sd.pin}, ""
+		}
+	}
 	if e == nil {
 		return nil, "no enrolment"
 	}
@@ -200,11 +219,16 @@ func (st *sensorState) dialLive(id string, e *sensorEnrolment) bool {
 func (r *Runtime) startDialer(id string, sd *sensorDial) {
 	m := r.smgr
 	key := m.linkKey
-	if dialNoKeyCheck && key == nil {
+	if dialNoKeyCheck && key == nil || dialOtherKey {
 		key = sd.ctlKey
 	}
 	if sd.d != nil || key == nil || sd.serve == nil {
 		return
+	}
+	if sd.file != nil && (dialCountWithEntry || dialUnlistedAsNew) {
+		if _, listed, _ := sd.file.Dials(sd.addr, sd.pin); dialCountWithEntry || !listed {
+			_ = sd.file.RearmGrant(m.dialCtx, id, sd.addr, sd.pin)
+		}
 	}
 	d, err := sensorlink.NewDialer(sensorlink.DialConfig{Key: key, Target: &sd.target, BeforeDial: r.beforeDial(id, sd),
 		Serve: sd.serve, Link: m.slinks[id], Sleep: sd.sleep})
@@ -234,11 +258,14 @@ func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context
 		if sd.file == nil || l == nil {
 			return errors.New("node: no run file or no link for the sensor")
 		}
+		if dialLimitUnchecked {
+			return nil
+		}
 		err := sd.file.BeforeDial(ctx, l, t)
 		switch {
 		case err == nil:
 			sd.limit.Store(false)
-		case sd.limit.CompareAndSwap(false, true):
+		case sd.limit.CompareAndSwap(false, true) && !dialLimitNoAlarm:
 			r.opt.Status.Raise("", sensorlink.AlarmDialLimit, fmt.Sprintf("sensor %s: no dial to %s until an administrator re-arms it: %v", id, t.Addr, err))
 		}
 		return err
@@ -252,17 +279,21 @@ func (r *Runtime) beforeDial(id string, sd *sensorDial) func(ctx context.Context
 // and pin equal the live enrolment of the sensor, in this order: the
 // file's hash spent in sensorrun.json, written and synced; then a
 // sensor.redial-granted health event naming the hash and the claimed
-// person, written or held durably; then the grant; then the file removed.
-// A crash between the spend and the grant leaves the act spent with no
-// grant, which fails safe: a person acts again. It writes no audit record
-// (C8-7).
+// person, written or held durably, past the platform ceiling too; then the
+// grant; then the file removed. A record neither written nor held grants
+// nothing and is withdrawn, so no later write names a grant that was not
+// made (sensorlink's Health.Record; D1's ruling on #833). A grant whose own
+// file write fails stands in memory, and the next dial's count write
+// carries it before that dial, so it is not refused. A crash between the
+// spend and the grant leaves the act spent with no grant, which fails
+// safe: a person acts again. It writes no audit record (C8-7).
 
 // RedialRequestSchema is the re-arm request file's schema, the node's own.
 const RedialRequestSchema = "otsec.node-sensor-redial/0.1"
 
 // AlarmSensorRedialRefused: a re-arm request was refused: spent before,
-// older than the spent set or malformed, or its record or grant was not
-// written.
+// older than the spent set or malformed, or its record neither written
+// nor held.
 const AlarmSensorRedialRefused = "sensor-redial-refused"
 
 // redialRequest is a re-arm request file. At is its own time (RFC 3339,
@@ -279,6 +310,15 @@ type redialRequest struct {
 // compare the request's address and pin with the live enrolment.
 // rearmStateOnly, false too, takes an enrolment as live on its state alone.
 var rearmNoCompare, rearmStateOnly bool
+
+// Test seams of SL-T23 (l)'s node cases (P4-4-DE PR 6c-2), each false in
+// the node: rearmUnspent grants without spending the request's hash, so
+// the act put back grants again; rearmGrantBeforeRecord grants before the
+// record and writes none, as a kill between the grant and the record
+// leaves it; rearmHeldRefused grants only once the record is written, and
+// leaves a record that waits to be written later, as #833 at d4122c35 did
+// past the platform ceiling (D6's B2 on #833).
+var rearmUnspent, rearmGrantBeforeRecord, rearmHeldRefused bool
 
 // stepRearm reads admin_dir's re-arm requests and grants each one that
 // names sensor id's live enrolment. A request that names no live
@@ -329,7 +369,12 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 		}
 		sum := sha256.Sum256(bs)
 		hash := hex.EncodeToString(sum[:])
-		if err := sd.file.RearmSpend(ctx, hash, at); err != nil {
+		if rearmGrantBeforeRecord {
+			_ = os.Remove(path)
+			_ = sd.file.RearmGrant(ctx, id, addr, e.SensorSPKI)
+			continue
+		}
+		if err := sd.file.RearmSpend(ctx, hash, at); err != nil && !rearmUnspent {
 			if errors.Is(err, sensorlink.ErrRearmRefused) {
 				_ = os.Remove(path)
 			}
@@ -337,12 +382,25 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 			continue
 		}
 		_ = os.Remove(path) // spent: whatever follows, it grants nothing again
-		if err := sd.health.Event(ctx, sensorlink.EventRedialGranted, map[string]string{"request_sha256": hash, "claimed_by": q.By}); err != nil {
-			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its record was not written, so nothing is granted: %v", id, name, err))
+		details := map[string]string{"request_sha256": hash, "claimed_by": q.By}
+		record := func() error { return sd.health.Record(ctx, sensorlink.EventRedialGranted, hash, details) }
+		if rearmHeldRefused {
+			record = func() error {
+				err := sd.health.Event(ctx, sensorlink.EventRedialGranted, details)
+				for _, w := range sd.health.Status().Waiting {
+					if w.Name == sensorlink.EventRedialGranted {
+						return errors.Join(err, errors.New("node: the record waits, not written"))
+					}
+				}
+				return err
+			}
+		}
+		if err := record(); err != nil {
+			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its record is neither written nor held in sensorrun.json, so nothing is granted and the record is withdrawn: %v", id, name, err))
 			continue
 		}
 		if err := sd.file.RearmGrant(ctx, id, addr, e.SensorSPKI); err != nil {
-			r.raiseOnceSensor(AlarmSensorRedialRefused, fmt.Sprintf("sensor %s: re-arm request %s is spent and its grant was not written: %v", id, name, err))
+			r.raiseOnceSensor(sensorlink.AlarmStateNotDurable, fmt.Sprintf("sensor %s: re-arm request %s is granted, and its grant is in memory only: sensorrun.json was not written (%v); the next dial's count write carries it, before that dial", id, name, err))
 			continue
 		}
 		// The stretch of sensor-dial-limit ends at the next dial allowed

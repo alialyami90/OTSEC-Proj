@@ -903,11 +903,25 @@ func (l *Link) saveFirstCursor(ctx context.Context, n uint64) error {
 
 // PositionRead reports whether the sensor's database cursor was read and
 // parses (section 1.1, "When it dials"): the manager does not dial while
-// it is not.
+// it is not. A read that finds no position, where the link would take the
+// run file's copy, names that copy in status before any dial (fileCopy;
+// D3's N4 on #831).
 func (l *Link) PositionRead(ctx context.Context) error {
-	_, err := l.readCursor(ctx)
+	cur, err := l.readCursor(ctx)
+	if err == nil {
+		began := l.handedBegan()
+		if positionReadAtZero {
+			began = 0
+		}
+		l.fileCopy(cur, began)
+	}
 	return err
 }
+
+// positionReadAtZero is a test seam, false in the node: PositionRead reads
+// the copy at generation 0, whatever the handed enrolment's Began, so it
+// names a copy from below it (D6's N1 on #833).
+var positionReadAtZero bool
 
 // readCursor reads the position for RunFile.Start, nil when none.
 func (l *Link) readCursor(ctx context.Context) (*Cursor, error) {

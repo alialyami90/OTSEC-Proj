@@ -409,6 +409,14 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //   - with the database unreadable: the position unread, and status names
 //     nothing from the run file. Control: copyStartOnly, under which it
 //     does (D6's N1 on #831);
+//   - with the start's read of the new database failed, then a read that
+//     finds no position (the manager's PositionRead): status names the
+//     copy and its lost prior at that read, before any dial, and after a
+//     re-arm node-hello names it and run 3 closes as run-regressed; four
+//     more reads name the lost prior still once. Controls: status naming
+//     the copy only at a start (copyNamedAtStartOnly; D3's N4 on #831);
+//     the copy named again at each read (nameCopyUnguarded; D6's N2 on
+//     #833);
 //   - with the copy from generation 1 and the position begun at generation
 //     2 by a rekey: no taken, and the agent's run 1 is accepted as a new
 //     run. Control: a copy taken whatever its generation (copyAnyGen),
@@ -418,8 +426,11 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //     position began at as none (SL-R6), so the agent's run 1 is still
 //     accepted and the control fails on the taken alone;
 //     With the enrolment handed before the start, status names nothing
-//     from the run file either. Its second control: status naming the
-//     copy whatever its generation (copyStatusAnyGen; D6's N8 on #831);
+//     from the run file either, at the start or at the manager's
+//     PositionRead after it. Its second control: status naming the copy
+//     whatever its generation (copyStatusAnyGen; D6's N8 on #831); its
+//     third, PositionRead at generation 0 (positionReadAtZero; D6's N1 on
+//     #833);
 //   - an ordinary restart, the database kept: status names nothing from
 //     the run file. Control: any database read without error taken as
 //     holding no position (noPosAnyRead, D6's M14 and N9 on #831);
@@ -429,7 +440,7 @@ func (lr *limitRig) otherSensor(n uint64) *Link {
 //
 // In each, the hello's span opens a lost gap, and sensor-gap-undeclared is
 // raised once. The node half (the manager's re-arm, then the dial that
-// sends this hello) is P4-4-DE PR 6c-2's.
+// sends this hello) is platform/node's TestLostDatabaseHelloDialled.
 func TestLostDatabaseHello(t *testing.T) {
 	t.Run("a current run file", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
@@ -547,6 +558,41 @@ func TestLostDatabaseHello(t *testing.T) {
 			return nil
 		}, control{"copyStartOnly", []*bool{&copyStartOnly}})
 	})
+	t.Run("the start's read failed, then a read finds no position", func(t *testing.T) {
+		withControls(t, func(t *testing.T) error {
+			s := newSensorSide(t, nil)
+			lr := newLimitRig(t, s)
+			lr.enrol(true)
+			lr.helloAccepted(enrolment(), hello02())
+			lr.loseDatabase()
+			lr.cs.failRead = 1 // the start's read of the new database fails
+			lr.restartNode()
+			if err := lr.namesNothing("at the start"); err != nil {
+				t.Fatal(err) // the start read nothing: N1's rule
+			}
+			if err := lr.l.PositionRead(bg); err != nil {
+				t.Fatalf("the later read: %v", err)
+			}
+			if err := lr.namesLost("the later read, before any dial"); err != nil {
+				return err
+			}
+			for range 4 { // the manager reads the position at each step
+				if err := lr.l.PositionRead(bg); err != nil {
+					t.Fatalf("a later read: %v", err)
+				}
+			}
+			if pl := lr.h.Status().PossiblyLost; len(slices.DeleteFunc(slices.Clone(pl), func(s string) bool { return s != lostPrior })) != 1 {
+				return fmt.Errorf("after five reads: possibly lost %v, want %q once", pl, lostPrior)
+			}
+			if err := lr.file.RearmGrant(bg, testSensor, s.addr(), s.pin); err != nil {
+				t.Fatal(err)
+			}
+			if made, _ := lr.dials(1); made != 1 {
+				return fmt.Errorf("%d dials made after the re-arm, want 1", made)
+			}
+			return errors.Join(lr.namesLost("after the dial"), lr.refusesOlder("after the dial", enrolment()))
+		}, control{"copyNamedAtStartOnly", []*bool{&copyNamedAtStartOnly}}, control{"nameCopyUnguarded", []*bool{&nameCopyUnguarded}})
+	})
 	t.Run("the copy below the generation the position began at", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
 			s := newSensorSide(t, nil)
@@ -571,6 +617,12 @@ func TestLostDatabaseHello(t *testing.T) {
 			if err := lr.namesNothing("rekey"); err != nil {
 				return err
 			}
+			if err := lr.l.PositionRead(bg); err != nil { // the manager's first step
+				t.Fatal(err)
+			}
+			if err := lr.namesNothing("rekey, the manager's read"); err != nil {
+				return err
+			}
 			nh, err := lr.l.NodeHello(bg, en2)
 			if err != nil {
 				t.Fatal(err)
@@ -582,7 +634,8 @@ func TestLostDatabaseHello(t *testing.T) {
 				return fmt.Errorf("node-hello's taken %+v under a rekey, want none", nh.Taken)
 			}
 			return lr.lostHelloChecks("rekey")
-		}, control{"copyAnyGen", []*bool{&copyAnyGen}}, control{"copyStatusAnyGen", []*bool{&copyStatusAnyGen}})
+		}, control{"copyAnyGen", []*bool{&copyAnyGen}}, control{"copyStatusAnyGen", []*bool{&copyStatusAnyGen}},
+			control{"positionReadAtZero", []*bool{&positionReadAtZero}})
 	})
 	t.Run("an ordinary restart, the database kept", func(t *testing.T) {
 		withControls(t, func(t *testing.T) error {
@@ -686,4 +739,55 @@ func TestRunCopyWrites(t *testing.T) {
 			return copyIs(lr, "failed save")
 		}, control{"copyBeforeSave", []*bool{&copyBeforeSave}})
 	})
+}
+
+// TestRearmGrantWriteFails (D6's B4 on #833; section 1.1, "The re-arm"):
+// a re-arm whose record is written and whose RearmGrant write fails. The
+// grant stays in memory (the pair's count is 0); no dial is made while the
+// file's writes fail, since BeforeDial writes the grant with the dial's
+// count first; once a write succeeds, three dials follow and no more; and
+// the stream names the grant once, a grant that was made. Control: a
+// RearmGrant that puts the old count back when its write fails, as
+// RearmSpend does (rearmGrantRollback; D6's M-R2), under which the stream
+// names a grant that gives no dial.
+func TestRearmGrantWriteFails(t *testing.T) {
+	const hash = "7a1c2b3d"
+	withControls(t, func(t *testing.T) error {
+		s := newSensorSide(t, nil)
+		lr := newLimitRig(t, s)
+		lr.enrol(true)
+		if made, _ := lr.dials(4); made != DialsBeforeAnswer {
+			return fmt.Errorf("setup: %d dials, want %d", made, DialsBeforeAnswer)
+		}
+		if err := lr.file.RearmSpend(bg, hash, time.Now().UTC()); err != nil {
+			return fmt.Errorf("the spend: %v", err)
+		}
+		if err := lr.h.Record(bg, EventRedialGranted, hash, map[string]string{"request_sha256": hash, "claimed_by": "test-admin"}); err != nil {
+			return fmt.Errorf("the record: %v", err)
+		}
+		runFileFault = func() error { return errors.New("test: the disk is full") }
+		defer func() { runFileFault = nil }()
+		if err := lr.file.RearmGrant(bg, testSensor, s.addr(), s.pin); err == nil {
+			return errors.New("RearmGrant's write did not fail")
+		}
+		var errs []error // each check's failure, so a control's log names them all
+		if n, listed, _ := lr.file.Dials(s.addr(), s.pin); n != 0 || !listed {
+			errs = append(errs, fmt.Errorf("after the failed write the pair's count is %d (listed %v), want the grant in memory, 0", n, listed))
+		}
+		if made, _ := lr.dials(2); made != 0 {
+			errs = append(errs, fmt.Errorf("%d dials while the file's writes fail, want 0", made))
+		}
+		runFileFault = nil
+		made, _ := lr.dials(4)
+		granted := 0
+		for _, d := range lr.sink.of(EventRedialGranted) {
+			if d["request_sha256"] == hash {
+				granted++
+			}
+		}
+		if granted != 1 || made != DialsBeforeAnswer {
+			errs = append(errs, fmt.Errorf("the stream names %d grants, and the grant gave %d dials, want 1 and %d", granted, made, DialsBeforeAnswer))
+		}
+		return errors.Join(errs...)
+	}, control{"rearmGrantRollback", []*bool{&rearmGrantRollback}})
 }
