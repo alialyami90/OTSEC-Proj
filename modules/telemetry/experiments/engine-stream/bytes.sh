@@ -25,11 +25,21 @@
 #                                 difference is the stream's);
 #                               - control: stream.zeek and
 #                                 controls/drops-one-conn-row.zeek, which
-#                                 must fail the comparison.
+#                                 must fail the comparison, from engines
+#                                 that ran on every capture;
+#                               - broken: controls/fails-to-load.zeek, an
+#                                 engine that fails on every capture, which
+#                                 must not pass as a control that failed
+#                                 (D6's B1 on #849).
+#                               Every comparison is held to the set's
+#                               count in its committed hash file, and a
+#                               count one too high is a control too.
 #                               Appends compare.py's lines to WORK/bytes.md.
 #                               Exits 1 unless base and stream are equal on
-#                               every set, again equals base, and the
-#                               control fails.
+#                               every set, again equals base, the control
+#                               fails from engines that ran, and the
+#                               broken engine and the wrong count are
+#                               refused.
 #
 # -D seeds Zeek's random numbers with zero, so that connection uids are the
 # same from run to run; without it two runs of one configuration differ.
@@ -49,6 +59,21 @@ mkdir -p "$work"
 work=$(cd "$work" && pwd)
 sets="dnp3 prp-derived prp-pairs modbus fp hr23 resync"
 
+# Each set's committed hash file.
+hashes() {
+  case $1 in
+    dnp3) echo "$fx/dnp3/dnp3.sha256" ;;
+    prp-derived) echo "$fx/prp-derived.sha256" ;;
+    prp-pairs) echo "$fx/prp-pairs/prp-pairs.sha256" ;;
+    modbus) echo "$fx/modbus/modbus-moved-port.sha256" ;;
+    fp) echo "$fx/fp/fp.sha256" ;;
+    hr23) echo "$fx/hr23/hr23.sha256" ;;
+    resync) echo "$fx/resync/resync.sha256" ;;
+  esac
+}
+# The number of captures a set's hash file lists.
+count() { grep -c '\.pcap$' "$(hashes "$1")"; }
+
 # D6's builders import their sibling modules, so they run without -I.
 # The pcaps in DIR must be exactly the ones HASHES lists, at those hashes
 # (a hash file may also list a builder's label file).
@@ -64,21 +89,21 @@ if [ "$mode" = cases ]; then
   p=$work/pcaps
   rm -rf "$p"
   python3 -B "$gt/dnp3_cases.py" "$p/dnp3" > /dev/null
-  check "$p/dnp3" "$fx/dnp3/dnp3.sha256"
+  check "$p/dnp3" "$(hashes dnp3)"
   for f in dnp3-read dnp3-write dnp3-select-operate dnp3-malformed dnp3-digitalbond-part1 dnp3-digitalbond-part2 modbus modbus-digitalbond-part1 modbus-digitalbond-part2; do
     python3 -B "$gt/prp.py" "$cache/$f.pcap" "$p/prp-derived" > /dev/null
   done
-  check "$p/prp-derived" "$fx/prp-derived.sha256"
+  check "$p/prp-derived" "$(hashes prp-derived)"
   python3 -B "$gt/prp_pairs.py" "$p/prp-pairs" > /dev/null
-  check "$p/prp-pairs" "$fx/prp-pairs/prp-pairs.sha256"
+  check "$p/prp-pairs" "$(hashes prp-pairs)"
   python3 -B "$gt/movedport.py" "$cache/modbus.pcap" "$p/modbus" > /dev/null
-  check "$p/modbus" "$fx/modbus/modbus-moved-port.sha256"
+  check "$p/modbus" "$(hashes modbus)"
   python3 -B "$gt/fp_set.py" "$p/fp" > /dev/null
-  check "$p/fp" "$fx/fp/fp.sha256"
+  check "$p/fp" "$(hashes fp)"
   python3 -B "$gt/hr23_cases.py" "$p/hr23" > /dev/null
-  check "$p/hr23" "$fx/hr23/hr23.sha256"
+  check "$p/hr23" "$(hashes hr23)"
   python3 -B "$gt/resync_cases.py" "$p/resync" > /dev/null
-  check "$p/resync" "$fx/resync/resync.sha256"
+  check "$p/resync" "$(hashes resync)"
   for s in $sets; do echo "$s: $(ls "$p/$s"/*.pcap | wc -l) captures, checked against the committed hashes"; done
   exit 0
 fi
@@ -109,6 +134,7 @@ for s in $sets; do
 done
 arm again dnp3 "$@" & pids="$pids $!"
 arm control dnp3 "$@" /stream/stream.zeek /stream/controls/drops-one-conn-row.zeek & pids="$pids $!"
+arm broken dnp3 "$@" /stream/stream.zeek /stream/controls/fails-to-load.zeek & pids="$pids $!"
 rc=0
 for p in $pids; do wait "$p" || rc=1; done
 cat "$log".* >> "$log"
@@ -124,15 +150,22 @@ rc=0
   for s in $sets; do
     held=
     [ "$s" != hr23 ] || held=--held
-    python3 -I -B "$here/compare.py" "$o/$s" base stream "$s" $held || rc=1
+    python3 -I -B "$here/compare.py" "$o/$s" base stream "$s" --count "$(count "$s")" $held || rc=1
   done
-  python3 -I -B "$here/compare.py" "$o/dnp3" base again "dnp3 (determinism)" || rc=1
-  if python3 -I -B "$here/compare.py" "$o/dnp3" base control "dnp3 (control: must FAIL)"; then
-    echo "the control did not fail the comparison"
+  n=$(count dnp3)
+  python3 -I -B "$here/compare.py" "$o/dnp3" base again "dnp3 (determinism)" --count "$n" || rc=1
+  python3 -I -B "$here/compare.py" "$o/dnp3" base control "dnp3 (control: must differ, from engines that ran)" --count "$n" --expect-differ || rc=1
+  # The controls of the check itself: each must be refused.
+  if python3 -I -B "$here/compare.py" "$o/dnp3" base broken "dnp3 (an engine that fails on every capture: must be refused)" --count "$n" --expect-differ; then
+    echo "an engine that failed on every capture passed as a control that failed"
+    rc=1
+  fi
+  if python3 -I -B "$here/compare.py" "$o/dnp3" base stream "dnp3 (the hash file's count plus one: must be refused)" --count $((n + 1)); then
+    echo "a set short of its hash file's count passed"
     rc=1
   fi
   echo
-  [ "$rc" = 0 ] && echo "$name: byte-equal on every set, and the control fails: PASS" || echo "$name: FAIL"
+  [ "$rc" = 0 ] && echo "$name: byte-equal on every set, and the controls fail: PASS" || echo "$name: FAIL"
   echo
 } | tee -a "$work/bytes.md"
-grep -q "^$name: byte-equal on every set, and the control fails: PASS$" "$work/bytes.md"
+grep -q "^$name: byte-equal on every set, and the controls fail: PASS$" "$work/bytes.md"

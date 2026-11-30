@@ -75,3 +75,34 @@ def test_a_time_elsewhere_is_not_masked(tmp_path):
     run(tmp_path, "base", dict(BASE, **{"conn.log": b'{"ts":1.5}\n'}))
     run(tmp_path, "stream", dict(BASE, **{"conn.log": b'{"ts":2.5}\n'}))
     assert compare.main(str(tmp_path / "out"), "base", "stream", "t", False) == 1
+
+
+def test_a_capture_neither_arm_ran_fails_the_count(tmp_path):
+    run(tmp_path, "base", BASE)
+    run(tmp_path, "stream", BASE)
+    out = str(tmp_path / "out")
+    assert compare.main(out, "base", "stream", "t", False, count=1) == 0
+    assert compare.main(out, "base", "stream", "t", False, count=2) == 1
+
+
+def control(tmp_path, other, count=1):
+    run(tmp_path, "base", BASE)
+    run(tmp_path, "control", other)
+    return compare.main(str(tmp_path / "out"), "base", "control", "t", False, count=count, expect_differ=True)
+
+
+def test_a_control_that_ran_and_differs_passes(tmp_path):
+    assert control(tmp_path, dict(BASE, **{"conn.log": b""})) == 0
+
+
+def test_a_control_whose_engine_failed_is_not_a_failed_control(tmp_path, capsys):
+    assert control(tmp_path, {"exit-code": b"1\n", "zeek.stderr": b"error\n"}) == 1
+    assert "1 not run" in capsys.readouterr().out
+
+
+def test_a_control_that_changes_nothing_fails(tmp_path):
+    assert control(tmp_path, BASE) == 1
+
+
+def test_a_control_short_of_the_count_fails(tmp_path):
+    assert control(tmp_path, dict(BASE, **{"conn.log": b""}), count=2) == 1

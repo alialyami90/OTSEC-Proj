@@ -1,15 +1,23 @@
 """P4-4-SB-S1's byte-equal test (D4): the counted scripts' logs with and
 without stream.zeek.
 
-Usage: compare.py OUT A B LABEL [--held]
+Usage: compare.py OUT A B LABEL --count N [--held] [--expect-differ]
 
 OUT holds in-container.sh's folders, OUT/<capture>/<config>/. For every
 capture, configurations A and B must both have exit code 0, the same set of
 files other than zeek.stderr (which also carries the stream, and the
 engine's own messages), and each such file byte for byte equal. A capture
 whose engine did not exit 0 under either configuration is not judged and
-fails the test, and so does a set with no log file at all. Exit 0 only when
-every capture is equal.
+fails the test, and so does a set with no log file at all. OUT must hold
+exactly N captures, the count of the set's committed hash file, and each
+must have both configurations: a capture that neither arm ran fails the
+test (D6's N1 on #849). Exit 0 only when every capture is equal.
+
+With --expect-differ (the controls, D6's B1 on #849), the comparison must
+show a difference made by an engine that ran: exit 0 only when OUT holds N
+captures, every capture ran to exit 0 under both configurations, there are
+log files, and at least one capture differs. A control whose engine failed
+on any capture is not a control that failed: it exits 1.
 
 One exception, packet_filter.log: Zeek's base scripts write its one row at
 start with the wall clock as its time, so two runs of one configuration
@@ -22,6 +30,7 @@ names no capture and no file: counts only. Otherwise it names each capture
 that differs, with the first file that does.
 """
 
+import argparse
 import os
 import re
 import sys
@@ -39,8 +48,8 @@ def read(p):
         return f.read()
 
 
-def main(out, a, b, label, held):
-    caps = sorted(os.listdir(out))
+def main(out, a, b, label, held, count=None, expect_differ=False):
+    caps = sorted(os.listdir(out)) if os.path.isdir(out) else []
     equal, differ, not_run, logs, size = 0, [], 0, 0, 0
     for c in caps:
         da, db = os.path.join(out, c, a), os.path.join(out, c, b)
@@ -69,9 +78,17 @@ def main(out, a, b, label, held):
             equal += 1
         else:
             differ.append((c, first))
-    ok = not differ and not not_run and logs > 0 and equal == len(caps)
-    line = (f"{label}: {a} against {b}: {len(caps)} captures, {equal} byte-equal, {len(differ)} differ, "
-            f"{not_run} not run; {logs} log files, {size} bytes compared: {'PASS' if ok else 'FAIL'}")
+    counted = count is None or len(caps) == count
+    want = "" if count is None else f" of {count} in the hash file"
+    if expect_differ:
+        ok = counted and not not_run and logs > 0 and len(differ) > 0
+        verdict = "differs, from engines that ran: the control fails as it must" if ok else \
+            "NOT a control that failed (an engine did not run, a capture is missing, or nothing differs)"
+    else:
+        ok = counted and not differ and not not_run and logs > 0 and equal == len(caps)
+        verdict = "PASS" if ok else "FAIL"
+    line = (f"{label}: {a} against {b}: {len(caps)} captures{want}, {equal} byte-equal, {len(differ)} differ, "
+            f"{not_run} not run; {logs} log files, {size} bytes compared: {verdict}")
     if differ and not held:
         line += " (" + "; ".join(f"{c}: {n}" for c, n in differ) + ")"
     print(line)
@@ -79,7 +96,13 @@ def main(out, a, b, label, held):
 
 
 if __name__ == "__main__":
-    args = [x for x in sys.argv[1:] if x != "--held"]
-    if len(args) != 4:
-        sys.exit(__doc__)
-    sys.exit(main(*args, held="--held" in sys.argv[1:]))
+    p = argparse.ArgumentParser(usage=__doc__)
+    p.add_argument("out")
+    p.add_argument("a")
+    p.add_argument("b")
+    p.add_argument("label")
+    p.add_argument("--count", type=int, required=True)
+    p.add_argument("--held", action="store_true")
+    p.add_argument("--expect-differ", action="store_true")
+    x = p.parse_args()
+    sys.exit(main(x.out, x.a, x.b, x.label, x.held, x.count, x.expect_differ))

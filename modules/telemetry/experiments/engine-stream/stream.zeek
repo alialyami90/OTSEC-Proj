@@ -8,7 +8,9 @@
 ##! - "start": a connection's first frame (new_connection), with its uid, its
 ##!   five-tuple, the first frame's time and the VLAN Zeek recorded;
 ##! - "log": every record written to any log stream, as Log::write passes it,
-##!   with the stream's ID and path;
+##!   with the stream's ID and path. "rec" holds the record's loggable (&log)
+##!   fields only, to_json(rec, T), nested as the record is (a conn_id is an
+##!   object, a port is {"port":N,"proto":P}); the log writer flattens them;
 ##! - "done": zeek_done, the marker of a clean end.
 ##! It names no port, address or capture, and writes no file.
 
@@ -56,7 +58,7 @@ hook Log::log_stream_policy(rec: any, id: Log::ID) &priority=-1000
 	local path = "";
 	if ( id in Log::active_streams && Log::active_streams[id]?$path )
 		path = Log::active_streams[id]$path;
-	print out, fmt("{\"kind\":\"log\",\"stream\":%s,\"path\":%s,\"rec\":%s}", to_json(cat(id)), to_json(path), to_json(rec));
+	print out, fmt("{\"kind\":\"log\",\"stream\":%s,\"path\":%s,\"rec\":%s}", to_json(cat(id)), to_json(path), to_json(rec, T));
 	}
 
 event zeek_done() &priority=-1000
