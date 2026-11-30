@@ -351,13 +351,17 @@ def stream_check(a, cap, rc, s):
             k = row_diff(rec, row)
             if k is not None:
                 s["content_bad"].append(f"{cap}: {f} field {k}")
+                s["fields"][f"{f[:-4]}.{k}"] = s["fields"].get(f"{f[:-4]}.{k}", 0) + 1
+                if len(s["examples"]) < 3:
+                    s["examples"].append(f"{f} {k}: stream {json.dumps(flat(rec).get(k))}, log {json.dumps(row.get(k))}")
             if s["pair"] is None:
                 s["pair"] = (rec, row)
 
 
 def new_stats():
     return {"caps": 0, "lines": 0, "longest": 0, "not_utf8": 0, "not_obj": 0, "unknown": 0, "rows": 0,
-            "done_bad": [], "count_bad": [], "content_bad": [], "paths": set(), "pair": None}
+            "done_bad": [], "count_bad": [], "content_bad": [], "paths": set(), "pair": None,
+            "fields": {}, "examples": []}
 
 
 def summary(s):
@@ -367,7 +371,9 @@ def summary(s):
             f"{s['unknown']} not a known kind with its keys, longest {s['longest']} bytes; done not exactly once "
             f"and last in {few(s['done_bad'])}; log files whose row count differs from the stream's: "
             f"{few(s['count_bad'])}; of {s['rows']} rows compared field by field (the stream's rec flattened), "
-            f"rows that differ: {few(s['content_bad'])}; logs written: {', '.join(sorted(s['paths']))}")
+            f"rows that differ: {few(s['content_bad'])}; first field that differs, by log and field: "
+            f"{', '.join(f'{k} {v}' for k, v in sorted(s['fields'].items())) or 'none'}; examples: "
+            f"{'; '.join(s['examples']) or 'none'}; logs written: {', '.join(sorted(s['paths']))}")
 
 
 def arm_lines(work, image, pcaps, rows):
