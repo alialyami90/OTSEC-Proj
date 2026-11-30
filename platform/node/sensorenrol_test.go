@@ -708,6 +708,20 @@ func slLegs(t *testing.T) []struct {
 	}
 }
 
+// slControls are an address leg's controls: the check removed, and the
+// comparison without Unmap (mapped) or of endpoints' hosts alone (obs) where
+// the leg's form needs it.
+func slControls(mapped, obs bool) map[string]*bool {
+	c := map[string]*bool{"addrCheckOff": &addrCheckOff}
+	if mapped {
+		c["addrNoUnmap"] = &addrNoUnmap
+	}
+	if obs {
+		c["addrHostsOnly"] = &addrHostsOnly
+	}
+	return c
+}
+
 // TestSensorAddressNotAsset (SL-9, D4-108 item 4; D2's set): at enrolment,
 // each leg's request is denied (asset_address) and nothing is applied; at
 // load, an enrolment held whose address an asset declares raises
@@ -715,7 +729,8 @@ func slLegs(t *testing.T) []struct {
 // the check removed, under which each leg is applied (or nothing is
 // alarmed); a check of endpoints' hosts alone, which misses the
 // observation; a comparison without Unmap, which misses the mapped and
-// zoned forms.
+// zoned forms. The check runs once per leg, and each control on a fresh node
+// of its own (withControlsNode; D6's O1.1 on #809).
 func TestSensorAddressNotAsset(t *testing.T) {
 	for _, l := range slLegs(t) {
 		t.Run("enrolment: "+l.name, func(t *testing.T) {
@@ -731,13 +746,7 @@ func TestSensorAddressNotAsset(t *testing.T) {
 				}
 				return nil
 			}
-			withControl(t, "addrCheckOff", &addrCheckOff, run)
-			if l.mapped {
-				withControl(t, "addrNoUnmap", &addrNoUnmap, run)
-			}
-			if l.obs {
-				withControl(t, "addrHostsOnly", &addrHostsOnly, run)
-			}
+			withControlsNode(t, run, slControls(l.mapped, l.obs))
 		})
 	}
 	for _, l := range slLegs(t) {
@@ -757,13 +766,7 @@ func TestSensorAddressNotAsset(t *testing.T) {
 				}
 				return nil
 			}
-			withControl(t, "addrCheckOff", &addrCheckOff, run)
-			if l.mapped {
-				withControl(t, "addrNoUnmap", &addrNoUnmap, run)
-			}
-			if l.obs {
-				withControl(t, "addrHostsOnly", &addrHostsOnly, run)
-			}
+			withControlsNode(t, run, slControls(l.mapped, l.obs))
 		})
 	}
 }
