@@ -3585,12 +3585,15 @@ The briefs below carry the exclusions listed under "After D4-140".
   - **A build with both tags fails to compile `platform/node`** (W0-2).
   - **An AST check on index writes to `nodeActKinds` and `relayKinds`** (K5).
   - **B2's static check:** the extended `TestSensorSeamsUnsetInProduct` classes, as 7294588545 §1.2 lists them.
-  - **C1:** `go list` without tags shows the tagged file omitted, on every PR.
+  - **C1 (a):** the tagged file's build line is parsed and must equal `otsec_rig && !otsec_testclock`, and its stub's must equal `!otsec_rig`, in the shape of `TestC6TestClockFilesAreTagged`.
+  - **C1 (b):** `go list -f '{{.GoFiles}}' ./platform/node` without tags omits the tagged file, for each target of `docs/release.md` §1, on every PR. *Control:* with `-tags otsec_rig`, it lists the file.
+  - **C2:** an AST check finds in the tagged file no `init`, no package-level variable, and exported functions exactly the PR's list, all with one name prefix. A test that makes the admission undoes it, and does not run in parallel with other tests. *Control:* a copy with an `init` that widens `relayKinds` is found.
+  - **C6:** `TestSensorSeamsUnsetInProduct`'s exemption names the one tagged path and its build line, and holds only while C1 (a) passes. *Controls:* the same lines in an untagged copy are found, and the tagged file with its build line removed fails.
   - **C3:** `go version -m` is read for `-tags`, with a control build that sets the tag through `GOFLAGS`. That read runs again at PR 8, R3 and release.
   - **C4:** `otsec_rig` appears in a workflow only with `go vet`, `go test` or `go test -c`, never with `go build` or `go install`. *Control:* a `go build -tags otsec_rig` line is found.
   - **C5's step** passes on both operating systems.
   - **D6's `relayKinds` probe** is re-run on W0's head.
-  - **F-027's greps** give the same product lines on `main` and the head, outside the one tagged path, which is exempt by name only while C1 passes (C6).
+  - **F-027's greps** give the same product lines on `main` and the head, outside the one tagged path, which is exempt by its path and build line only while C1 (a) passes (C6).
 - **Owed:**
   - **P2 and P3,** one tagged D6 test in `tests/security/`, written by a named D6 instance on W0's branch or a paired PR. P1 is a scratch probe under D4-109 item 4.
   - **R2a's legs.** D6 runs them on this harness and builds G2's mechanical `not-counted` marking, with its control.

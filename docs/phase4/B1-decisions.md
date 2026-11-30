@@ -3771,19 +3771,20 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
         - It carries the act hand-off for both kinds, `node.sensor_enrol` and `node.sensor_revoke`, and the dial wiring that a real enrolment needs on the test-built node (D6's B1, option (i)).
         - The act enters through `applyAdminPart`'s common guards by D3's option (α): one guarded call, `if sensorRigBuild { … }`, in `applyAdminPart`'s kind switch in `admin_actions.go`. That is the only untagged line W0 adds outside `cmd/otsec`. Its stub file's build line is `!otsec_rig`, so a build with both tags fails to compile `platform/node`. W0-2's control shows that it fails.
         - The file imports neither `crypto/tls` nor `crypto/x509`. It builds no `tls.Config`, and holds no key, pin or certificate (D3 §4 item 4).
-        - It acts only when called (C2): no `init`, no package variable, and the exact list of exports.
+        - It acts only when called (C2). An AST check finds no `init`, no package-level variable, and exported functions exactly the PR's list, all with one name prefix. The admission is made by a call before the node starts. A test that makes the admission undoes it, and does not run in parallel with other tests. *Control:* a copy with an `init` that widens `relayKinds` is found.
      2. **The controls** (D6's B1 (i), D3's K1 and K2):
         - **The positive control** ends in a succeeded `sensor.enrolled` written by `decideEnrol`, and then a dial.
         - **Refusals for the collector's four checks:** a bad signature, another node's binding, an expired window and a spent nonce. Each asserts the collector's numbered refusal, not only that no sensor enrolled. The same four apply to `node.sensor_revoke`.
         - **The act's five non-acting controls:** a refused reply, an unnamed one, one with other bytes, a tainted one, and a kind mismatch.
         - **An AST check** on index writes to `nodeActKinds` and `relayKinds` (K5).
      3. **The proof that it never reaches a product binary** (C1, C3 to C6; D3's K3):
-        - C1: `go list` without tags shows the file omitted on every PR, with its control.
+        - C1 (a): the tagged file's build line is parsed and must equal `otsec_rig && !otsec_testclock`, and its stub's must equal `!otsec_rig`, in the shape of `TestC6TestClockFilesAreTagged`.
+        - C1 (b): `go list -f '{{.GoFiles}}' ./platform/node` without tags omits the file, for each target of `docs/release.md` §1, on every PR. *Control:* with `-tags otsec_rig`, it lists the file.
         - C3: `go version -m` is read for `-tags` per binary at PR 8, R3 and release. A control build sets the tag through `GOFLAGS` and shows that it is recorded. The release build sets `GOFLAGS` to empty (D3).
         - C3's `nm` half is dropped as vacuous (D1's 7295209685 item 1.3), and so is the seam report (D6's B2).
         - C4: `otsec_rig` appears in a workflow only with `go vet`, `go test` or `go test -c`, never with `go build` or `go install`. Its control is a `go build -tags otsec_rig` line, which is found.
         - C5: one `ci.yml` step compiles and runs the tagged code on both operating systems.
-        - C6, and **D1's merge check:** `git grep` does not read build tags. So F-027's greps, and the `relayKinds` and `ServeSensor(` lines, exempt the one tagged path by name, and only while C1's check passes. Every other line is unchanged.
+        - C6, and **D1's merge check:** `git grep` does not read build tags, and `TestSensorSeamsUnsetInProduct` globs every non-test file whatever its tags. So that test's exemption, and F-027's greps (`ServeSensor(`, `sdials`, `slinks`, and the `relayKinds` lines), exempt the one tagged path by its path and its build line, and only while C1 (a) passes. Every other line is unchanged. *Controls:* the same lines in an untagged copy are found, and the tagged file with its build line removed fails.
      4. **B2's static check,** which replaces the seam report:
         - the extended `TestSensorSeamsUnsetInProduct` classes: function variables declared with a value, and tunables that are not bools, in `platform/node`, `platform/sensorlink`, `platform/store` and the collector's packages, as 7294588545 §1.2 lists them;
         - the harness's start check.
