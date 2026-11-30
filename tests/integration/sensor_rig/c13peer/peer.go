@@ -248,27 +248,32 @@ func (p *Peer) handle(ctx context.Context, raw net.Conn) {
 		_ = raw.Close()
 		return
 	}
+	// The mutex guards counts and cursors only: every write and close is
+	// made after it is released.
 	p.mu.Lock()
-	if old := p.cur; old != nil {
+	old := p.cur
+	if old != nil {
 		p.closes["superseded"]++
-		p.cfg.Event(Event{"event": "close", "reason": "superseded"})
-		_ = old.Close()
 	}
 	p.cur = c
 	p.mu.Unlock()
+	if old != nil {
+		p.cfg.Event(Event{"event": "close", "reason": "superseded"})
+		_ = old.Close()
+	}
 	s := &session{p: p, c: c, ctx: ctx}
 	reason := s.serve()
+	ev := Event{"event": "close", "reason": reason, "sent_seq": s.sentSeq}
 	p.mu.Lock()
 	if p.cur == c {
 		p.cur = nil
 	}
+	if s.r != nil {
+		ev["run"], ev["trim"] = s.r.Counter, s.r.trim
+	}
 	p.mu.Unlock()
 	if reason != "" {
 		p.count(reason)
-	}
-	ev := Event{"event": "close", "reason": reason, "sent_seq": s.sentSeq}
-	if s.r != nil {
-		ev["run"], ev["trim"] = s.r.Counter, s.r.trim
 	}
 	p.cfg.Event(ev)
 	_ = c.Close()
@@ -284,6 +289,7 @@ type session struct {
 	sentSeq uint64
 	lastAck uint64
 	ticks   int
+	ahead   bool
 }
 
 type frame struct {
@@ -424,7 +430,7 @@ func (s *session) serve() string {
 	}
 	hello := s.offer(taken)
 	s.p.cfg.Event(Event{"event": "hello", "run": s.r.Counter, "first_seq": s.first, "newest_seq": s.r.newest(),
-		"prior": hello["prior"] != nil})
+		"prior": hello["prior"] != nil, "taken_ahead": s.ahead})
 	if s.p.cfg.Faults.BeforeHello {
 		if err := s.tick(); err != nil {
 			return ""
@@ -519,7 +525,7 @@ func (s *session) offer(taken map[string]string) map[string]any {
 		if named != nil {
 			if t := num(taken["seq"]); t > named.newest() {
 				p.takenAhead++ // not applied (CH-6, D3 B2)
-				p.cfg.Event(Event{"event": "taken-ahead", "run": named.Counter, "seq": t})
+				s.ahead = true
 			} else if t > named.trim {
 				named.trim = t
 			}
