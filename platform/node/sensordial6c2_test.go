@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1000,6 +1002,132 @@ func TestRedialGrantedUnderCeiling(t *testing.T) {
 			return fmt.Errorf("%d %s alarms, want 1", n, AlarmSensorRedialRefused)
 		}
 		return nil
+	})
+}
+
+// TestRearmCapSpent is SL-T23 (l)'s case with the sensor's health-event
+// cap spent (D1's ruling 7267677077 item 1 on #809; distinct from F1's
+// platform ceiling, TestRedialGrantedUnderCeiling): the pool's hour for
+// sensor.redial-granted spent, then a re-arm: its record waits in
+// sensorrun.json, held durably, and the first granted dial comes only
+// after it is there; three dials, then none. Control: a grant before the
+// record, with none written, as a kill between them leaves it
+// (rearmGrantBeforeRecord). Elevated.
+func TestRearmCapSpent(t *testing.T) {
+	withControl(t, "rearmGrantBeforeRecord", &rearmGrantBeforeRecord, func() error {
+		e, _ := newEnrolNodeAdmin(t)
+		d := newDialLink(t, e, newDialEnd(t, true))
+		d.enrol()
+		sensorStep(t, e.r)
+		if err := d.limitAt("three dials", 3); err != nil {
+			t.Fatal(err)
+		}
+		for i := range sensorlink.PoolPerName {
+			if err := d.sd.health.Event(bg, sensorlink.EventRedialGranted, map[string]string{"request_sha256": fmt.Sprint("spent-", i), "claimed_by": "test"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		written := len(d.sink.all())
+		req, err := json.Marshal(redialRequest{Schema: RedialRequestSchema, Address: d.s.addr().Addr().String(), Pin: d.s.pin,
+			At: time.Now().UTC().Format(time.RFC3339Nano), By: "test-admin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(req)
+		hash := hex.EncodeToString(sum[:])
+		var heldAtFirst atomic.Bool
+		d.s.onAccept = func() {
+			if d.s.n.Load() == 4 {
+				b, _ := os.ReadFile(d.path)
+				// The record held: the event's name and the request's hash
+				// in its details (the spent set names the hash too, so both).
+				heldAtFirst.Store(strings.Count(string(b), hash) >= 2 && strings.Contains(string(b), sensorlink.EventRedialGranted))
+			}
+		}
+		writeAdminBytes(t, e.nc, "sensor-redial-1.json", req)
+		sensorStep(t, e.r)
+		if err := d.limitAt("the re-arm's dials", 6); err != nil {
+			return err
+		}
+		if !heldAtFirst.Load() {
+			return errors.New("sensorrun.json did not hold the re-arm's record at the first granted dial")
+		}
+		if n := len(d.sink.all()); n != written {
+			return fmt.Errorf("%d health records written past the cap, want none", n-written)
+		}
+		return nil
+	})
+}
+
+// TestRearmPutBackAfterRestart is SL-T23 (l)'s case of the same act put
+// back with the node restarted (D1's ruling 7267677077 item 1 on #809):
+// three dials, a re-arm and its three, then the node restarted and the same
+// request file put back: no SYN, and sensor-redial-refused. Control: a
+// re-arm that is not spent before its dials (rearmUnspent): three more.
+// Elevated.
+func TestRearmPutBackAfterRestart(t *testing.T) {
+	withControl(t, "rearmUnspent", &rearmUnspent, func() error {
+		e, _ := newEnrolNodeAdmin(t)
+		d := newDialLink(t, e, newDialEnd(t, true))
+		d.enrol()
+		sensorStep(t, e.r)
+		if err := d.limitAt("three dials", 3); err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(redialRequest{Schema: RedialRequestSchema, Address: d.s.addr().Addr().String(), Pin: d.s.pin,
+			At: time.Now().UTC().Format(time.RFC3339Nano), By: "test-admin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeAdminBytes(t, e.nc, "sensor-redial-1.json", b)
+		sensorStep(t, e.r)
+		if err := d.limitAt("the re-arm's dials", 6); err != nil {
+			t.Fatal(err)
+		}
+		d.restartNode()
+		writeAdminBytes(t, e.nc, "sensor-redial-1.json", b) // the same act put back
+		sensorStep(t, e.r)
+		sensorStep(t, e.r)
+		if err := d.limitAt("the act put back after the restart", 6); err != nil {
+			return err
+		}
+		if n := countAlarms(e.st, AlarmSensorRedialRefused); n != 1 {
+			return fmt.Errorf("%d %s alarms, want 1", n, AlarmSensorRedialRefused)
+		}
+		return nil
+	})
+}
+
+// TestNoDialWithoutPositionCursor is TestNoDialWithoutPosition's cursor leg
+// (section 1.1, "When it dials"; D6's accepted survivor on #830, "the
+// manager's PositionRead check removed"): a sensor's database whose cursor
+// cannot be read: the manager holds the target nil, naming the position as
+// unread, with sensor-state-unread (cause position) standing, and no SYN.
+// SL-30's BeforeDial refuses the dial too, so the leg reads the manager's
+// own refusal. Control: the manager's check removed (dialPositionUnchecked),
+// under which the target is set and no cause-position alarm is raised.
+func TestNoDialWithoutPositionCursor(t *testing.T) {
+	withControl(t, "dialPositionUnchecked", &dialPositionUnchecked, func() error {
+		e := newEnrolNode(t, nil)
+		d := newDialLink(t, e, newDialEnd(t, false))
+		d.enrol()
+		e.r.Close()
+		d.cs.mu.Lock()
+		d.cs.readErr = true
+		d.cs.mu.Unlock()
+		e.start(t)
+		d.make()
+		sensorStep(t, e.r)
+		var tgt *sensorlink.DialTarget
+		var why string
+		heldManager(e.r, func() { tgt, why = d.sd.target.Load(), d.sd.why })
+		if tgt != nil || why != "the position is unread" {
+			return fmt.Errorf("the cursor unreadable: target %+v, reason %q; want none, the position unread", tgt, why)
+		}
+		if un := unreadAlarms(e); !strings.Contains(strings.Join(un, "\n"), "cause position: the sensor's cursor cannot be read") {
+			return fmt.Errorf("sensor-state-unread alarms %q, want one naming the cursor", un)
+		}
+		return d.quiet("the cursor unreadable", 0)
 	})
 }
 

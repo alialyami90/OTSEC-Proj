@@ -34,11 +34,17 @@ type memCursor struct {
 	mu   sync.Mutex
 	b    []byte
 	fail int
+	// readErr, when set, fails every read, as a database whose cursor
+	// cannot be read does.
+	readErr bool
 }
 
 func (c *memCursor) SourceCursor(context.Context) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.readErr {
+		return nil, errors.New("test: the sensor database's cursor cannot be read")
+	}
 	return slices.Clone(c.b), nil
 }
 

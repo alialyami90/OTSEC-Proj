@@ -307,6 +307,13 @@ type redialRequest struct {
 // rearmStateOnly, false too, takes an enrolment as live on its state alone.
 var rearmNoCompare, rearmStateOnly bool
 
+// Test seams of SL-T23 (l)'s node cases (P4-4-DE PR 6c-2), each false in
+// the node: rearmUnspent grants without spending the request's hash, so
+// the act put back grants again; rearmGrantBeforeRecord grants before the
+// record and writes none, as a kill between the grant and the record
+// leaves it.
+var rearmUnspent, rearmGrantBeforeRecord bool
+
 // stepRearm reads admin_dir's re-arm requests and grants each one that
 // names sensor id's live enrolment. A request that names no live
 // enrolment of this sensor is left for another, or for none.
@@ -356,7 +363,12 @@ func (r *Runtime) stepRearm(ctx context.Context, id string, sd *sensorDial) {
 		}
 		sum := sha256.Sum256(bs)
 		hash := hex.EncodeToString(sum[:])
-		if err := sd.file.RearmSpend(ctx, hash, at); err != nil {
+		if rearmGrantBeforeRecord {
+			_ = os.Remove(path)
+			_ = sd.file.RearmGrant(ctx, id, addr, e.SensorSPKI)
+			continue
+		}
+		if err := sd.file.RearmSpend(ctx, hash, at); err != nil && !rearmUnspent {
 			if errors.Is(err, sensorlink.ErrRearmRefused) {
 				_ = os.Remove(path)
 			}
