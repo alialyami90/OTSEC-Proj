@@ -3726,10 +3726,10 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
        - every check run completed, and none failed, was cancelled or timed out;
        - each expected name has a `success` posted by GitHub Actions, the twenty `integration-long` legs included;
        - no path of the c2 or GT-PCAP workflows is touched;
-       - F-027's greps give the same product lines on `main` and the head: 9 `NewDialer`, `ServeSensor` and `Serve` lines, 4 `relayKinds` lines, and no caller of `Confine`.
+       - F-027's greps give the same product lines on `main` and the head: 9 `NewDialer`, `ServeSensor` and `Serve` lines, and 4 `relayKinds` lines.
      1. **What it is.** C8-5's exemption for `run_forked` (D4-139 item 2), the cap not latching before the start, the hold carried across starts, and the twelve legs. A future-dated `refused_hold` time, and a future-dated stored `refused` time, are each taken as now and written back as now (D1's ruling 7292801040).
      2. **Two review rounds.**
-        - On `e21a3c48`, D3 found N1 (the same clamp missing on `main`) and D6 found B1 (legs 8 and 9 ran with the start hold already cleared, so the real mutant could not fail them).
+        - On `e21a3c48`, D3 found B1 (a future-dated `refused_hold` could stretch the hold) and N1 (the same clamp missing for stored `refused` times, on `main`), and D6 found B1 (legs 8 and 9 ran with the start hold already cleared, so the real mutant could not fail them).
         - On `f2e1ed63`, D6 (7293790482) and D3 (7293831937) accept. Leg 8's control is the real M1, through the exported seam `sensorlink.StartHoldForked`. `TestSensorSeamsUnsetInProduct` lists it, and D6's scratch product writes of it were caught.
      3. **Recorded for PR 8** (ruling 7292801040 item 6): no refusal is written before `RunFile.Start`, and the live enrolment is handed over with `SetEnrolment`, never `Enrol`. D3 takes D5's proposed C8-5 sentence into `D3-sensor-link.md` in its next records PR on that note. It is not a condition of the merge.
      4. **The Windows stop rule at `f2e1ed63`** (D4-137 item 2.3.2; D1's 7294591973). Each shard's median is taken over three real executions in run 46522320447:
@@ -3759,7 +3759,8 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   3. SL-T13 (d)'s audit leg over the real link runs on PR 8's head: more than an hour, with at least two restarts (D3's N4 on #847). It is not R2a's "rig half" (D5's N3).
 - **3. INT-D4b's order** (D4-112 item 4; D1's 7294242785 item 2; D4's 7294532830).
   - D4 confirms that INT-D4b has no technical dependency on HR-23's or HR-25's counted run, or on their results. The order came from D4's queue only.
-  - **INT-D4b waits only on G4 and on D4 being free.** PR 8 therefore does not wait on the owner, as D4-140 items 1.2 and 6 state.
+  - **INT-D4b waits only on G4 and on D4 being free.** This supersedes D4-112 item 4's "INT-D4b waits for G4 and for that work", and D4-113 item 4's restatement of it. PR 8 therefore does not wait on the owner, as D4-140 items 1.2 and 6 state.
+  - D4-140 item 6's count before the gate gains 6d, INT-D4b and INT-D5b.
   - G4's proposal is not drafted, and all its inputs are on `main`. It is D4's next item after #849, ahead of P4-4-C13-04-DRAFT.
   - v2's count before the gate also omitted INT-D4b and INT-D5b (D5's note on #847). PR 8 waits on INT-D5b and on 6d.
   - D5 holds no reliability objection to D4-140 item 1.2 (7294229346).
@@ -3776,6 +3777,14 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
        - `go version -m`'s `-tags` read per binary at PR 8, R3 and release, with a `GOFLAGS` control build.
 
        D5's `nm` check and the seam report are dropped.
+     - **What it supersedes, and what it adopts.** It supersedes D4-140 item 1.3's seam, which "bypasses only the relay hop", and that item's two controls. D6's conditions in 7294588545 are adopted in full, extended by D3's K1 to K5:
+       - B1, option (i);
+       - B2's replacement for the seam report: the extended `TestSensorSeamsUnsetInProduct` classes, and the harness's start check;
+       - C1 to C6, among them C2 (no `init`, no package variable, and the exact list of exports), C4 (no workflow builds a product with the tag) and C5 (a `ci.yml` step that compiles and runs the tagged code on both operating systems);
+       - G1 to G5;
+       - W0-2's correction.
+
+       D1's supplement 7295417452 on #841 states the adoption.
      - **The narrowed meaning of "PRs 7 and 8 are the wiring step":** tagged wiring never reaches a product binary, and PRs 7 and 8 remain the only product wiring. A rehearsal finding never shortens PR 7's or PR 8's review (D3's K4). F-027's entry states this at its next change.
   2. **S6-1 is accepted, with conditions.**
      - S6 tests the extraction on the stock image, and every S6 result is labelled "stock". The stock tree is the control.
@@ -3787,7 +3796,7 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   3. **D5's acceptance, owed by D4-140 item 1.8, is given** (7294229346). W0's brief is issued (item 7). S6a's and S6b's briefs are issued when S2 to S5 have merged.
 - **5. Records and open items.**
   1. **Owner D5:** §7 of `docs/phase4/D5-sensor-node.md` still says a TAP guarantees no transmission "by construction" (D2's N3 on #847). H-31 tests it, so the text should say it is an assumption. Fixed at D5's next change to that note.
-  2. **D1's merge check** reads `a6-sensor-rig`'s `COUNTED` line, as well as the job's conclusion. Any cited rig evidence shows 0 unknown for each counted leg (D3's N2 on #846, D5's N5). It also greps for callers of `sensorconfine.Confine` outside its package's tests (D3, #845).
+  2. **D1's merge check** reads `a6-sensor-rig`'s `COUNTED` line, as well as the job's conclusion. Any cited rig evidence shows 0 unknown for each counted leg (D3's N2 on #846, D5's N5). From #845 on, it also greps for callers of `sensorconfine.Confine` outside its package's tests (D3; D1's 7294248652). This grep is beside F-027's, not one of them.
   3. **`TestSensorStopDialledBounded`** failed once on Windows in job 142224293275, on #851, which touches no `platform/` code. The close came 484 ms after `serve` returned, against the test's 1 s.
      - D5 reads it as the test's premise failing, not the dialer (7294229891). In the same run, `TestDialCloseBounded` held close_notify's wait on Windows.
      - The fix is in 6d, and D6 accepts it there.
@@ -3806,9 +3815,13 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
      - **A placement limit, recorded in the sensor's limits:** no addresses are reused across VLANs on one sensor's span, and no flow is seen on two VLANs. Otherwise sessions merge or are decoded twice without notice (D2's N5).
   6. **Owner D4:** HR-24's +4 slack applies only to replies that the collector decrypts (D2's N1 on #852).
   7. **The holder sets `PACKET_AUXDATA` before `Confine`,** and `Confine` refuses a packet socket without it (#845's fix round). The VLAN tag's TPID goes into SL-3's text in S6 (D3).
-  8. **WinDivert 2.2.2** (#850, CI-only, never shipped): its hash is corroborated by two third-party manifests, but not by an author-signed source (D7's 7294214807). The signer is printed in the job's log, and D7 records it.
+  8. **WinDivert 2.2.2** (#850, CI-only, never shipped).
+     - Its hash is corroborated by two third-party manifests, but not by an author-signed source (D7's 7294214807).
+     - D3's B1 on #850 (7295197113): nothing enforced "never on the owner's PC". The fix is a guard that loads the driver only on a GitHub-hosted runner (`b7e15ee2`). The runner variables can be forged, so it stops accidents only.
+     - D3's N1: the signer is printed after the pin check and never gates the job. `WinDivert.dll` is unsigned. `WinDivert64.sys` is validly signed by a company, not under the author's name (job 142268933983; D7's row in `release.md` §4.1).
+     - D3 accepts the tool's use at `417fd84e` for this job only (7295386719). Any other use needs a new D3 review, and the signature is never cited as the author's.
   9. **G1's folder list** gains `undecoded/`, for the `seen-not-decoded` labels: synthesized IEC 104, MMS, GOOSE and the OT SDN frame, on documentation addresses only. #856's two extra captures stay: `snmp-v1-get` (V-M6) and `modbus-tcp-moved-port` (plan §2B) (D1's 7295067686).
-  10. **The owner's PC:** under P4-4-HR24-S2, a D6 instance downloaded WinDivert's zip once to compute its pin, then deleted it unopened when the antivirus blocked reading it. Agents do not download a third-party binary to the PC again. Pins are read from the release's metadata or computed on a GitHub runner.
+  10. **The owner's PC:** under P4-4-HR24-S2, a D6 instance downloaded WinDivert's zip once to compute its pin, then deleted it unopened when the antivirus blocked reading it. Agents do not download a third-party binary to the PC again. Pins are read from the release's metadata or computed on a GitHub runner. `HANDOFF.md`'s limits on the PC carry the rule.
 - **6. In review** (each to be recorded when it merges):
   - #845 (S2-D3);
   - #846 and #851 (R1);
@@ -3817,14 +3830,16 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   - #855 (HR-24's design, corrected to CH-53 for bound-24 and bound-25);
   - #856 (G1, part 1).
 
-  6d (D5) and G1's later sets (D6) are being built.
+  - #859 (P4-4-DE PR 6d, D5).
+
+  G1's later sets (D6) are being built.
 - **7. Briefs issued** (`docs/agent-handoffs.md`, "After D4-141"): P4-4-DE PR 6d (D5), and P4-4-SB-W0 (D5, after 6d).
 - **8. Next, in order:**
   1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
   2. The PRs of item 6, as their reviews close.
   3. 6d, then W0.
   4. D4: #849's fix round, #855's two edits, then G4, then P4-4-C13-04-DRAFT.
-  5. P4-4-SB-S2, once #845 merges.
+  5. P4-4-SB-S2, once #845 merges; S6a's and S6b's briefs once S2 to S5 have merged (item 4.3).
   6. D3's P4-4-O6TEXT.
   7. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-142.

@@ -3514,7 +3514,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - `docs/verification.md` F-027, "Still owed", the rows marked "The new D5 PR";
   - `docs/phase4/D5-sensor-node.md` §1.9 items 5, 8 (d) and 9, and §1.14;
   - `docs/phase4/D3-sensor-link.md` §12, SL-T13;
-  - D5's 7294229346 on #841, items 2 and 3, and its #851 comment 7294229891;
+  - D5's 7294229346 on #841, §4 (6d and the rate), and its #851 comment 7294229891;
   - D3's N5 on #847, 7293776086.
 
   6c-4 (#843) should be merged first. If it is not merged when you start, base on `main` and merge `main` in after it lands.
@@ -3566,7 +3566,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - the tagged file, carrying the act hand-off and the dial wiring that a real enrolment needs on the test-built node (D6's B1, option (i)). The act enters through `applyAdminPart`'s common guards by the stub pair, never by a copy (D3's K1), and the file imports neither `crypto/tls` nor `crypto/x509`;
   - the harness in `cmd/otsec`'s package `main`. It runs only when the rig's environment variable is present, and the rig writes the node's configuration at run time, so F-027 point 1's grep stays clean;
   - at start, the rig asserts that no seam that replaces a check is set, with a control;
-  - the built binary never leaves `tests/`.
+  - the tagged binary is built into the job's temporary folder, and is never uploaded as an artifact or cached (D6's G4).
 - **Acceptance tests, each with its control shown failing:**
   - a positive control that enrols through the seam;
   - refusal controls for the collector's four checks: a bad signature, another node's binding, an expired window and a spent nonce (D3's K2);
@@ -3575,6 +3575,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - on every PR, `go list` without tags shows the tagged file omitted, with its control;
   - per binary, `go version -m` is read for `-tags`, and a control build that sets the tag through `GOFLAGS` shows it recorded (D3's K3). That read runs again at PR 8, R3 and the release;
   - D6's `relayKinds` probe re-run on W0's head;
+  - D6's conditions in 7294588545, each with its control as that comment states it: B2's static check, which replaces the seam report (the extended `TestSensorSeamsUnsetInProduct` classes, and the harness's start check); C1 to C6; and W0-2's correction (the harness is tagged, or has an untagged stub that skips);
   - F-027's greps give the same product lines on `main` and the head.
 - **Owed:** R2a's legs, which D6 runs on this harness.
 - **Explicit exclusions:**
@@ -3584,5 +3585,5 @@ The briefs below carry the exclusions listed under "After D4-140".
   - the shard re-runs, which D1 runs.
 - **Uncertainty or safety risks:**
   - the tagged file reaching a product build. Both checks above guard it.
-  - a rehearsal finding read as product evidence. Relay and act legs on a test-built node are recorded `not-counted` mechanically, and a product binary is identified by its build settings as well as its hash (D6's guards). A pass on the test-built node closes nothing, and D6's G5 comparison never shortens PR 7's or PR 8's review (D3's K4).
+  - a rehearsal finding read as product evidence. D6's G1 to G5 hold: relay and act legs on a test-built node are recorded `not-counted` mechanically, and a product binary is identified by its build settings as well as its hash. A pass on the test-built node closes nothing, and D6's G5 comparison never shortens PR 7's or PR 8's review (D3's K4).
 - **Scratch files:** `d5-w0-*`.

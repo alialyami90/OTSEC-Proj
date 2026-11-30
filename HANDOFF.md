@@ -233,7 +233,7 @@ What D4-98 leaves with the owner:
 - HR-23, if its measured fix does not close the row (D4-98).
 
 8. **Authorization for any device contact:** a lab relay or switch before any H-test or Q3, and any SNMPv3 contact.
-9. **Test runs on the owner's PC** are resumed for ordinary local runs (D4-83, 2026-11-11). Runs that create Windows services stay in the owner's elevated session. Nothing is owed here.
+9. **Test runs on the owner's PC** are resumed for ordinary local runs (D4-83, 2026-11-11). Agents do not download a third-party binary to the PC; a pin is read from the release's metadata or computed on a GitHub runner (D4-141 item 5.10). Runs that create Windows services stay in the owner's elevated session. Nothing is owed here.
 10. **The branch cleanup is done** (D4-83). Nothing is owed here.
 11. **ADR-0007** (Windows site node) is still `proposed`.
 12. **D7 and D8** (D4-79): D7's first brief is done (#615, D4-84). What is still owed is in items 5 and 7 above.
