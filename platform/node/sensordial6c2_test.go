@@ -851,6 +851,17 @@ func withControlsNode(t *testing.T, run func() error, controls map[string]*bool)
 	}
 }
 
+// adminNode is newEnrolNodeAdmin, whose own clean-up closes only its first
+// runtime: the runtime a restart left is closed too, so the store's files
+// are released before the test's directory is removed (Windows; #833's
+// first Windows job).
+func adminNode(t *testing.T) *enrolNode {
+	t.Helper()
+	e, _ := newEnrolNodeAdmin(t)
+	t.Cleanup(func() { e.r.Close() })
+	return e
+}
+
 // rearm writes a re-arm request naming the sensor's end's address and pin
 // into admin_dir, as an administrator's elevated act does, and steps.
 func (d *dialLink) rearm(name string) {
@@ -877,7 +888,7 @@ func (d *dialLink) rearm(name string) {
 // (dialLimitNoAlarm). Elevated: admin_dir is locked.
 func TestLostDatabaseHelloDialled(t *testing.T) {
 	withControlsNode(t, func() error {
-		e, _ := newEnrolNodeAdmin(t)
+		e := adminNode(t)
 		d, a := newAgentLink(t, e)
 		d.enrol()
 		d.handEn()
@@ -921,7 +932,7 @@ func TestLostDatabaseHelloDialled(t *testing.T) {
 // (dialUnlistedAsNew), which dials before the re-arm. Elevated.
 func TestLostDatabaseAndFileRearm(t *testing.T) {
 	withControl(t, "dialUnlistedAsNew", &dialUnlistedAsNew, func() error {
-		e, _ := newEnrolNodeAdmin(t)
+		e := adminNode(t)
 		d, a := newAgentLink(t, e)
 		d.enrol()
 		d.handEn()
@@ -961,7 +972,7 @@ func TestLostDatabaseAndFileRearm(t *testing.T) {
 // and the grant's dials follow. Elevated.
 func TestRedialGrantedUnderCeiling(t *testing.T) {
 	withControl(t, "ceilingOff", &ceilingOff, func() error {
-		e, _ := newEnrolNodeAdmin(t)
+		e := adminNode(t)
 		s := newDialEnd(t, true)
 		d := &dialLink{t: t, e: e, s: s, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}},
 			path: e.dir + string(os.PathSeparator) + "sensorrun.json", sink: &linkHealth{}, hsink: e.r.SensorHealthSink()}
@@ -1015,7 +1026,7 @@ func TestRedialGrantedUnderCeiling(t *testing.T) {
 // (rearmGrantBeforeRecord). Elevated.
 func TestRearmCapSpent(t *testing.T) {
 	withControl(t, "rearmGrantBeforeRecord", &rearmGrantBeforeRecord, func() error {
-		e, _ := newEnrolNodeAdmin(t)
+		e := adminNode(t)
 		d := newDialLink(t, e, newDialEnd(t, true))
 		d.enrol()
 		sensorStep(t, e.r)
@@ -1067,7 +1078,7 @@ func TestRearmCapSpent(t *testing.T) {
 // Elevated.
 func TestRearmPutBackAfterRestart(t *testing.T) {
 	withControl(t, "rearmUnspent", &rearmUnspent, func() error {
-		e, _ := newEnrolNodeAdmin(t)
+		e := adminNode(t)
 		d := newDialLink(t, e, newDialEnd(t, true))
 		d.enrol()
 		sensorStep(t, e.r)
