@@ -30,8 +30,8 @@ hr24-bound-01	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none
 hr24-bound-02	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
 hr24-bound-03	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	R1
 hr24-bound-04	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
-hr24-bound-05	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	
-hr24-bound-06	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
+hr24-bound-05	6.4 item 2	telnet	T5	boundary	fresh	yes	R1>R1	none	
+hr24-bound-06	6.4 item 2	telnet	T5	boundary	fresh	yes	R1>R1	first:comparison M3	R1
 hr24-bound-07	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
 hr24-bound-08	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2	R1
 hr24-bound-09	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
@@ -44,8 +44,8 @@ hr24-bound-15	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 M3	
 hr24-bound-16	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 M3 M4	R1
 hr24-bound-17	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
 hr24-bound-18	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M4	R1
-hr24-bound-19	6.4 item 2	telnet	T5	boundary	fresh	no	S>R1	none	S
-hr24-bound-20	6.4 item 2	telnet	T5	boundary	fresh	no	S>R1	first:comparison M5	S
+hr24-bound-19	6.4 item 2	telnet	T5	boundary	fresh	yes	S>R1	none	S
+hr24-bound-20	6.4 item 2	telnet	T5	boundary	fresh	yes	S>R1	first:comparison M5	S
 hr24-bound-21	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	
 hr24-bound-22	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	R1
 hr24-bound-23	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M6b	R1
@@ -54,5 +54,7 @@ hr24-bound-25	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1,S>R1	first:unjudged M
 hr24-bound-26	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1,S>R1	first:comparison M1	S
 hr24-bound-27	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
 hr24-bound-28	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M3 reason prp-table-full	R1
+hr24-bound-29	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-30	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 reason prp-table-full	R1
 hr24-noprof-01	6.4 item 6	telnet	own	no-profile	fresh	no	R1>R1	first:no-profile	
 hr24-noprof-02	6.4 item 6	telnet	own	no-profile	fresh	no	R1>R1	first:unjudged M6b:no-profile	

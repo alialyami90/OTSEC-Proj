@@ -735,7 +735,10 @@ def bound_m3_from(case, above):
     """M3 from the relay, on a run that read to the relay's EOF: the bound
     is the transcript's received octets + command_octets_received + 2 x the
     echoes (none here), which the run meets exactly; one octet from the
-    relay's address past its FIN passes it (alert)."""
+    relay's address past its FIN passes it (alert). Rig cells: whether the
+    engine's TCP_Endpoint::Size counts an octet sent past the sender's FIN
+    is the engine's answer, which rule 4 does not state (design section
+    6.2)."""
     run, _ = telnet_run(case, "R1", read_to_eof=True, closer=relay_close(1 if above else 0))
     case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
     stored_rx = sum(len(x) for d, _, x in m.c2_segments("telnet") if d == "rx")
@@ -846,7 +849,9 @@ def bound_m4(case, step, above):
 def bound_m5(case, above):
     """M5 at the expected count and one above: the run's own records lost
     and declared, so a session on its key is the only tied flow; it sends
-    one password line (the run's count) or two, within the run's bound."""
+    one login (the run's count) or two, each password line after the
+    relay's prompt, within the run's bound. Rig cell: password_lines is the
+    frame stage's (design section 6.2)."""
     run, conn = telnet_run(case, "R1")
     case.lost += ["R1.start", "R1.end"]
     s = reuse(case, run, conn, "S")
@@ -917,54 +922,64 @@ def bound_m1(case, kind):
     case.expected.append(alert("relay", head, ["S.end"], cls=cls))
 
 
-def bound_prp(case, above):
+def bound_prp(case, above, comp="M3"):
     """The doubled PRP bound (design section 4): the table full for the whole
     run, so both LANs' copies pass and SNMPv3's M2 and M3 are judged against
     twice the run's bound. Both copies of one collector datagram are lost
-    upstream and the request retried; a spoofed datagram on one LAN, twice
-    the lost one's length (at twice the bound) or one octet more."""
+    upstream and the request retried. M3: a spoofed datagram on one LAN,
+    twice the lost one's length (at twice the bound) or one octet more. M2
+    (D4's N2 on #852): two spoofed datagrams on one LAN as long as the lost
+    one (2n datagrams, at twice the bound), or three summing to twice its
+    length (2n + 1), the octets at twice M3's bound."""
     case.prp = True
     run = snmp_run(case, "R1", lose=4)
     case.prp_full.append((run["_started"] - m.SECOND, case.clock.ns + 2 * m.SECOND))
     lost = len(m.snmp_wire(m.c2_segments("snmp")[4][2]))
-    spoof_datagram(case, run, "S", 2 * lost + (1 if above else 0))
+    if comp == "M3":
+        parts = [2 * lost + (1 if above else 0)]
+    else:
+        parts = [lost, lost // 2, lost - lost // 2] if above else [lost, lost]
+    for x in parts:
+        spoof_datagram(case, run, "S", x)
     n, o = snmp_sent(run)
-    case.expect_flow("R1", "orig_pkts", 2 * n - 1)
-    case.expect_flow("R1", "orig_payload", 2 * o + (1 if above else 0))
+    case.expect_flow("R1", "orig_pkts", 2 * n - 2 + len(parts))
+    case.expect_flow("R1", "orig_payload", 2 * o + (1 if above and comp == "M3" else 0))
     case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
     if above:
-        case.expected.append(alert("switch", "comparison M3 reason prp-table-full", ["R1.start", "R1.end"]))
+        case.expected.append(alert("switch", f"comparison {comp} reason prp-table-full", ["R1.start", "R1.end"]))
 
 
 BOUND = [
-    ("M3 to the relay, p = 12, at the margin", "telnet", lambda c: bound_m3_to(c, 12, False)),
-    ("M3 to the relay, p = 12, one above", "telnet", lambda c: bound_m3_to(c, 12, True)),
-    ("M3 to the relay, p = 1, at the margin", "telnet", lambda c: bound_m3_to(c, 1, False)),
-    ("M3 to the relay, p = 1, one above", "telnet", lambda c: bound_m3_to(c, 1, True)),
-    ("M3 from the relay, read to EOF, at the bound", "telnet", lambda c: bound_m3_from(c, False)),
-    ("M3 from the relay, read to EOF, one above", "telnet", lambda c: bound_m3_from(c, True)),
-    ("M2 to the agent, at the bound", "snmp", lambda c: bound_m2_to(c, False)),
-    ("M2 to the agent, one above", "snmp", lambda c: bound_m2_to(c, True)),
-    ("M2 from the agent, at the bound", "snmp", lambda c: bound_m2_from(c, False)),
-    ("M2 from the agent, one above", "snmp", lambda c: bound_m2_from(c, True)),
-    ("M3 to the agent, at the bound", "snmp", lambda c: bound_m3_snmp_to(c, False)),
-    ("M3 to the agent, one above", "snmp", lambda c: bound_m3_snmp_to(c, True)),
-    ("M3 from the agent, at the bound", "snmp", lambda c: bound_m3_snmp_from(c, False)),
-    ("M3 from the agent, one above", "snmp", lambda c: bound_m3_snmp_from(c, True)),
-    ("M4 at 2g + max_skew_ms", "snmp", lambda c: bound_m4(c, False, False)),
-    ("M4 at 2g + max_skew_ms, 1 us above", "snmp", lambda c: bound_m4(c, False, True)),
-    ("M4 with the step timeout, at the bound", "snmp", lambda c: bound_m4(c, True, False)),
-    ("M4 with the step timeout, 1 us above", "snmp", lambda c: bound_m4(c, True, True)),
-    ("M5 at the expected count", "telnet", lambda c: bound_m5(c, False)),
-    ("M5 one above", "telnet", lambda c: bound_m5(c, True)),
-    ("M6b, an excess of 0", "telnet", lambda c: bound_m6b(c, 0)),
-    ("M6b, a one-octet segment at the highest end - 1", "telnet", lambda c: bound_m6b(c, 1)),
-    ("M6b, a two-octet segment", "telnet", lambda c: bound_m6b(c, 2)),
-    ("M1, a syn_only second flow", "telnet", lambda c: bound_m1(c, "syn-rst")),
-    ("M1, a SYN, SYN-ACK, RST second flow", "telnet", lambda c: bound_m1(c, "synack-rst")),
-    ("M1, a second session", "telnet", lambda c: bound_m1(c, "session")),
-    ("the doubled PRP bound, at twice the bound", "snmp", lambda c: bound_prp(c, False)),
-    ("the doubled PRP bound, one above", "snmp", lambda c: bound_prp(c, True)),
+    ("M3 to the relay, p = 12, at the margin", "telnet", lambda c: bound_m3_to(c, 12, False), False),
+    ("M3 to the relay, p = 12, one above", "telnet", lambda c: bound_m3_to(c, 12, True), False),
+    ("M3 to the relay, p = 1, at the margin", "telnet", lambda c: bound_m3_to(c, 1, False), False),
+    ("M3 to the relay, p = 1, one above", "telnet", lambda c: bound_m3_to(c, 1, True), False),
+    ("M3 from the relay, read to EOF, at the bound", "telnet", lambda c: bound_m3_from(c, False), True),
+    ("M3 from the relay, read to EOF, one above", "telnet", lambda c: bound_m3_from(c, True), True),
+    ("M2 to the agent, at the bound", "snmp", lambda c: bound_m2_to(c, False), False),
+    ("M2 to the agent, one above", "snmp", lambda c: bound_m2_to(c, True), False),
+    ("M2 from the agent, at the bound", "snmp", lambda c: bound_m2_from(c, False), False),
+    ("M2 from the agent, one above", "snmp", lambda c: bound_m2_from(c, True), False),
+    ("M3 to the agent, at the bound", "snmp", lambda c: bound_m3_snmp_to(c, False), False),
+    ("M3 to the agent, one above", "snmp", lambda c: bound_m3_snmp_to(c, True), False),
+    ("M3 from the agent, at the bound", "snmp", lambda c: bound_m3_snmp_from(c, False), False),
+    ("M3 from the agent, one above", "snmp", lambda c: bound_m3_snmp_from(c, True), False),
+    ("M4 at 2g + max_skew_ms", "snmp", lambda c: bound_m4(c, False, False), False),
+    ("M4 at 2g + max_skew_ms, 1 us above", "snmp", lambda c: bound_m4(c, False, True), False),
+    ("M4 with the step timeout, at the bound", "snmp", lambda c: bound_m4(c, True, False), False),
+    ("M4 with the step timeout, 1 us above", "snmp", lambda c: bound_m4(c, True, True), False),
+    ("M5 at the expected count", "telnet", lambda c: bound_m5(c, False), True),
+    ("M5 one above", "telnet", lambda c: bound_m5(c, True), True),
+    ("M6b, an excess of 0", "telnet", lambda c: bound_m6b(c, 0), False),
+    ("M6b, a one-octet segment at the highest end - 1", "telnet", lambda c: bound_m6b(c, 1), False),
+    ("M6b, a two-octet segment", "telnet", lambda c: bound_m6b(c, 2), False),
+    ("M1, a syn_only second flow", "telnet", lambda c: bound_m1(c, "syn-rst"), False),
+    ("M1, a SYN, SYN-ACK, RST second flow", "telnet", lambda c: bound_m1(c, "synack-rst"), False),
+    ("M1, a second session", "telnet", lambda c: bound_m1(c, "session"), False),
+    ("the doubled PRP bound, at twice the bound", "snmp", lambda c: bound_prp(c, False), False),
+    ("the doubled PRP bound, one above", "snmp", lambda c: bound_prp(c, True), False),
+    ("the doubled PRP bound on M2, at twice the bound", "snmp", lambda c: bound_prp(c, False, "M2"), False),
+    ("the doubled PRP bound on M2, one above", "snmp", lambda c: bound_prp(c, True, "M2"), False),
 ]
 
 
@@ -985,8 +1000,8 @@ def assemble():
             c.comparison = comp
             cases.append((c, fn))
             k += 1
-    for i, (title, proto, fn) in enumerate(BOUND, 1):
-        c = Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 2", proto, "T5", "boundary", False)
+    for i, (title, proto, fn, rig) in enumerate(BOUND, 1):
+        c = Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 2", proto, "T5", "boundary", rig)
         fn(c)
         c.comparison = "-"
         cases.append((c, fn))

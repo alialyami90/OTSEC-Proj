@@ -26,7 +26,7 @@ HASHES = os.path.join(FIX, "hr24.sha256")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
     CONDITIONS: "02b3faca854dba6c35715c9259eec5d57a4fb88ca65258886c03c3803c5a67a8",
-    LABELS: "e9d8484427bf8b32846a9d8794e3f03045a923e4bf4bdf862c091ab1c799318b",
+    LABELS: "1231e2efae8d5884486936eaad17d3fadf26da61d7debf76dc6163778c7a9a5b",
 }
 ID_FORM = re.compile(r"^hr24-(?:ownrun-)?([a-z0-9]+(?:-[a-z0-9]+)*?)-(\d\d)$")
 
