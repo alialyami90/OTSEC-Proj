@@ -327,7 +327,13 @@ func TestEditedEntryClosesShutdown(t *testing.T) {
 // TestLinkKeyPinSeenAtHandshake (NK-4; section 1.9 item 11, "Owed"):
 // status's link key pin is the pin of the key the dial offered, as the
 // sensor's end saw it in the handshake. Control: a dial with another key
-// than the one loaded (dialOtherKey), whose pin status does not show.
+// than the one loaded (dialOtherKey), whose pin status does not show. This
+// is a control on the dial's side. Section 11.4's named control for NK-3
+// and NK-4, a status whose pin comes from the configuration and differs
+// from the handshake's after the key is replaced, needs a replaced key:
+// it comes with NK-3's leg in 6c-3, which writes policy.apply for each
+// state of the entry (D6's N3 and D3's N5 on #833, the latter recorded by
+// D1).
 func TestLinkKeyPinSeenAtHandshake(t *testing.T) {
 	other := testLinkKey(t, "site-a-node1")
 	withControl(t, "dialOtherKey", &dialOtherKey, func() error {
