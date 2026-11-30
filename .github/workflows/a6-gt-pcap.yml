@@ -153,6 +153,56 @@ jobs:
           name: gt-pcap-modbus-moved-port
           path: ${{ runner.temp }}/modbus/modbus-moved-port.tsv
           if-no-files-found: warn
+  # GT-PCAP's missing kinds for V-M6 (brief P4-4-SB-G1; plan sections 2B and
+  # 2D): kinds.py writes the Telnet, FTP, plain HTTP, TLS, SNMP and Modbus
+  # sets frame by frame, each set's hashes pin its bytes and its count, and
+  # the builder's labels must equal the committed ones. The labels are the
+  # builder's: the pinned tshark reads every row (kinds_tshark.py), and the
+  # job fails on any row it reads differently. The controls mutate one row at
+  # a time, and each must fail. The captures are rebuilt here, never
+  # committed; the tshark reading of every row is uploaded.
+  kinds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KINDS: telnet ftp http tls snmp modbus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install tshark
+        run: |
+          sudo apt-get update -q
+          echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tshark
+          tshark -v | head -1
+      - name: Write the sets
+        run: python3 tests/integration/gt_pcap/kinds.py "$RUNNER_TEMP/kinds"
+      - name: Check each set against its committed hashes, and count it
+        run: |
+          for k in $KINDS; do
+            pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap/$k/$k.sha256"
+            cd "$RUNNER_TEMP/kinds/$k"
+            sha256sum -c "$pins"
+            echo "$k: $(ls *.pcap | wc -l) captures rebuilt, $(wc -l < "$pins") pinned"
+            ls *.pcap | wc -l | grep -qx "$(wc -l < "$pins")"
+          done
+      - name: The labels equal the committed ones
+        run: |
+          for k in $KINDS; do
+            fix="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap/$k"
+            for p in $(awk '{print $2}' "$fix/$k.sha256"); do diff -u "$fix/${p%.pcap}.tsv" "$RUNNER_TEMP/kinds/$k/${p%.pcap}.tsv"; done
+            echo "$k: $(ls "$RUNNER_TEMP/kinds/$k"/*.tsv | wc -l) labels"
+            ls "$RUNNER_TEMP/kinds/$k"/*.tsv | wc -l | grep -qx "$(wc -l < "$fix/$k.sha256")"
+          done
+      - name: The pinned tshark reads every label row
+        run: python3 tests/integration/gt_pcap/kinds_tshark.py "$RUNNER_TEMP/kinds" $KINDS
+      - name: The controls, each of which must fail the check
+        run: python3 tests/integration/gt_pcap/kinds_tshark.py "$RUNNER_TEMP/kinds" --controls
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gt-pcap-kinds-tshark
+          path: ${{ runner.temp }}/kinds/kinds-tshark.tsv
+          if-no-files-found: warn
   # HR-25's dnp3-resync-* cases (brief P4-4-HR25, deliverable 3; row
   # pin-builder of resync-conditions.tsv): resync_cases.py writes every case
   # and twin frame by frame, the hashes pin the bytes, and the builder's
