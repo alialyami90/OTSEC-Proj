@@ -221,8 +221,10 @@ func TestRecordHeldOrWithdrawn(t *testing.T) {
 		}
 		runFileFault = nil
 		f.sink.fail = nil
-		// Another writer's write first: a re-arm of another request.
-		if err := f.h.cfg.File.RearmSpend(bg, "other", time.Now().UTC()); err != nil {
+		// Another writer's write first: a re-arm of another request. With no
+		// start, RearmSpend rebuilds the spent set at its own call, so the
+		// request's time is put after it.
+		if err := f.h.cfg.File.RearmSpend(bg, "other", time.Now().UTC().Add(time.Hour)); err != nil {
 			return fmt.Errorf("(b) another writer's write: %v", err)
 		}
 		if fileHolds(f) {
