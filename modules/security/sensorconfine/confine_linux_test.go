@@ -755,8 +755,9 @@ func TestTSYNCFailure(t *testing.T) {
 }
 
 // coreChecks reports whether pid's core limit is 0, soft and hard, and,
-// when this test is not root, whether /proc/<pid> belongs to root, which
-// the kernel does for a process that is not dumpable.
+// when this test is not root, whether /proc/<pid>/status belongs to root,
+// which the kernel does for a process that is not dumpable. (The /proc/<pid>
+// directory itself always shows the process's own uid: task_dump_owner.)
 func coreChecks(t *testing.T, pid int) error {
 	t.Helper()
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/limits", pid))
@@ -777,12 +778,12 @@ func coreChecks(t *testing.T, pid int) error {
 	}
 	if os.Getuid() != 0 {
 		var st unix.Stat_t
-		if err := unix.Stat(fmt.Sprintf("/proc/%d", pid), &st); err != nil {
+		if err := unix.Stat(fmt.Sprintf("/proc/%d/status", pid), &st); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("child %d: /proc/%d owned by %d", pid, pid, st.Uid)
+		t.Logf("child %d: /proc/%d/status owned by %d", pid, pid, st.Uid)
 		if st.Uid != 0 {
-			return fmt.Errorf("/proc/%d is owned by %d, so the child is dumpable", pid, st.Uid)
+			return fmt.Errorf("/proc/%d/status is owned by %d, so the child is dumpable", pid, st.Uid)
 		}
 	}
 	return nil
