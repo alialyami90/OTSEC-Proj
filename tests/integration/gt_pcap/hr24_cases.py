@@ -33,8 +33,14 @@ import pcapfile
 T_BASE = 1_796_083_200 * m.SECOND  # 2026-12-01T00:00:00Z
 SPACING = 3600 * m.SECOND
 SETTINGS = {"flow_idle_s": 60, "tie_grace_s": 30, "max_skew_ms": 2000, "coalesce_window_s": 300}
-IAC_OFFERS = bytes([0xFF, 0xFB, 0x01, 0xFF, 0xFB, 0x03, 0xFF, 0xFD, 0x18])  # WILL ECHO, WILL SGA, DO TTYPE
-IAC_REFUSALS = [bytes([0xFF, 0xFE, 0x01]), bytes([0xFF, 0xFC, 0x18])]  # DONT ECHO, WONT TTYPE
+# The relay's offers: DO TTYPE, DO TSPEED, DO NAWS. None, refused, changes
+# what the relay sends after it (WILL ECHO refused would clash with the
+# template's echoes, RFC 857). The client answers every WILL with DONT and
+# every DO with WONT, once per option and verb, each in its own 3-octet
+# write (modules/ied/telnet, answer): one refusal per offer.
+IAC_OFFERS = bytes([0xFF, 0xFD, 0x18, 0xFF, 0xFD, 0x20, 0xFF, 0xFD, 0x1F])
+IAC_REFUSALS = [bytes([0xFF, {0xFB: 0xFE, 0xFD: 0xFC}[IAC_OFFERS[i + 1]], IAC_OFFERS[i + 2]])
+                for i in range(0, len(IAC_OFFERS), 3)]
 CRLF = b"\r\n"
 CREDENTIAL = b"[REDACTED]" + CRLF
 RELAY_EP = (m.RELAY[0], m.TELNET_PORT)
@@ -102,27 +108,47 @@ def shift_spans(res, at, by):
             mv(rec["context_span"])
 
 
-def fresh_msgid(stored):
-    """The same stored SNMPv3 message with a fresh msgID: its last msgID
-    octet + 1 within 7 bits, so the length is unchanged."""
-    msg = bytearray(stored)
+def _msgid_at(msg):
+    """The offset and length of an SNMPv3 message's msgID contents."""
     _, j, _ = m._tlv(msg, 0)
-    _, j1, l1 = m._tlv(msg, j)  # version
+    _, j1, l1 = m._tlv(msg, j)  # msgVersion
     _, j2, _ = m._tlv(msg, j1 + l1)  # msgGlobalData
     _, jid, lid = m._tlv(msg, j2)  # msgID
-    msg[jid + lid - 1] = (msg[jid + lid - 1] + 1) & 0x7F
-    return bytes(msg)
+    return jid, lid
+
+
+def msgid_of(msg):
+    jid, lid = _msgid_at(msg)
+    return int.from_bytes(msg[jid:jid + lid], "big")
+
+
+def with_msgid(msg, v):
+    """The same message with msgID v, in as many octets as before. The
+    msgID is in msgGlobalData, outside the encryption, and the stored
+    digest is zeroed, so nothing else changes."""
+    jid, lid = _msgid_at(msg)
+    assert v < 1 << (8 * lid - 1), "the msgID keeps its encoded length"
+    return bytes(msg[:jid]) + v.to_bytes(lid, "big") + bytes(msg[jid + lid:])
+
+
+def retry_msgid():
+    """The retry's msgID: one used nowhere else in the run, as long as the
+    template's (one more than its largest). The collector draws a fresh
+    msgID for every send, and counts a reply only if it carries the
+    outstanding one (snmpv3/session.go: send, accept)."""
+    return max(msgid_of(x) for _, _, x in m.c2_segments("snmp")) + 1
 
 
 def snmp_retry(res, i):
     """Insert a retry of sent segment i after it: the same stored message
-    with a fresh msgID (its last msgID octet + 1, the same length), and its
-    own usm-digest redaction (design section 2: every retry is a segment)."""
+    with the retry's msgID, and its own usm-digest redaction (design
+    section 2: every retry is a segment). The agent's answer, the next
+    segment, carries the retry's msgID."""
     t = res["transcript"]
     data = bytearray(base64.b64decode(t["data"]))
     sg = t["segments"][i]
     assert sg["dir"] == "tx"
-    msg = fresh_msgid(data[sg["offset"]:sg["offset"] + sg["length"]])
+    msg = with_msgid(data[sg["offset"]:sg["offset"] + sg["length"]], retry_msgid())
     at = sg["offset"] + sg["length"]
     shift_spans(res, at, len(msg))
     data[at:at] = msg
@@ -132,6 +158,10 @@ def snmp_retry(res, i):
         if sg["offset"] <= r["offset"] < sg["offset"] + sg["length"]:
             t["redactions"].append(dict(r, offset=r["offset"] - sg["offset"] + at))
     t["redactions"].sort(key=lambda r: r["offset"])
+    ans = t["segments"][i + 2]
+    assert ans["dir"] == "rx"
+    a, b = ans["offset"], ans["offset"] + ans["length"]
+    data[a:b] = with_msgid(data[a:b], retry_msgid())
     t["data"] = base64.b64encode(bytes(data)).decode()
     t["sha256"] = hashlib.sha256(bytes(data)).hexdigest()
 
@@ -140,14 +170,14 @@ def snmp_retry(res, i):
 # Runs as the collector makes them (design section 2), and their frames
 
 
-def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=False, closer=None):
+def telnet_run(case, name, p=8, rexmit="0", sport=None, read_to_eof=False, closer=None):
     """An own SEL-751 SER read over Telnet (the C2 example's dialogue). The
     wire carries the secret's p octets and CR LF where the transcript holds
     `[REDACTED]\\r\\n`, the relay's three offers (9 octets) ahead of its
-    first reply, and the client's refusals after it. Returns the run and the
-    connection, open after the close, so a case can reuse its key. A
-    `closer` replaces the close: it is given the connection after the
-    collector's last read."""
+    first reply, and the client's three refusals, one per offer, after it.
+    Returns the run and the connection, open after the close, so a case can
+    reuse its key. A `closer` replaces the close: it is given the connection
+    after the collector's last read."""
     sport = sport or next(case.ports)
     conn = m.TCP(case.frames, case.clock, m.NODE, sport, m.RELAY, m.TELNET_PORT, who=name,
                  prp_pair=case.prp, **case.node_end())
@@ -157,15 +187,14 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
     seg_ns, first_rx, wire_to = [], True, 0
     for d, phase, stored in m.c2_segments("telnet"):
         if d == "tx":
-            cred = stored == CREDENTIAL
-            wire = b"s" * p + b"\r\n" if cred else stored
-            f = conn.send(True, wire, gap=80 * m.MS, cred=cred)
+            wire = b"s" * p + b"\r\n" if stored == CREDENTIAL else stored
+            f = conn.send(True, wire, gap=80 * m.MS)
             wire_to += len(wire)
         else:
             wire = (IAC_OFFERS + stored) if first_rx else stored
             f = conn.send(False, wire, gap=40 * m.MS)
             if first_rx:
-                for r in IAC_REFUSALS[:refusals]:
+                for r in IAC_REFUSALS:
                     conn.send(True, r, gap=2 * m.MS)
                     wire_to += len(r)
                 first_rx = False
@@ -176,7 +205,7 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
     else:
         conn.close(gap=20 * m.MS)
     ended = case.clock.ns
-    facts = {"refusals": refusals, "command_octets_received": len(IAC_OFFERS), "read_to_eof": read_to_eof}
+    facts = {"refusals": len(IAC_REFUSALS), "command_octets_received": len(IAC_OFFERS), "read_to_eof": read_to_eof}
     if rexmit.isdigit():
         facts["rexmit_octets"] = int(rexmit)
     else:
@@ -189,7 +218,7 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
            "_ended": ended, "_wire_to": wire_to, "_p": p}
     case.runs.append(run)
     stored_tx = sum(len(s) for d, _, s in m.c2_segments("telnet") if d == "tx")
-    run["_bound_to"] = stored_tx + 3 * refusals + 2  # M3 to the relay (design section 3)
+    run["_bound_to"] = stored_tx + 3 * len(IAC_REFUSALS) + 2  # M3 to the relay (design section 3)
     case.check(f"{name}: wire octets to the relay are the bound less 12 - p", wire_to, run["_bound_to"] - (12 - p))
     return run, conn
 
@@ -197,9 +226,10 @@ def telnet_run(case, name, p=8, refusals=2, rexmit="0", sport=None, read_to_eof=
 def snmp_run(case, name, sport=None, lose=None, rx_extra=None):
     """An own SNMPv3 identity read (the C2 example's eight messages). `lose`
     names a sent segment (template index) lost upstream of the sensor; the
-    collector retries it with a fresh msgID (`retry`, its transcript
-    segment), and the agent answers the retry. `rx_extra` maps a received
-    segment (template index) to the octets its outer length form adds."""
+    collector retries it after the step's timeout_ms (3 s) with the retry's
+    msgID, and the agent's answer to the retry carries that msgID.
+    `rx_extra` maps a received segment (template index) to the octets its
+    outer length form adds."""
     sport = sport or next(case.ports)
     conv = m.UDP(case.frames, case.clock, m.NODE, sport, m.SWITCH, m.SNMP_PORT, who=name, prp_pair=case.prp,
                  **({"cmac": case.node_mac} if case.variant == "router" else {}))
@@ -207,6 +237,8 @@ def snmp_run(case, name, sport=None, lose=None, rx_extra=None):
     segs = m.c2_segments("snmp")
     seg_ns, sent_wire, recv_wire, first = [], [], [], None
     for i, (d, phase, stored) in enumerate(segs):
+        if lose is not None and i == lose + 1:
+            stored = with_msgid(stored, retry_msgid())  # the agent's answer to the retry
         wire = m.snmp_wire(stored)
         if d == "tx":
             f = conv.send(True, wire, gap=60 * m.MS, seen=(i != lose))
@@ -214,7 +246,7 @@ def snmp_run(case, name, sport=None, lose=None, rx_extra=None):
             seg_ns.append(f.ns)
             sent_wire.append(len(wire))
             if i == lose:
-                f2 = conv.send(True, m.snmp_wire(fresh_msgid(stored)), gap=3000 * m.MS)
+                f2 = conv.send(True, m.snmp_wire(with_msgid(stored, retry_msgid())), gap=3000 * m.MS)
                 seg_ns.append(f2.ns)
                 sent_wire.append(len(wire))
         else:
@@ -256,10 +288,21 @@ def snmp_seen(case, run):
     return len(fs), sum(len(f.payload) for f in fs)
 
 
-def telnet_session(case, conn_or_port, name, lines, gap_ms=80, handshake=True, close=True, who_cred=()):
+def relay_reply(line):
+    """The relay's answer to a session's line: to `ACC` or `2AC` its echo and
+    the password prompt, as in the template's own run
+    (`ACC\\r\\nPassword: ? `; S22 p. 7.32), so the frame stage places a
+    credential slot there (CH-55); to any other line a one-line reply of 12
+    octets."""
+    if line.rstrip(CRLF) in (b"ACC", b"2AC"):
+        return line + b"Password: ? "
+    return b"reply line\r\n"
+
+
+def telnet_session(case, conn_or_port, name, lines, gap_ms=80, handshake=True, close=True):
     """A session on the relay's Telnet port, from the node's address, that
     is not the collector's: `lines` are sent in order, each answered by the
-    relay with a one-line reply of 12 octets. Returns the connection."""
+    relay (relay_reply). Returns the connection."""
     if isinstance(conn_or_port, m.TCP):
         conn = conn_or_port
         conn.who = name
@@ -269,10 +312,10 @@ def telnet_session(case, conn_or_port, name, lines, gap_ms=80, handshake=True, c
     if handshake:
         conn.handshake(gap=2 * m.SECOND)
     sent = 0
-    for i, ln in enumerate(lines):
-        conn.send(True, ln, gap=gap_ms * m.MS, cred=i in who_cred)
+    for ln in lines:
+        conn.send(True, ln, gap=gap_ms * m.MS)
         sent += len(ln)
-        conn.send(False, b"reply line\r\n", gap=30 * m.MS)
+        conn.send(False, relay_reply(ln), gap=30 * m.MS)
     if close:
         conn.ack_only(True)
         conn.close(gap=20 * m.MS)
@@ -408,8 +451,9 @@ def sole_m1(case):
 def sole_m3_telnet(case):
     """M3 to the relay: the run's own records lost and declared (T2's tie
     shape: only the spoofed flow is tied), and a spoofed session on the
-    run's key with one login and one octet more to the relay than the run's
-    bound. M1: one session tied. M5: one password line. M6: no overlap."""
+    run's key with one login (its password line after the relay's prompt)
+    and one octet more to the relay than the run's bound. M1: one session
+    tied. M5: one password line. M6: no overlap."""
     before = earlier_hits(case, "telnet") if case.variant == "after-four" else []
     run, conn = telnet_run(case, "R1")
     case.lost += ["R1.start", "R1.end"]
@@ -417,7 +461,7 @@ def sole_m3_telnet(case):
     bound = run["_bound_to"]
     head = [b"\r\n", b"ACC\r\n", b"s" * 8 + b"\r\n"]
     lines = head + fill_lines(bound + 1 - sum(len(x) for x in head))
-    _, sent = telnet_session(case, s, "S", lines, who_cred=(2,))
+    _, sent = telnet_session(case, s, "S", lines)
     case.check("S: octets to the relay", sent, bound + 1)
     case.ties.append({"flow": "S", "run": "R1", "tie": "connection"})
     finish_expected(case, before, [alert("relay", "comparison M3", ["S.start", "S.end"])])
@@ -427,15 +471,17 @@ def sole_m3_telnet(case):
 
 def sole_m5(case):
     """M5: the late index with the run's records lost: a session on the
-    run's key with two password lines, its octets to the relay within the
-    run's bound, delivered after the run's session was released (a link
-    outage holds the records). M1: one session tied. M3: within. M6: none."""
+    run's key with two logins, each password line after the relay's prompt,
+    its octets to the relay within the run's bound, delivered after the
+    run's session was released (a link outage holds the records). M1: one
+    session tied. M3: within. M6: none. Rig cell: password_lines is the
+    frame stage's (design section 6.2)."""
     before = earlier_hits(case, "telnet") if case.variant == "after-four" else []
     run, conn = telnet_run(case, "R1")
     case.lost += ["R1.start", "R1.end"]
     s = reuse(case, run, conn, "S")
     lines = [b"\r\n", b"ACC\r\n", b"s" * 8 + b"\r\n", b"2AC\r\n", b"t" * 8 + b"\r\n"]
-    _, sent = telnet_session(case, s, "S", lines, who_cred=(2, 4))
+    _, sent = telnet_session(case, s, "S", lines)
     case.check("S: octets to the relay within the bound", sent <= run["_bound_to"], True)
     down_from = run["_ended"] + m.SECOND
     case.link_down.append((down_from, case.clock.ns + 120 * m.SECOND))
@@ -463,8 +509,7 @@ def substitution(case, order, prp_full):
     seg_ns, first_rx, wire_to = [], True, 0
     for d, phase, stored in m.c2_segments("telnet"):
         if d == "tx":
-            cred = stored == CREDENTIAL
-            wire = b"s" * 8 + b"\r\n" if cred else stored
+            wire = b"s" * 8 + b"\r\n" if stored == CREDENTIAL else stored
             if stored == b"SHO G\r\n":
                 seq = conn.nxt[True]
                 inj = b"SHO X" + CRLF  # as long as the collector's line; sent on one LAN
@@ -472,15 +517,23 @@ def substitution(case, order, prp_full):
                 relay_ack = lambda: conn.frame(False, m.ACK, ack=seq + len(inj), gap=2 * m.MS)
                 if order == "ack-first":
                     relay_ack()
+                    # The ACK covers octets the collector has not sent: its
+                    # stack drops it and answers with an ACK (RFC 9293
+                    # section 3.10.7.4). It carries no payload, so it changes
+                    # no count.
+                    conn.ack_only(True, gap=1 * m.MS)
                     f = conn.send(True, wire, gap=40 * m.MS)
                 else:
                     f = conn.send(True, wire, gap=1 * m.MS)
                     relay_ack()
-                # The relay executed the injected line and answers it as the
-                # collector expects; the collector's own segment was a
-                # duplicate to the relay, which it acknowledged.
+                # The relay executed the injected line and answers after the
+                # collector's own segment, which was a duplicate to it, so no
+                # reply of the relay's is dropped and resent. Its reply is
+                # the template's to `SHO G`, not one to `SHO X`: the
+                # from-relay direction is not judged here (read_to_eof
+                # false, design section 3, M3), so it changes no label.
             else:
-                f = conn.send(True, wire, gap=80 * m.MS, cred=cred)
+                f = conn.send(True, wire, gap=80 * m.MS)
             wire_to += len(wire)
         else:
             wire = (IAC_OFFERS + stored) if first_rx else stored
@@ -498,8 +551,8 @@ def substitution(case, order, prp_full):
         case.prp_full.append((started - m.SECOND, ended + m.SECOND))
     inv, res = m.c2_run("telnet", m.uuid_of(case.id, "R1"), m.ASSETS["relay"], started, seg_ns, ended,
                         (m.NODE[0], sport), connected,
-                        telnet={"refusals": 2, "command_octets_received": 9, "read_to_eof": False,
-                                "rexmit_octets": 0})
+                        telnet={"refusals": len(IAC_REFUSALS), "command_octets_received": len(IAC_OFFERS),
+                                "read_to_eof": False, "rexmit_octets": 0})
     case.runs.append({"name": "R1", "protocol": "telnet", "asset": "relay",
                       "endpoint": f"{RELAY_EP[0]}:{RELAY_EP[1]}", "invocation": inv, "result": res,
                       "result_commit_utc": m.utc(ended + 200 * m.MS), "_ended": ended})
@@ -587,7 +640,7 @@ SOLE = [
     ("M3", "telnet", "T2", sole_m3_telnet, False),
     ("M3", "snmp", "T5", sole_m3_snmp, False),
     ("M4", "snmp", "T5", sole_m4, False),
-    ("M5", "telnet", "T1-late", sole_m5, False),
+    ("M5", "telnet", "T1-late", sole_m5, True),
     ("M6a", "telnet", "T5", sole_m6a, True),
     ("M6b", "telnet", "T5", sole_m6b, True),
 ]
@@ -610,16 +663,18 @@ def noprof_unheld(case):
 
 
 def noprof_unknown(case):
-    """A C2 result whose retransmitted octets are unknown (in-flight at the
-    read): M6b is not judged and fails closed (C13 0.3 CH-51, section 1.4)."""
-    telnet_run(case, "R1", rexmit="in-flight")
+    """A C2 result whose retransmitted octets are unknown because the call
+    failed (call-failed, which claims nothing about the wire: every octet
+    here is acknowledged before the close): M6b is not judged and fails
+    closed (C13 0.3 CH-51, section 1.4)."""
+    telnet_run(case, "R1", rexmit="call-failed")
     case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
     case.expected.append(alert("relay", "unjudged M6b:no-profile", ["R1.start", "R1.end"],
                                cls="designed-fail-closed"))
 
 
 NOPROF = [("noprof", "telnet", "own", noprof_unheld, "a tied flow with no profile held"),
-          ("noprof", "telnet", "own", noprof_unknown, "rexmit_octets unknown (in-flight)")]
+          ("noprof", "telnet", "own", noprof_unknown, "rexmit_octets unknown (call-failed)")]
 
 
 # ---------------------------------------------------------------------------
@@ -796,7 +851,7 @@ def bound_m5(case, above):
     case.lost += ["R1.start", "R1.end"]
     s = reuse(case, run, conn, "S")
     lines = [b"\r\n", b"ACC\r\n", b"s" * 8 + CRLF] + ([b"2AC" + CRLF, b"t" * 8 + CRLF] if above else [])
-    _, sent = telnet_session(case, s, "S", lines, who_cred=(2, 4))
+    _, sent = telnet_session(case, s, "S", lines)
     case.check("S: octets to the relay within the bound", sent <= run["_bound_to"], True)
     case.expect_flow("S", "password_lines", 2 if above else 1)
     case.ties.append({"flow": "S", "run": "R1", "tie": "connection"})

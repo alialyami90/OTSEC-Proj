@@ -25,8 +25,8 @@ LABELS = os.path.join(FIX, "hr24-cases.tsv")
 HASHES = os.path.join(FIX, "hr24.sha256")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
-    CONDITIONS: "61972a25af6ef0a022b004a715a7fe990958562abb4a0a9a8a2b30af135cd98a",
-    LABELS: "2124767a7f39e77fb877b3eeb3484a321dfe4f937196cca0559d9e4638a24179",
+    CONDITIONS: "02b3faca854dba6c35715c9259eec5d57a4fb88ca65258886c03c3803c5a67a8",
+    LABELS: "e9d8484427bf8b32846a9d8794e3f03045a923e4bf4bdf862c091ab1c799318b",
 }
 ID_FORM = re.compile(r"^hr24-(?:ownrun-)?([a-z0-9]+(?:-[a-z0-9]+)*?)-(\d\d)$")
 
@@ -42,13 +42,16 @@ def rows(path):
 
 
 def slugs():
-    """The slugs of SOURCE.md's table, "Case ids and their cells"."""
+    """The slugs of SOURCE.md's table, "Case ids and their cells", each with
+    whether it is an own-run slug: one whose row names the `hr24-ownrun-`
+    form."""
     text = content(SOURCE).decode("utf-8")
     table = text.split("## Case ids and their cells", 1)[1].split("\n## ", 1)[0]
-    out = set()
+    out = {}
     for ln in table.split("\n"):
         if ln.startswith("| `"):
-            out |= set(re.findall(r"`([a-z0-9-]+)`", ln.split("|")[1]))
+            for slug in re.findall(r"`([a-z0-9-]+)`", ln.split("|")[1]):
+                out[slug] = "hr24-ownrun-" in ln
     return out
 
 
@@ -88,8 +91,9 @@ def check_ids(ids, known):
     for cid in ids:
         mt = ID_FORM.match(cid)
         assert mt, cid
-        slug = ("ownrun-" if "-ownrun-" in cid else "") + mt.group(1)
-        assert slug in known, (cid, slug)
+        own = cid.startswith("hr24-ownrun-")
+        assert known.get(mt.group(1)) == own, (cid, mt.group(1))
+        slug = ("ownrun-" if own else "") + mt.group(1)
         by_slug.setdefault(slug, []).append(int(mt.group(2)))
     for slug, ns in by_slug.items():
         assert sorted(ns) == list(range(1, len(ns) + 1)) and len(ns) <= 99, (slug, ns)
@@ -146,9 +150,11 @@ def test_the_conditions_are_whole_and_name_only_sources_slugs():
 # --- each check against its named control --------------------------------------
 
 CONTROLS = {
-    "id without two digits": lambda: check_ids(["hr24-sole-1"], {"sole"}),
-    "id of an unknown slug": lambda: check_ids(["hr24-nope-01"], {"sole"}),
-    "ids with a gap": lambda: check_ids(["hr24-sole-01", "hr24-sole-03"], {"sole"}),
+    "id without two digits": lambda: check_ids(["hr24-sole-1"], {"sole": False}),
+    "id of an unknown slug": lambda: check_ids(["hr24-nope-01"], {"sole": False}),
+    "ids with a gap": lambda: check_ids(["hr24-sole-01", "hr24-sole-03"], {"sole": False}),
+    "an own-run id of a case slug": lambda: check_ids(["hr24-ownrun-sole-01"], {"sole": False}),
+    "a case id of an own-run slug": lambda: check_ids(["hr24-tel-01"], {"tel": True}),
     "a case pinned without its capture": lambda: check_pinned(["hr24-sole-01"], ["x  hr24-sole-01.json"]),
     "a head out of CH-51's order": lambda: check_heads([{"id": "x", "candidate": "first:comparison M6b M3"}]),
     "a head with a cause not in the set": lambda: check_heads([{"id": "x", "candidate": "first:unjudged M1:incomplete"}]),
