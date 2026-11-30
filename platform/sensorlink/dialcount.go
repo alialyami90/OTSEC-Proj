@@ -307,9 +307,16 @@ func (f *RunFile) RearmSpend(ctx context.Context, hash string, at time.Time) err
 	return nil
 }
 
+// rearmGrantRollback is a test seam, false in the node: RearmGrant puts
+// the old count back when its write fails, as RearmSpend does (D6's B4 on
+// #833).
+var rearmGrantRollback bool
+
 // RearmGrant gives the pair three dials again, written and synced, after
 // its request was spent and its record made durable. A pair the file does
-// not list is listed for sensorID.
+// not list is listed for sensorID. A failed write leaves the grant in
+// memory: its record may already be written, and BeforeDial writes the
+// grant with the dial's count before that dial.
 func (f *RunFile) RearmGrant(ctx context.Context, sensorID string, a netip.AddrPort, pin string) error {
 	f.mu.Lock()
 	k := pairKey(a, pin)
@@ -318,10 +325,17 @@ func (f *RunFile) RearmGrant(ctx context.Context, sensorID string, a netip.AddrP
 		p = &pairCount{}
 		f.doc.Pairs[k] = p
 	}
+	old := p.Dials
 	p.Dials = 0
 	if !slices.Contains(p.Sensors, sensorID) {
 		p.Sensors = append(p.Sensors, sensorID)
 	}
 	f.mu.Unlock()
-	return f.write(ctx)
+	err := f.write(ctx)
+	if err != nil && rearmGrantRollback {
+		f.mu.Lock()
+		p.Dials = old
+		f.mu.Unlock()
+	}
+	return err
 }

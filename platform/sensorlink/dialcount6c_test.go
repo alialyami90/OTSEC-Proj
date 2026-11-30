@@ -740,3 +740,54 @@ func TestRunCopyWrites(t *testing.T) {
 		}, control{"copyBeforeSave", []*bool{&copyBeforeSave}})
 	})
 }
+
+// TestRearmGrantWriteFails (D6's B4 on #833; section 1.1, "The re-arm"):
+// a re-arm whose record is written and whose RearmGrant write fails. The
+// grant stays in memory (the pair's count is 0); no dial is made while the
+// file's writes fail, since BeforeDial writes the grant with the dial's
+// count first; once a write succeeds, three dials follow and no more; and
+// the stream names the grant once, a grant that was made. Control: a
+// RearmGrant that puts the old count back when its write fails, as
+// RearmSpend does (rearmGrantRollback; D6's M-R2), under which the stream
+// names a grant that gives no dial.
+func TestRearmGrantWriteFails(t *testing.T) {
+	const hash = "7a1c2b3d"
+	withControls(t, func(t *testing.T) error {
+		s := newSensorSide(t, nil)
+		lr := newLimitRig(t, s)
+		lr.enrol(true)
+		if made, _ := lr.dials(4); made != DialsBeforeAnswer {
+			return fmt.Errorf("setup: %d dials, want %d", made, DialsBeforeAnswer)
+		}
+		if err := lr.file.RearmSpend(bg, hash, time.Now().UTC()); err != nil {
+			return fmt.Errorf("the spend: %v", err)
+		}
+		if err := lr.h.Record(bg, EventRedialGranted, hash, map[string]string{"request_sha256": hash, "claimed_by": "test-admin"}); err != nil {
+			return fmt.Errorf("the record: %v", err)
+		}
+		runFileFault = func() error { return errors.New("test: the disk is full") }
+		defer func() { runFileFault = nil }()
+		if err := lr.file.RearmGrant(bg, testSensor, s.addr(), s.pin); err == nil {
+			return errors.New("RearmGrant's write did not fail")
+		}
+		var errs []error // each check's failure, so a control's log names them all
+		if n, listed, _ := lr.file.Dials(s.addr(), s.pin); n != 0 || !listed {
+			errs = append(errs, fmt.Errorf("after the failed write the pair's count is %d (listed %v), want the grant in memory, 0", n, listed))
+		}
+		if made, _ := lr.dials(2); made != 0 {
+			errs = append(errs, fmt.Errorf("%d dials while the file's writes fail, want 0", made))
+		}
+		runFileFault = nil
+		made, _ := lr.dials(4)
+		granted := 0
+		for _, d := range lr.sink.of(EventRedialGranted) {
+			if d["request_sha256"] == hash {
+				granted++
+			}
+		}
+		if granted != 1 || made != DialsBeforeAnswer {
+			errs = append(errs, fmt.Errorf("the stream names %d grants, and the grant gave %d dials, want 1 and %d", granted, made, DialsBeforeAnswer))
+		}
+		return errors.Join(errs...)
+	}, control{"rearmGrantRollback", []*bool{&rearmGrantRollback}})
+}

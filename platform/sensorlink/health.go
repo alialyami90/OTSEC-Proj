@@ -464,6 +464,11 @@ func (h *Health) Event(ctx context.Context, name string, details map[string]stri
 // on #833).
 var eventPoolErr bool
 
+// recordRePutSkipped is a test seam, false in the node: Record withdraws a
+// refused event from the pool but does not put the run file's entry again
+// without it (D3's N1 and D6's N5 on #833).
+var recordRePutSkipped bool
+
 // errNoRunFile: an event that waits has no run file to hold it.
 var errNoRunFile = errors.New("sensorlink: no run file holds the waiting event")
 
@@ -509,7 +514,9 @@ func (h *Health) Record(ctx context.Context, name, key string, details map[strin
 	}
 	h.pool.withdraw(name, key)
 	h.dirty = true
-	_ = h.persist(ctx, true) // the file's entry is put without it, whether or not this write succeeds
+	if !recordRePutSkipped {
+		_ = h.persist(ctx, true) // the file's entry is put without it, whether or not this write succeeds
+	}
 	return err
 }
 

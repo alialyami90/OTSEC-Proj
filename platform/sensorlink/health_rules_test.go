@@ -161,11 +161,14 @@ func TestRunFileWriteFailsLoud(t *testing.T) {
 // returns nil, the run file holds it, and with room again it is written
 // once. (b) The sink refuses it and the run file's write fails: Record
 // returns the error, nothing waits, and with the fault gone and room again
-// no write names it, in the stream or in the file. (c) The sink writes it
+// no write names it, in the stream or in the file, another writer's next
+// write (a RearmSpend) among them. (c) The sink writes it
 // at once and the run file's write fails: Record returns nil. Control: #833
 // at d4122c35's Event, which returns the sink's error and withdraws
 // nothing (eventPoolErr): (a) and (c) return an error, and in (b) a later
-// write names the grant.
+// write names the grant. (b)'s second control: Record with its re-put of
+// the file's entry removed (recordRePutSkipped; D3's M2, D6's M-W on #833),
+// under which another writer's next write holds the withdrawn record.
 func TestRecordHeldOrWithdrawn(t *testing.T) {
 	const hash = "5e5d0f3c"
 	granted := func(f *foldRig) (n int) {
@@ -218,6 +221,13 @@ func TestRecordHeldOrWithdrawn(t *testing.T) {
 		}
 		runFileFault = nil
 		f.sink.fail = nil
+		// Another writer's write first: a re-arm of another request.
+		if err := f.h.cfg.File.RearmSpend(bg, "other", time.Now().UTC()); err != nil {
+			return fmt.Errorf("(b) another writer's write: %v", err)
+		}
+		if fileHolds(f) {
+			return errors.New("(b) another writer's next write holds the withdrawn record")
+		}
 		f.clk.add(time.Minute)
 		if err := f.h.Flush(bg); err != nil {
 			return fmt.Errorf("(b) with room again: %v", err)
@@ -248,6 +258,13 @@ func TestRecordHeldOrWithdrawn(t *testing.T) {
 		}
 		t.Logf("control eventPoolErr fails: %v", err)
 	}
+	recordRePutSkipped = true
+	err := b()
+	recordRePutSkipped, runFileFault = false, nil
+	if err == nil {
+		t.Fatal("control recordRePutSkipped: (b) passed")
+	}
+	t.Logf("control recordRePutSkipped fails: %v", err)
 }
 
 // D6's B3, P6, and M-AO: the cursor keeps its write number across a start
