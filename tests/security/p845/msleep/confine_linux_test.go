@@ -1,0 +1,626 @@
+package sensorconfine
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// These tests load the filter into a kernel. Each runs a stand-in child:
+// this package's test binary, built again with CGO_ENABLED=0 -trimpath as
+// docs/release.md §1 builds a release, and started with childEnv set, so
+// that TestMain runs the child's mode and never the tests. The child gets
+// one end of an AF_UNIX datagram socket pair on descriptor 3, in place of
+// the packet socket, and a pipe's write end on descriptor 4. The filter
+// compares descriptor numbers, not socket families. Evidence class:
+// CI-Linux, on the hosted runner's kernel. A stand-in is not the holder:
+// they count toward neither SL-T21 nor SL-T22, which P4-4-SB-S2 runs on the
+// real holder on the rig.
+
+const childEnv = "OTSEC_SENSORCONFINE_CHILD"
+
+// Markers the child writes to the pipe.
+const (
+	markReady = 'R' // confined, waiting for the parent's datagram
+	markDone  = 'D' // the work ended and the child is alive
+	markCall  = 'S' // the call under test returned
+	markError = 'E' // followed by an error's text; the child exits 7
+)
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv(childEnv); mode != "" {
+		runChild(mode)
+	}
+	code := m.Run()
+	if childBin != "" {
+		os.RemoveAll(filepath.Dir(childBin))
+	}
+	os.Exit(code)
+}
+
+// TestSyscallNumbers: every number and value filter.go defines equals
+// x/sys/unix's for linux/amd64.
+func TestSyscallNumbers(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		t.Fatalf("the filter is for linux/amd64; this is %s", runtime.GOARCH)
+	}
+	for _, c := range []struct {
+		name      string
+		got, want uint64
+	}{
+		{"read", nrRead, unix.SYS_READ}, {"write", nrWrite, unix.SYS_WRITE},
+		{"mmap", nrMmap, unix.SYS_MMAP}, {"munmap", nrMunmap, unix.SYS_MUNMAP},
+		{"rt_sigprocmask", nrRtSigprocmask, unix.SYS_RT_SIGPROCMASK}, {"rt_sigreturn", nrRtSigreturn, unix.SYS_RT_SIGRETURN},
+		{"sched_yield", nrSchedYield, unix.SYS_SCHED_YIELD}, {"madvise", nrMadvise, unix.SYS_MADVISE},
+		{"nanosleep", nrNanosleep, unix.SYS_NANOSLEEP}, {"getpid", nrGetpid, unix.SYS_GETPID},
+		{"recvfrom", nrRecvfrom, unix.SYS_RECVFROM}, {"recvmsg", nrRecvmsg, unix.SYS_RECVMSG},
+		{"getsockopt", nrGetsockopt, unix.SYS_GETSOCKOPT}, {"clone", nrClone, unix.SYS_CLONE},
+		{"exit", nrExit, unix.SYS_EXIT}, {"sigaltstack", nrSigaltstack, unix.SYS_SIGALTSTACK},
+		{"prctl", nrPrctl, unix.SYS_PRCTL}, {"gettid", nrGettid, unix.SYS_GETTID},
+		{"futex", nrFutex, unix.SYS_FUTEX}, {"restart_syscall", nrRestartSyscall, unix.SYS_RESTART_SYSCALL},
+		{"clock_gettime", nrClockGettime, unix.SYS_CLOCK_GETTIME}, {"exit_group", nrExitGroup, unix.SYS_EXIT_GROUP},
+		{"tgkill", nrTgkill, unix.SYS_TGKILL}, {"epoll_pwait", nrEpollPwait, unix.SYS_EPOLL_PWAIT},
+		{"recvmmsg", nrRecvmmsg, unix.SYS_RECVMMSG},
+		{"AUDIT_ARCH_X86_64", auditArchX8664, unix.AUDIT_ARCH_X86_64}, {"AUDIT_ARCH_I386", auditArchI386, unix.AUDIT_ARCH_I386},
+		{"SECCOMP_RET_KILL_PROCESS", retKillProcess, unix.SECCOMP_RET_KILL_PROCESS}, {"SECCOMP_RET_ALLOW", retAllow, unix.SECCOMP_RET_ALLOW},
+		{"SECCOMP_RET_KILL_THREAD", retKillThread, unix.SECCOMP_RET_KILL_THREAD}, {"SECCOMP_RET_ERRNO", retErrno, unix.SECCOMP_RET_ERRNO},
+		{"SECCOMP_RET_TRAP", retTrap, unix.SECCOMP_RET_TRAP}, {"SECCOMP_RET_LOG", retLog, unix.SECCOMP_RET_LOG},
+		{"SECCOMP_RET_TRACE", retTrace, unix.SECCOMP_RET_TRACE}, {"SECCOMP_RET_USER_NOTIF", retUserNotif, unix.SECCOMP_RET_USER_NOTIF},
+		{"SOL_PACKET", solPacket, unix.SOL_PACKET}, {"PACKET_STATISTICS", packetStatistics, unix.PACKET_STATISTICS},
+		{"PR_SET_VMA", prSetVMA, unix.PR_SET_VMA}, {"PR_SET_VMA_ANON_NAME", prSetVMAAnonName, unix.PR_SET_VMA_ANON_NAME},
+		{"PROT_READ|PROT_WRITE", protReadWrite, unix.PROT_READ | unix.PROT_WRITE},
+		{"runtime clone flags", runtimeCloneFlags, unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_SYSVSEM | unix.CLONE_THREAD | unix.CLONE_SETTLS},
+		{"BPF_LD|BPF_W|BPF_ABS", opLdAbsW, unix.BPF_LD | unix.BPF_W | unix.BPF_ABS},
+		{"BPF_JMP|BPF_JEQ|BPF_K", opJeqK, unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K},
+		{"BPF_RET|BPF_K", opRetK, unix.BPF_RET | unix.BPF_K},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: filter.go has %#x, x/sys/unix %#x", c.name, c.got, c.want)
+		}
+	}
+	for name, want := range map[string]uint64{
+		"sendto": unix.SYS_SENDTO, "sendmsg": unix.SYS_SENDMSG, "sendmmsg": unix.SYS_SENDMMSG, "sendfile": unix.SYS_SENDFILE,
+		"socket": unix.SYS_SOCKET, "socketpair": unix.SYS_SOCKETPAIR, "setsockopt": unix.SYS_SETSOCKOPT, "connect": unix.SYS_CONNECT, "bind": unix.SYS_BIND,
+		"dup": unix.SYS_DUP, "dup2": unix.SYS_DUP2, "dup3": unix.SYS_DUP3, "fcntl": unix.SYS_FCNTL,
+		"splice": unix.SYS_SPLICE, "tee": unix.SYS_TEE, "vmsplice": unix.SYS_VMSPLICE, "copy_file_range": unix.SYS_COPY_FILE_RANGE,
+		"io_uring_setup": unix.SYS_IO_URING_SETUP, "io_uring_enter": unix.SYS_IO_URING_ENTER, "io_uring_register": unix.SYS_IO_URING_REGISTER,
+		"io_setup": unix.SYS_IO_SETUP, "io_submit": unix.SYS_IO_SUBMIT,
+		"writev": unix.SYS_WRITEV, "pwrite64": unix.SYS_PWRITE64, "pwritev": unix.SYS_PWRITEV, "pwritev2": unix.SYS_PWRITEV2, "ioctl": unix.SYS_IOCTL,
+		"execve": unix.SYS_EXECVE, "execveat": unix.SYS_EXECVEAT, "fork": unix.SYS_FORK, "vfork": unix.SYS_VFORK, "clone3": unix.SYS_CLONE3,
+		"open": unix.SYS_OPEN, "openat": unix.SYS_OPENAT, "openat2": unix.SYS_OPENAT2, "close": unix.SYS_CLOSE, "mprotect": unix.SYS_MPROTECT,
+		"ptrace": unix.SYS_PTRACE, "process_vm_writev": unix.SYS_PROCESS_VM_WRITEV, "pidfd_open": unix.SYS_PIDFD_OPEN, "pidfd_getfd": unix.SYS_PIDFD_GETFD,
+		"bpf": unix.SYS_BPF, "seccomp": unix.SYS_SECCOMP, "capset": unix.SYS_CAPSET, "setns": unix.SYS_SETNS, "unshare": unix.SYS_UNSHARE,
+		"kill": unix.SYS_KILL, "rt_sigaction": unix.SYS_RT_SIGACTION, "sched_getaffinity": unix.SYS_SCHED_GETAFFINITY, "poll": unix.SYS_POLL, "ppoll": unix.SYS_PPOLL,
+		"epoll_ctl": unix.SYS_EPOLL_CTL, "epoll_create1": unix.SYS_EPOLL_CREATE1, "eventfd2": unix.SYS_EVENTFD2, "arch_prctl": unix.SYS_ARCH_PRCTL,
+	} {
+		got, ok := refused[name]
+		if !ok || uint64(got) != want {
+			t.Errorf("refused[%q] = %d, x/sys/unix %d", name, got, want)
+		}
+	}
+	if len(refused) != 55 {
+		t.Errorf("refused has %d calls; this test checks 55", len(refused))
+	}
+}
+
+// ---- the child ----
+
+var sink atomic.Pointer[[]byte]
+
+func runChild(mode string) {
+	fail := func(err error) {
+		msg := append([]byte{markError}, err.Error()...)
+		unix.Write(4, msg)
+		syscall.Exit(7)
+	}
+	if bi, ok := debug.ReadBuildInfo(); !ok || !slices.Contains(bi.Settings, debug.BuildSetting{Key: "CGO_ENABLED", Value: "0"}) {
+		fail(errors.New("the stand-in is not a CGO_ENABLED=0 build"))
+	}
+	name, arg, _ := strings.Cut(mode, ":")
+	switch name {
+	case "confine":
+		if err := Confine(3, 4); err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markReady})
+		waitGo()
+		syscall.Exit(0)
+	case "swap":
+		fail(Confine(4, 3))
+	case "live", "live-notsync", "live-nofutex":
+		block := make(chan struct{})
+		for range 4 { // threads that exist before the filter, for TSYNC
+			go func() { runtime.LockOSThread(); <-block }()
+		}
+		time.Sleep(50 * time.Millisecond)
+		if err := confineLive(name); err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markReady})
+		waitGo()
+		work()
+		unix.Write(4, []byte{markDone})
+		syscall.Exit(0)
+	case "send", "send-open":
+		if name == "send" {
+			if err := confine(3, 4, noDrop, nil); err != nil {
+				fail(err)
+			}
+		}
+		unix.Write(4, []byte{markReady})
+		if err := sendPath(arg); err != nil {
+			fail(err)
+		}
+		unix.Write(4, []byte{markCall})
+		syscall.Exit(0)
+	}
+	if strings.HasPrefix(name, "probe-") {
+		probeChild(name)
+	}
+	fail(fmt.Errorf("unknown mode %q", mode))
+}
+
+// noDrop stands in for the capability drop, which an unprivileged user
+// cannot make: its bounding set is full and it lacks CAP_SETPCAP.
+func noDrop() error { return nil }
+
+// confineLive confines a live mode's child as Confine does, without the
+// capability drop, or as its control: without futex in the list, or
+// without TSYNC.
+func confineLive(mode string) error {
+	switch mode {
+	case "live-nofutex":
+		return confine(3, 4, noDrop, func(rs []rule) []rule {
+			return slices.DeleteFunc(rs, func(r rule) bool { return r.nr == nrFutex })
+		})
+	case "live-notsync":
+		l, err := prepare(3, 4)
+		if err != nil {
+			return err
+		}
+		prog, err := assemble(rules(l))
+		if err != nil {
+			return err
+		}
+		return lock(prog, 0)
+	}
+	return confine(3, 4, noDrop, nil)
+}
+
+func waitGo() {
+	b := make([]byte, 8)
+	unix.Recvfrom(3, b, 0)
+}
+
+// work runs what the Go runtime does in a long-lived holder, for three
+// seconds, while the child receives, writes and reads statistics as the
+// holder would: allocation and collection, timers, async preemption of a
+// loop with no call in it, threads that start and end, memory returned
+// to the kernel, and sysmon's once-a-second checks.
+func work() {
+	stop := time.Now().Add(3 * time.Second)
+	var halt atomic.Bool
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for !halt.Load() {
+				b := make([]byte, 1<<16)
+				sink.Store(&b)
+			}
+		})
+	}
+	wg.Go(func() {
+		for !halt.Load() { // no call: GC must preempt it with a signal
+		}
+	})
+	wg.Go(func() {
+		for !halt.Load() {
+			var inner sync.WaitGroup
+			for range 8 {
+				inner.Go(func() { runtime.LockOSThread(); time.Sleep(time.Millisecond) }) // the thread ends with it
+			}
+			inner.Wait()
+		}
+	})
+	wg.Go(func() {
+		for !halt.Load() {
+			t := time.AfterFunc(time.Millisecond, func() {})
+			time.Sleep(5 * time.Millisecond)
+			t.Stop()
+			runtime.GC()
+			debug.FreeOSMemory()
+		}
+	})
+	buf, oob := make([]byte, 64), make([]byte, 64)
+	for i := 0; time.Now().Before(stop); i++ {
+		if i%2 == 0 {
+			unix.Recvmsg(3, buf, oob, 0)
+		} else {
+			unix.Recvfrom(3, buf, 0)
+		}
+		unix.Write(4, []byte{'f'})
+		unix.GetsockoptTpacketStats(3, unix.SOL_PACKET, unix.PACKET_STATISTICS) // fails on AF_UNIX; the filter allows it
+	}
+	halt.Store(true)
+	wg.Wait()
+}
+
+func sendPath(path string) error {
+	switch path {
+	case "sendto":
+		return unix.Sendto(3, []byte("x"), 0, nil)
+	case "sendmsg":
+		return unix.Sendmsg(3, []byte("x"), nil, nil, 0)
+	case "write":
+		_, err := unix.Write(3, []byte("x"))
+		return err
+	case "setsockopt":
+		return unix.SetsockoptInt(3, unix.SOL_SOCKET, unix.SO_SNDBUF, 8192)
+	case "socket":
+		_, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM, 0)
+		return err
+	case "dup":
+		_, err := unix.Dup(3)
+		return err
+	}
+	return fmt.Errorf("unknown path %q", path)
+}
+
+// ---- the parent ----
+
+var (
+	buildOnce sync.Once
+	childBin  string
+	buildErr  error
+)
+
+// standIn builds this package's tests with CGO_ENABLED=0 -trimpath, once.
+func standIn(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "d3-sbs2d3-")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		childBin = filepath.Join(dir, "sensorconfine.test")
+		cmd := exec.Command("go", "test", "-c", "-trimpath", "-o", childBin, ".")
+		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			return strings.HasPrefix(kv, "CGO_ENABLED=") || strings.HasPrefix(kv, "GODEBUG=")
+		}), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("%v\n%s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatalf("building the stand-in: %v", buildErr)
+	}
+	return childBin
+}
+
+type child struct {
+	cmd    *exec.Cmd
+	peer   int        // the parent's end of the socket pair
+	marks  chan byte  // what the child writes to the pipe; closed at its end
+	waited chan error // cmd.Wait's result
+	stderr *bytes.Buffer
+}
+
+func start(t *testing.T, mode string, env ...string) *child {
+	t.Helper()
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { unix.Close(fds[0]) })
+	theirs := os.NewFile(uintptr(fds[1]), "socket")
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &child{peer: fds[0], marks: make(chan byte, 1<<16), waited: make(chan error, 1), stderr: &bytes.Buffer{}}
+	c.cmd = exec.Command(standIn(t))
+	c.cmd.Env = append([]string{childEnv + "=" + mode}, env...) // nothing else: no GODEBUG
+	c.cmd.ExtraFiles = []*os.File{theirs, pw}                   // descriptors 3 and 4
+	c.cmd.Stderr = c.stderr
+	if err := c.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	theirs.Close()
+	pw.Close()
+	go func() {
+		r := bufio.NewReader(pr)
+		for {
+			b, err := r.ReadByte()
+			if err != nil {
+				close(c.marks)
+				pr.Close()
+				return
+			}
+			c.marks <- b
+		}
+	}()
+	go func() { c.waited <- c.cmd.Wait() }()
+	t.Cleanup(func() { c.cmd.Process.Kill(); <-c.waited })
+	return c
+}
+
+// next returns the child's next mark, or false at the pipe's end.
+func (c *child) next(t *testing.T) (byte, bool) {
+	t.Helper()
+	select {
+	case b, ok := <-c.marks:
+		return b, ok
+	case <-time.After(30 * time.Second):
+		t.Fatal("no mark from the child in 30 s")
+	}
+	return 0, false
+}
+
+// await reads marks until want arrives. An error mark, or the pipe's end,
+// fails the test with what the child said.
+func (c *child) await(t *testing.T, want byte) {
+	t.Helper()
+	timeout := time.After(30 * time.Second)
+	for {
+		select {
+		case b, ok := <-c.marks:
+			if !ok {
+				t.Fatalf("the child ended before %q; stderr:\n%s", want, c.stderr)
+			}
+			if b == markError {
+				t.Fatalf("the child failed: %s", c.rest())
+			}
+			if b == want {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("no %q from the child in 30 s", want)
+		}
+	}
+}
+
+// rest reads the remaining marks, up to the pipe's end.
+func (c *child) rest() string {
+	var s []byte
+	for b := range c.marks {
+		s = append(s, b)
+	}
+	return string(s)
+}
+
+func (c *child) send(t *testing.T, msg string) {
+	t.Helper()
+	if err := unix.Send(c.peer, []byte(msg), 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// status waits for the child's end and returns how it ended.
+func (c *child) status(t *testing.T) syscall.WaitStatus {
+	t.Helper()
+	select {
+	case err := <-c.waited:
+		c.waited <- err // for the cleanup
+		var ee *exec.ExitError
+		if err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		return c.cmd.ProcessState.Sys().(syscall.WaitStatus)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the child did not end in 30 s")
+	}
+	return 0
+}
+
+// received reports whether a datagram arrives on the parent's end within
+// half a second.
+func (c *child) received(t *testing.T) bool {
+	t.Helper()
+	pfd := []unix.PollFd{{Fd: int32(c.peer), Events: unix.POLLIN}}
+	n, err := unix.Poll(pfd, 500)
+	if err != nil && err != unix.EINTR {
+		t.Fatal(err)
+	}
+	return n > 0
+}
+
+// tasks reads the status file of each of pid's threads.
+func tasks(t *testing.T, pid int) []map[string]string {
+	t.Helper()
+	dir := fmt.Sprintf("/proc/%d/task", pid)
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]string
+	for _, e := range ents {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name(), "status"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // the thread ended
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{"tid": e.Name()}
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if k, v, ok := strings.Cut(line, ":"); ok {
+				m[k] = strings.TrimSpace(v)
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// TestRuntimeLivesUnderFilter is the allow-list's measurement: the
+// stand-in, built with CGO_ENABLED=0 -trimpath on the pinned Go, is
+// confined (filter only) and then runs the runtime's work for three
+// seconds while it receives, writes and reads statistics, and it is not
+// killed. Before the work, every one of its threads reads Seccomp: 2 and
+// NoNewPrivs: 1. Controls: without futex in the list the child is killed
+// by SIGSYS; without TSYNC a thread reads Seccomp: 0.
+func TestRuntimeLivesUnderFilter(t *testing.T) {
+	c := start(t, "live")
+	c.await(t, markReady)
+	ts := tasks(t, c.cmd.Process.Pid)
+	if len(ts) < 5 {
+		t.Fatalf("%d threads; the child started at least five before the filter", len(ts))
+	}
+	for _, s := range ts {
+		if s["Seccomp"] != "2" || s["NoNewPrivs"] != "1" {
+			t.Errorf("thread %s: Seccomp %q, NoNewPrivs %q", s["tid"], s["Seccomp"], s["NoNewPrivs"])
+		}
+	}
+	c.send(t, "go")
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if unix.Send(c.peer, []byte("frame"), 0) != nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	c.await(t, markDone)
+	close(stop)
+	if ws := c.status(t); !ws.Exited() || ws.ExitStatus() != 0 {
+		t.Fatalf("the child ended with %v; stderr:\n%s", ws, c.stderr)
+	}
+
+	t.Run("control: no futex", func(t *testing.T) {
+		c := start(t, "live-nofutex")
+		c.send(t, "go") // queued; the child may be killed before it reads it
+
+		if ws := c.status(t); !ws.Signaled() || ws.Signal() != syscall.SIGSYS {
+			t.Fatalf("the child ended with %v, want killed by SIGSYS", ws)
+		}
+	})
+	t.Run("control: no TSYNC", func(t *testing.T) {
+		c := start(t, "live-notsync")
+		c.await(t, markReady)
+		unfiltered := 0
+		for _, s := range tasks(t, c.cmd.Process.Pid) {
+			if s["Seccomp"] == "0" {
+				unfiltered++
+			}
+		}
+		if unfiltered == 0 {
+			t.Fatal("every thread is filtered without TSYNC")
+		}
+	})
+}
+
+// TestKernelKillsSendPaths: under the filter, each of the stand-in's calls
+// on descriptor 3 is killed by SIGSYS and no datagram reaches the parent's
+// end. Control for each: the same call with no filter returns, and for the
+// three sends the datagram arrives.
+func TestKernelKillsSendPaths(t *testing.T) {
+	for _, path := range []string{"sendto", "sendmsg", "write", "setsockopt", "socket", "dup"} {
+		sends := path == "sendto" || path == "sendmsg" || path == "write"
+		t.Run(path, func(t *testing.T) {
+			c := start(t, "send:"+path)
+			c.await(t, markReady)
+			if ws := c.status(t); !ws.Signaled() || ws.Signal() != syscall.SIGSYS {
+				t.Fatalf("the child ended with %v, want killed by SIGSYS; marks %q", ws, c.rest())
+			}
+			if c.received(t) {
+				t.Fatal("a datagram arrived from the confined child")
+			}
+		})
+		t.Run(path+" control", func(t *testing.T) {
+			c := start(t, "send-open:"+path)
+			c.await(t, markCall)
+			if ws := c.status(t); !ws.Exited() || ws.ExitStatus() != 0 {
+				t.Fatalf("the open child ended with %v", ws)
+			}
+			if sends && !c.received(t) {
+				t.Fatal("no datagram arrived from the open child")
+			}
+		})
+	}
+}
+
+// holdsSetpcap reports whether this process has CAP_SETPCAP effective.
+func holdsSetpcap(t *testing.T) bool {
+	t.Helper()
+	ts := tasks(t, os.Getpid())
+	var eff uint64
+	if _, err := fmt.Sscanf(ts[0]["CapEff"], "%x", &eff); err != nil {
+		t.Fatal(err)
+	}
+	return eff&(1<<unix.CAP_SETPCAP) != 0
+}
+
+// TestConfine runs Confine itself. As an unprivileged user, whose bounding
+// set is full and who lacks CAP_SETPCAP (the hosted runner's case), it
+// must refuse at the bounding set and leave no filter, so the holder exits
+// before its first frame. A process that holds CAP_SETPCAP must instead
+// end with all five capability sets empty on every thread, Seccomp: 2 and
+// NoNewPrivs: 1. Confine also refuses a set GODEBUG and swapped
+// descriptors.
+func TestConfine(t *testing.T) {
+	c := start(t, "confine")
+	if holdsSetpcap(t) {
+		c.await(t, markReady)
+		t.Logf("P845: privileged branch ran on %d threads", len(tasks(t, c.cmd.Process.Pid)))
+		for _, s := range tasks(t, c.cmd.Process.Pid) {
+			t.Logf("P845: thread %s: CapInh %s CapPrm %s CapEff %s CapBnd %s CapAmb %s Seccomp %s NoNewPrivs %s", s["tid"], s["CapInh"], s["CapPrm"], s["CapEff"], s["CapBnd"], s["CapAmb"], s["Seccomp"], s["NoNewPrivs"])
+			for _, k := range []string{"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"} {
+				if s[k] != "0000000000000000" {
+					t.Errorf("thread %s: %s %s", s["tid"], k, s[k])
+				}
+			}
+			if s["Seccomp"] != "2" || s["NoNewPrivs"] != "1" {
+				t.Errorf("thread %s: Seccomp %q, NoNewPrivs %q", s["tid"], s["Seccomp"], s["NoNewPrivs"])
+			}
+		}
+	} else {
+		if b, _ := c.next(t); b != markError {
+			t.Fatalf("Confine succeeded without CAP_SETPCAP (mark %q)", b)
+		}
+		if msg := c.rest(); !strings.Contains(msg, "drop bounding capability") {
+			t.Fatalf("Confine refused for another reason: %s", msg)
+		}
+		if ws := c.status(t); !ws.Exited() || ws.ExitStatus() != 7 {
+			t.Fatalf("the child ended with %v", ws)
+		}
+	}
+
+	for _, tc := range []struct {
+		mode string
+		env  []string
+		want string
+	}{
+		{"confine", []string{"GODEBUG="}, "GODEBUG is set"},
+		{"swap", nil, "has type"},
+	} {
+		c := start(t, tc.mode, tc.env...)
+		if b, _ := c.next(t); b != markError {
+			t.Fatalf("%s %s: Confine did not refuse (mark %q)", tc.mode, tc.env, b)
+		}
+		if msg := c.rest(); !strings.Contains(msg, tc.want) {
+			t.Fatalf("%s %s: refused with %q, want %q", tc.mode, tc.env, msg, tc.want)
+		}
+	}
+}
