@@ -425,16 +425,22 @@ func TestResumeAndTakenAhead(t *testing.T) {
 		t.Fatalf("resume: %+v %v", r3.hello, r3.seqs)
 	}
 
+	// The boundary: taken.seq at the run's newest is applied, so the run is
+	// done and the next is offered as new; one above it is not applied.
+	newest := strconv.Itoa(len(runs[0].Records))
 	for _, tc := range []struct {
-		seq, first string
-		ahead      uint64
-	}{{"99", "1", 1}, {"3", "4", 0}} {
+		seq, run, first string
+		prior           bool
+		ahead           uint64
+	}{{"99", "1", "1", false, 1}, {strconv.Itoa(len(runs[0].Records) + 1), "1", "1", false, 1},
+		{newest, "2", "1", true, 0}, {"3", "1", "4", false, 0}} {
 		jj := newJudge(t)
 		pp, aa, _ := startPeer(t, jj, Faults{}, nil)
 		s := jj.session(t, aa, pp.Pin, nodeHello("1", runs[0].RunID, tc.seq), true, func(s *seen) bool { return s.hello != nil })
 		_, ahead := pp.Counts()
-		t.Logf("taken.seq %s on run 1 of %d records: hello first_seq %s, taken_ahead %d", tc.seq, len(runs[0].Records), s.hello.FirstSeq, ahead)
-		if s.hello.FirstSeq != tc.first || ahead != tc.ahead || s.hello.Prior != nil {
+		t.Logf("taken.seq %s on run 1 of %s records: hello run %s first_seq %s, prior %v, taken_ahead %d", tc.seq, newest,
+			s.hello.RunCounter, s.hello.FirstSeq, s.hello.Prior != nil, ahead)
+		if s.hello.RunCounter != tc.run || s.hello.FirstSeq != tc.first || ahead != tc.ahead || (s.hello.Prior != nil) != tc.prior {
 			t.Fatalf("taken.seq %s: %+v, taken_ahead %d", tc.seq, s.hello, ahead)
 		}
 	}
