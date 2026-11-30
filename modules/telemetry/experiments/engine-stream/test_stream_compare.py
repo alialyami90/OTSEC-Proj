@@ -54,3 +54,24 @@ def test_a_set_with_no_log_fails(tmp_path):
 def test_a_missing_configuration_fails(tmp_path):
     run(tmp_path, "base", BASE)
     assert compare.main(str(tmp_path / "out"), "base", "stream", "t", False) == 1
+
+
+PF = b'{"ts":1764540000.123456,"node":"zeek","filter":"ip or not ip","init":true,"success":true}\n'
+
+
+def test_packet_filter_time_is_masked(tmp_path):
+    run(tmp_path, "base", dict(BASE, **{"packet_filter.log": PF}))
+    run(tmp_path, "stream", dict(BASE, **{"packet_filter.log": PF.replace(b"0.123456", b"9.654321")}))
+    assert compare.main(str(tmp_path / "out"), "base", "stream", "t", False) == 0
+
+
+def test_packet_filter_other_field_still_compared(tmp_path):
+    run(tmp_path, "base", dict(BASE, **{"packet_filter.log": PF}))
+    run(tmp_path, "stream", dict(BASE, **{"packet_filter.log": PF.replace(b"ip or not ip", b"tcp")}))
+    assert compare.main(str(tmp_path / "out"), "base", "stream", "t", False) == 1
+
+
+def test_a_time_elsewhere_is_not_masked(tmp_path):
+    run(tmp_path, "base", dict(BASE, **{"conn.log": b'{"ts":1.5}\n'}))
+    run(tmp_path, "stream", dict(BASE, **{"conn.log": b'{"ts":2.5}\n'}))
+    assert compare.main(str(tmp_path / "out"), "base", "stream", "t", False) == 1

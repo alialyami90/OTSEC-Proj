@@ -11,15 +11,23 @@ whose engine did not exit 0 under either configuration is not judged and
 fails the test, and so does a set with no log file at all. Exit 0 only when
 every capture is equal.
 
+One exception, packet_filter.log: Zeek's base scripts write its one row at
+start with the wall clock as its time, so two runs of one configuration
+differ there (the determinism arm of run 46520296897). Its "ts" value is
+masked before the comparison; every other byte of it is compared. No
+counted judge reads packet_filter.log.
+
 Prints one summary line. With --held (HR-23's cases, D4-112 item 1.3), it
 names no capture and no file: counts only. Otherwise it names each capture
 that differs, with the first file that does.
 """
 
 import os
+import re
 import sys
 
 SKIP = {"zeek.stderr"}
+WALL_TS = re.compile(rb'"ts":[0-9.eE+-]+')
 
 
 def files(d):
@@ -51,6 +59,8 @@ def main(out, a, b, label, held):
         else:
             for n in fa:
                 x, y = read(os.path.join(da, n)), read(os.path.join(db, n))
+                if n == "packet_filter.log":
+                    x, y = WALL_TS.sub(b'"ts":0', x), WALL_TS.sub(b'"ts":0', y)
                 size += len(x)
                 if x != y:
                     first = n
