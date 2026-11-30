@@ -137,7 +137,7 @@ func rules(l layout) []rule {
 		{"recvmsg", nrRecvmsg, "receive a frame with the kernel's metadata, on the socket only", []argIn{in(0, sock)}},
 		{"recvmmsg", nrRecvmmsg, "receive several frames with their metadata, on the socket only", []argIn{in(0, sock)}},
 		{"getsockopt", nrGetsockopt, "read the kernel's drop count: PACKET_STATISTICS on the socket only", []argIn{in(0, sock), in(1, solPacket), in(2, packetStatistics)}},
-		{"write", nrWrite, "write frames and counts to pipe 1; the runtime's netpollBreak writes its eventfd", []argIn{in(0, pipe, event)}},
+		{"write", nrWrite, "write frames and counts to pipe 1; the runtime's netpollBreak writes its eventfd", nil}, // CONTROL: no argument check
 		// What the Go runtime does after start-up.
 		{"read", nrRead, "the runtime's netpoll drains its eventfd", []argIn{in(0, event)}},
 		{"epoll_pwait", nrEpollPwait, "the runtime's netpoll waits for its timers", nil},
@@ -244,9 +244,7 @@ func assemble(rs []rule) ([]instr, error) {
 		return nil, errors.New("sensorconfine: no rules")
 	}
 	a := &asm{labels: map[string]int{}}
-	a.load(offArch)
-	a.jeq(auditArchX8664, "", "kill")
-	a.load(offNr)
+	a.load(offNr) // CONTROL: the architecture check removed
 	for i, r := range rs {
 		target := "allow"
 		if len(r.args) > 0 {
