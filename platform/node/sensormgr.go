@@ -403,6 +403,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	r.startIntake(ctx)
 	r.stepLinkKey()
 	r.stepSensorState(ctx)
+	r.stepForks(ctx)
 	r.stepRevokeFastPath(ctx)
 	r.stepRevocations(ctx)
 	r.stepDials(ctx)

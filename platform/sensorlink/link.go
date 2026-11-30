@@ -183,6 +183,8 @@ type Link struct {
 	curMu    sync.Mutex
 	inflight *inflight
 	conn     ConnStats
+	// forks are the generations named as forked (fork.go), under mu.
+	forks []uint64
 	// gapRaised is the excess of G over D last raised for gapRun, so
 	// sensor-gap-undeclared rises once for each rise of it (CH-15). It is
 	// kept in memory, not in the cursor (D1's ruling 6952181701 on #732,

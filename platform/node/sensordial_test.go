@@ -185,6 +185,9 @@ type dialLink struct {
 	hellos bool
 	// hsink, when set, is the health's sink in place of sink.
 	hsink sensorlink.HealthSink
+	// refused, when set, is the link's writer of sensor.link_refused
+	// (sensorfork_test.go).
+	refused func(context.Context, sensorlink.Refusal) error
 }
 
 func (d *dialLink) sid() string {
@@ -233,7 +236,7 @@ func (d *dialLink) make() {
 	l, err := sensorlink.New(sensorlink.Config{NodeID: r.cfg.NodeID, SensorID: id, EvidenceClass: asset.Simulated, OutageHours: 1,
 		ObservationQuota: 64 << 20, Stream: stream}, sensorlink.Options{Assets: r.cfg.assets, Store: liveAppender{r, stream}, Monotonic: r.opt.Mono,
 		Received: r.received, Now: func() time.Time { return time.Now().UTC() }, Cursor: d.cs, Pins: d.pins, Raise: func(string, string) {},
-		Health: h, Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}})
+		Health: h, Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}, Refused: d.refused})
 	if err != nil {
 		d.t.Fatal(err)
 	}

@@ -50,6 +50,10 @@ type agent struct {
 	// onHello, when set, runs once node-hello is read and before the hello
 	// is sent.
 	onHello atomic.Pointer[func()]
+	// forkIf, when set and true for a connection's accept number, sends a
+	// second source's hello in place of the agent's own: run 5 as new under
+	// another run_id (CH-13 row 4; sensorfork_test.go).
+	forkIf atomic.Pointer[func(n int32) bool]
 }
 
 func sendFrame(c io.Writer, v any) bool {
@@ -57,7 +61,7 @@ func sendFrame(c io.Writer, v any) bool {
 	return err == nil && netobs.WriteFrame(c, bs) == nil
 }
 
-func (a *agent) script(_ int32, c *tls.Conn) {
+func (a *agent) script(n int32, c *tls.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(time.Minute))
 	f, err := netobs.ReadFrame(c)
@@ -90,6 +94,9 @@ func (a *agent) script(_ int32, c *tls.Conn) {
 		seq, _ := strconv.ParseUint(nh.Taken.Seq, 10, 64)
 		first = seq + 1
 		h = handHello(gen, 5, handRun5, first, seq, false)
+	}
+	if f := a.forkIf.Load(); f != nil && (*f)(n) {
+		h = handHello(gen, 5, handRun6, 1, 0, true)
 	}
 	if !sendFrame(c, h) {
 		return

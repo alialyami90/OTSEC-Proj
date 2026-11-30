@@ -148,9 +148,11 @@ type HealthStatus struct {
 	// possibly a second copy (section 1.4).
 	StartCopies uint64
 	// PositionFromRunFile is the run_id of the run file's copy, when the
-	// start found the sensor's database lost and took the position from
-	// the file (section 1.4, "A sensor database lost where a position
-	// existed"); "" otherwise.
+	// position was taken from the file: the start found the sensor's
+	// database lost (section 1.4, "A sensor database lost where a position
+	// existed"), or the database holds an older run of the copy's
+	// generation than the copy (section 1.4, the higher copy; fork.go's
+	// higherCopy); "" otherwise.
 	PositionFromRunFile string
 	// Saturated names each waiting sensor.counters value that a rise would
 	// have carried past 2^64 - 1 (diff.<name> or runs_folded), held there
