@@ -254,7 +254,7 @@ func assemble(rs []rule) ([]instr, error) {
 		}
 		a.jeq(r.nr, target, "")
 	}
-	a.ret(0) // CONTROL: SECCOMP_RET_KILL_THREAD as the default
+	a.ret(retKillProcess)
 	for i, r := range rs {
 		if len(r.args) == 0 {
 			continue

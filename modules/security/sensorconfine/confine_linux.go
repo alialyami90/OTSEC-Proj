@@ -57,7 +57,7 @@ func confine(socketFD, pipeFD int, drop func() error, edit func([]rule) []rule) 
 	if err := drop(); err != nil {
 		return err
 	}
-	return lock(prog, 0) // CONTROL: no TSYNC
+	return lock(prog, unix.SECCOMP_FILTER_FLAG_TSYNC)
 }
 
 // prepare checks the inputs and settles the runtime, so that its calls
