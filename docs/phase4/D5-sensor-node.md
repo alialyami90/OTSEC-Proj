@@ -1411,7 +1411,7 @@ The alarm codes in this note are `sensor-unreachable`, `sensor-record-refused`, 
 
 **History** (option (b) chosen, D4-85). Under option (b), C-11 is on the sensor host, under D3's SL-26 to SL-29 and the C-11 rig of P4-4-R1. The paragraph on Linux below is carried there.
 
-C-11 says the sensor never transmits on its monitoring interface. A TAP guarantees that by construction. On a SPAN port with a host NIC, it rests on host settings, which the installer under `deploy/` makes and the sensor checks at each start:
+C-11 says the sensor never transmits on its monitoring interface. A receive-only TAP model would guarantee that; that a given TAP is receive-only is a property of its model, an assumption until shown for the model used (D2's N3 on #847, D4-141 item 5.1; H-18). On a SPAN port with a host NIC, it rests on host settings, which the installer under `deploy/` makes and the sensor checks at each start:
 
 1. **Unbind every protocol from the monitoring NIC except the capture driver's filter**, using `Disable-NetAdapterBinding`. That covers IPv4 and IPv6, the Microsoft client and server, LLDP, and the link-layer topology discovery drivers. Without an IP stack the interface sends no ARP, DHCP, IPv6 router solicitation, LLMNR or NetBIOS. Without the LLDP and LLTD drivers it sends no discovery frames. Those are the frames C-11's threat row names.
 2. **Firewall rules for the sensor's service SID**, HR-9 style: block all outbound and all inbound for `otsec-sensor` on every interface. Those rules act on IP traffic only, so they back up step 1 if the IP stack is ever bound again. They don't replace it. The sensor's channel to the node is a local pipe, so these rules don't affect it.

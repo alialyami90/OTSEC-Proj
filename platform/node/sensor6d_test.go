@@ -167,11 +167,14 @@ func TestSensorDropRate(t *testing.T) {
 // most the last minute: after a crash 90 s after the only event, the start
 // shows the counts the file held at 60 s, above the event's. Control:
 // heldDropsIgnored, the start taking the last event's counts only, which
-// loses everything since it.
+// loses everything since it; and the counts held in memory only (a Health
+// with no run file), which a crash loses.
 func TestSensorDropCountsHeldAcrossCrash(t *testing.T) {
-	withControl(t, "heldDropsIgnored", &heldDropsIgnored, func() error {
+	var inMemory bool
+	check := func() error {
 		g := newRetentionRig(t)
 		hf := newHeldFile(t, t.TempDir(), g.monoNow, g.now)
+		hf.noFile = inMemory
 		start := func() (*Runtime, *Status) {
 			h := hf.make()
 			r, st := startClocked(t, g, SensorSeams{Health: h})
@@ -212,7 +215,9 @@ func TestSensorDropCountsHeldAcrossCrash(t *testing.T) {
 			t.Fatalf("alert drops %v, want the 5 of the first minute and a half", s.AlertsDropped)
 		}
 		return nil
-	})
+	}
+	withControl(t, "heldDropsIgnored", &heldDropsIgnored, check)
+	withControl(t, "counts held in memory only", &inMemory, check)
 }
 
 // TestHeldEventsSurviveRestart (section 1.9 item 5; D3's N2 on #676; D5's

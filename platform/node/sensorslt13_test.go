@@ -1,7 +1,11 @@
 package node
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"sync/atomic"
@@ -43,19 +47,30 @@ const slt13AuditQuota = 96 << 10
 // each refusal as it happens (144 records of about 700 bytes, past the
 // class), under which two records of one key fall within the hour.
 func TestRefusedCapAuditLeg(t *testing.T) {
-	if err := refusedCapLeg(t, false); err != nil {
+	if err := refusedCapLeg(t, false, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("control: the cap removed", func(t *testing.T) {
-		if err := refusedCapLeg(t, true); err == nil {
+		if err := refusedCapLeg(t, true, false); err == nil {
 			t.Fatal("the control passed")
 		} else {
 			t.Logf("control the cap removed fails: %v", err)
 		}
 	})
+	// Section 1.9 item 8's control (3), its second form: the time cap
+	// started afresh at each start, emulated by removing the run file's
+	// last record times before each start, so each start's first refusal
+	// of a key writes at once.
+	t.Run("control: the cap started afresh at each start", func(t *testing.T) {
+		if err := refusedCapLeg(t, false, true); err == nil {
+			t.Fatal("the control passed")
+		} else {
+			t.Logf("control the cap started afresh fails: %v", err)
+		}
+	})
 }
 
-func refusedCapLeg(t *testing.T, uncapped bool) error {
+func refusedCapLeg(t *testing.T, uncapped, afresh bool) error {
 	const lives, rounds = 4, 9
 	nc, dir := enrolConfig(t, func(n *nodeconfigtest.Config) { n.Store.Quotas["audit"] = slt13AuditQuota })
 	key := testLinkKey(t, nc.NodeID)
@@ -80,6 +95,9 @@ func refusedCapLeg(t *testing.T, uncapped bool) error {
 		e.r, e.st = r, st
 		heldManager(r, func() { r.smgr.linkKey = key })
 		sensorStep(t, r)
+		if afresh {
+			forgetRefusedTimes(t, path)
+		}
 		file := sensorlink.OpenRunFile(path)
 		hl := sensorlink.NewHealth(sensorlink.HealthConfig{SensorID: sensorID, Sink: r.SensorHealthSink(), Monotonic: mono, Now: now,
 			Raise: func(string, string) {}, File: file})
@@ -202,6 +220,35 @@ func refusedCapLeg(t *testing.T, uncapped bool) error {
 		}
 	}
 	return nil
+}
+
+// forgetRefusedTimes removes every sensor's C8-5 last record times from
+// the run file at path, if it exists, leaving the rest as it is.
+func forgetRefusedTimes(t *testing.T, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if ss, ok := doc["sensors"].(map[string]any); ok {
+		for _, e := range ss {
+			if m, ok := e.(map[string]any); ok {
+				delete(m, "refused")
+			}
+		}
+	}
+	if b, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // withinCap checks C8-5's hour on recs: for each generation and code, the
