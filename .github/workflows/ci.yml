@@ -186,7 +186,7 @@ jobs:
       # the budget step.
       - name: go test, platform/node shard
         shell: bash
-        run: go test -v -timeout 30m "-${{ matrix.mode }}" "$NODE_SHARD" ./platform/node 2>&1 | tee gotest-node.txt
+        run: go test -v -timeout 30m "-${{ matrix.mode }}" "$NODE_SHARD|^TestBadTLSReferenceStopsTheNode\$" ./platform/node 2>&1 | tee gotest-node.txt
       # The shard guard (D6's S2). It checks what this shard actually ran
       # against what it should select. The full set is go test -list . and
       # the run shard's set is go test -list "$NODE_SHARD"; the skip shard's
