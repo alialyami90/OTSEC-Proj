@@ -32,13 +32,13 @@ Eight roles, D1 to D8, each a subagent in [.claude/agents/](.claude/agents/), wi
 | `contracts/` | Versioned shared schemas and typed interfaces, with contract tests | D1 (each contract drafted by its owner) |
 | `cmd/otsec/` | The site node binary (composition root) | D5 |
 | `cmd/otsec-collector/` | The privileged collector binary | D3 |
-| `cmd/otsec-sensor-holder/`, `cmd/otsec-sensor-frames/`, `cmd/otsec-sensor-agent/` | The passive sensor's binaries, on its own Linux host (option (b), D4-140); D3 reviews every pipe-format change | D4 |
+| `cmd/otsec-sensor-holder/`, `cmd/otsec-sensor-frames/`, `cmd/otsec-sensor-agent/` | The passive sensor's binaries, on its own Linux host (option (b), D4-140); their packages, the pipe formats among them, are under `modules/telemetry/sensor/`, where D3 reviews every pipe-format change | D4 |
 | `modules/ied/` | IED adapters, device identification, native output parsers | D2 |
 | `modules/asset/` | Asset identity (R1.8): turns collector observations into C1 0.3 attributes with their source; node-side, opens no connection, and is switched by the node's `asset` setting (D4-50, P4-3-C2) | D2 |
 | `modules/security/`, `modules/access/` | Authentication, authorization, sessions, audit, engineering access | D3 |
 | `modules/telemetry/`, `modules/detection/` | Event normalization, Syslog, correlation, IDS | D4 |
 | `modules/applicability/` | Vulnerability applicability (R9): matching identities against the advisory set, producing C12 findings; a pure function that opens no connection (D4-52) | D4 |
-| `platform/`, `deploy/` | Runtime, persistence, buffering, deployment; `deploy/sensor/` with D3 reviewing first and accepting every change (D4-140) | D5 |
+| `platform/`, `deploy/` | Runtime, persistence, buffering, deployment; `deploy/sensor/` with D3 reviewing first and accepting every change, and carrying no `network_sensor` or `link_key_ref` (D4-140) | D5 |
 | `ui/` | The minimal UI | D8 |
 | `LICENSE.md`, `SECURITY.md` | The licence notice (all rights reserved, no licence granted) and the policy for reporting a vulnerability | D1 (D7 reviews the licence notice, D3 the security policy) |
 | `PRODUCT.md`, `DESIGN.md` | The product facts the UI rests on, and the design record. Both are written through the impeccable skill. `DESIGN.md` does not exist yet | D8 (D1 reviews `PRODUCT.md`) |
