@@ -156,6 +156,19 @@ class NodeNamespace:
         in the node's namespace."""
         return in_ns(self.name)
 
+    def respawn(self, slice_, name):
+        """slice_.respawn(name) inside the node's namespace, checked: the
+        restarted process is in it, read from the kernel, or this raises
+        and names the pid. Slice.respawn starts the process in whatever
+        namespace the calling thread is in, so a restart leg calls this,
+        never Slice.respawn alone (D5's N1 on #846)."""
+        with self.inside():
+            p = slice_.respawn(name)
+        stray = outside(self.name, [p.pid])
+        if stray:
+            raise RuntimeError(f"{name} restarted outside the node's namespace {self.name}: pid {stray}")
+        return p
+
     def interfaces(self):
         lines = sh("ip", "-n", self.name, "-o", "link", "show").splitlines()
         return sorted(ln.split(":")[1].strip().split("@")[0] for ln in lines)

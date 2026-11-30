@@ -12,7 +12,12 @@ workflow file, line by line, against the brief's terms:
   - every `uses:` names a full commit (40 hex digits);
   - every `docker pull` names its image by digest (@sha256:, 64 hex);
   - every job whose name starts with `long` runs on a pull request only
-    under the `full-ci` label: its `if:` names the label.
+    under the `full-ci` label: its `if:` names the label;
+  - the token is read-only: the top-level `permissions:` is
+    `contents: read` and nothing else, and no job sets its own;
+  - no `pull_request_target` or `workflow_run` trigger;
+  - no `${{` in any `run:`, comments included, since Actions expands it
+    before the shell reads the line (D3's N1 on #846).
 
 It exits 1 on any problem, so a workflow that drifts from its terms fails
 its own first step. It reads YAML as lines, not with a parser: the
@@ -71,6 +76,50 @@ def problems(text):
                 out.append(f"job {name}: a long leg whose if: does not hold it to the full-ci label")
     if not jobs(text):
         out.append("no jobs")
+    out += _token_and_trigger_problems(text)
+    out += [f"a run: block holds ${{{{: {ln.strip()}" for ln in _run_lines(text) if "${{" in ln]
+    return out
+
+
+def _top(text, key):
+    """The lines of a top-level key: its own line, and those indented under it."""
+    out, inside = [], False
+    for ln in text.splitlines():
+        if re.match(r"^[^\s#]", ln):
+            inside = re.match(rf"^[\"']?{key}[\"']?:", ln) is not None
+        if inside and not ln.strip().startswith("#"):
+            out.append(ln)
+    return out
+
+
+def _token_and_trigger_problems(text):
+    out = []
+    perms = [ln.strip() for ln in _top(text, "permissions") if ln.strip()]
+    if perms != ["permissions:", "contents: read"]:
+        out.append(f"top-level permissions {perms or 'missing'}, not contents: read alone")
+    for name, body in jobs(text).items():
+        if any(re.match(r"^    permissions:", ln) for ln in body):
+            out.append(f"job {name}: sets its own permissions")
+    on = " ".join(_top(text, "on"))
+    for trigger in ("pull_request_target", "workflow_run"):
+        if re.search(rf"\b{trigger}\b", on):
+            out.append(f"a {trigger} trigger")
+    return out
+
+
+def _run_lines(text):
+    """Every line of every `run:` value, a block's lines included."""
+    out, col = [], None
+    for ln in text.splitlines():
+        if col is not None:
+            if not ln.strip() or len(ln) - len(ln.lstrip()) > col:
+                out.append(ln)
+                continue
+            col = None
+        m = re.match(r"^(\s*(?:-\s+)?)run:(.*)$", ln)
+        if m:
+            out.append(m.group(2))
+            col = len(m.group(1))
     return out
 
 

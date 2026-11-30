@@ -46,6 +46,7 @@ TAP, MON = "tap0", "mon0"
 TAP_B, MON_B = "tap1", "mon1"  # LAN B
 MON_TEST_ADDR = "192.0.2.99/24"  # TEST-NET-1; only the misconfigured control gets an address
 MON_B_TEST_ADDR = "203.0.113.99/24"  # TEST-NET-3, for mon1 in the same control
+OFFLOADS = ("generic-receive-offload", "large-receive-offload", "rx-vlan-offload", "rx-vlan-filter")
 
 
 def why_not():
@@ -187,12 +188,20 @@ class Rig:
 
     lans=2 adds LAN B, `tap1` and `mon1`. `misconfigured` is True for every
     monitoring interface, or the names of the ones to misconfigure.
+
+    mtu sets both ends of every pair (D4's N1 on #846). At the default,
+    1500, the largest frame a pair carries is 1514 octets, or 1518 with a
+    VLAN tag: a larger send is refused on the tap with EMSGSIZE, and veth
+    drops a larger frame at the monitoring interface. A jumbo mirror
+    port's frames, or a frame longer than the sensor's snap length, need a
+    larger MTU.
     """
 
-    def __init__(self, misconfigured=False, lans=1):
+    def __init__(self, misconfigured=False, lans=1, mtu=None):
         tag = f"{os.getpid()}-{time.monotonic_ns() % 100000}"
         self.rig_ns, self.sensor_ns, self.misconfigured = f"otsec-rig-{tag}", f"otsec-sen-{tag}", misconfigured
         self.pairs = [(TAP, MON), (TAP_B, MON_B)][:lans]
+        self.mtu = mtu
         mons = {m for _, m in self.pairs}
         self.noisy = mons if misconfigured is True else set(misconfigured or ())
 
@@ -214,6 +223,9 @@ class Rig:
         for tap, mon in self.pairs:
             sh("ip", "-n", self.rig_ns, "link", "add", tap, "type", "veth", "peer", "name", mon, "netns", self.sensor_ns)
             sh("ip", "-n", self.rig_ns, "link", "set", tap, "arp", "off", "promisc", "on")
+            if self.mtu:
+                sh("ip", "-n", self.rig_ns, "link", "set", tap, "mtu", str(self.mtu))
+                sh("ip", "-n", self.sensor_ns, "link", "set", mon, "mtu", str(self.mtu))
             if mon in self.noisy:
                 if not every:
                     sysctl(self.sensor_ns, f"net.ipv6.conf.{mon}.disable_ipv6", 0)
@@ -237,6 +249,21 @@ class Rig:
     def __exit__(self, *exc):
         for ns in (self.rig_ns, self.sensor_ns):
             subprocess.run(["ip", "netns", "del", ns], capture_output=True)
+
+    def offloads(self):
+        """Each monitoring interface's receive offloads as `ethtool -k`
+        reports them, for the job's log beside the package versions (D4's
+        N1 on #846): {interface: {feature: state}}, or why none could be
+        read. A NIC's GRO or LRO merges segments before a packet socket
+        sees them, which a veth pair does not show (H-30, S6)."""
+        if not shutil.which("ethtool"):
+            return "ethtool is not installed"
+        out = {}
+        for _, mon in self.pairs:
+            text = sh("ip", "netns", "exec", self.sensor_ns, "ethtool", "-k", mon)
+            out[mon] = dict(ln.strip().split(": ", 1) for ln in text.splitlines()
+                            if ln.strip().split(": ", 1)[0] in OFFLOADS)
+        return out
 
     def tc_egress_drop(self):
         """A clsact queueing discipline on mon0 with one egress filter that
@@ -443,18 +470,35 @@ def lan_problems(sent, seen):
 def send_by_lan(rig, sent, settle_s=0.5):
     """Send each (tap, frame) of `sent` on its tap, in order, with a capture
     on every monitoring interface and every tap. Returns `seen` for
-    lan_problems(). Call after up()."""
+    lan_problems(), with `seen["refused"]` [(tap, octets, errno name)] for
+    each send the kernel refused: lan_problems() then finds the frame
+    missing. Call after up()."""
     caps = {mon: Capture(rig.sensor_ns, mon).start() for _, mon in rig.pairs}
     caps.update({tap: Capture(rig.rig_ns, tap).start() for tap, _ in rig.pairs})
     time.sleep(settle_s)
     socks = {tap: packet_socket(rig.rig_ns, tap) for tap, _ in rig.pairs}
+    refused = []
     for tap, data in sent:
-        socks[tap].send(data)
+        try:
+            socks[tap].send(data)
+        except OSError as e:
+            refused.append((tap, len(data), errno.errorcode.get(e.errno, str(e.errno))))
     for s in socks.values():
         s.close()
     for cap in caps.values():
         cap.stop(settle_s)
-    return {name: [f[3] for f in cap.arrived()] for name, cap in caps.items()}
+    seen = {name: [f[3] for f in cap.arrived()] for name, cap in caps.items()}
+    seen["refused"] = refused
+    return seen
+
+
+def largest_frames(mtu, fill=b"A"):
+    """The two largest frames a pair at this MTU carries: untagged, the MTU
+    and the 14-octet header; and 802.1Q-tagged, 4 octets more. A local
+    experimental EtherType, as marker_frame()."""
+    head = bytes.fromhex("ffffffffffff" "020000000c11")
+    return [head + struct.pack("!H", 0x88B5) + fill * mtu,
+            head + struct.pack("!HHH", 0x8100, 10, 0x88B5) + fill * mtu]
 
 
 def sha(data):

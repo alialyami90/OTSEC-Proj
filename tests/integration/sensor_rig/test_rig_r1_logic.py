@@ -94,6 +94,10 @@ def test_no_device_mapper_is_a_reason_never_an_empty_answer(monkeypatch):
 GOOD_WORKFLOW = """name: x
 on:
   push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
 jobs:
   rig:
     runs-on: ubuntu-24.04
@@ -101,6 +105,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: docker pull debian@sha256:""" + "0" * 64 + """
+      - name: a block
+        run: |
+          echo "$RUNNER_TEMP"
+        env:
+          LABEL: ${{ github.event.label.name }}
   long:
     if: >-
       github.event_name == 'push' ||
@@ -108,13 +117,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - run: true
+      - if: ${{ github.event_name == 'push' }}
+        run: true
 """
 
 
 def test_terms_pass_a_workflow_that_keeps_them():
+    """The pass case holds `${{` outside any `run:`, in an `env:` and an
+    `if:`, so the run check is shown to read only what reaches the shell."""
     assert rig_terms.problems(GOOD_WORKFLOW) == []
     assert list(rig_terms.jobs(GOOD_WORKFLOW)) == ["rig", "long"]
+
+
+def test_terms_hold_for_the_rig_workflow_itself():
+    path = os.path.join(HERE, "..", "..", "..", ".github", "workflows", "a6-sensor-rig.yml")
+    with open(path, encoding="utf-8") as f:
+        assert rig_terms.problems(f.read()) == []
 
 
 @pytest.mark.parametrize("old, new, word", [
@@ -125,6 +143,19 @@ def test_terms_pass_a_workflow_that_keeps_them():
      "not ubuntu-24.04"),
     ("    timeout-minutes: 15\n", "", "no timeout-minutes"),
     ("contains(github.event.pull_request.labels.*.name, 'full-ci')", "true", "full-ci"),
+    # D3's N1 on #846: the token, the triggers and what reaches the shell.
+    ("  contents: read\n", "  contents: write\n", "top-level permissions"),
+    ("  contents: read\n", "  contents: read\n  pull-requests: write\n", "top-level permissions"),
+    ("permissions:\n  contents: read\n", "permissions: write-all\n", "top-level permissions"),
+    ("permissions:\n  contents: read\n", "", "top-level permissions"),
+    ("    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n",
+     "sets its own permissions"),
+    ("  pull_request:\n", "  pull_request_target:\n", "pull_request_target"),
+    ("  pull_request:\n", "  workflow_run:\n    workflows: [ci]\n", "workflow_run"),
+    ("on:\n  push:\n    branches: [main]\n  pull_request:\n", "on: [push, pull_request_target]\n", "pull_request_target"),
+    ("        run: true", "        run: echo ${{ github.head_ref }}", "a run: block holds"),
+    ('          echo "$RUNNER_TEMP"', '          echo "$RUNNER_TEMP"\n          # ${{ github.event.pull_request.title }}',
+     "a run: block holds"),
 ])
 def test_terms_catch_each_departure(old, new, word):
     bad = GOOD_WORKFLOW.replace(old, new, 1)

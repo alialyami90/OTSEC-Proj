@@ -17,7 +17,10 @@
 # The terms (the brief; D7's finding 6 on #841): every job runs on
 # ubuntu-24.04 with its own timeout, every action is pinned to a full
 # commit, a `docker pull` is by digest only, and each job logs the runner
-# image and the version of each package it ran. rig_terms.py prints them
+# image and the version of each package it ran. The token is read-only,
+# no trigger runs a fork's code with this repository's token
+# (pull_request_target, workflow_run), and no expression is expanded in a
+# `run:` (D3's N1 on #846). rig_terms.py prints them
 # and checks this file against them in each job's first steps, so a job
 # that drifts from its terms fails. No image is pulled and nothing is
 # uploaded. A measurement the runner cannot make (no device-mapper, a
@@ -73,6 +76,7 @@ jobs:
           command -v nft >/dev/null || missing="$missing nftables"
           command -v dmsetup >/dev/null || missing="$missing dmsetup"
           command -v mkfs.ext4 >/dev/null || missing="$missing e2fsprogs"
+          command -v ethtool >/dev/null || missing="$missing ethtool"
           for m in dm-flakey dm-delay bridge sch_netem; do
             modinfo "$m" >/dev/null 2>&1 || missing="$missing linux-modules-extra-$(uname -r)"
           done
@@ -85,7 +89,7 @@ jobs:
             modinfo -F filename "$m" 2>/dev/null || echo "no module $m on kernel $(uname -r)"
           done
       - name: The workflow's terms, and what this leg runs on
-        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2 nftables dmsetup e2fsprogs util-linux "linux-modules-extra-$(uname -r)"
+        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2 nftables dmsetup e2fsprogs util-linux ethtool "linux-modules-extra-$(uname -r)"
       - run: python -m pip install pytest==9.1.1
       # c13peer's own tests run in ci.yml's go jobs too; here with -v, so
       # each fault's control is in the log. The binary is built as the
