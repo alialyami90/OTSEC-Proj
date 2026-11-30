@@ -118,19 +118,33 @@ func TestCannotKeepPrunesEvidenceOnly(t *testing.T) {
 	// Each of collecting's steps, told apart on a timeout as held behind
 	// the prune or slow (D6's N1 on #838; job 141950106730's failure).
 	for _, s := range collectSteps(r, 1) {
-		if err := heldOrSlow(prune, 2*time.Second, 20*time.Second, s.f); err != nil {
+		if err := heldOrSlow(prune, 2*time.Second, heldWindow, 2*time.Second, s.f); err != nil {
 			t.Fatalf("%s while a sensor database's prune is held: %v", s.what, err)
 		}
 	}
 	prune.open()
 }
 
+// heldWindow is how long heldOrSlow waits, after the bound, with the prune
+// still held. It is above F-016's worst measured hold of a store call on
+// the hosted Windows runner (37.9 s; docs/verification.md, F-016), so a
+// call that is only slow returns inside it and reads as slow, not as held
+// (D6's B1 on #839, D1's ruling item 1). It costs time only on a failure.
+const heldWindow = 60 * time.Second
+
+// Controls of heldOrSlow, each false but in TestHeldOrSlowTellsApart:
+// heldNoWindow releases the gate at the bound, with no window held;
+// heldNoRelease never releases it; heldAnyAfterRelease reads any return
+// after the release as held.
+var heldNoWindow, heldNoRelease, heldAnyAfterRelease bool
+
 // heldOrSlow runs f, and returns nil if it returns within bound. If it has
-// not, it tells the two readings apart: it waits up to window more with g
-// still held, and if f returns meanwhile, f was slow, not held behind g;
-// if not, it opens g and waits up to window again, and if f then returns,
-// it was held. Either is an error naming which, with the times.
-func heldOrSlow(g *gate, bound, window time.Duration, f func() error) error {
+// not, it tells the readings apart, each an error with the times:
+//   - f returns within window more, with g still held: "slow, not held";
+//   - else g is opened, and f returns within soon of the release: "held
+//     behind the prune";
+//   - else, whether f returns within window more or not: "not told apart".
+func heldOrSlow(g *gate, bound, window, soon time.Duration, f func() error) error {
 	began := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- f() }()
@@ -139,35 +153,77 @@ func heldOrSlow(g *gate, bound, window time.Duration, f func() error) error {
 		return err
 	case <-time.After(bound):
 	}
-	select {
-	case err := <-done:
-		return fmt.Errorf("did not return within %s: slow, not held: it returned %s after it began, with the prune still held (error %v)", bound, time.Since(began).Round(time.Millisecond), err)
-	case <-time.After(window):
+	if !heldNoWindow {
+		select {
+		case err := <-done:
+			return fmt.Errorf("did not return within %s: slow, not held: it returned %s after it began, with the prune still held (error %v)", bound, time.Since(began).Round(time.Millisecond), err)
+		case <-time.After(window):
+		}
 	}
-	g.open()
+	if !heldNoRelease {
+		g.open()
+	}
 	opened := time.Now()
 	select {
 	case err := <-done:
-		return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), time.Since(began).Round(time.Millisecond), err)
+		return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released, within %s, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), soon, time.Since(began).Round(time.Millisecond), err)
+	case <-time.After(soon):
+	}
+	select {
+	case err := <-done:
+		if heldAnyAfterRelease {
+			return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released (error %v)", bound, time.Since(opened).Round(time.Millisecond), err)
+		}
+		return fmt.Errorf("did not return within %s: not told apart: it returned %s after the prune was released, later than %s, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), soon, time.Since(began).Round(time.Millisecond), err)
 	case <-time.After(window):
-		return fmt.Errorf("did not return within %s, nor within %s with the prune held, nor %s after it was released", bound, window, window)
+		return fmt.Errorf("did not return within %s: not told apart: it had not returned %s after it began, %s with the prune held and %s after the release", bound, time.Since(began).Round(time.Millisecond), window, soon+window)
 	}
 }
 
-// TestHeldOrSlowTellsApart is heldOrSlow's control: a call that waits for
-// the gate's release reads as held, one that only takes longer than the
-// bound reads as slow, and one within it passes.
+// TestHeldOrSlowTellsApart is heldOrSlow's leg: a call within the bound
+// passes; a call that only sleeps past the bound reads as slow; a call
+// that waits for the gate's release reads as held; and a call that waits
+// for the release and then sleeps past soon reads as not told apart. Each
+// reading has its control, under which the call does not read so: the
+// gate released at the bound (heldNoWindow) for the slow call, the gate
+// never released (heldNoRelease) for the held one, and any return after
+// the release read as held (heldAnyAfterRelease) for the last.
 func TestHeldOrSlowTellsApart(t *testing.T) {
-	g := newGate()
-	defer g.open()
-	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { return nil }); err != nil {
+	const bound, window, soon = 200 * time.Millisecond, time.Second, 500 * time.Millisecond
+	if err := heldOrSlow(newGate(), bound, window, soon, func() error { return nil }); err != nil {
 		t.Fatalf("a call within the bound: %v", err)
 	}
-	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { time.Sleep(500 * time.Millisecond); return nil }); err == nil || !strings.Contains(err.Error(), "slow, not held") {
-		t.Fatalf("a slow call: %v", err)
-	}
-	if err := heldOrSlow(g, 200*time.Millisecond, time.Second, func() error { <-g.release; return nil }); err == nil || !strings.Contains(err.Error(), "held behind the prune") {
-		t.Fatalf("a held call: %v", err)
+	for _, c := range []struct {
+		name, want string
+		f          func(g *gate) error
+		control    *bool
+		cname      string
+	}{
+		{"a slow call", "slow, not held", func(*gate) error { time.Sleep(600 * time.Millisecond); return nil }, &heldNoWindow, "heldNoWindow"},
+		{"a held call", "held behind the prune", func(g *gate) error { <-g.release; return nil }, &heldNoRelease, "heldNoRelease"},
+		{"a call held, then slow", "not told apart", func(g *gate) error { <-g.release; time.Sleep(1200 * time.Millisecond); return nil }, &heldAnyAfterRelease, "heldAnyAfterRelease"},
+	} {
+		run := func() error {
+			g := newGate()
+			defer g.open()
+			err := heldOrSlow(g, bound, window, soon, func() error { return c.f(g) })
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				return fmt.Errorf("%s: %v, want %q", c.name, err, c.want)
+			}
+			return nil
+		}
+		if err := run(); err != nil {
+			t.Fatal(err)
+		}
+		err := func() error {
+			*c.control = true
+			defer func() { *c.control = false }()
+			return run()
+		}()
+		if err == nil {
+			t.Fatalf("control %s: the check passed", c.cname)
+		}
+		t.Logf("control %s fails: %v", c.cname, err)
 	}
 }
 
