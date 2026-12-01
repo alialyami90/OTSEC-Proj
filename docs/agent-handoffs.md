@@ -3798,6 +3798,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - No later merge may add a key or value under 0.4. One that does takes 0.5 (§1.2), so every 0.4 form lands here.
   - A node rolled back below this merge refuses every sensor at `hello` (§1.2's pair entry).
 - Scratch files: `d4-c1304-*`
+- Result: #882, merged as `c23b2f1c` at `687f7c6e` (D4-145 item 1.3).
 
 ### P4-4-SB-S3a (D4; D6, D3 and D2 review): the frame stage: pipes, PRP, the engine's feed and clock frames
 - Objective and rationale: R6, with SL-3's stage split. Plan v2 §1 "S3a" (#841, 7291718967), adopted in D4-140. The frame stage sits between the socket holder (S2, #865) and the engine (S1, #849).
@@ -3854,6 +3855,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - A clock frame that steps time back would move the engine's timers wrongly; Q-16's controls show it cannot.
   - The 802.1Q runt limit (D4-143 item 3.2) stands.
 - Scratch files: `d4-s3a-*`
+- Result: #884, merged as `2a42e154` at `bad08c26` (D4-145 item 1.5).
 
 ## After D4-144: the Windows shards, INT-D5b and C13 0.5 (issued 2026-12-01, D4-145)
 
