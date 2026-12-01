@@ -3498,3 +3498,117 @@ Every implementer runs the self-check list. Results are `simulated` at best, and
 - Explicit exclusions: code; D4-73's "MAC changed within a flow", which stays AP-35's residual.
 - Uncertainty or safety risks: a minor that a rolled-back node cannot read. The §7.1 floor and D4-120 item 2.2 cover it.
 - Scratch files: `d4-c1304-*`
+
+## After D4-141: F-027's unplaced tests, and the test-build harness (issued 2026-12-01, D4-141)
+
+The briefs below carry the exclusions listed under "After D4-140".
+
+### P4-4-DE PR 6d (D5; D6 and D3 review, D4 reads the alert class): F-027's owed rows that no cut held
+
+- **Objective and rationale:** F-027's record (#847, merged as `0dfa65af`) lists rows that no cut held. D1's ruling 7293885930 on #847 places them in one unwired D5 PR after 6c-4 and before W0 and R2a. D1's 7294242785 on #841 names it 6d and accepts D5's rate. PR 8 and R2a's rehearsal need them on `main`; R2a runs on a `main` that includes 6d.
+- **Owner, and the reviewers:**
+  - D5 writes it.
+  - D6 and D3 review it, starting together.
+  - D4 reads the `intake.drop-counted` alert class's rate.
+- **Required inputs and dependencies:**
+  - `docs/verification.md` F-027, "Still owed", the rows marked "The new D5 PR";
+  - `docs/phase4/D5-sensor-node.md` §1.9 items 5, 8 (d) and 9, and §1.14;
+  - `docs/phase4/D3-sensor-link.md` §12, SL-T13;
+  - D5's 7294229346 on #841, §4 (6d and the rate), and its #851 comment 7294229891;
+  - D3's N5 on #847, 7293776086.
+
+  6c-4 (#843) should be merged first. If it is not merged when you start, base on `main` and merge `main` in after it lands.
+- **Files or modules D5 may modify:** `platform/`, `cmd/otsec/`, and D5's own notes, `docs/phase4/D5-*.md`.
+- **Expected interfaces:** none new. `sensorrun.json`'s format moves to 0.2. It is the node's file, not a contract; state the migration from 0.1.
+- **Deliverable, each with its control shown failing:**
+  1. **SL-T13 (d)'s leg, in process on the test clock.** A small audit class. A sensor alternates accepted and refused hellos under every reason it can cause, for longer than the cap's hour, and the node is restarted repeatedly. The records stay within the cap, the audit store does not fill, and SER collection goes on. *Control:* §1.9 item 8's control (3), the time cap removed or started afresh at each start.
+  2. **`intake.drop-counted`, as a code change.**
+     - It is written at most once every 10 minutes for each of its two classes, 12 an hour.
+     - The counts are held in `sensorrun.json` once a minute.
+     - The PR states what a crash can lose: never the observation totals, which the cursor holds (§1.4), and at most the last minute of the counts. If `sensorrun.json` is lost or behind, the counts since the last written event may be lost, and status names them as possibly lost.
+     - *Controls:* a one-minute interval, and counts held in memory only (D5's 7294229346 §4).
+     - The rollback of `sensorrun.json` 0.2: an older binary reads it as `sensor-state-unread` (cause `run-file`), a declared loss. The PR states it, and D7 notes it for `release.md` §7.2.
+  3. **The ceiling's outage leg.** The forward target is down for `H` hours on the test clock, with the ceiling in place, and holds no run. *Control:* the ceiling removed, §1.9 item 8's control (1).
+  4. **`TestHeldEventsSurviveRestart`** (control: held in memory only). It covers the network database's store alarms and mode changes, `sensor.revocation-applied` and `time.node-stepped`, past the ceiling. Either they are held and written, or §1.14 and §1.9 item 5 are corrected to state which events are not held and why. Choose one in the PR, and state the choice.
+  5. **`TestCoverageGapNotBehindPool`** (control: one shared pool) and **`TestGapLostWrittenOnce`** (control: an `open` record, then a `closed` one), under those names.
+  6. **The poison record.** After a panic in a detector step, that observation's seq goes to `sensorrun.json`, and the next start counts it as refused and passes it. This is `TestSensorPanicContained`'s restart leg. *Control:* no poison record is written, so the next start runs into the panic again.
+  7. **`TestSensorStopDialledBounded`'s fix** (7294229891): one oversized write so that the send buffer cannot drain, and the writer's progress logged. *Control:* `endDialsNoWait`, with the leg's "premise not met: the writer progressed" check. D6 accepts it in this review.
+  8. **Optional:** D4-141 item 5.1 (§7 of `D5-sensor-node.md`, "by construction"), if 6d edits that note.
+- **Acceptance tests:**
+  - each test above passes on Linux and on Windows in CI, and each control fails in the log;
+  - F-027's greps give the same product lines on `main` and the head (no new `NewDialer`, `ServeSensor` or `Serve` caller; `relayKinds` unchanged);
+  - the Windows stop rule (D4-137 item 2.3.2) is restated at the final head, from times D1 sends.
+- **Owed:** SL-T13 (d)'s audit leg over the real link, which runs on PR 8's head (D3's N4 on #847).
+- **Explicit exclusions:**
+  - any wiring, which is PRs 7 and 8;
+  - C8, C13 and every contract;
+  - the shard re-runs, which D1 runs.
+- **Uncertainty or safety risks:**
+  - The rate change hides a burst. The 12-an-hour cap must never hide the totals, and the counts survive in `sensorrun.json`.
+  - A held event written twice after a restart. Each held-event test includes a restart.
+- **Scratch files:** `d5-6d-*`.
+
+### P4-4-SB-W0 (D5; D6 and D3 review): the test-build harness
+
+- **Objective and rationale:** R2a runs F-027's §1.9 rig legs on a test-built node before PR 8 (v2 §1 W0 and §2.2). The harness builds that node with a real enrolment and revocation through the node's own guards. It never reaches a product binary. **D4-141 item 4.1 holds every condition, and this brief carries each one.**
+- **Owner, and the reviewers:** D5 writes it. D6 and D3 review it, starting together. A named D6 instance writes P2 and P3 (below).
+- **Required inputs and dependencies:**
+  - v2 §1 W0 and §2.2, in D4's 7291718967 on #841;
+  - D5's W0-1, in 7294229346;
+  - D6's 7294588545 and D3's 7295178938;
+  - D1's 7295209685 item 1 and 7295417452;
+  - D4-141 item 4.1;
+  - 6d, merged first.
+- **Files or modules D5 may modify:**
+  - one new file in `platform/node`, behind `//go:build otsec_rig && !otsec_testclock`;
+  - its stub file, behind `//go:build !otsec_rig`;
+  - one guarded call, `if sensorRigBuild { … }`, in `applyAdminPart`'s kind switch in `platform/node/admin_actions.go`;
+  - `cmd/otsec/*_test.go`, for the harness. The harness is tagged, or it has an untagged stub that skips (W0-2's correction);
+  - one step in `.github/workflows/ci.yml`, D6's C5. It compiles and runs the tagged code on both operating systems, and adds no secret, no new action and no wider permission. D4-140 item 1.6 allows a `ci.yml` line only through D1's brief;
+  - D5's notes.
+- **Expected interfaces:** none outside the tagged file and its stub. `relayKinds` and `nodeActKinds` are unchanged in the untagged build.
+- **Deliverable:**
+  - **The tagged file.**
+    - It carries the act hand-off for both kinds, `node.sensor_enrol` and `node.sensor_revoke`, and the dial wiring.
+    - It acts only when called: no `init`, no package variable, and the exact list of exports (C2).
+    - It imports neither `crypto/tls` nor `crypto/x509`, builds no `tls.Config`, and holds no key, pin or certificate.
+  - **The harness, in `cmd/otsec`'s package `main`.**
+    - It runs only when the rig's environment variable is present.
+    - The rig writes the node's configuration at run time.
+    - At start, it asserts that no seam that replaces a check is set, with a control (B2).
+    - The rig's collector is the untagged product build or an `otsec_testclock` build. The PR says which. Only test keys are used.
+  - **The tagged binary** is built into the job's temporary folder, and is never uploaded as an artifact or cached (G4).
+- **Acceptance tests, each with its control shown failing:**
+  - **Positive:** a real enrolment, ending in a succeeded `sensor.enrolled` written by `decideEnrol`, and then a dial. Also a revocation.
+  - **Refusals for the collector's four checks,** on both kinds: a bad signature, another node's binding, an expired window and a spent nonce. Each asserts the collector's numbered refusal.
+  - **The act's five non-acting controls:** a refused reply, an unnamed one, one with other bytes, a tainted one, and a kind mismatch.
+  - **A build with both tags fails to compile `platform/node`** (W0-2).
+  - **An AST check on index writes to `nodeActKinds` and `relayKinds`** (K5).
+  - **B2's static check:** the extended `TestSensorSeamsUnsetInProduct` classes, as 7294588545 §1.2 lists them.
+  - **C1 (a):** the tagged file's build line is parsed and must equal `otsec_rig && !otsec_testclock`, and its stub's must equal `!otsec_rig`, in the shape of `TestC6TestClockFilesAreTagged`.
+  - **C1 (b):** `go list -f '{{.GoFiles}}' ./platform/node` without tags omits the tagged file, for each target of `docs/release.md` §1, on every PR. *Control:* with `-tags otsec_rig`, it lists the file.
+  - **C2:** an AST check finds in the tagged file no `init`, no package-level variable, and exported functions exactly the PR's list, all with one name prefix. A test that makes the admission undoes it, and does not run in parallel with other tests. *Control:* a copy with an `init` that widens `relayKinds` is found.
+  - **C6:** `TestSensorSeamsUnsetInProduct`'s exemption names the one tagged path and its build line, and holds only while C1 (a) passes. *Controls:* the same lines in an untagged copy are found, and the tagged file with its build line removed fails.
+  - **C3:** `go version -m` is read for `-tags`, with a control build that sets the tag through `GOFLAGS`. That read runs again at PR 8, R3 and release.
+  - **C4:** `otsec_rig` appears in a workflow only with `go vet`, `go test` or `go test -c`, never with `go build` or `go install`. *Control:* a `go build -tags otsec_rig` line is found.
+  - **C5's step** passes on both operating systems.
+  - **D6's `relayKinds` probe** is re-run on W0's head.
+  - **F-027's greps** give the same product lines on `main` and the head, outside the one tagged path, which is exempt by its path and build line only while C1 (a) passes (C6).
+- **Owed:**
+  - **P2 and P3,** one tagged D6 test in `tests/security/`, written by a named D6 instance on W0's branch or a paired PR. P1 is a scratch probe under D4-109 item 4.
+  - **R2a's legs.** D6 runs them on this harness and builds G2's mechanical `not-counted` marking, with its control.
+- **Explicit exclusions:**
+  - any product wiring, which is PRs 7 and 8;
+  - any contract;
+  - `tests/security/`, which is D6's;
+  - the `nm` check and the seam report, both dropped (D1's 7295209685 item 1.3, D6's B2);
+  - the shard re-runs, which D1 runs.
+- **Uncertainty or safety risks:**
+  - The tagged file could reach a product build. C1, C3 and C4 guard it.
+  - A rehearsal finding could be read as product evidence. G1 to G5 hold:
+    - every result is labelled "test-built node (`otsec_rig`) at <sha>", `simulated`;
+    - relay and act legs are recorded `not-counted` mechanically;
+    - a product binary is identified by its build settings as well as its hash;
+    - a finding carries over only through an unchanged move.
+  - A pass on the test-built node closes nothing. It never shortens PR 7's or PR 8's review (D3's K4).
+- **Scratch files:** `d5-w0-*`.

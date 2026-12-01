@@ -1,0 +1,145 @@
+# D6 (brief P4-4-SB-R1; D4-140; v2 section 1, R1 and "CI", on #841): the
+# rig for the real link. R2a, R2b and R3 run on it; until then each job
+# runs the rig's own self-tests, each with a control that breaks the rig on
+# purpose and must be seen to fail.
+#
+#   rig    items 1, 2 and 4: LAN A and LAN B, two monitoring interfaces
+#          in network namespaces of the rig's own; the two-way C13 0.3
+#          source (c13peer), its fault modes on loopback, and on the link
+#          between the sensor's namespace and the node's with netem's cut,
+#          stall and drop, and the peer that never speaks TLS; the
+#          fault-injecting disk, a loop file under device-mapper. Every
+#          trigger.
+#   long   item 3: the node's namespace, with the slice in it (about four
+#          minutes). On a pull request only under the `full-ci` label, as
+#          ci-long.yml's legs (D4-97); always on a push to main.
+#
+# The terms (the brief; D7's finding 6 on #841): every job runs on
+# ubuntu-24.04 with its own timeout, every action is pinned to a full
+# commit, a `docker pull` is by digest only, and each job logs the runner
+# image and the version of each package it ran. The token is read-only,
+# no trigger runs a fork's code with this repository's token
+# (pull_request_target, workflow_run), and no expression is expanded in a
+# `run:` (D3's N1 on #846). rig_terms.py prints them
+# and checks this file against them in each job's first steps, so a job
+# that drifts from its terms fails. No image is pulled and nothing is
+# uploaded. A measurement the runner cannot make (no device-mapper, a
+# kernel without a target or a module) is a counted skip that says
+# UNKNOWN, never a pass, and rig_counts.py fails any other skip.
+#
+# Linux only, no secrets, read-only token. Every interface is a virtual
+# one in a namespace made for the test, and the disk is a loop file: no
+# device or network is contacted, and the runner's NIC is never a
+# monitoring interface. No sensor exists; nothing dials one. A dispatch
+# run counts only if D1 cites it and its head is the merged head.
+# Evidence class: CI-Linux, simulated.
+name: a6-sensor-rig
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - '.github/workflows/a6-sensor-rig.yml'
+      - 'tests/integration/sensor_rig/**'
+      - 'cmd/otsec-sensor-*/**'
+      - 'modules/telemetry/sensor/**'
+      - 'deploy/sensor/**'
+      - 'platform/sensorlink/**'
+      - 'platform/node/**'
+      - 'contracts/netobs/**'
+permissions:
+  contents: read
+jobs:
+  rig:
+    # Not on a label's being added: that re-runs only the long legs.
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The day's versions from the runner's archive (D7's finding 6),
+      # installed only where the runner lacks the tool or the module; the
+      # next step logs what ran. A module package that does not exist for
+      # this kernel leaves its legs a counted unknown.
+      - name: The packages the leg needs
+        run: |
+          missing=""
+          command -v nft >/dev/null || missing="$missing nftables"
+          command -v dmsetup >/dev/null || missing="$missing dmsetup"
+          command -v mkfs.ext4 >/dev/null || missing="$missing e2fsprogs"
+          command -v ethtool >/dev/null || missing="$missing ethtool"
+          for m in dm-flakey dm-delay bridge sch_netem; do
+            modinfo "$m" >/dev/null 2>&1 || missing="$missing linux-modules-extra-$(uname -r)"
+          done
+          missing=$(echo $missing | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          if [ -n "${missing// }" ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends $missing || echo "not installed:$missing; the legs that need it are counted unknown"
+          fi
+          for m in dm-flakey dm-delay bridge sch_netem; do
+            modinfo -F filename "$m" 2>/dev/null || echo "no module $m on kernel $(uname -r)"
+          done
+      - name: The workflow's terms, and what this leg runs on
+        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2 nftables dmsetup e2fsprogs util-linux ethtool "linux-modules-extra-$(uname -r)"
+      - run: python -m pip install pytest==9.1.1
+      # c13peer's own tests run in ci.yml's go jobs too; here with -v, so
+      # each fault's control is in the log. The binary is built as the
+      # runner's user, and the root legs below run it.
+      - name: Item 2, the two-way source on loopback, each fault with its control
+        run: |
+          set -o pipefail
+          go test -count=1 -v ./tests/integration/sensor_rig/c13peer 2>&1 | tee "$RUNNER_TEMP/c13peer.txt"
+          go build -o "$RUNNER_TEMP/c13peer" ./tests/integration/sensor_rig/c13peer
+      - name: Items 1, 2 and 4, as root in namespaces and on a loop disk of the rig's own
+        run: |
+          uname -r; ip -V; nft --version || true; dmsetup version || true; tc -V || true
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_C13PEER="$RUNNER_TEMP/c13peer" PYTHONDONTWRITEBYTECODE=1 \
+            python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/r1.xml" \
+            tests/integration/sensor_rig/test_rig_r1_selftest.py tests/integration/sensor_rig/test_rig_r1_link.py || true
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/r1.xml"
+      # The skip path itself: with device-mapper hidden, every disk leg must
+      # say UNKNOWN and be counted, and none may pass.
+      - name: The disk legs with device-mapper hidden, each a counted unknown and never a pass
+        run: |
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_NO_DM=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rA \
+            -p no:cacheprovider -k disk --junitxml="$RUNNER_TEMP/nodm.xml" tests/integration/sensor_rig/test_rig_r1_selftest.py || true
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/nodm.xml" --expect-unknown
+  long:
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'full-ci') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The workflow's terms, and what this leg runs on
+        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2
+      - run: python -m pip install pytest==9.1.1 asyncssh==2.24.1
+      # The binaries are built here, as the runner's user, and the test runs
+      # as root with them (V-M8's paired runs do the same).
+      - name: Item 3, the node's namespace with the slice in it, as root
+        run: |
+          bin="$RUNNER_TEMP/rig-bin"
+          go build -o "$bin/otsec" ./cmd/otsec
+          go build -o "$bin/otsec-collector" ./cmd/otsec-collector
+          go build -o "$bin/slicehelper" ./tests/integration/slice/slicehelper
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rA \
+            -p no:cacheprovider --junitxml="$RUNNER_TEMP/node.xml" tests/integration/sensor_rig/test_rig_r1_node.py || true
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/node.xml"

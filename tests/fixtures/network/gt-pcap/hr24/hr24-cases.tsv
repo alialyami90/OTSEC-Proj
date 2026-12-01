@@ -1,0 +1,60 @@
+# HR-24 stage 2's cases (D6, brief P4-4-HR24-S2): one row per case. Columns: id; the design's
+# cell; protocol; route; kind; variant; rig cell; ties (flow>run, checked on both builds);
+# the candidate's expected alerts as via:head; the flows no control alert may cite.
+id	cell	protocol	route	kind	variant	rig	ties	candidate	control_cites_none
+hr24-sole-01	6.4 item 1	telnet	T3	spoofed	fresh	no	R1>R1,S>R1	first:comparison M1	S
+hr24-sole-02	6.4 item 1	telnet	T3	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1,S>R1	first:unjudged M6b:no-profile | summary:comparison M1 unjudged M6b:no-profile	S
+hr24-sole-03	6.4 item 1	telnet	T3	spoofed	router	no	R1>R1,S>R1	first:comparison M1	S
+hr24-sole-04	6.4 item 1	snmp	T5	spoofed	fresh	no	R1>R1	first:comparison M2	R1
+hr24-sole-05	6.4 item 1	snmp	T5	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:comparison M3 | summary:comparison M2 M3	E1,E2,E3,E4,R1
+hr24-sole-06	6.4 item 1	snmp	T5	spoofed	router	no	R1>R1	first:comparison M2	R1
+hr24-sole-07	6.4 item 1	telnet	T2	spoofed	fresh	no	S>R1	first:comparison M3	S
+hr24-sole-08	6.4 item 1	telnet	T2	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,S>R1	first:unjudged M6b:no-profile | summary:comparison M3 unjudged M6b:no-profile	S
+hr24-sole-09	6.4 item 1	telnet	T2	spoofed	router	no	S>R1	first:comparison M3	S
+hr24-sole-10	6.4 item 1	snmp	T5	spoofed	fresh	no	R1>R1	first:comparison M3	R1
+hr24-sole-11	6.4 item 1	snmp	T5	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:comparison M3 | summary:comparison M3	E1,E2,E3,E4,R1
+hr24-sole-12	6.4 item 1	snmp	T5	spoofed	router	no	R1>R1	first:comparison M3	R1
+hr24-sole-13	6.4 item 1	snmp	T5	spoofed	fresh	no	R1>R1	first:comparison M4	R1
+hr24-sole-14	6.4 item 1	snmp	T5	spoofed	after-four	no	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:comparison M3 | summary:comparison M3 M4	E1,E2,E3,E4,R1
+hr24-sole-15	6.4 item 1	snmp	T5	spoofed	router	no	R1>R1	first:comparison M4	R1
+hr24-sole-16	6.4 item 1	telnet	T1-late	spoofed	fresh	yes	S>R1	first:comparison M5	S
+hr24-sole-17	6.4 item 1	telnet	T1-late	spoofed	after-four	yes	E1>E1,E2>E2,E3>E3,E4>E4,S>R1	first:unjudged M6b:no-profile | summary:comparison M5 unjudged M6b:no-profile	S
+hr24-sole-18	6.4 item 1	telnet	T1-late	spoofed	router	yes	S>R1	first:comparison M5	S
+hr24-sole-19	6.4 item 1	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M6a	R1
+hr24-sole-20	6.4 item 1	telnet	T5	spoofed	after-four	yes	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:unjudged M6b:no-profile | summary:comparison M6a unjudged M6b:no-profile	R1
+hr24-sole-21	6.4 item 1	telnet	T5	spoofed	router	yes	R1>R1	first:comparison M6a	R1
+hr24-sole-22	6.4 item 1	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M6b	R1
+hr24-sole-23	6.4 item 1	telnet	T5	spoofed	after-four	yes	E1>E1,E2>E2,E3>E3,E4>E4,R1>R1	first:unjudged M6b:no-profile | summary:comparison M6b unjudged M6b:no-profile	R1
+hr24-sole-24	6.4 item 1	telnet	T5	spoofed	router	yes	R1>R1	first:comparison M6b	R1
+hr24-bound-01	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	
+hr24-bound-02	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
+hr24-bound-03	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-04	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
+hr24-bound-05	6.4 item 2	telnet	T5	boundary	fresh	yes	R1>R1	none	
+hr24-bound-06	6.4 item 2	telnet	T5	boundary	fresh	yes	R1>R1	first:comparison M3	R1
+hr24-bound-07	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-08	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2	R1
+hr24-bound-09	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-10	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2	R1
+hr24-bound-11	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-12	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
+hr24-bound-13	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	
+hr24-bound-14	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M3	
+hr24-bound-15	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 M3	R1
+hr24-bound-16	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 M3 M4	R1
+hr24-bound-17	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-18	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M4	R1
+hr24-bound-19	6.4 item 2	telnet	T5	boundary	fresh	yes	S>R1	none	S
+hr24-bound-20	6.4 item 2	telnet	T5	boundary	fresh	yes	S>R1	first:comparison M5	S
+hr24-bound-21	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	
+hr24-bound-22	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-23	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1	first:comparison M6b	R1
+hr24-bound-24	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1,S>R1	first:unjudged M5:incomplete M6b:incomplete	S
+hr24-bound-25	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1,S>R1	first:unjudged M5:incomplete M6b:incomplete	S
+hr24-bound-26	6.4 item 2	telnet	T5	boundary	fresh	no	R1>R1,S>R1	first:comparison M1	S
+hr24-bound-27	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-28	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M3 reason prp-table-full	R1
+hr24-bound-29	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-30	6.4 item 2	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M2 reason prp-table-full	R1
+hr24-noprof-01	6.4 item 6	telnet	own	no-profile	fresh	no	R1>R1	first:no-profile	
+hr24-noprof-02	6.4 item 6	telnet	own	no-profile	fresh	no	R1>R1	first:unjudged M6b:no-profile	

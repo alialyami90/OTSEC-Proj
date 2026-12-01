@@ -20,6 +20,7 @@ on:
       - '.github/workflows/a6-gt-pcap.yml'
       - 'tests/integration/gt_pcap/**'
       - 'tests/fixtures/network/gt-pcap/**'
+      - 'tests/integration/hr24cases/**'
 permissions:
   contents: read
 jobs:
@@ -307,4 +308,61 @@ jobs:
             ${{ runner.temp }}/hr23/tshark-beside-labels.tsv
             ${{ runner.temp }}/fp/tshark-beside-fp.tsv
             ${{ runner.temp }}/sides-local.tsv
+          if-no-files-found: warn
+  # HR-24's stage-2 cases (brief P4-4-HR24-S2): hr24_cases.py writes every
+  # case (its C2 runs, its C13 stream, its node context and its expected set)
+  # and every capture frame by frame, the hashes pin the bytes, and the labels
+  # must equal the committed ones. tests/integration/hr24cases then decodes
+  # every run under C2 0.10 and every stream frame under C13 0.3, and checks
+  # every expected head against CH-51's grammar. tshark reads every
+  # IPv4, TCP and UDP checksum in the captures as Good. The labels are the
+  # builder's, never tshark's. Only the labels are uploaded; the cases and the
+  # captures are rebuilt here, never committed.
+  hr24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install tshark
+        run: |
+          sudo apt-get update -q
+          echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends tshark
+          tshark -v | head -1
+      - name: Write HR-24's cases and captures
+        run: python3 tests/integration/gt_pcap/hr24_cases.py "$RUNNER_TEMP/hr24"
+      - name: Check them against the committed hashes, and count them
+        run: |
+          pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap/hr24/hr24.sha256"
+          cd "$RUNNER_TEMP/hr24"
+          sha256sum -c "$pins"
+          ls *.pcap | wc -l | grep -qx "$(grep -c '\.pcap$' "$pins")"
+          ls *.json | wc -l | grep -qx "$(grep -c '\.json$' "$pins")"
+          echo "hr24: $(ls *.pcap | wc -l) captures and $(ls *.json | wc -l) cases, as pinned"
+      - name: The labels equal the committed ones
+        run: diff -u tests/fixtures/network/gt-pcap/hr24/hr24-cases.tsv "$RUNNER_TEMP/hr24/hr24-cases.tsv"
+      - name: Decode every case under C2 0.10 and C13 0.3
+        env:
+          OTSEC_HR24_CASES: ${{ runner.temp }}/hr24
+        run: go test ./tests/integration/hr24cases -run 'TestHR24' -count=1 -v
+      - name: tshark reads every checksum as correct
+        run: |
+          cd "$RUNNER_TEMP/hr24"
+          for f in *.pcap; do
+            tshark -r "$f" -o ip.check_checksum:TRUE -o tcp.check_checksum:TRUE -o udp.check_checksum:TRUE \
+              -T fields -E separator=, -e frame.number -e ip.checksum.status -e tcp.checksum.status \
+              -e udp.checksum.status > "$RUNNER_TEMP/hr24-sums.csv"
+            awk -F, -v f="$f" '$2 != "1" || ($3 != "1" && $4 != "1") { print f ": packet " $1 ": " $0; bad = 1 }
+              END { exit bad }' "$RUNNER_TEMP/hr24-sums.csv"
+          done
+          echo "hr24: every IPv4, TCP and UDP checksum Good in $(ls *.pcap | wc -l) captures"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gt-pcap-hr24-labels
+          path: ${{ runner.temp }}/hr24/hr24-cases.tsv
           if-no-files-found: warn
