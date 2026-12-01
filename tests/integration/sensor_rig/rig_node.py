@@ -35,9 +35,15 @@ entries away, for the control that shows the difference.
 
 The node's namespace has no route but the link's, so nothing it sends can
 reach the runner's network. IPv6 is off on the link, so the link carries
-only what the two ends send over IPv4. Forwarding is off in every
-namespace (the kernel's default for a new one), so the sensor's namespace
-joins nothing to anything.
+only what the two ends send over IPv4. Forwarding is off and reverse-path
+filtering strict in every namespace, pinned and checked
+(rig_netns.pin_forwarding; D4-142 item 4.8), so the sensor's namespace
+joins nothing to anything. A new namespace would otherwise take the
+runner's values, not the kernel's defaults.
+
+SecondSensor is a second sensor's namespace and its own link to the node,
+`lnk2` in it and `lnk3` in the node's, on TEST-NET-3: section 1.9 item 8
+(g)'s second sensor (D4-141 item 5.4).
 
 Linux and root only. Stdlib only. Used by no product code.
 """
@@ -47,7 +53,7 @@ import re
 import subprocess
 import time
 
-from rig_netns import in_ns, need, sh, sysctl
+from rig_netns import check_forwarding, in_ns, need, pin_forwarding, sh, sysctl
 
 LINK_SENSOR, LINK_NODE = "lnk0", "lnk1"
 SENSOR_ADDR, NODE_ADDR = "198.51.100.2", "198.51.100.1"  # TEST-NET-2
@@ -72,6 +78,7 @@ class NodeNamespace:
 
     def _make(self):
         sh("ip", "netns", "add", self.name)
+        pin_forwarding(self.name)
         sysctl(self.name, "net.ipv6.conf.all.disable_ipv6", 1)
         sysctl(self.name, "net.ipv6.conf.default.disable_ipv6", 1)
         sh("ip", "-n", self.name, "link", "set", "lo", "up")
@@ -87,6 +94,9 @@ class NodeNamespace:
                 raise RuntimeError(f"{LINK_NODE} never came up")
             time.sleep(0.02)
         self.permanent_neighbours()
+        for ns in (self.name, self.rig.sensor_ns):
+            pin_forwarding(ns)
+        check_forwarding(self.name, self.rig.sensor_ns)
         return self
 
     def _neighbours(self):
@@ -198,3 +208,60 @@ def outside(ns_name, pids):
     check that every process of the slice runs in the node's namespace."""
     want = os.stat(f"/run/netns/{ns_name}").st_ino
     return [p for p in pids if netns_inode(p) != want]
+
+
+LINK_B_SENSOR, LINK_B_NODE = "lnk2", "lnk3"
+SENSOR_B_ADDR, NODE_B_ADDR = "203.0.113.2", "203.0.113.1"  # TEST-NET-3
+
+
+class SecondSensor:
+    """A second sensor's namespace, made beside a NodeNamespace and removed
+    before it, and its link to the node: `lnk2` here, `lnk3` in the node's
+    namespace (section 1.9 item 8 (g); D4-141 item 5.4). Set like the first
+    link: IPv6 off, forwarding pinned, a permanent neighbour entry at each
+    end. `name` is the namespace's name."""
+
+    def __init__(self, node):
+        self.node = node
+        self.name = node.name.replace("otsec-node-", "otsec-senb-")
+
+    def __enter__(self):
+        try:
+            return self._make()
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def _make(self):
+        sh("ip", "netns", "add", self.name)
+        pin_forwarding(self.name)
+        sysctl(self.name, "net.ipv6.conf.all.disable_ipv6", 1)
+        sysctl(self.name, "net.ipv6.conf.default.disable_ipv6", 1)
+        sh("ip", "-n", self.name, "link", "set", "lo", "up")
+        sh("ip", "-n", self.node.name, "link", "add", LINK_B_NODE, "type", "veth", "peer", "name", LINK_B_SENSOR,
+           "netns", self.name)
+        for ns, dev, addr in ((self.node.name, LINK_B_NODE, NODE_B_ADDR), (self.name, LINK_B_SENSOR, SENSOR_B_ADDR)):
+            sysctl(ns, f"net.ipv6.conf.{dev}.disable_ipv6", 1)
+            sh("ip", "-n", ns, "addr", "add", f"{addr}/{PREFIX}", "dev", dev)
+            sh("ip", "-n", ns, "link", "set", dev, "up")
+        deadline = time.monotonic() + 5
+        while "LOWER_UP" not in sh("ip", "-n", self.node.name, "link", "show", LINK_B_NODE):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{LINK_B_NODE} never came up")
+            time.sleep(0.02)
+        mac = {dev: sh("ip", "-n", ns, "-o", "link", "show", "dev", dev).split("link/ether ")[1].split()[0]
+               for ns, dev in ((self.name, LINK_B_SENSOR), (self.node.name, LINK_B_NODE))}
+        for ns, dev, addr, other in ((self.name, LINK_B_SENSOR, NODE_B_ADDR, LINK_B_NODE),
+                                     (self.node.name, LINK_B_NODE, SENSOR_B_ADDR, LINK_B_SENSOR)):
+            sh("ip", "-n", ns, "neigh", "replace", addr, "lladdr", mac[other], "nud", "permanent", "dev", dev)
+        for ns in (self.name, self.node.name):
+            pin_forwarding(ns)
+        check_forwarding(self.name, self.node.name)
+        return self
+
+    def __exit__(self, *exc):
+        # lnk3 goes with lnk2, which goes with the namespace.
+        subprocess.run(["ip", "netns", "del", self.name], capture_output=True)
+
+    def inside(self):
+        return in_ns(self.name)

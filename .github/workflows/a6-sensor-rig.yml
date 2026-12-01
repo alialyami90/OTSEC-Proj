@@ -13,6 +13,18 @@
 #   long   item 3: the node's namespace, with the slice in it (about four
 #          minutes). On a pull request only under the `full-ci` label, as
 #          ci-long.yml's legs (D4-97); always on a push to main.
+#   long-r2a  R2a (brief P4-4-SB-R2a; D4-140 items 1.2 and 1.3; D4-141
+#          item 4.1): F-027's rig legs of section 1.9 item 8 on the
+#          test-built node, a rehearsal that closes nothing, one leg a
+#          job, and the rig's own self-tests (the forwarding pins, the
+#          second sensor's link, G2's marking, the enrolment through the
+#          relay). The test-built node is cmd/otsec's TestRigNode compiled
+#          with go test -c and the rig's tag into the job's temporary
+#          folder, never uploaded or cached (G4; C4: the tag appears only
+#          with go vet, go test or go test -c). Every result reads
+#          "test-built node (<tags>) at <commit>", simulated (G1), and
+#          rig_counts.py leaves G2's not-counted legs out of COUNTED.
+#          Under the `full-ci` label, as the long job.
 #
 # The terms (the brief; D7's finding 6 on #841): every job runs on
 # ubuntu-24.04 with its own timeout, every action is pinned to a full
@@ -143,3 +155,51 @@ jobs:
           sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rA \
             -p no:cacheprovider --junitxml="$RUNNER_TEMP/node.xml" tests/integration/sensor_rig/test_rig_r1_node.py || true
           python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/node.xml"
+  long-r2a:
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'full-ci') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [selftest, 8a_flood, 8b_cut, 8c_blind, 8f_skew, 8h_close, sl_t10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The workflow's terms, and what this leg runs on
+        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2
+      - run: python -m pip install pytest==9.1.1 asyncssh==2.24.1
+      # As the runner's user, into the job's temporary folder (G4). The
+      # node is the test binary of cmd/otsec built with the rig's tag; the
+      # collector is the untagged product build (D4-141 item 4.1.7).
+      - name: The binaries, the test-built node among them
+        run: |
+          bin="$RUNNER_TEMP/rig-bin"
+          go build -o "$bin/otsec" ./cmd/otsec
+          go build -o "$bin/otsec-collector" ./cmd/otsec-collector
+          go build -o "$bin/slicehelper" ./tests/integration/slice/slicehelper
+          go build -o "$bin/rignode" ./tests/integration/sensor_rig/rignode
+          go build -o "$bin/c13peer" ./tests/integration/sensor_rig/c13peer
+          go test -c -tags otsec_rig -o "$bin/node-rig.test" ./cmd/otsec
+          go version -m "$bin/node-rig.test" | grep -E 'build[[:space:]]+-tags='
+      - name: The leg, as root, in namespaces of the rig's own
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          bin="$RUNNER_TEMP/rig-bin"
+          : > "$RUNNER_TEMP/legs.jsonl"
+          case "$PART" in
+            selftest) sel=tests/integration/sensor_rig/test_rig_r2a_selftest.py; k="" ;;
+            *) sel=tests/integration/sensor_rig/test_rig_r2a_legs.py; k="test_${PART%%_*}" ;;
+          esac
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" OTSEC_RIG_NODE_BIN="$bin/node-rig.test"             OTSEC_RIG_LEGS="$RUNNER_TEMP/legs.jsonl" GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" PYTHONDONTWRITEBYTECODE=1             python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/r2a.xml" ${k:+-k "$k"} "$sel" || true
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/r2a.xml" --legs "$RUNNER_TEMP/legs.jsonl"
