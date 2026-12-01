@@ -7,7 +7,9 @@ import ipaddress
 import os
 import struct
 
+import dnp3_cases
 import kinds
+import kinds_r6_benign
 import prp
 from test_kinds import FIX, note, rows_of
 
@@ -35,16 +37,17 @@ def test_every_ip_frame_has_good_checksums_and_test_addresses():
         for i, fr in enumerate(cap.frames, 1):
             d = fr.data
             assert (d[0] & 0x02 or d[:6] in MULTICAST) and d[6] & 0x02, f"{cap.name} {i}: MACs"
-            if d[12:14] != b"\x08\x00":
+            b = 18 if d[12:14] == b"\x81\x00" else 14
+            if d[b - 2:b] != b"\x08\x00":
                 continue
-            ihl = (d[14] & 0x0F) * 4
-            total = struct.unpack("!H", d[16:18])[0]
-            assert kinds.synth.checksum(d[14:14 + ihl]) == 0, f"{cap.name} {i}: IPv4 checksum"
-            src, dst = d[26:30], d[30:34]
+            ihl = (d[b] & 0x0F) * 4
+            total = struct.unpack("!H", d[b + 2:b + 4])[0]
+            assert kinds.synth.checksum(d[b:b + ihl]) == 0, f"{cap.name} {i}: IPv4 checksum"
+            src, dst = d[b + 12:b + 16], d[b + 16:b + 20]
             for a in (src, dst):
                 assert ipaddress.ip_address(a) in NET, f"{cap.name} {i}: {ipaddress.ip_address(a)}"
-            seg = d[14 + ihl:14 + total]
-            pseudo = src + dst + struct.pack("!BBH", 0, d[23], len(seg))
+            seg = d[b + ihl:b + total]
+            pseudo = src + dst + struct.pack("!BBH", 0, d[b + 9], len(seg))
             assert kinds.synth.checksum(pseudo + seg) == 0, f"{cap.name} {i}: L4 checksum"
 
 
@@ -56,7 +59,8 @@ def test_each_row_cites_frames_of_its_capture_and_their_hashes():
 
 
 def payload(d):
-    return kinds.payload_offset(d), 14 + struct.unpack("!H", d[16:18])[0]
+    b = 18 if d[12:14] == b"\x81\x00" else 14
+    return kinds_r6_benign.payload_at(d), b + struct.unpack("!H", d[b + 2:b + 4])[0]
 
 
 def test_every_slot_is_inside_its_payload_and_a_not_placed_one_is_the_whole_payload():
@@ -186,3 +190,47 @@ def test_the_undecoded_rows_name_their_keys():
                 et = int(note(r)["ethertype"], 16)
                 want = [i for i, fr in enumerate(cap.frames, 1) if fr.data[12:14] == struct.pack("!H", et)]
                 assert note(r)["basis"] == "ethertype" and [int(n) for n in r["frames"].split(",")] == want
+
+
+def r6_keys(cap):
+    """The pairs, services and functions a series would teach a baseline:
+    every flow but the node's own (tied flows are not learned)."""
+    rs = rows_of(cap)
+    pairs = {(r["src"], r["dst"], r["l4"], r["dport"], r["protocol"]) for r in rs
+             if r["kind"] == "flow" and r["note"] != "platform-own"}
+    services = {(r["dst"], r["l4"], r["dport"], r["protocol"]) for r in rs if r["kind"] == "service"}
+    functions = {(r["src"], r["dst"], r["dport"], r["code"]) for r in rs if r["kind"] == "function"}
+    return pairs, services, functions
+
+
+def test_r6_benign_training_covers_the_held_out_series_in_the_dnp3_windows():
+    """Plan section 3: the training series covers every pair, service and
+    function the held-out one uses; each series lies in its DNP3 series'
+    window, and the held-out one is recorded after the training one."""
+    train, held = kinds.builder("r6-benign")()
+    assert (train.name, held.name) == ("r6-benign-train", "r6-benign-heldout")
+    for t, h in zip(r6_keys(train), r6_keys(held)):
+        assert h and h <= t
+    for cap, (seed, start, secs) in zip((train, held), dnp3_cases.SERIES.values()):
+        assert start <= cap.frames[0].ns and cap.frames[-1].ns <= start + secs * 1_000_000_000, cap.name
+    assert held.frames[0].ns > train.frames[-1].ns
+    for cap in (train, held):
+        own = [r for r in rows_of(cap) if r["kind"] == "case"]
+        assert len(own) == 4 + 12 and all(r["rules"] == "" and r["context"] == "own-session-window" for r in own)
+
+
+def test_r6_pairs_and_the_dnp3_cases_hold_a_sample_of_every_rule_but_hr24s():
+    """Each of D4's nine rules has a malicious sample here or in the DNP3
+    set; own-session-mismatch's are HR-24's (hr24/). Each R6.3 capture has a
+    near-miss row or a malicious one, and every rule named is one C13 knows."""
+    import json
+    with open(os.path.join(FIX, "dnp3", "dnp3-cases.json"), encoding="utf-8") as f:
+        dnp3 = {rule for rows in json.load(f)["cases"].values() for r in rows for rule in r["rules"]}
+    rows = [r for cap in kinds.build(("r6-pairs",)) for r in rows_of(cap) if r["kind"] == "case"]
+    here = {rule for r in rows for rule in r["rules"].split(",") if rule}
+    nine = {"unknown-pair", "new-service", "new-function", "unauthorized-write", "own-session-outside-record",
+            "node-address-spoofed", "own-session-unseen", "unresolved-address", "sa-failed"}
+    assert dnp3 | here == nine
+    assert here >= {"unauthorized-write", "new-function", "new-service", "unknown-pair", "unresolved-address",
+                    "own-session-outside-record", "node-address-spoofed", "own-session-unseen"}
+    assert any(r["rules"] == "" for r in rows) and all(r["context"] for r in rows)
