@@ -27,8 +27,8 @@ OWNRUN = os.path.join(FIX, "hr24-ownrun.tsv")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
     CONDITIONS: "02b3faca854dba6c35715c9259eec5d57a4fb88ca65258886c03c3803c5a67a8",
-    LABELS: "ad4b7a84eee68e9c1d5b56a91cc02144e8a5f229419fb73413a93aff85afff91",
-    OWNRUN: "fc2f79a5a35dd45faac9d9f20e6acf958ab2d13b7c91052286f448ef160fa1a4",
+    LABELS: "bf540c097a1da7143e1fcc0517bdef6a4085094256edd5279d9b6a9e9acf8e9d",
+    OWNRUN: "db5c5e0d4ebb1efb79665f2993d527095ebb05e02750fb9b431b3b567942b917",
 }
 ID_FORM = re.compile(r"^hr24-(?:ownrun-)?([a-z0-9]+(?:-[a-z0-9]+)*?)-(\d\d)$")
 

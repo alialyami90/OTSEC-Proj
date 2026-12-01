@@ -77,6 +77,7 @@ hr24-route-07	6.4 item 3	telnet	T1-late	spoofed	fresh	yes	S>R1,R1>-	first:compar
 hr24-route-08	6.4 item 3	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M3 M5	R1
 hr24-route-09	6.4 item 3	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M5	R1
 hr24-route-10	6.4 item 3	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M3 M5	R1
+hr24-route-11	6.4 item 3	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete	R1
 hr24-state-01	6.4 item 4	telnet	T3	spoofed	fresh	no	R1>R1,S>R1	first:comparison M1 M3	S
 hr24-state-02	6.4 item 4	snmp	T5	spoofed	fresh	no	R1>R1	first:comparison M2 M3	R1
 hr24-state-03	6.4 item 4	telnet	T3	spoofed	fresh	no	R1>R1,S>R1	first:comparison M1 M3	S
