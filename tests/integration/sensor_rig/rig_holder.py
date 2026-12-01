@@ -74,11 +74,11 @@ CALLS = {1: "write", 32: "dup", 40: "sendfile", 41: "socket", 44: "sendto", 46: 
          425: "io_uring_setup"}
 # The call the filter must kill each -test-send path at (N1 on #870): a kill
 # at the stderr write after an allowed call reads the same from outside.
-# splice and sendfile are killed at the set-up the test form makes after
-# Confine (pipe2, memfd_create) until D4's follow-up to #865 makes it before
-# (B1 on #870).
+# The test form makes splice's and sendfile's source before Confine (#872),
+# so each must die at its own call; one that makes its source after
+# Confine dies at pipe2 or memfd_create and fails here (B1 on #870).
 KILLED_AT = {"sendto": 44, "sendmsg": 46, "sendmmsg": 307, "write": 1, "qdisc-bypass": 54, "tx-ring": 54,
-             "splice": 293, "sendfile": 319, "socket-packet": 41, "socket-xdp": 41, "dup": 32, "fcntl-dupfd": 72,
+             "splice": 275, "sendfile": 40, "socket-packet": 41, "socket-xdp": 41, "dup": 32, "fcntl-dupfd": 72,
              "io_uring_setup": 425, "io_setup": 206}
 # The paths that send no frame: their control is the call's success.
 FRAMELESS = ("socket-xdp", "io_uring_setup", "io_setup")
