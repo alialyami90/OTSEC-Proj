@@ -269,19 +269,18 @@ type Stream struct {
 	iface [256]*Record
 }
 
-// Add takes the next record, which Decode accepted. An error ends the
+// Add takes the next record. An error ends the
 // stream.
 func (s *Stream) Add(r Record) error {
-	var prev *Record
-	switch r.Kind {
-	case KindStage:
+	if err := r.check(); err != nil {
+		return err
+	}
+	prev := s.iface[r.Slot]
+	if r.Kind == KindStage {
+		prev = nil
 		if s.seen {
 			prev = &s.stage
 		}
-	case KindInterface:
-		prev = s.iface[r.Slot]
-	default:
-		return ErrKind
 	}
 	if prev != nil {
 		for i := range r.W {

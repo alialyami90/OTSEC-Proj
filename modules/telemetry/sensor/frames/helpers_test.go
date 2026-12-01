@@ -124,7 +124,7 @@ type p1 struct {
 
 func newP1(slot uint8) *p1 {
 	p := &p1{slot: slot}
-	st := pipe1.Record{Kind: pipe1.KindStart, Version: pipe1.Version, Slot: slot, MaxCap: 9022}
+	st := pipe1.Record{Kind: pipe1.KindStart, Version: pipe1.Version, Slot: slot, MaxCap: pipe1.MaxCapLen}
 	p.b = make([]byte, pipe1.StartLen)
 	st.Encode(p.b)
 	return p

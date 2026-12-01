@@ -153,7 +153,6 @@ func TestClockFrames(t *testing.T) {
 	p.frame(t0.UnixNano(), ether(1, 2, 0x0800, payload(46, 1)))
 	p.counters()
 	mustRead(t, s, 1, p.take())
-	clk.add(time.Millisecond)
 	quiet(t, s, clk, p, 30*time.Second)
 	recs := e.records(t)
 	var clocks []pcapRec
@@ -175,9 +174,10 @@ func TestClockFrames(t *testing.T) {
 	}
 	// The first: due 10 s after the frame was written, stamped with the
 	// empty read 1 s before the counters record that followed it, less the
-	// margin. Boundary mutants: StampMargin dropped, or the watermark taken
-	// at the counters record's time, stamp 1 s later.
-	want := uint64(t0.Add(time.Millisecond + 9*time.Second - StampMargin).UnixNano())
+	// margin. The tick falls exactly at the due time. Boundary mutants:
+	// StampMargin dropped; the watermark taken at the counters record's time,
+	// 1 s later; and the due time read as After, a tick later.
+	want := uint64(t0.Add(9*time.Second - StampMargin).UnixNano())
 	if clocks[0].ns != want {
 		t.Errorf("first clock frame at %d, want %d", clocks[0].ns, want)
 	}
@@ -383,6 +383,17 @@ func FuzzStageRead(f *testing.F) {
 	p.counters()
 	f.Add(p.b, 20)
 	f.Add(newP1(1).b, 3)
+	// Seeds for the two refusals a mutation seldom reaches: a tagged frame
+	// of 11 octets, and a holder count that falls.
+	q := newP1(1)
+	q.frame(ns, ether(1, 2, 0x0800, nil)[:11], 10)
+	f.Add(q.b, 0)
+	q = newP1(1)
+	q.recv = 2
+	q.counters()
+	q.recv = 1
+	q.counters()
+	f.Add(q.b, 0)
 	f.Fuzz(func(t *testing.T, b []byte, cut int) {
 		s, e, a, _ := newTestStage(t, Config{ClockTick: SensorTickInterval})
 		if cut < 0 || cut > len(b) {
@@ -408,4 +419,33 @@ func FuzzStageRead(f *testing.F) {
 		}
 		a.last(t)
 	})
+}
+
+// TestClockFrameNotAtLastTime: a clock frame is written only when its
+// stamp is later than the last time written: a watermark equal to the last
+// frame's time writes none, and one a nanosecond later writes one.
+// Boundary mutant: <= read as <, which writes a clock frame at the last
+// frame's own time.
+func TestClockFrameNotAtLastTime(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		extra time.Duration
+		want  int
+	}{{"at the last time", 0, 1}, {"one ns later", time.Nanosecond, 2}} {
+		s, e, _, clk := newTestStage(t, Config{ClockTick: SensorTickInterval})
+		p := newP1(1)
+		p.frame(t0.UnixNano(), ether(1, 2, 0x0800, payload(46, 1)))
+		p.counters()
+		mustRead(t, s, 1, p.take())
+		s.Empty(1, t0.Add(StampMargin+c.extra))
+		p.counters()
+		mustRead(t, s, 1, p.take())
+		clk.add(SensorTickInterval)
+		if _, err := s.Tick(clk.t); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(e.records(t)); n != c.want {
+			t.Errorf("%s: %d records, want %d", c.name, n, c.want)
+		}
+	}
 }

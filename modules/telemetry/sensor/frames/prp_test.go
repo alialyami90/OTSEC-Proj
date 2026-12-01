@@ -53,18 +53,21 @@ func TestFindRCT(t *testing.T) {
 	if r, ok := findRCT(qq); !ok || r.tags != 8 || r.hdr != 22 {
 		t.Errorf("two tags: %+v, %v", r, ok)
 	}
-	// Padding after the RCT: found in a frame of 60 octets, not in one of 65.
+	// Padding after the RCT: found in a frame of 64 octets, not in one of 65.
 	short := withRCT(ether(1, 2, 0x0800, payload(30, 0x22)), 9, lanB)
-	padded := append(bytes.Clone(short), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	padded := append(bytes.Clone(short), make([]byte, 14)...)
+	if len(padded) != 64 {
+		t.Fatalf("padded is %d octets", len(padded))
+	}
 	if r, ok := findRCT(padded); !ok || r.end != len(short) {
 		t.Errorf("padded to %d: %+v, %v", len(padded), r, ok)
 	}
-	long := append(withRCT(ether(1, 2, 0x0800, payload(45, 0x22)), 9, lanB), 0)
-	if len(long) != 66 {
+	long := append(withRCT(ether(1, 2, 0x0800, payload(44, 0x22)), 9, lanB), 0)
+	if len(long) != 65 {
 		t.Fatalf("long is %d octets", len(long))
 	}
 	if _, ok := findRCT(long); ok {
-		t.Errorf("an RCT before an octet of a 66-octet frame read as PRP")
+		t.Errorf("an RCT before an octet of a 65-octet frame read as PRP")
 	}
 	if _, ok := findRCT(long[:len(long)-1]); !ok {
 		t.Errorf("control: the same frame with its RCT last not read as PRP")
