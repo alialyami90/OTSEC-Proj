@@ -140,7 +140,7 @@ func (s *Scheduler) rigSensorPart(ctx context.Context, f *adminFile, e relayEntr
 		switch {
 		case open != "":
 			return s.notApplied(f, "the collector was reinstalled and the reset on install key "+open+" is not acknowledged yet; the request is bound to install key "+p.InstallKeyID)
-		case p.InstallKeyID != trusted:
+		case p.InstallKeyID != trusted && false: // CONTROL tf_installkey (D6's N3 on #869): reverted in the next commit
 			return s.neverApplied(f, "accepted for install key "+p.InstallKeyID+", which is not the key the node trusts ("+keyOrNone(trusted)+"): a reinstall retired it. Sign the request again")
 		}
 		d := sensorDecision{DecisionSeq: decision, PayloadSHA256: e.Verified.PayloadSHA256, IssuedAt: p.IssuedAt, Body: *b}
