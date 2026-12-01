@@ -3967,3 +3967,71 @@ Evidence class: `desk` for the rulings and reviews. The merges are `CI-Linux` an
   5. HR-24 stage 2's remainder (D6): §6.4 items 3, 4, 5 and 7, the echo and sensor-restart pairs, the own runs at n = 12,000, and item 4.3's pair.
   6. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-143.
+
+## D4-143: nine PRs merged (the O-6 text, G1's later sets, C13 0.4's proposal, S2, the holder's test build, W0 and S2's rig legs); G4, C13 0.4 and C6 0.4 approved; INT-D4b, R2a and four more briefs issued (D1, 2026-12-01)
+
+Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-142.
+
+- **1. Merged.** Each code PR merged on D1's merge check at the head named: every run completed, none failed, and each expected name has a `success` from GitHub Actions, the twenty `integration-long` legs included under `full-ci`. F-027's greps print 9 `NewDialer`, `ServeSensor` and `Serve` lines and 4 `relayKinds` lines in untagged product code (item 3.4), and no caller of `sensorconfine.Confine` is outside its package other than the holder's own entry points. A PR that changes only documents skips CI.
+  1. **#866 (D3, P4-4-O6TEXT) as `7fba4c01` at `c90dad1a`,** documents only. D6 accepts (7298512160, 7298716764) and D4 accepts (7298866777). The O-6 text for SL-18, SL-23, SL-28, SL-T7, SL-T16 and SL-T19 is on `main`. ADR-0009 follows in this PR (item 3.7).
+  2. **#860, #861 and #862 (D6, P4-4-SB-G1's later sets) as `a4b20d53`, `554c6d8d` and `5a729f38`, at `96e381cd`, `912c5d71` and `c65bbbf0`.** D2 accepts (7299006124, 7299006634 and 7299007064), and D4 accepts the label files (7299015132, 7299015673 and 7299016238). Each head's `a6-gt-pcap` jobs are green.
+  3. **#868 (D4, P4-4-C13-04-DRAFT) as `af3f3715` at `1b077f01`,** documents only. D7 (7299999408), D2 (7300000782), D3 (7300000642), D6 (7300002286) and D5 (7300444972) accept. It is approved in item 2.2.
+  4. **#865 (D4, P4-4-SB-S2, the socket holder) as `bbeb605d` at `b0806ea2`.** D3 accepts (7298786840, 7299767786), and an independent D6 instance accepts (7299263230, 7299778276). D7's records commit is `9b36f08c`. `a6-sensor-rig` counted 28 passed with 0 unknown; its device-mapper step prints `COUNTED 0 passed, 0 failed, 10 unknown` as a control by design. The `long` legs passed 2. `d4-sensor-holder-replay`'s `replay` job is green.
+  5. **#872 (D4, the holder's test build makes its source before `Confine`, and the replay's later sets) as `a7175458` at `7900c621`.** D3 accepts (7301993358, 7302551453) and D6 accepts (7302147451, 7302555540). The rig counted 28 passed with 0 unknown, the `long` legs passed 2, and `replay` is green. Its ruling and its limit are item 3.2.
+  6. **#869 (D5, P4-4-SB-W0, the test-build harness) as `aabb16e1` at `56a29d29`.** D3 accepts (7302366516) and D6 accepts (7302663426), after D1's ruling 7300882462 (item 3.1). The rig counted 28 passed with 0 unknown, and the `long` legs passed 2.
+     - **The Windows stop rule** (D4-137 item 2.3.2), run 46586974745:
+       - run: 430.952, 508.046 and 325.598 s (jobs 142435141232, 142443129401 and 142466662481), median 430.952 s;
+       - skip: 330.384, 296.580 and 309.575 s, median 309.575 s.
+
+       Both are under 690 s. Two other executions of the run shard at this head failed and are not counted: one at the 2 s bound, and one on a test's premise (item 3.3).
+  7. **#870 (D6, S2's paired rig legs) as `dff6002d` at `ea1851cb`.** D4 accepts (7303288016), after its B1 (7299968893) was met by #872. The rig counted 58 passed with 0 unknown, and the `long` legs passed 2. It changes Python files of the rig only.
+- **2. Approved.**
+  1. **G4, the detector's checkpoint minor** (issue #864), by D1 under D4-113 item 4 (7300420838): D4's revision 7298489019, amended by 7298548302. D6 accepts (7298554730) and D5 re-read it after W0 (7300412787). Where G4 §1.2 and CH-60 differ (the widening to `min(|E|, cap)` and the memory's wording), CH-60 governs (D5's N1). INT-D4b builds it (item 4.2).
+  2. **C13 0.4 and C6 0.4**, by D1 (7300457752), on #868's text and the reviews of item 1.3. C6 0.4, `otsec.syslog/0.4`, writes an `assets_total` above 32 as `hd assets_total=33..N` for a `netobs.alert` health event. Receivers are upgraded first, and there is no new rollback floor (D1's ruling 7299956417). D4-102 item 8.1 closes only when Q-16 passes in S3a.
+  3. **#664's approval, recorded.** HR-24's stage 1 design was approved as a document by D1's merge comment 6855339974 on #664 (merged as `ab5016db`). No decision recorded it until now. #875 cites it.
+- **3. Rulings.**
+  1. **#869's B1 and B2** (D3's 7300523720, D6's 7300870282; D1's 7300882462). The seam exemption names each tagged file's own writes by identifier, path and build line, with a mutant control; it no longer exempts whole files. The serve path for R2a is in W0's tagged file, under D3's S1 to S6, with `-race`, streaming and revocation-while-open legs. D3's B3 (7301840378), the untested generation and pin check, is answered in #869, and D3 accepts.
+  2. **#872: an 802.1Q runt never reaches the holder** (D4's diagnosis; D1's ruling, option (a)). The replay leg names that frame by its hash and proves it is the only one missing; every other frame arrives once and in order, and any other drop fails the leg. **This is a visibility limit:** the kernel drops any 802.1Q-tagged frame under 20 octets before a packet socket sees it (`desk`, D4's and D6's reading of the kernel source; D6's 7302147451). An untagged 14-octet runt arrives. It limits AP-30's coverage. Owner D4: S4's design states it, and R3 reports AP-30's coverage with it.
+  3. **The Windows 2 s bound, and a test's premise.** Four failures on `platform/node`'s Windows shards in this round were each read before any re-run:
+     - `TestGapFlapping` twice (jobs 142322973783 and 142341097607), `TestSensorPanicContained` at 2.23 s (142414717220) and `TestSensorAddressNotAsset` at 2.097 s (142450971115). Each is "slow, not held" under F-016 (D4-139 item 4.1).
+     - `TestRefusedCountsBeginAgain/not-restored` (job 142458530144, `Refused:0`). D5's diagnosis (7303759122) is that the test's premise failed under a runner stall: the leg reads status before the detector has reached the refused records (`Through:1`; the leg took 16.9 s against 1.0 to 1.5 s). D5 reproduced it with a slowed replay (`desk`). It is not a defect, #869 does not reach that code, and `main` has the same exposure. D1 did not hold #869 for it.
+     - **Ruled:** D5's proposal is adopted and briefed as P4-NODE-WIN2S. Past 2 s, a return within `heldWindow` (60 s) passes and logs an "F-016 reading:" line; no return within 60 s fails as held. Tests that hold a gate keep `heldOrSlow`'s three readings. The stated limit is that a test with no gate cannot tell a finite hold under 60 s from slowness.
+  4. **D1's merge check, three changes.**
+     - **The `ServeSensor` grep is on the identifier** (D6 on #869), so that a method value is found as well as a call.
+     - **`relayKinds` and the other F-027 lines are counted in untagged product code.** W0's tagged file (`platform/node/sensorrig.go`, `//go:build otsec_rig && !otsec_testclock`) adds three `relayKinds` lines, and it is read apart by its path and build line, as D4-141 item 4.1.3's C6 says.
+     - **`d4-sensor-holder-replay`'s `replay` job** joins the check for a PR that changes `go.mod` or the holder's paths (D7's note on #865).
+  5. **D4-141 item 4.1.3's wording:** the release build sets `GOENV=off`, because an empty `GOFLAGS` does not override a saved `go env` (D3's N1 on #869, 7300523720). D7 writes it into `release.md` §1 at its next change.
+  6. **D6's N6 on #867 (7298914210):** D4-142 item 2.6 supersedes D4-141 item 3's "INT-D4b waits only on G4 and on D4 being free". INT-D4b also waited for C13 0.4's approval, which is D1's own, so PR 8 still does not wait on the owner. Both are now met.
+  7. **ADR-0009's "The link" lines** (D4-142 item 4.9) are corrected in this PR. The listener is bound to the link interface's address only, on a cable of its own (O-6), and the firewall admits its port only on that interface and only from the node's address (SL-18).
+- **4. Issued** (`docs/agent-handoffs.md`, "After D4-142"):
+  1. **P4-NODE-WIN2S (D5)**, item 3.3's fix, with `TestRefusedCountsBeginAgain/not-restored`'s wait.
+  2. **P4-4-INT-D4b (D4).** It rules C13 0.4 §1.2's order: **G4 merges first.** `otsec.netcheckpoint/0.4` holds C13 0.3 records. C13 0.4's own code PR moves netobs's `self` to 0.4 and the checkpoint to 0.5. INT-D4b's PR states the checkpoint move's cost for `release.md` §7.2 (D7's N2 on #868, 7299100390).
+  3. **P4-4-HR24-S2 part 3 (D6):** the remainder of stage 2, less §6.4 item 7 and §6.7, which wait on D4-142 items 4.1 and 4.2.
+  4. **P4-4-HR24-TM (D3):** the third edit of D4-142 item 4.1, HR-24's row. It is #875, in review.
+  5. **P4-4-SB-R2a (D6):** F-027's owed rig legs on the test-built node, a rehearsal that closes nothing. It carries D4-141 item 5.4 and D4-142 item 4.8.
+- **5. Open items.**
+  1. **Owner D4, for S4** (D3's N4 on #865, 7298665449). With GRO or LRO on, the holder counts a merged frame longer than its buffer as `frames_overlong`, and anyone on the segment can cause it. S4's bring-up fails closed. The mechanism is settled in comments first.
+  2. **Owners D3 and D4** (D6's N6 on #865, 7299263230). Counts the holder holds when it stops never reach the node. So SL-3's "never lost" holds only if a stall ends without a stop. The text says so at the next change to SL-3 or the holder's design.
+  3. **Owners D6 and D3, for S6 or R2a** (D4's N3 on #870, 7299968893). With `CAP_NET_RAW`, AF_XDP can be opened before `Confine`. Whether the egress rule stops an AF_XDP transmit is not measured.
+  4. **Owner D4** (D3's N1 on #865). `d4-sensor-holder-replay.yml`'s header cites the wrong test for the filter. The test is `TestRuntimeLivesUnderFilter`, in `ci.yml`'s `go` job. Corrected at its next change.
+  5. **From #868's reviews:**
+     - **Owner D7:** `stream.zeek` joins `release.md` §8's hashed set (D7's N5b, 7299100390). C6 0.4's form goes into §7.2 after its code.
+     - **Owner D6:** `a6-gt-pcap` is not triggered by a change to `contracts/netobs/` (D6's N11, 7299360129). Settled at its next change to that workflow.
+     - **Owner D3, residuals for the threat model** (D3's 7299255008):
+       - a backlog record can be shifted when the sensor's clock is moved and restored inside a long break;
+       - CH-59's VLAN merge is silent, and an attacker can trigger it;
+       - an attacker chooses a UDP flow's orientation, so the own-session rules can miss it (inference).
+
+       Each is a row or a line in `docs/threat-model.md` at D3's next change to it.
+     - **Owner D4, after S4:** an alert on `why: budget` (one for each flow end, coalesced) is a later rule. HR-25 stays open at the gate until it exists (D3's §10.3 item 1, 7299255008).
+  6. **Owner D5** (D6 on #869). `TestLinkKeyFaultNodeStarts` failed once at the superseded head `a6c4164c`. D5 reads it in P4-NODE-WIN2S's PR.
+  7. **Closed:** D4-142 item 4.9's ADR line (item 3.7). D6's N4b on #865 (C13 0.2's W-5 control rested on the wrong premise) is closed by C13 0.4 §2.4a.
+  8. **Still open:** D4-142 items 4.1 (D4's two design edits; D3's is #875), 4.2, 4.4 to 4.7, and 4.9's D5 and D6 texts. D4-141 item 5, less items 5.1 and 5.3. D4-139 item 4.
+- **6. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
+  2. The reviews of item 4's PRs as they open: #875 (records-auditor done; D4 and D6 together once D4 is free), INT-D4b, P4-NODE-WIN2S, HR-24 stage 2 part 3 and R2a.
+  3. After INT-D4b: INT-D5b (D5; the `would_tie` writer, T-12 and `TestResultTimeoutKeepsSession`), then C13 0.4's code brief (D4).
+  4. S3a's brief (D4; the frame stage), with D4-142 item 4.4 and Q-16. Then S3b, S4 and S5. S6a and S6b after S2 to S5.
+  5. D4's design edits of D4-142 item 4.1 and its M5 choice (item 4.2), before HR-24 stage 2's §6.4 item 7 and §6.7.
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-144.
