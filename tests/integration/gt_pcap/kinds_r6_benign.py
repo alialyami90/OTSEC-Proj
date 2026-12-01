@@ -112,7 +112,8 @@ def own_telnet(cap, client, password, vlan=None):
     f.send(False, CRLF + b"751".ljust(42) + b"Date: 11/07/2025 Time: 20:00:00.000" + CRLF + b"GT-PCAP R1".ljust(42) +
            b"Time Source: Internal" + CRLF + CRLF + b"Level 1" + CRLF + b"=>")
     f.send(True, b"SER 8" + CRLF)
-    f.send(False, CRLF + kinds.sel751_text("ser-fig-10-16.txt") + CRLF + b"=>")
+    # The SER report's header is this session's: one relay, one firmware (D2's B1 on #856).
+    out["ser"] = f.send(False, CRLF + kinds.sel751_ser(b"751", b"GT-PCAP R1") + CRLF + b"=>")
     f.send(True, b"QUI" + CRLF)
     f.send(False, CRLF + b"=")
     f.close()
@@ -129,10 +130,10 @@ def telnet_rows(cap, t, password, first, own=True):
     if first:
         f.service_row([t["banner"]], version=kinds.TELNET_BANNER.decode())
         f.identity_row(t["banner"], "banner", kinds.TELNET_BANNER.decode())
-        id_text = kinds.sel751_text("id-fig-7-38.txt")
-        for attribute, field in (("fid", b"FID="), ("devid", b"DEVID="), ("partno", b"PARTNO=")):
-            start = id_text.index(b'"' + field) + 1 + len(field)
-            f.identity_row(t["ident"], attribute, id_text[start:id_text.index(b'"', start)].decode())
+        # The SER report's header shows the FID too, so the fid row lists it.
+        for attribute, field, frames in (("fid", b"FID", [t["ident"], t["ser"]]), ("devid", b"DEVID", t["ident"]),
+                                         ("partno", b"PARTNO", t["ident"])):
+            f.identity_row(frames, attribute, kinds.id_value(field).decode())
     f.insecure_row("telnet", login="placed", attempts=1)
     assert slot(f, t["pw"], 0, len(password), "telnet-password") == password
 
@@ -153,7 +154,8 @@ def snmp_rows(f, req, first):
     f.flow_row(note="platform-own")
     if first:
         f.service_row([req], version="v3")
-        f.identity_row(req, "engine-id", kinds.ENGINE_ID.hex())
+        # The engine ID is the agent's, from its response, f.data[1] (D4's B1 on #856).
+        f.identity_row(f.data[1], "engine-id", kinds.ENGINE_ID.hex())
     f.encrypted_row(scheme="snmpv3", engine_id=kinds.ENGINE_ID.hex(), user="gt-v3-user", level="authPriv",
                     boots=kinds.BOOTS, time=kinds.TIME)
 
