@@ -79,7 +79,7 @@ func TestC6V03TLSLeaf(t *testing.T) {
 			if v, ok := m.Get("tlsleaf"); !ok || v != leaf {
 				t.Errorf("tlsleaf %q %v, want the event's fingerprint", v, ok)
 			}
-			if v, _ := m.Get("v"); v != "otsec.syslog/0.3" {
+			if v, _ := m.Get("v"); v != "otsec.syslog/0.4" { // C6 0.4 (#882)
 				t.Errorf("v %q", v)
 			}
 			if n, _ := syslog.ParseMessage(b); n != nil {

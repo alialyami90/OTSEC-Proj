@@ -440,11 +440,11 @@ func TestC13v02R2StoredReader(t *testing.T) {
 	// observation is returned; a field it adds does not make it decode
 	// (docs/phase4/D4-c4-0.6-proposal.md §3.2, which supersedes CH-35's
 	// forward read for the stored observation). The later minor is this
-	// code's own + 1: 0.4 since C13 0.3 (#689).
+	// code's own + 1: 0.4 since C13 0.3 (#689), 0.5 since C13 0.4 (#882).
 	m = v2Stored(t)
-	m["schema"], m["added_in_0_4"] = "otsec.netobs/0.4", "x"
+	m["schema"], m["added_in_0_5"] = "otsec.netobs/0.5", "x"
 	if o, err := netobs.DecodeStored(v2JSON(t, m)); o != nil || !slices.Equal(netobs.Codes(err), []netobs.Code{netobs.CodeSchema}) || !errors.Is(err, netobs.ErrLaterMinor) {
-		t.Errorf("a stored 0.4 observation with a new field: %v, %v, want refused as schema with ErrLaterMinor", o, err)
+		t.Errorf("a stored 0.5 observation with a new field: %v, %v, want refused as schema with ErrLaterMinor", o, err)
 	}
 	// At its own minor the reader is strict.
 	m = v2Stored(t)
@@ -714,11 +714,16 @@ func TestC13v02T9Aggregate(t *testing.T) {
 	if _, err := read(d); err != nil {
 		t.Errorf("eight assets, total 8: %v", err)
 	}
-	// A later minor reads the keys forward: 0.4 since C13 0.3 (#689).
+	// A later minor reads the keys forward: 0.4 since C13 0.3 (#689), 0.5
+	// since C13 0.4 (#882). At a later self the leg would pass without
+	// testing a forward read (C13 0.4 §4.5), so it fails until moved.
+	if netobs.SelfIdentifier() != "otsec.netobs/0.4" {
+		t.Errorf("this code's self is %s: move the forward-read leg above it", netobs.SelfIdentifier())
+	}
 	d = unseen("sensor-records-late")
-	d["schema"] = "otsec.netobs/0.4"
+	d["schema"] = "otsec.netobs/0.5"
 	if _, err := read(d); err != nil {
-		t.Errorf("a 0.4 alert under an aggregate key: %v", err)
+		t.Errorf("a 0.5 alert under an aggregate key: %v", err)
 	}
 	// A hold-timeout alert, built here from its details and not by the
 	// detector, keeps its assets through the health body and back. The
@@ -798,12 +803,12 @@ func TestC13v02U1U2Forms(t *testing.T) {
 // deliverable 2): the 0.2 DecodeDetectorCheckpoint reads a 0.1 document
 // strictly, with coverage that lacks the two new fields. A 0.1 document
 // whose coverage carries either is refused, as is any key 0.1 does not
-// define, whatever its value. Since G4's minor (#878) the code that reads it
-// writes 0.4, which holds C13 0.3 records, and the minor it does not know
-// is 0.5.
+// define, whatever its value. Since C13 0.4's code (#882) the code that
+// reads it writes 0.5, which holds C13 0.4 records (C13 0.4 §1.2; G4's 0.4,
+// from #878, holds C13 0.3 records), and the minor it does not know is 0.6.
 func TestC13v02Checkpoint01(t *testing.T) {
-	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.4" || netobs.CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
-		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier03 %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
+	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.5" || netobs.CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || netobs.CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
+		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier04 %q, CheckpointIdentifier03 %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier04, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
 	}
 	cov01 := func() map[string]any {
 		c := v2Coverage()
@@ -868,7 +873,7 @@ func TestC13v02Checkpoint01(t *testing.T) {
 	if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, m)); err != nil {
 		t.Errorf("a 0.2 checkpoint whose coverage has them: %v", err)
 	}
-	for _, schema := range []string{"otsec.netcheckpoint/0.5", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
+	for _, schema := range []string{"otsec.netcheckpoint/0.6", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
 		if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, doc(schema))); !v2Has(err, netobs.CodeSchema) {
 			t.Errorf("a checkpoint stamped %s: %v, want schema", schema, err)
 		}
