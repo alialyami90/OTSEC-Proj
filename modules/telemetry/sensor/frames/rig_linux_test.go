@@ -220,18 +220,17 @@ func readEngine(fifo string, hold bool) *engineReader {
 
 // waitFor polls until the engine has read at least n records. It paces a
 // replay: pipe 3 is written once a second, the engine's pipe at once.
-func (r *engineReader) waitFor(t *testing.T, n int, d time.Duration) {
-	t.Helper()
+func (r *engineReader) waitFor(n int, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
 		r.mu.Lock()
 		got := len(r.recs)
 		r.mu.Unlock()
 		if got >= n {
-			return
+			return true
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the engine read %d records within %v, want %d", got, d, n)
+			return false
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -535,16 +534,18 @@ func TestRigFramesInOrder(t *testing.T) {
 	c := r.startChain(t, chainOpts{})
 	var want [][32]byte
 	tagged := 0
+	where := ""
 	const batch = 32
 	for _, p := range pcapFiles(t, "prp", "prp-pairs") {
 		frames, err := readPcap(p)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
-		for _, f := range frames {
+		for i, f := range frames {
 			if et := binary.BigEndian.Uint16(f[12:]); et == 0x8100 || et == 0x88a8 {
 				tagged++
 			}
+			where = fmt.Sprintf("%s frame %d", filepath.Base(p), i+1)
 			send(t, c.taps[0], f)
 			sum := sha256.Sum256(f)
 			if fmt.Sprintf("%x", sum) == kernelDropped {
@@ -554,7 +555,9 @@ func TestRigFramesInOrder(t *testing.T) {
 			if len(want)%batch == 0 {
 				// Pacing only, with slack for frames the stage drops: the
 				// checks after the replay are exact.
-				c.eng.waitFor(t, len(want)-batch, 10*time.Second)
+				if !c.eng.waitFor(len(want)-batch, 10*time.Second) {
+					t.Fatalf("pacing: the engine has %d records at frame %d (%s); %s", len(c.eng.snapshot()), len(want), where, c.state())
+				}
 			}
 		}
 	}
@@ -906,4 +909,18 @@ func TestRigSLT2(t *testing.T) {
 		}
 		c.stop(t)
 	})
+}
+
+// state says whether the frame stage still runs, with pipe 3's last
+// counts and its stderr: what a failed leg needs to tell a frame the
+// stage dropped from a stage that ended.
+func (c *chain) state() string {
+	pid := c.stage.cmd.Process.Pid
+	st := "running"
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err != nil {
+		st = "gone"
+	} else if f := strings.Fields(string(b)); len(f) > 2 && f[2] == "Z" {
+		st = "exited"
+	}
+	return fmt.Sprintf("the frame stage %s; pipe 3: stage %v, slot 1 %v; stderr %q", st, c.agt.stageW(), c.agt.ifaceW(1), c.stage.stderr.String())
 }
