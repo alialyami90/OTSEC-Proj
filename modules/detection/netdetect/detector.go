@@ -246,6 +246,11 @@ func (d *Detector) Observe(id event.EventID, o *netobs.Observation) ([]netobs.Al
 		return nil, errors.New("netdetect: not a stored observation")
 	case o.SensorID != d.sensor:
 		return nil, fmt.Errorf("netdetect: observation of sensor %s, not %s", o.SensorID, d.sensor)
+	case resync(o):
+		// A resync record takes its seq and nothing else: no clock, window,
+		// rule or address reads it, and it never marks a session seen, even
+		// when it takes its flow's tie (C13 0.4 CH-62 §6.3; D3's N4).
+		return nil, nil
 	}
 	at, err := time.Parse(time.RFC3339Nano, o.FirstUTC)
 	if err != nil {

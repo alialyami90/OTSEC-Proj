@@ -964,9 +964,10 @@ func TestC13v02M8CloseSets(t *testing.T) {
 // closes hello); a record of a minor the node does not know is one record
 // refused (schema), the connection open. The minor the node does not know
 // is this code's own + 1, so it moved from 0.3 to 0.4 with C13 0.3 (#689;
-// brief P4-4-CC, "Later-minor legs move with the minor").
+// brief P4-4-CC, "Later-minor legs move with the minor"), and from 0.4 to
+// 0.5 with C13 0.4 (#882; C13 0.4 §4.5).
 func TestC13v02R1R6Minors(t *testing.T) {
-	for _, schema := range []string{"otsec.netobs/0.1", "otsec.netobs/0.4", "otsec.netobs/1.2"} {
+	for _, schema := range []string{"otsec.netobs/0.1", "otsec.netobs/0.5", "otsec.netobs/1.2"} {
 		m := v2SensorHello()
 		m["schema"] = schema
 		f, err := netobs.DecodeFromSensor(v2JSON(t, m))

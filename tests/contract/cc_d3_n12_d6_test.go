@@ -19,7 +19,10 @@ package contract
 // and on the 0.3 code. CheckpointIdentifier, the identifier each code
 // writes (C13 0.3 §1.2), says which reader runs. G4's minor (#878) moves
 // it to 0.4, which still holds C13 0.3 records, so 0.4 names the 0.3
-// reader too. The 0.2 leg ran on main at
+// reader too. C13 0.4's code (#882) moves it to 0.5, which names the 0.4
+// reader: a stored 0.3 end is below its minor, so it reads it as the 0.3
+// reader does, every field read and an unknown key refused (C13 0.4
+// §1.2). The 0.2 leg ran on main at
 // 410a04d5 (after #687 merged as 26545062), as a one-time proof, with its
 // control there: the 0.2 DecodeStored made strict for a later minor
 // refuses both fixtures. On #689's branch the 0.3 leg runs.
@@ -77,9 +80,9 @@ func TestCCD3N12StoredEnd03(t *testing.T) {
 	switch netobs.CheckpointIdentifier {
 	case "otsec.netcheckpoint/0.2":
 		forward = true
-	case "otsec.netcheckpoint/0.3", "otsec.netcheckpoint/0.4":
+	case "otsec.netcheckpoint/0.3", "otsec.netcheckpoint/0.4", "otsec.netcheckpoint/0.5":
 	default:
-		t.Fatalf("this code writes %s: N-12's first case is for the 0.2 and 0.3 readers; move it with the minor", netobs.CheckpointIdentifier)
+		t.Fatalf("this code writes %s: N-12's first case is for the 0.2, 0.3 and 0.4 readers; move it with the minor", netobs.CheckpointIdentifier)
 	}
 	seen := map[string]bool{}
 	for _, name := range ccD3Files {

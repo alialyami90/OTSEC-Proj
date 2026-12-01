@@ -1,4 +1,4 @@
-// Package netobs is contract C13, otsec.netobs/0.3 with its 0.1 channel kept (below): what the passive
+// Package netobs is contract C13, otsec.netobs/0.4 with its 0.1 channel kept (below): what the passive
 // network sensor hands the node, and the records the node builds from it.
 // It is owned by D4. The text is docs/phase4/D4-c13-netobs.md, approved in
 // D4-68, with the coding gaps of §14 agreed in D4-69 (#543); the baseline,
@@ -97,10 +97,32 @@
 //     Field of the body's errors (netobs.schema), except the whole-body
 //     Field netobs. A stored alert and a baseline of a later minor are
 //     still read forward.
-//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.4,
-//     which this code always writes and which holds C13 0.3 records (G4 on
-//     #864), and the decoders read a 0.3, 0.2 and 0.1 document strictly
-//     (CheckpointIdentifier03, CheckpointIdentifier02,
+//   - The checkpoints: see C13 0.4 below.
+//
+// # C13 0.4
+//
+// otsec.netobs/0.4 (docs/phase4/D4-c13-0.4-proposal.md, approved in
+// D4-143 item 2.2; coded under P4-4-C13-04-CODE) is the one minor before
+// S4. The merge that moves self to 0.4 accepts every 0.4 form; a later key
+// or value takes 0.5 (§1.2):
+//
+//   - CH-62: the heartbeat agent's dnp3_resync_overflow, required at 0.4,
+//     status only and never in counters. CH-58's overlong engine lines are
+//     counted in counters.engine_lines_refused, as since 0.2 (D4-144).
+//   - CH-60: node.would_tie on a stored untied flow start (§4.2's rules).
+//   - CH-61: nine new insecure.reason values, each on its placement, goose
+//     on layer 2 with no ip (InsecureReasons04).
+//   - CH-62: a flow record with phase resync and dnp3_resync, HR-25's
+//     per-end failure counts: no packets, bytes, end or syn_only, never a
+//     first sight, protocol dnp3. The detector and the learner take its
+//     seq and read nothing else of it.
+//   - §1.2: a new key is refused as decode below 0.4 by its presence,
+//     whatever its value, and a new value of a 0.3 key (phase resync, each
+//     new reason) as form. The channel lists 0.2, 0.3 and 0.4.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.5,
+//     which this code always writes and which holds C13 0.4 records and
+//     adds no field. The decoders read 0.4 (G4's, holding C13 0.3
+//     records), 0.3, 0.2 and 0.1 strictly (CheckpointIdentifier04 to
 //     CheckpointIdentifier01).
 //
 // # Bounds

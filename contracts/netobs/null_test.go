@@ -111,7 +111,10 @@ func nullUndecoded(schema string) *Observation {
 }
 
 func nullHeartbeat(schema string) *Heartbeat {
-	if schema == Identifier03 {
+	switch schema {
+	case Identifier04:
+		return fxHeartbeat04()
+	case Identifier03:
 		return fxHeartbeat03()
 	}
 	return fxHeartbeat02()
@@ -306,13 +309,20 @@ func TestChannelNullRefusedEverywhere(t *testing.T) {
 		nullHTTP, nullSNMPv3, nullTLS, nullIdentity, nullUndecoded} {
 		recs = append(recs, obs(f))
 	}
-	recs = append(recs, func(s string) any { return fxEnd03("tcp") }, func(s string) any { return fxEnd03("udp") })
+	at := func(f func() *Observation) func(string) any {
+		return func(s string) any {
+			o := f()
+			if minorOf(s) >= minorOf(o.Schema) {
+				o.Schema = s
+			}
+			return o
+		}
+	}
+	recs = append(recs, at(func() *Observation { return fxEnd03("tcp") }), at(func() *Observation { return fxEnd03("udp") }), at(fxResync))
 	for _, schema := range channelIdentifiers {
 		for _, rec := range recs {
-			if schema == Identifier02 {
-				if o, ok := rec(schema).(*Observation); ok && o.Schema == Identifier03 {
-					continue // fxEnd03 is 0.3 only
-				}
+			if o, ok := rec(schema).(*Observation); ok && o.Schema != schema {
+				continue // fxEnd03 is 0.3 and later, fxResync 0.4 and later
 			}
 			var doc map[string]any
 			if err := json.Unmarshal(mustJSON(t, rec(schema)), &doc); err != nil {

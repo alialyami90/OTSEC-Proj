@@ -13,32 +13,38 @@ import (
 
 // CheckpointIdentifier is the schema of both network checkpoints, the
 // learner's and the detector's, its first field (C13 §8): what this code
-// writes. G4's minor (#864, approved by D1 in 7300420838) moves it to 0.4,
-// which holds C13 0.3 records and adds the detector window's assets and
-// assets_total and the pending session's cause. 0.4 code always writes
-// 0.4, for both halves, so that one identifier is never written by two
-// binaries (C13 0.3 §1.2). Its form does not otherwise change.
-const CheckpointIdentifier = "otsec.netcheckpoint/0.4"
+// writes. A checkpoint's minor maps to the C13 minor of the records it
+// holds (C13 0.4 §1.2): G4's minor (#864) moved it to 0.4, which holds C13
+// 0.3 records and adds the detector window's assets and assets_total and
+// the pending session's cause, and C13 0.4's code moves it to 0.5, which
+// holds C13 0.4 records and adds no field (D4-143 item 4.2). 0.5 code
+// always writes 0.5, for both halves, so that one identifier is never
+// written by two binaries (C13 0.3 §1.2).
+const CheckpointIdentifier = "otsec.netcheckpoint/0.5"
 
-// CheckpointIdentifier03, CheckpointIdentifier02 and CheckpointIdentifier01
-// are the schemas a 0.3, a 0.2 and a 0.1 node wrote. The decoders read
-// each strictly, as a checkpoint holding C13 records of its own minor: a
-// 0.1 checkpoint's coverage carries no field new in 0.2 (CH-35's table,
-// "Read"), a 0.2 checkpoint's windows no rule new in 0.3 (C13 0.3 §1.2),
-// and a checkpoint below 0.4 none of G4's three keys, whatever its value.
+// CheckpointIdentifier04 to CheckpointIdentifier01 are the schemas earlier
+// nodes wrote. The decoders read each strictly, as a checkpoint holding C13
+// records of the minor it maps to: a 0.1 checkpoint's coverage carries no
+// field new in 0.2 (CH-35's table, "Read"), a 0.2 checkpoint's windows no
+// rule new in 0.3 (C13 0.3 §1.2), and a checkpoint below 0.4 none of G4's
+// three keys, whatever its value. A 0.4 checkpoint holds C13 0.3 records.
 const (
+	CheckpointIdentifier04 = "otsec.netcheckpoint/0.4"
 	CheckpointIdentifier03 = "otsec.netcheckpoint/0.3"
 	CheckpointIdentifier02 = "otsec.netcheckpoint/0.2"
 	CheckpointIdentifier01 = "otsec.netcheckpoint/0.1"
 )
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
-// four, and the checker's minor that of the C13 records the checkpoint
-// holds. own is the checkpoint's own minor: 0.4 holds C13 0.3 records.
+// five, and the checker's minor that of the C13 records the checkpoint
+// holds. own is the checkpoint's own minor: 0.5 holds C13 0.4 records, and
+// 0.4 and 0.3 hold C13 0.3 records.
 func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		c.minor, own = 4, 5
+	case CheckpointIdentifier04:
 		own = 4
 	case CheckpointIdentifier03:
 		own = 3
@@ -47,8 +53,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	case CheckpointIdentifier01:
 		c.minor, own = 1, 1
 	default:
-		own = 4
-		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
+		c.minor, own = 4, 5
+		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
 	}
 	return c, own
 }

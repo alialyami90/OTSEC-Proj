@@ -14,9 +14,9 @@ import (
 // node's marks node.lost and node.would_tie, the aggregate keys with
 // assets and assets_total (CH-47; G4 on #864), and the session's cause.
 // Constructed fixtures on the test clock, desk only. node.would_tie is new
-// in C13 0.4, so no stored record carries it while netobs's self is 0.3:
-// each leg that needs it sets it on the observation after the fixture's
-// stored check, as the node will once INT-D5b writes it.
+// in C13 0.4 and the fixtures are 0.2 records, which refuse it: each leg
+// that needs it sets it on the observation after the fixture's stored
+// check, as the node will once INT-D5b writes it.
 
 // agCfg is owCfg with base and, past dxEndpoints, n enrolled assets
 // capAsset(1) to capAsset(n), each with its run endpoint on the relay's
