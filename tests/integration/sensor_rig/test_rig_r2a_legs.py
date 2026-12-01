@@ -14,12 +14,13 @@ own:
       full-size frames, half to an asset's
       address (the slice asset's Syslog sender, 127.0.0.2: a collection
       endpoint must be loopback, D2-10) and half between addresses no
-      asset holds, from the first
-      hello until twice the time the observation class took to fill
-      (store.network-full), with GT-PCAP's dnp3-sa-failed-master case sent at the
-      fill, the middle, once the class is back at its prune target (the
+      asset holds, from the first hello, with GT-PCAP's
+      dnp3-sa-failed-master case in the middle of a flood of at least twice
+      the time the observation class took to fill (store.network-full):
+      the case is sent at the first Tick's prune at least 60 s after the
+      fill, M s after the first hello, and the flood runs M s more (the
       node prunes confirmed observations above 0.8 of the quota at each
-      Tick, so a full class drops records as class-full until then). The
+      Tick, and a full class drops records as class-full until then). The
       case's responder is the same asset's address, so its records draw
       nothing from the unresolved budget, which the flood's unresolved
       half keeps empty. Its sa-failed alert is stored and forwarded, its
@@ -85,16 +86,16 @@ REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 # is above the floor C + S for one 60 s schedule and outage_hours 1:
 # 491,520 + 200,704 bytes (sensorceiling.go, PlatformFloor).
 QUOTAS = ("-quota", "platform=2097152,audit=4194304")
-# 16 MiB. The node prunes the class back to 0.8 of its quota at each Tick
-# (60 s), so the class fills only when the flood adds more than a fifth of
-# the quota a minute: at 32 and 64 MiB it never filled in 600 s (jobs
-# 142500975609 and 142512428622). At 8 MiB it filled in 105 s, about 5 MB a
-# minute (job 142526034120), and in one run of three the case's alert never
-# came (job 142526033939): inferred, its records dropped as class-full, since
-# the fifth left after a prune, 1.7 MB, lasts about 20 s at that rate. A
-# fifth of 16 MiB lasts about 40 s; ClassSampler shows whether the case was
-# stored.
-OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(16 << 20)))
+# 8 MiB. The node prunes the class back to 0.8 of its quota at each Tick
+# (60 s), so the class fills again only when the flood adds more than a
+# fifth of the quota between Ticks. Measured: about 9 MB in the flood's
+# first minute, then about 2 MB a minute; so at 16, 32 and 64 MiB the class
+# never filled in 600 s (jobs 142542257321, 142512428622, 142500975609), and
+# at 8 MiB it filled 105 s after the first hello, three runs of three, and
+# came back to its quota every minute (jobs 142526034120, 142526034061,
+# 142526033939).
+OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(8 << 20)))
+SETTLE = 60  # seconds after the fill before the case waits for a prune
 PRUNE_TARGET = 0.8  # Runtime's PruneTarget: the class is pruned back to this share of its quota
 # (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
 # observation class's quota check is removed (control (4)), and that the
@@ -105,22 +106,22 @@ FILL_LIMIT = 600  # seconds the flood is given to fill the class
 
 class ClassSampler:
     """Samples the observation class's byte count every half second while
-    a leg runs (Rehearsal.class_bytes): its largest value and each minute's.
+    a leg runs (Rehearsal.class_bytes), timed from t0 (monotonic): its
+    largest value and each minute's.
     Once watch is set (at the mark), it also notes when a record of kind
     function, which only the labelled case has, is first among the network
     database's newest events (case_at, monotonic)."""
 
-    def __init__(self, r):
-        self.r, self.samples, self.stop = r, [], threading.Event()
+    def __init__(self, r, t0):
+        self.r, self.t0, self.samples, self.stop = r, t0, [], threading.Event()
         self.watch, self.case_at = threading.Event(), None
         self.t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
-        t0 = time.monotonic()
         while not self.stop.wait(0.5):
             n = self.r.class_bytes()
             if n is not None:
-                self.samples.append((time.monotonic() - t0, n))
+                self.samples.append((time.monotonic() - self.t0, n))
             if self.watch.is_set() and self.case_at is None and self.r.network_events('%"kind":"function"%'):
                 self.case_at = time.monotonic()
 
@@ -204,7 +205,7 @@ def test_8a_flood(tmp_path, request):
                                  "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
-        sampler = ClassSampler(r).__enter__()
+        sampler = ClassSampler(r, start).__enter__()
         r.stack.callback(sampler.__exit__)
         # A sensor database's store alarm is a health event, not a status
         # alarm (Runtime.storeAlarm): the class's fill is store.network-full,
@@ -214,16 +215,26 @@ def test_8a_flood(tmp_path, request):
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
         pruned = marked = None
+        middle = fill
         if full:
-            # A full class drops records (class-full) until the next Tick's
-            # prune; the case is sent once the class is back at its target.
+            # From its fill the class drops records as class-full until the
+            # next Tick's prune takes it back to 0.8 of its quota, and in the
+            # flood's first minutes it takes that fifth back within seconds:
+            # in one run of three at 8 MiB the case, marked at the first
+            # prune after the fill, raised no alert (job 142526033939). So
+            # the case is marked at the first prune at least SETTLE s after
+            # the fill, at `middle`, and the flood runs as long again after
+            # it: the case is in the middle of a flood of at least twice the
+            # fill time.
+            r.run_for(SETTLE)
             at_target = lambda n: n is not None and n <= PRUNE_TARGET * OBS_QUOTA
             back = r.run_until(lambda: at_target(r.class_bytes()), 75)
-            pruned = time.monotonic() - start - fill if back else None
+            middle = time.monotonic() - start
+            pruned = middle - fill if back else None
             marked = time.monotonic()
             sampler.watch.set()
             r.source.send("mark")
-            r.run_for(fill)
+            r.run_for(middle)
         # A class that never filled has no middle: no case is sent, and the
         # leg fails on its fill condition below.
         r.source.send("stop")
@@ -253,6 +264,10 @@ def test_8a_flood(tmp_path, request):
                                 capture_output=True, text=True).stdout.split()[-2:]
         sampler.__exit__()
         most, minutes = sampler.most(), sampler.minutes()
+        # After the fill, the share of samples with the class within 16 KiB
+        # of its quota, where a flood record (about 14 KB) no longer fits.
+        after = [n for at, n in sampler.samples if at >= fill]
+        at_quota = sum(1 for n in after if n > OBS_QUOTA - (16 << 10)) / len(after) if after else None
         stored = round(sampler.case_at - marked, 1) if sampler.case_at and marked else None
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
           f"(store.network-full {full}, forwarded {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
@@ -262,13 +277,16 @@ def test_8a_flood(tmp_path, request):
           f"{latency if latency is None else round(latency, 3)} s on the runner's clock; network-detector-lag raised "
           f"{len(lag)} times, before the alert: {bool(lag_before)}; health types forwarded {htypes}; status alarms {codes}; "
           f"the network database's files {dbs}; the class's byte count at most {most} in {len(sampler.samples)} samples, "
-          f"each minute's most {minutes}; the class back at its prune target and the case marked "
-          f"{pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within 75 s); the case's function "
-          f"record first in the network database {stored} s after the mark (None: never seen there)")
+          f"each minute's most {minutes}; after the fill, the class within 16 KiB of its quota in "
+          f"{at_quota if at_quota is None else round(100 * at_quota)}% of the samples; the class back at its prune target "
+          f"and the case marked {pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within "
+          f"{SETTLE + 75} s), {middle:.0f} s after the first hello; the case's function record first in the network "
+          f"database {stored} s after the mark (None: never seen there)")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
-    conds["(a) the observation class filled, so the flood ran twice its fill time"] = (full, f"{fill:.0f} s")
+    conds["(a) the observation class filled, so the flood ran twice its fill time"] = (
+        full, f"filled at {fill:.0f} s, the case at {middle:.0f} s of a {2 * middle:.0f} s flood")
     conds["(a) the observation class held at most its quota"] = (
         most is not None and most <= OBS_QUOTA, f"at most {most} of {OBS_QUOTA} bytes in {len(sampler.samples)} samples")
     conds["(a) the labelled case's sa-failed alert stored and forwarded"] = (bool(alerts), f"latency {latency} s")
