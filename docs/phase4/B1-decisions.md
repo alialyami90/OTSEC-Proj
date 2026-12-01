@@ -4105,3 +4105,97 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   5. HR-24 stage 2 part 5 (D6), item 4.3, before §6.7 is pinned.
   6. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-145.
+
+## D4-145: five PRs merged (the shard rebalance, R2a, C13 0.4 in code, its release record, S3a); the PRP discard, the overlap join and INT-D5b's backlog mark ruled; C13 0.5 drafted (D1, 2026-12-01)
+
+Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-144.
+
+- **1. Merged.** Each code PR merged on D1's merge check at the head named. Under D4-143 item 3.4, the identifier grep printed 13 untagged lines and `relayKinds` 4 at each code head, as on `main`. A PR that changes only documents skips CI.
+  1. **#885 (D5, P4-NODE-SHARD3) at `539286f1`, merged as `b8d9e43d`.** D6 accepts (7310396444) and D7 accepts (7310161739).
+     - It moves `Intake|Observation|Findings` to the skip shard. Job names, tests and the 720 s budget are unchanged.
+     - **The stop rule, run 46631904065:** run 323.0, 360.7 and 317.5 s, median 323.0 s; skip 341.8, 309.8 and 263.8 s, median 309.8 s.
+     - The ci.yml comment calls lower medians (the 4th of 8) "medians". The true per-test medians are 412.8 s (run), 305.5 s (skip) and 50.2 s (the moved tests). The comment was left, because changing it would re-run CI, and the body gives both.
+  2. **#879 (D6, P4-4-SB-R2a) at `d5f568ce`, merged as `5c979e93`.** D3 (7309553456 not accepted, 7310954466, 7312970902), D5 (7311228798 not accepted, 7312972019) and D4 (7313978129) accept.
+     - Every counted leg shows 0 unknown: (a), (b), (c), (f) and (h), 1 passed each; the self-tests, 4 passed. D4-136 item 3.4 and the enrolment self-test are `not-counted` (G2).
+     - The controls are killed: `undo-noop` (W0's P2 after P3), (3), (4), and (h)'s no-backoff, labelled as standing in for (5). Control (1) is out of the matrix (D4-144 item 5.3).
+     - The revocation leg now holds the node's write (12,439 bytes queued against an 8 KiB send buffer). The connection closes 8.11 s after the hold with a revocation, and only at the write's deadline, 28.98 s, without one. The revocation close is timed to 0.056 s; the control's close was polled every 0.25 s.
+     - The skew leg shows `sensor-clock-skew` at the first hello (E −9.9997 s), with a control at offset 0.
+     - **R2a is a rehearsal on the test-built node and closes nothing.** Each leg runs again on PR 8's head (item 4.2).
+  3. **#882 (D4, P4-4-C13-04-CODE) at `687f7c6e`, merged as `c23b2f1c`.** D6 (7309043883 not accepted, 7313167468), D3 (7308904134 not accepted, 7313054167), D5 (7308794202, 7312998602), D2 (7308759038, 7312996395) and D7 (7308731373, 7312995181) accept.
+     - **`main` is at C13 `otsec.netobs/0.4`, `otsec.netcheckpoint/0.5` and C6 `otsec.syslog/0.4`.** `channelIdentifiers` lists 0.2, 0.3 and 0.4.
+     - `a6-gt-pcap` run 46634437147 at the head is green, `hr24` and the four `hr24-ownrun` shards included.
+     - **The stop rule, run 46634437267:** run 309.201, 513.393 and 325.367 s (jobs 142597117330, 142687119593 and 142700494901), median 325.367 s; skip 323.003, 355.465 and 263.198 s (jobs 142597117403, 142694454539 and 142705219507), median 323.003 s.
+     - D5 and a D6 instance named by D1 moved their legs (`0be519a8`, `3c343a2b`), as D4-144 item 2.3 authorized.
+     - **Two forms narrowed in review are now in the approved text** (item 2.3): a `goose` record requires `l2.ethertype` 0x88B8 (D3's N1, D2's N3), and a `resync` record's `cause` must be counted, `counts[cause] >= 1` (D2's N4; D3 accepts it, 7313054167).
+     - **Q-14, the old-reader leg, is owed** (D4-144 item 4.6).
+  4. **#886 (D7) at `c36e0432`, merged as `5a958d92`,** documents only. D3 (7314580700, 7315006985) and D6 (7314889387, 7315013287) accept; records-auditor read `24cb9454`.
+     - `docs/release.md` gains: §7.1's C13 0.4 row; the node-and-sensor pair; the two checkpoint moves; C6 0.4's line; `GOENV=off` in §1; and `stream.zeek` in §8's hashed set.
+     - `GOENV=off` still reads `$GOROOT/go.env`. A non-empty GOFLAGS and §6's `-tags` rule are what stop a tag, and the toolchain hash, not covered, is what would cover that file (D3's N1).
+     - **D4-143 items 3.5 and 5.5 (the D7 halves) close.**
+  5. **#884 (D4, P4-4-SB-S3a, the frame stage) at `bad08c26`, merged as `2a42e154`.** D6 (7314346150 and 7315733376 not accepted, 7316933939), D3 (7314126106 not accepted, 7315555981, 7318173911), D2 (7314047780 not accepted, 7315519779, 7316919809) and D7 (7313941020, 7315509035, 7316918198) accept. D7's records commit is `d01071f3`.
+     - `replay` passes the frame stage's rig legs: SL-T22 in order; P-2 with the LAN B RCT on the LAN A interface; P-3; W-1's `drops_decoder`; P-4's pause, with LAN A RCTs; the live clock frames; SL-T2; and the jumbo-frame legs.
+     - 39 unit mutants and 11 release-form rig controls fail as they must.
+     - The fuzz step meets every coverage condition on its seeds: `stage.go` 10/10, `pipe1.go` 15/15 and `pipe3.go` 15/15.
+     - The rig counted 58 passed with 0 unknown.
+     - **Q-16's leg (i) passed on the stock image, with both its controls failing (job `q16`), so D4-102 item 8.1 closes.** Leg (ii) is narrowed to what the unit test shows. The two "undecoded first sight" clauses are owed to S4 and S5 (item 4.6).
+     - The clock frame's stamp is a watermark below the empty read taken before C1 (D6's B1), with a 100 ms margin; a breach is counted in `BehindClock`. **D4-142 item 4.4 closes.**
+     - Pipe 2 writes a record over PIPE_BUF only into an empty pipe (D6's B4).
+     - **The 802.1Q runt limit stands** (D4-143 item 3.2).
+- **2. Rulings.**
+  1. **The PRP discard** (D1's ruling on #884, 7315074802, on D4's options 7314549187; D2 7315049549, D6 7315052658 and D3 7315063712 all chose it):
+     - option (a): each copy is judged on its own time, with progress kept per interface; the first copy is kept; and an expired copy is passed, never dropped, with no entry replaced in place;
+     - the expiry clock follows the slowest LAN A or LAN B interface's progress, on the watermark before C1, and falls back to the largest progress when no interface is A or B (D2);
+     - `len(order) - head <= prp_table_entries` after every frame;
+     - a backward clock step holds the expiry clock still. Every frame below the expiry clock less the window is passed, inserts nothing and is counted once. A frame below the expiry clock that finds no entry is treated the same way, but only while a LAN A or LAN B interface holds the clock, never under the fallback (D3's N7). A frame within the window that finds its entry is judged as usual;
+     - the count is `prp_unchecked`, now pipe 3's stage word 12, and in the heartbeat as `counters.prp_unchecked` in C13 0.5 (item 3.3), approved before S5's agent writes heartbeats;
+     - if 0.5 does not exist by S4's brief, D1 records the gap there as a limit (D3).
+  2. **The overlap join's refused late record** (D1's ruling 7318765646 on issue #888, on D3's options 7318399845; D4 7318446105 and D6 7318754917; D4-144 item 4.4):
+     - option (d): at `MaxOverlapJoinPending` the agent removes the oldest pending record, oldest meaning first read on pipe 3, instead of refusing the newest. It needs no new state, no node change and no detector change;
+     - the frame stage writes M (the joining record) before L (the other record in the `end`'s span) on one pipe 3. It is a requirement, stated in CH-53 and SL-3, with leg F in S3b;
+     - a removal is counted only in `overlap_join_refused`, and a lone removed record marks its `end` through mechanism 2;
+     - CH-53's wording rides in C13 0.5, approved before the agent's join code merges (S4), or else goes in as a CH-53 correction on its own;
+     - options (a) to (c) are refused.
+     - **D4-144 item 4.4 closes on this ruling.** Its cases go to part 5 (item 4.4).
+  3. **C13 0.4's approved text gains #882's two narrowings** (item 1.3), in `docs/phase4/D4-c13-0.4-proposal.md` §5 and §6.1, in this PR. Both refuse a form no earlier build stored, and both were in the merge that moved `self` to 0.4, so "one identifier, one form" holds (D7's 7312995181).
+  4. **INT-D5b's (#887) design items 1 to 5** (D1's 7316594403 on #887). Item 5: CH-60 governs over the split's §2.4, so T-13 (a) keeps its own key. Items 2 to 4 stand, with D3 and D4 agreeing. Item 1's memory half stands.
+     - **Item 1's `collection.run` half, ruled under D4-99** (D1's 7319042273, on D3's B1 7318024179, D4's 7318193931 and D5's 7318197751). The `backlog` mark is written only for a break known at the `Result` to be longer than `backlog_tie_s`: one with no frame accepted since the start, one with no live connection and monotonic time since the last accepted frame above `backlog_tie_s`, or a long backlog being read, a break on two clocks included. A break that becomes long only after the `Result` leaves the session under its own key, which is the loud side. A keyless reset of a few seconds around a `Result` changes no key. The controls are D5's. C13 needs no text.
+  5. **A trigger for a third Windows shard** (D6's N2 on #885). D5 adds one when either shard's stop-rule median exceeds 600 s, or any single real execution exceeds 650 s, whichever comes first. The rebalance freed about 50 s, about what the run shard had gained since #834.
+  6. **PR 8's (a) leg** (D3 7310954466, D5 7311228798, D4 7313978129):
+     - the labelled case has its own loopback asset, and keeps R2a's settled timing (D4's 7313978129, point 4);
+     - the leg branches on whether the case's record was stored. If it was, the alert is present, with the detector's `through` past the case's stored seq, read in the alert stream and in the forwarded messages, named apart. If it was not, its drop is counted `class-full` from the dialled link's own counts while `network-full` stands;
+     - a variant sends the case while the class is within 16 KiB of its quota, into a full class (D3's 7310954466);
+     - `network-detector-lag` standing is F3's branch, not a loss (D4's point 1);
+     - F3's lag condition applies to commit-to-alert, with both spans reported (D4's N1).
+- **3. Issued** (`docs/agent-handoffs.md`, "After D4-144"):
+  1. **P4-NODE-SHARD3 (D5)**, merged as #885.
+  2. **P4-4-INT-D5b (D5)**, #887, in review.
+  3. **P4-4-C13-05-DRAFT (D4)**, the C13 0.5 proposal, #890 in review. It carries `counters.prp_unchecked`, CH-53's wording, CH-51's sentence (D4-144 item 4.7), and the items owed before S4 (item 4.5).
+  4. **P4-4-SB-S3b (D4)**, the frame stage's redaction, ring and overlap records, #891 in progress. It carries issue #888's leg F, and D1's answer to D4-142 item 4.5: the node raises an alarm once per run on a rise in `counters.engine_lines_refused`, because an attacker can force a refusal to hide a row (P5). The node's half is owed by S5 or PR 8's node side.
+- **4. Open items.**
+  1. **Owner D5, with D3: an attacker's flood disables own-session ties on its link** (D5's 7311228798). A full-rate flood with no offset raises `sensor-clock-skew` and `sensor-records-late`, because ticks queue behind about 370 unacked records. On one link, every tie is refused for as long as the flood lasts. It is measured at PR 8's head, and D3 and D5 say whether it needs a fix or a threat-model row.
+  2. **PR 8 owes** (from R2a; D4-144 item 5.3): F4's half with control (2); (g), two real sensors; controls (1) and (5); (f)'s tie half; the blocked-write revocation again; item 2.6's (a) leg; and every R2a leg again, counted.
+  3. **Owner D3, against S6 and SL-T2** (D3's N3 on #884, 7314126106): by D3's reading of Linux, not measured, an empty network namespace does not stop a path-bound AF_UNIX socket. `RestrictAddressFamilies=none`, or a call filter that refuses `socket`, is the fix, and S6 shows one of them.
+  4. **Owner D6, HR-24 stage 2 part 5:** D4-144 item 4.3's cases, plus issue #888's: O1 to O3 on `ovl-26`, the sole-record form on `ovl-01`, the 8,192/8,193 pair with order controls, which replaces D4-144 item 4.3's first bullet so that part 5 builds one pair (D6's 7318754917 §4), and removal from the middle of the buffer. Issue #888 stays open until S3b's brief and C13 0.5 carry the ruling.
+  5. **Owner D4, before S4** (in C13 0.5, or ruled not needed):
+     - `direction` on a server-end `resync` record is undefined (D2's N2, 7308759038);
+     - §6.3's later `why: budget` rule can never fire as written, because the patch stops on budget only before confirmation (D2's N1), and HR-25 waits on that rule (D4-143 item 5.5);
+     - Q-18's discovery shape, an empty-varBindList GetRequest, with flagged twins (D3's N3, 7308904134);
+     - HR-23's mapping cause (D4-143 item 5.10).
+  6. **Owed to S4 and S5:** the two "undecoded first sight" clauses of Q-16's leg (ii) (#884's body; D6's N7).
+  7. **Owner D4: HR-25's design states #882's counted-cause rule** at its next change (D6's 7313167468).
+  8. **Owner D5: the Windows run shard's trigger** (item 2.5).
+  9. **Owner D6: job 142526033939** (R2a's one run with no alert on (a)). D5 and D4 read it as store-side; it is unmeasured, and "alert stored but not forwarded" is not excluded. PR 8's (a) leg (item 2.6) settles it.
+  10. **Owner D3, due before the agent's join code merges (S4): SL-3's and SL-T25 (c)'s text under issue #888's ruling** (D3 offered in 7318399845). It states removal in pipe 3's read order, and M before L as a requirement on the frame stage. SL-3 also drops its claim that the frame stage's lack of sockets "holds by construction", which D3's N3 on #884 (7314126106) shows is false for a path-bound AF_UNIX socket, and points to item 4.3's fix.
+  11. **A limit, recorded** (D5's (f) on #882, 7308794202): a `goose` `insecure` record has no address, so it always draws on the unresolved budget. Its first-sight key is the ethertype and the source MAC (C13 0.4 §5), so a host on the segment draws on that budget once for each source MAC it sends from.
+  12. **Dropped** (D3's N3 on #886, 7314580700): the first release's record does not also check `c23b2f1c`. `docs/release.md` states the limit, and no build is released.
+  13. **Infrastructure:** Ubuntu's archive returned 503s or timed out at the `rsyslog-relp` install on 2026-12-01 (`main`'s push run 46665754922 at `5c979e93`, one attempt, with `go test` skipped; #884's runs at `7b19f0fb`; #887's `integration`). The jobs failed before any test ran. #887's passed on re-run. `main`'s next push run, at `c23b2f1c`, which contains `5c979e93`, is green. #884's head moved before a re-run. No action.
+  14. **Still open:** D4-144 items 4.2, 4.3 and 4.5 to 4.9 (item 4.1 closes with #885 and item 2.5 here); D4-143 items 5.1 to 5.3, 5.5 (less D7's half) and 5.9; D4-142 items 4.5 to 4.7 and 4.9's D5 and D6 texts; D4-141 item 5, less items 5.1 and 5.3; D4-139 item 4, less item 4.1.
+- **5. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
+  2. #887 (INT-D5b): D5's fix round, with item 2.4's ruling built, then re-reviews and the stop rule.
+  3. C13 0.5's proposal (D4), its reviews and D1's approval; then its code.
+  4. S3b (D4, #891), with issue #888's ruling and leg F; then S4 and S5. S6a and S6b come after S2 to S5.
+  5. HR-24 stage 2 part 5 (D6), item 4.4, before §6.7 is pinned.
+  6. PR 7 and PR 8 (the wiring), after INT-D5b and S5, with item 4.2.
+  7. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-146.
