@@ -218,6 +218,25 @@ func readEngine(fifo string, hold bool) *engineReader {
 	return r
 }
 
+// waitFor polls until the engine has read at least n records. It paces a
+// replay: pipe 3 is written once a second, the engine's pipe at once.
+func (r *engineReader) waitFor(t *testing.T, n int, d time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for {
+		r.mu.Lock()
+		got := len(r.recs)
+		r.mu.Unlock()
+		if got >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the engine read %d records within %v, want %d", got, d, n)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func (r *engineReader) snapshot() []pcapRec {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -529,10 +548,7 @@ func TestRigFramesInOrder(t *testing.T) {
 			}
 			want = append(want, sum)
 			if len(want)%batch == 0 {
-				n := uint64(len(want))
-				c.agt.waitStage(t, fmt.Sprintf("frame %d", n), 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool {
-					return st.W[pipe3.SPackets] >= n
-				})
+				c.eng.waitFor(t, len(want), 10*time.Second)
 			}
 		}
 	}
