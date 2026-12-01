@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "gt_pcap"))
 
 import pcapfile  # noqa: E402
 import rig_caps  # noqa: E402
+import rig_holder  # noqa: E402
 import rig_netns  # noqa: E402
 import rig_replay  # noqa: E402
 
@@ -166,6 +167,42 @@ def test_the_capability_rule():
     # A root process that dropped nothing fails on every count but ambient and inheritable.
     root = {**CLEAN, "CapPrm": "000001ffffffffff", "CapEff": "000001ffffffffff", "NoNewPrivs": "0"}
     assert len(rig_caps.problems(root)) == 3
+
+
+def test_the_per_thread_rule():
+    filtered = {**CLEAN, "Seccomp": "2"}
+    assert rig_caps.thread_problems({101: filtered, 102: filtered}) == []
+    assert rig_caps.thread_problems({}) == ["no thread was read"]
+    # One thread without the filter (a filter installed without TSYNC) is named, and only it.
+    bad = rig_caps.thread_problems({101: filtered, 102: {**filtered, "Seccomp": "0"}})
+    assert len(bad) == 1 and bad[0].startswith("thread 102: Seccomp is 0")
+    # Per thread, an empty bounding set does not stand in for NoNewPrivs.
+    bad = rig_caps.thread_problems({101: {**filtered, "NoNewPrivs": "0", "CapBnd": "0000000000000000"}})
+    assert bad == ["thread 101: NoNewPrivs is 0, not 1"]
+    for name in rig_caps.SETS:
+        bad = rig_caps.thread_problems({101: filtered, 103: {**filtered, name: "0000000000002000"}})
+        assert len(bad) == 1 and bad[0].startswith(f"thread 103: {name} is")
+
+
+def test_pipe1_is_read_by_the_formats_text():
+    """rig_holder.parse on octets laid out by hand from pipe1.go's text: a
+    start record, a frame longer than one record with its continuation and
+    a stripped 802.1ad tag, a counters record, and a record not yet whole."""
+    start = b"OTSECP1\n" + struct.pack("<HBBI", 1, 7, 0, 9022)
+    frame = bytes(range(256)) * 17  # 4,352 octets: a first chunk of 4,068 and one continuation
+    rec = struct.pack("<BBBBIIHHQHH", 1, 0, 3, 7, len(frame), len(frame), 10, 0x88A8, 123, 4068, 0) + frame[:4068]
+    cont = struct.pack("<BxxxIHH", 2, 4068, len(frame) - 4068, 0) + frame[4068:]
+    counters = struct.pack("<BB6x5Q", 3, 7, 1, 2, 3, 4, 5)
+    got, frames, counts = rig_holder.parse(start + rec + cont + counters + rec[:30])
+    assert got == (7, 9022) and counts == [(1, 2, 3, 4, 5)]
+    assert len(frames) == 1 and frames[0]["data"] == frame and frames[0]["ns"] == 123 and frames[0]["slot"] == 7
+    assert rig_holder.with_tag(frames[0]) == frame[:12] + struct.pack("!HH", 0x88A8, 10) + frame[12:]
+    assert rig_holder.parse(start + rec)[1] == []  # continuations still owed
+    assert rig_holder.parse(start[:15]) == (None, [], [])
+    for bad in (b"OTSECP2\n" + start[8:], start + b"\x09", start + cont):
+        with pytest.raises(ValueError):
+            rig_holder.parse(bad)
+    assert len(rig_holder.marker("io_uring_setup")) == 60
 
 
 def eth(ethertype, payload):
