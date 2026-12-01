@@ -3788,7 +3788,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - Q-12, Q-15 and Q-18, by S4;
   - Q-13, by S6 (D6);
   - Q-16, by S3a;
-  - D7's §7.2 entry and C6 0.4's line in the release record, after this merges.
+  - D7, after this merges: C13 0.4 §1.3's §7.1 row, with its spent clause dropped (condition 4); the node-and-sensor pair in §7.2; the checkpoint's two moves, G4's 0.4 (#878's body gives its cost) and 0.5 here; and C6 0.4's line in the release record.
 - Explicit exclusions:
   - any node or link code (INT-D5b);
   - any sensor code;
