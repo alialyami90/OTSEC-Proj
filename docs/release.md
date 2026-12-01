@@ -14,13 +14,19 @@ Paths below are relative to the module cache (`$(go env GOMODCACHE)`) or to the 
 
 The release build is the one ADR-0003 names: `CGO_ENABLED=0 go build -trimpath`, with no build tags. The targets are `windows/amd64` (the site node, ADR-0007) and `linux/amd64` and `linux/arm64` (ADR-0003). The set of linked modules depends on the target, so each target is listed.
 
+The sensor's socket holder, `cmd/otsec-sensor-holder` (P4-4-SB-S2, #865), is a third binary with one target, `linux/amd64`. It is built the same way: `CGO_ENABLED=0 go build -trimpath`, with no build tags. On any other OS its `main` only prints "Linux only" and exits 1, so no Windows build of it is a release binary. No `linux/arm64` build of it is a release binary either, until D1 counts `linux/arm64` as a sensor target.
+
+The test build tag `otsec_sensortest` adds the holder's test flags and the send paths that D6's legs use (`cmd/otsec-sensor-holder/testbuild_linux.go`). **It is never set in a release build**, just as `otsec_testclock` is never set for the node. §6's `-tags` rule refuses a binary built with it.
+
 ```sh
 # environment for every command below
 export GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 
 # the inventory block in §1.2, one line per linked module
 for t in windows/amd64 linux/amd64 linux/arm64; do
-  for b in otsec otsec-collector; do
+  for b in otsec otsec-collector otsec-sensor-holder; do
+    # the holder has one target, linux/amd64
+    [ "$b" = otsec-sensor-holder ] && [ "$t" != linux/amd64 ] && continue
     GOOS=${t%/*} GOARCH=${t#*/} go list -deps \
       -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Sum}}{{with .Replace}} => {{.Path}} {{.Version}}{{end}}{{end}}{{end}}' \
       ./cmd/$b | sort -u | sed "s#^#$t $b #"
@@ -45,21 +51,32 @@ Results on 2026-11-11 at `b383a242`:
 | --- | --- | --- | --- |
 | `cmd/otsec` | 9 | 8 | 8 |
 | `cmd/otsec-collector` | 1 | 1 | 1 |
+| `cmd/otsec-sensor-holder` (read 2026-12-01, below) | not built | 1 | not built |
 
 - **Standard library packages linked:** `cmd/otsec` 187 on `windows/amd64` and 184 on `linux/amd64`; `cmd/otsec-collector` 149 and 147.
 - Only `platform/store` imports `modernc.org/sqlite`. Every module in `cmd/otsec`'s list other than `golang.org/x/sys` comes in through it.
+
+Results on 2026-12-01 for the holder, at #865's head `7c92d288` (`desk`; Go 1.27.3 on a `windows/amd64` host, cross-built; `GOWORK=off`):
+
+- `go list -deps` gives one third-party module for `linux/amd64`: `golang.org/x/sys v0.49.0`, with the same `h1:` value as the two other binaries' lines. **The holder adds no module.** `go.mod` and `go.sum` are unchanged against `main`, and `go mod verify` prints "all modules verified".
+- The packages it links outside the standard library are `golang.org/x/sys/unix` and three of OTSEC's own: `modules/security/sensorconfine`, `modules/telemetry/sensor/holder` and `modules/telemetry/sensor/internal/pipe1`.
+- The release form, built as above, gives a `go version -m` output that agrees with `go list`. It shows one `dep` line, `golang.org/x/sys v0.49.0`, with `-trimpath=true`, `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=amd64`, `vcs.revision=7c92d2886e69f7ac26345da8cc3cb161f14ba1a6` and `vcs.modified=false`, and no `-tags` line.
+- The test form (`-tags otsec_sensortest`) links the same module and prints `build -tags=otsec_sensortest`.
+- **Standard library packages linked:** 68 on `linux/amd64`.
 
 ### 1.1 The Go toolchain and standard library
 
 | Component | Version | What is linked |
 | --- | --- | --- |
-| Go runtime and standard library | `go1.27.3` (`$GOROOT/VERSION`: "time 2026-10-19T22:20:36Z") | Both binaries, every target |
+| Go runtime and standard library | `go1.27.3` (`$GOROOT/VERSION`: "time 2026-10-19T22:20:36Z") | All three binaries, each on its targets |
 | `golang.org/x/crypto`, vendored in the standard library | `v0.52.1-0.20260526024921-9beb694f9766` (`$GOROOT/src/vendor/modules.txt`) | `cmd/otsec` only: `chacha20`, `chacha20poly1305`, `cryptobyte`, `cryptobyte/asn1`, `internal/alias`, `internal/poly1305` |
-| `golang.org/x/net`, vendored | `v0.55.1-0.20260731170536-c1d18010be90` | Both binaries: `dns/dnsmessage` |
+| `golang.org/x/net`, vendored | `v0.55.1-0.20260731170536-c1d18010be90` | `cmd/otsec` and `cmd/otsec-collector`: `dns/dnsmessage`. Not `cmd/otsec-sensor-holder` |
 | `golang.org/x/sys`, vendored | `v0.45.0` | `cmd/otsec` only: `cpu` |
-| `golang.org/x/text`, vendored | `v0.37.0` | Neither binary |
+| `golang.org/x/text`, vendored | `v0.37.0` | No binary |
 
 The standard library's own copy of `golang.org/x/sys/cpu` (v0.45.0) and the module `golang.org/x/sys` v0.49.0 are both linked into `cmd/otsec`. They are separate packages, and both are listed.
+
+`cmd/otsec-sensor-holder` links none of the vendored `golang.org/x` packages on `linux/amd64` (`go list -deps` at `7c92d288` shows no `vendor/` path). It links only the standard library and the module `golang.org/x/sys` (§1.2).
 
 ### 1.2 Modules linked into each binary
 
@@ -86,6 +103,7 @@ linux/amd64 otsec modernc.org/mathutil v1.7.1 h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2v
 linux/amd64 otsec modernc.org/memory v1.12.1 h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHGUaR04pGbp9g=
 linux/amd64 otsec modernc.org/sqlite v1.61.0 h1:sQi63oLQ9uquAUA4CzOisH35Q3pEszkPBuHM0tFL8CY=
 linux/amd64 otsec-collector golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
+linux/amd64 otsec-sensor-holder golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 linux/arm64 otsec github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 linux/arm64 otsec github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 linux/arm64 otsec github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
@@ -103,7 +121,7 @@ What differs by target, and why (from `go list -deps` on each target):
 - `github.com/mattn/go-isatty` and `github.com/ncruces/go-strftime` are linked on `windows/amd64` only. `modernc.org/libc`'s Windows build imports them.
 - `github.com/google/uuid` is linked on Linux only. `modernc.org/libc`'s Linux build imports it through `modernc.org/libc/uuid/uuid`.
 - Of `modernc.org/sqlite`, the packages linked are `modernc.org/sqlite`, `modernc.org/sqlite/lib` and `modernc.org/sqlite/vtab`. `modernc.org/sqlite/vec` and `modernc.org/sqlite/vfs` are not linked.
-- Of `golang.org/x/sys`: `cmd/otsec-collector` links `windows`, `windows/registry`, `windows/svc` and `windows/svc/eventlog` on Windows, and `unix` on Linux. `cmd/otsec` adds `cpu` and `windows/svc/mgr` on Windows.
+- Of `golang.org/x/sys`: `cmd/otsec-collector` links `windows`, `windows/registry`, `windows/svc` and `windows/svc/eventlog` on Windows, and `unix` on Linux. `cmd/otsec` adds `cpu` and `windows/svc/mgr` on Windows. `cmd/otsec-sensor-holder` links `unix` only, on `linux/amd64`. Its licence is §2.2's `golang.org/x/sys` row, so the holder brings no licence to read.
 
 Every module that `go.mod` names (2 direct, 8 indirect) is linked into `cmd/otsec` on at least one target.
 
@@ -261,11 +279,15 @@ diff recorded.txt generated.txt   # empty when they agree
 - The `h1:` field comes from `go.sum`, so a module bump, a changed hash, or a module that starts or stops being linked on any target shows as a diff.
 - **A `replace` directive fails the check.** For a replaced module, `go list` prints the original path and version with an empty `h1:` field. I checked this with Go 1.27.3 in a scratch module that replaced a module with a local folder. So the §1 command also prints `=> <path> <version>` from `.Replace`, and any line containing `=>` fails. The recorded block has none.
 - **The release binaries themselves.** The block is identical with `-tags otsec_testclock` (checked: all six target and binary lists are the same), and the diff never reads a binary. So the check also runs `go version -m` on each release binary, and fails unless:
-  - the output has no `-tags` line (a tagged build prints `build -tags=otsec_testclock`, checked);
+  - the output has no `-tags` line (a tagged build prints `build -tags=otsec_testclock`, checked, and the holder's test build prints `build -tags=otsec_sensortest`, checked at `7c92d288`);
   - `CGO_ENABLED=0`;
   - `-trimpath=true`;
   - `vcs.modified=false`;
   - its `dep` lines equal the block's lines for that target and binary.
+- **The holder** (`cmd/otsec-sensor-holder`, #865). The rules above apply to it on `linux/amd64`, its one target, and its output must also show `GOOS=linux` and `GOARCH=amd64`. Its block line does not change with `-tags otsec_sensortest` (checked at `7c92d288`: both builds link `golang.org/x/sys v0.49.0` only), so the `-tags` rule is what catches a test build that ships. Two checks in #865 run part of this on the release form. Neither is this check:
+  - `TestReleaseBuildLinksNoSend` (`cmd/otsec-sensor-holder/symbols_test.go`) builds the release form and fails on a `-tags` line, or when `CGO_ENABLED=0`, `-trimpath=true`, `GOOS=linux` or `GOARCH=amd64` is missing. Its `go tool nm` part is a cheap guard and is labelled as one;
+  - `d4-sensor-holder-replay.yml` builds the release form, as §1 does, and prints `go version -m`, but no step fails on that output.
+- **The holder's toolchain-bump guard** is `.github/workflows/d4-sensor-holder-replay.yml` (#865). It runs on a pull request or a push to `main` that changes `go.mod`, `go.sum`, the holder's paths, `modules/security/sensorconfine/` or the workflow itself. It uses two actions, each pinned to the same full commit as every other workflow on `main`: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` (v7.0.0). It takes Go from `go.mod` (`go-version-file`) with `cache: false`. It adds no new action, so it adds nothing to D7's monthly check of the pins (D4-127 item 5). Its other inputs are not pinned by a pin of this file. The public captures are fetched with `curl` and checked against their SHA-256s (`fetch_captures.sh`). `python3` and `ip` are the runner image's (`ubuntu-24.04`, a label, not an image version), and the job logs `ip`'s version and the image, but not `python3`'s.
 - **The toolchain:** `go version` must report the version in §1.1, and that version must equal `go.mod`'s `go` line.
 - **Licences:** a licence change inside a bumped module does not show in the diff. The check recomputes the SHA-256 of every file named in §2 and compares it with the table.
 - **Not covered by the check** (D3's review):
