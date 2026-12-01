@@ -165,14 +165,20 @@
 // discards the frame in progress.
 //
 // What the holder cannot see. The kernel drops some frames before any
-// packet socket sees them, and no counter of the holder or the driver
-// counts them. One is measured: a 16-octet 802.1Q runt (GT-PCAP's
-// ap30-vlan-runt.pcap, frame 2), which TestRigGTPCAP names by hash and
-// requires never to arrive (CI-Linux, simulated). The cause is D4's reading
-// of the kernel source (desk): skb_vlan_untag frees a tagged frame too short
-// for its tag and an inner EtherType before the packet taps. A real 802.3
-// MAC discards runts anyway, so only a replay or a veth carries one. D1
-// records it in D4-143 as a limit of AP-30's malformed-frame coverage.
+// packet socket sees them, and none of the counters the holder reports
+// counts them (received, drops_holder, and drops_driver, the socket's
+// PACKET_STATISTICS drops); the interface's own counters were not read.
+//   - Measured (CI-Linux, simulated; kernel 7.0.0-1020-azure, Ubuntu 24.04):
+//     a 16-octet 802.1Q runt, GT-PCAP's ap30-vlan-runt.pcap frame 2, which
+//     TestRigGTPCAP names by hash and requires never to arrive. The drop is
+//     the kernel's, and a sensor host's kernel may differ.
+//   - The class, by D4's reading of the kernel source (desk):
+//     __netif_receive_skb_core calls skb_vlan_untag before the packet taps,
+//     and skb_vlan_untag frees the frame when it cannot pull the tag and the
+//     two octets after it, so any 802.1Q or 802.1ad frame under 20 octets.
+// A real 802.3 MAC discards runts anyway, so only a replay or a veth
+// carries one. It is a limit of AP-30's malformed-frame coverage (D1's
+// ruling 7301564247 on #872).
 //
 // What S6 tests. Each leg runs on the running host, with its control:
 //   - From every other account, opening each FIFO for reading and for

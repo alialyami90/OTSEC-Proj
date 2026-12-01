@@ -414,7 +414,9 @@ func readPcap(path string) ([][]byte, error) {
 // the leg names it by hash (kernelDropped): it must be ap30-vlan-runt.pcap's
 // frame 2, it must never arrive, and every other frame must arrive once and
 // in order (D1's ruling 7301564247 on #872). Any other frame dropped fails
-// the leg; the workflow's control names no frame, so the runt fails it.
+// the leg, and a failed leg names the first frame not read in order, by
+// file, frame and hash; the workflow's control names no frame, so the leg
+// fails naming the runt (D6's N2 on #872).
 func TestRigGTPCAP(t *testing.T) {
 	bin := rigBin(t)
 	dir := os.Getenv(rigPcapsEnv)
@@ -436,7 +438,18 @@ func TestRigGTPCAP(t *testing.T) {
 	h, rd := startHolder(t, bin, r, nil)
 	tap := packetSocket(t, r.rigNS, "tap0")
 	var want [][32]byte
-	var dropped []string
+	var where, dropped []string
+	defer func() {
+		if t.Failed() {
+			g, _ := rd.snapshot()
+			for i := range want {
+				if i >= len(g) || sha256.Sum256(g[i].frame) != want[i] {
+					t.Logf("the first frame not read in order: %s, %x", where[i], want[i])
+					break
+				}
+			}
+		}
+	}()
 	tagged, replayed := 0, 0
 	// A batch waits for the reader, so the socket's default buffer never
 	// overflows: 32 frames of at most the pair's MTU fit in it.
@@ -461,6 +474,7 @@ func TestRigGTPCAP(t *testing.T) {
 				continue
 			}
 			want = append(want, sum)
+			where = append(where, fmt.Sprintf("%s frame %d", filepath.Base(p), i+1))
 			if len(want)%batch == 0 {
 				n := len(want)
 				rd.waitFor(t, fmt.Sprintf("frame %d", n), 10*time.Second, func(g []got, _ []pipe1.Record) bool { return len(g) >= n })
@@ -506,11 +520,11 @@ func TestRigGTPCAP(t *testing.T) {
 
 // kernelDropped is the SHA-256 of ap30-vlan-runt.pcap's frame 2, a 16-octet
 // 802.1Q frame with no inner EtherType (GT-PCAP's ap30 labels, case 2). The
-// kernel drops it before any packet socket sees it: by D4's reading of the
-// kernel source (desk), skb_vlan_untag in __netif_receive_skb_core frees a
-// tagged frame too short for its tag and an inner EtherType, before the
-// packet taps. The holder therefore never sees it, and no counter of the
-// holder or the driver counts it (doc.go, "What the holder cannot see").
+// kernel drops it before any packet socket sees it (measured here, on the
+// runner's kernel). By D4's reading of the kernel source (desk),
+// skb_vlan_untag in __netif_receive_skb_core frees any 802.1Q or 802.1ad
+// frame under 20 octets before the packet taps. None of the holder's
+// counters counts it (doc.go, "What the holder cannot see").
 const kernelDropped = "7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
 
 // timed replays count frames of size octets, one every gap, and returns

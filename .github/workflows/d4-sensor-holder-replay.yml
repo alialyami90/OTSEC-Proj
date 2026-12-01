@@ -195,7 +195,7 @@ jobs:
           expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt/dnp3" TestRigGTPCAP "no VLAN-tagged frame"
           # D1's ruling 7301564247 on #872: the leg with no frame named as
           # dropped by the kernel. The VLAN runt is then a dropped frame
-          # like any other, and the leg must fail on it.
+          # like any other, and the leg must fail naming its hash (D6's N2).
           rt=modules/telemetry/sensor/holder/rig_linux_test.go
           perl -0pi -e 's/const kernelDropped = "[0-9a-f]{64}"/const kernelDropped = ""/' "$rt"
           if git diff --quiet -- "$rt"; then echo "kernelDropped: the mutation did not apply"; exit 1; fi
@@ -203,5 +203,5 @@ jobs:
           git checkout -- "$rt"
           cp "$RUNNER_TEMP/holder.test" "$RUNNER_TEMP/holder.test.orig"
           cp "$RUNNER_TEMP/holder-none-named.test" "$RUNNER_TEMP/holder.test"
-          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "no frame "
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "ap30-vlan-runt.pcap frame 2, 7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
           mv "$RUNNER_TEMP/holder.test.orig" "$RUNNER_TEMP/holder.test"
