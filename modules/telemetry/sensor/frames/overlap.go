@@ -212,7 +212,7 @@ func (o *overlap) due(e *oentry) {
 	if e.state == tracked && e.open {
 		d = e.last + o.idleUS - 1 // a lower bound: the cut itself is idleDue's
 	}
-	if !e.payload {
+	if !e.payload || e.state == half {
 		d = min(d, e.made+MaxConnectTimeoutUS)
 	}
 	if e.state != half {
@@ -248,7 +248,7 @@ func (o *overlap) advance(t int64) error {
 	}
 	o.next = 1<<63 - 1
 	for k, e := range o.table {
-		if (!e.payload && t-e.made >= MaxConnectTimeoutUS) || (e.state != half && t-e.last >= 2*o.idleUS) {
+		if ((!e.payload || e.state == half) && t-e.made >= MaxConnectTimeoutUS) || (e.state != half && t-e.last >= 2*o.idleUS) {
 			delete(o.table, k)
 			continue
 		}

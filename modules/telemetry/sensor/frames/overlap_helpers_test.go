@@ -71,6 +71,12 @@ func (l *wlog) items(t *testing.T) []item {
 			if err := s.Add(r); err != nil {
 				t.Fatalf("pipe 3 stream: %v", err)
 			}
+			// Part (1) places no slot, so no record may claim an exact
+			// password_lines (CH-55; D3's B3 on #891) until part (2) replaces
+			// this check.
+			if r.Kind == pipe3.KindOverlap && r.Flags&pipe3.FlagPasswordLines != 0 {
+				t.Fatalf("an overlap record claims password_lines %d: part (1) places no slot", r.W[pipe3.OPasswordLines])
+			}
 			k := map[pipe3.Kind]string{pipe3.KindStage: "stage", pipe3.KindInterface: "interface", pipe3.KindOverlap: "overlap"}[r.Kind]
 			out = append(out, item{kind: k, rec: r})
 		}

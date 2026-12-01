@@ -480,6 +480,40 @@ func TestOverlapConnectTimeout(t *testing.T) {
 	}
 }
 
+// TestOverlapHalfOpenPayloadFreed is D3's B2 on #891: a half-open entry
+// that has seen payload, either way, is freed with no record
+// MaxConnectTimeoutUS after its first SYN, and not 1 us before (CH-53,
+// "The half-open entry"), so one burst of SYNs with payload cannot hold the
+// table for the run.
+func TestOverlapHalfOpenPayloadFreed(t *testing.T) {
+	for _, dir := range []string{"toward the device", "from the device"} {
+		for _, off := range []int64{-1, 0} {
+			o := newOStage(t, ovlConfig())
+			k := newConn(nodePort, relay, 1000, 7000)
+			o.send(0, k.syn())
+			if dir == "toward the device" {
+				o.send(1, k.toDev(6))
+			} else {
+				o.send(1, k.fromDev(6))
+			}
+			for at := int64(5_000_000); at < MaxConnectTimeoutUS+off; at += 5_000_000 {
+				o.send(at, other())
+			}
+			o.send(MaxConnectTimeoutUS+off, other())
+			want := 1
+			if off == 0 {
+				want = 0
+			}
+			if n := len(o.s.ovl.table); n != want {
+				t.Errorf("payload %s, %+d us from the timeout: the table holds %d, want %d", dir, off, n, want)
+			}
+			if rs := overlaps(o.end()); len(rs) != 0 {
+				t.Errorf("payload %s: records %v, want none", dir, rs)
+			}
+		}
+	}
+}
+
 // TestOverlapFlood is SL-T25 (o): more spoofed SYNs than MaxOverlapFlows
 // within MaxConnectTimeoutUS. The table never holds more, each refusal
 // counts in overlap_table_full, and the own run's handshake is refused, so

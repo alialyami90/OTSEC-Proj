@@ -141,6 +141,7 @@ func recordRefusals() []refusal {
 		{"overlap incomplete beside password_lines", set(ov4, 2, 3), ErrField},
 		{"overlap password_lines without its flag", set(ov6, 8+8*OPasswordLines, 1), ErrField},
 		{"overlap start 0", setWord(ov6, OStartUS, 0), ErrField},
+		{"overlap start 2^63", setWord(ov6, OStartUS, 1<<63), ErrField},
 		{"overlap count 2^63", setWord(ov6, OOverlap, 1<<63), ErrField},
 		{"overlap password_lines 2^63", setWord(ov4, OPasswordLines, 1<<63), ErrField},
 		{"overlap ports above 32 bits", setWord(ov4, OPorts, 1<<32|49152<<16|23), ErrField},
@@ -148,6 +149,8 @@ func recordRefusals() []refusal {
 		{"overlap endpoint port 0", setWord(ov4, OPorts, 49152<<16), ErrField},
 		{"overlap node address 0", setWord(ov4, ONodeLo, 0), ErrField},
 		{"overlap endpoint address 0", setWord(ov4, OEndpointLo, 0), ErrField},
+		{"overlap node ::ffff:0.0.0.0", setWord(setWord(ov4, ONodeHi, 0), ONodeLo, 0xffff<<32), ErrField},
+		{"overlap endpoint ::ffff:0.0.0.0", setWord(setWord(ov4, OEndpointHi, 0), OEndpointLo, 0xffff<<32), ErrField},
 		{"overlap reserved word 8", set(ov4, 8+8*overlapWords, 1), ErrReserved},
 	}
 }
@@ -192,6 +195,8 @@ func TestRefusals(t *testing.T) {
 		"overlap neither flag":               set(ov6, 2, 0),
 		"overlap ports 1 and 1":              setWord(ov4, OPorts, 1<<16|1),
 		"overlap start 1":                    setWord(ov6, OStartUS, 1),
+		"overlap start 2^63 - 1":             setWord(ov6, OStartUS, MaxCount),
+		"overlap node ::ffff:0.0.0.1":        setWord(setWord(ov4, ONodeHi, 0), ONodeLo, 0xffff<<32|1),
 		"overlap node high word only":        setWord(setWord(ov6, ONodeLo, 0), ONodeHi, 1),
 	} {
 		if _, err := Decode(b); err != nil {

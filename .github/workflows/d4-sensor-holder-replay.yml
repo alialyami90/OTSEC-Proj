@@ -396,7 +396,9 @@ jobs:
           a SYN dropped silently at the bound	overlap.go	s/\t\t\t\to\.TableFull\+\+ \/\/ refused, never evicting \(CH-53\)\n/\t\t\t\t_ = 0\n/
           table bound > for >=	overlap.go	s/if len\(o\.table\) >= o\.max \{/if len(o.table) > o.max {/
           a kept entry evicted for a new one	overlap.go	s/(\t\t\tif len\(o\.table\) >= o\.max \{\n)/\t\t\tfor kk, ee := range o.table {\n\t\t\t\tif len(o.table) >= o.max \&\& ee.state == kept {\n\t\t\t\t\tdelete(o.table, kk)\n\t\t\t\t}\n\t\t\t}\n$1/
-          connect timeout > for >=	overlap.go	s/!e\.payload && t-e\.made >= MaxConnectTimeoutUS/!e.payload \&\& t-e.made > MaxConnectTimeoutUS/
+          connect timeout > for >=	overlap.go	s/t-e\.made >= MaxConnectTimeoutUS/t-e.made > MaxConnectTimeoutUS/
+          a half-open entry with payload never freed	overlap.go	s/!e\.payload \|\| e\.state == half/!e.payload/g
+          a record claims password_lines	overlap.go	s/(\t\tp\.Flags = pipe3\.FlagIncomplete\n\t\})/$1 else {\n\t\tp.Flags = pipe3.FlagPasswordLines\n\t}/
           a fragment marks only its own entry	overlap.go	s/\t\tif s\.addrs \{\n\t\t\to\.markBetween\(s\.src, s\.dst\)\n\t\t\}\n//
           a first fragment read as the segment	overlap.go	s/\tif mf \|\| off != 0 \{/\tif off != 0 \&\& mf == mf {/
           a malformed header not marked	overlap.go	s/\t\t\t\t\te\.incomplete = true\n\t\t\t\t\tif s\.kind == segMalformed/\t\t\t\t\tif s.kind == segMalformed/

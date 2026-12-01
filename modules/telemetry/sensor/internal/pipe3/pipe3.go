@@ -72,7 +72,7 @@
 // each record stands alone.
 //
 //	word 0  StartUS: the portion's start, Unix microseconds, as written
-//	        into that frame's record on the engine's pipe; never 0
+//	        into that frame's record on the engine's pipe; 1 to 2^63 - 1
 //	word 1  Overlap: to_device_overlap_octets, 0 to 2^63 - 1
 //	word 2  PasswordLines: password_lines, 0 to 2^63 - 1; 0 unless
 //	        FlagPasswordLines is set, which says the count is exact (CH-55)
@@ -89,7 +89,7 @@
 // (CH-53's table: a malformed header, an IP fragment, a payload frame
 // toward the device on a kept entry). It is never set beside
 // FlagPasswordLines: the node refuses password_lines beside incomplete
-// (CH-55). Neither address is all zeros.
+// (CH-55). Neither address is all zeros or ::ffff:0.0.0.0.
 //
 // The stream's rules, which Stream keeps:
 //   - The first record is a start record of this Version (Stream.Start),
@@ -312,10 +312,10 @@ func (r *Record) check() error {
 		switch {
 		case r.Slot != 0, r.Flags&^(FlagIncomplete|FlagPasswordLines) != 0,
 			r.Flags == FlagIncomplete|FlagPasswordLines,
-			w[OStartUS] == 0, w[OOverlap] > MaxCount, w[OPasswordLines] > MaxCount,
+			w[OStartUS] == 0, w[OStartUS] > MaxCount, w[OOverlap] > MaxCount, w[OPasswordLines] > MaxCount,
 			r.Flags&FlagPasswordLines == 0 && w[OPasswordLines] != 0,
 			w[OPorts]>>32 != 0, w[OPorts]>>16 == 0, w[OPorts]&0xffff == 0,
-			w[ONodeHi]|w[ONodeLo] == 0, w[OEndpointHi]|w[OEndpointLo] == 0:
+			unspecified(w[ONodeHi], w[ONodeLo]), unspecified(w[OEndpointHi], w[OEndpointLo]):
 			return ErrField
 		}
 		used = overlapWords
@@ -328,6 +328,12 @@ func (r *Record) check() error {
 		}
 	}
 	return nil
+}
+
+// unspecified says that an address is all zeros, or IPv4-mapped 0.0.0.0
+// (::ffff:0.0.0.0), which the frame stage's lists refuse as well.
+func unspecified(hi, lo uint64) bool {
+	return hi == 0 && (lo == 0 || lo == 0xffff<<32)
 }
 
 // Stream keeps the rules across records: each word of a stage or
