@@ -156,6 +156,20 @@ jobs:
       - name: test clock (C6)
         if: ${{ !cancelled() }}
         run: go test -count=1 -tags otsec_testclock -run TestTestClock ./platform/node ./cmd/...
+      # The test-built node (brief P4-4-SB-W0, D6's C5 in D4-141 item 4.1.3):
+      # its wiring in platform/node and its harness in cmd/otsec compile
+      # only with their own tag, so this step vets them, with tests/security,
+      # and runs the tagged tests, whose names cmd/otsec's
+      # TestW0TaggedTestsMatchTheCIPattern holds to the -run prefix. The tag
+      # appears in a workflow only with go vet and go test (C4,
+      # TestW0WorkflowsNeverBuildTheTag). Under bash -e, so a failed vet
+      # fails the step on Windows too.
+      - name: test-built node (C5)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          go vet -tags otsec_rig ./platform/node ./cmd/otsec ./tests/security
+          go test -count=1 -tags otsec_rig -run TestRig -v ./cmd/otsec ./tests/security
   # platform/node on Windows, in two shards (brief P4-NODE-SHARD; D5's
   # 7273257194, D6's S1 to S7 in 7273550205 and D1's ruling 7273567240 on
   # #809). One matrix job and one step line, so the pattern and the timeout

@@ -203,6 +203,10 @@ func (s *Scheduler) applyAdminPart(ctx context.Context, f *adminFile) adminPart 
 			return s.neverApplied(f, "accepted for install key "+p.InstallKeyID+", which is not the key the node trusts ("+keyOrNone(trusted)+"): a reinstall retired it. Sign the request again")
 		}
 		return s.applyConfigPart(ctx, f, e, &p)
+	default:
+		if sensorRigBuild { // the test-built node only (sensorrig.go, P4-4-SB-W0)
+			return s.rigSensorPart(ctx, f, e, &p, open, trusted)
+		}
 	}
 	return s.notApplied(f, "the node does no part of "+string(p.Kind))
 }

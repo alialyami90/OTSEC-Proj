@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"os"
@@ -359,9 +360,24 @@ func TestSensorReplaceTailFails(t *testing.T) {
 // #843). Control: the same check over a product file that sets one, one
 // that fills slinks, one that fills sdials, one that sets a func seam and
 // one that sets an exported sensorlink seam, each of which it finds.
+//
+// B2 (D6's 7294588545 section 1.2; D4-141 item 4.1.4) adds two classes, and two
+// packages: every other package-level variable (a function variable
+// declared with a value, and a tunable that is not a bool) is never
+// assigned or has its address taken outside the tests, in platform/node,
+// platform/sensorlink, platform/store and modules/security/collector.
+// Controls: a product file that assigns each class, which it finds.
+//
+// The test globs every non-test file whatever its build tags, so two
+// tagged files are exempt, each by its path and only while its build line
+// is exactly the one stated (C6): the test-built node's sensorrig.go
+// (otsec_rig && !otsec_testclock; brief P4-4-SB-W0), which sets slinks and
+// sdials, and the test clock's testclock.go (otsec_testclock; D4-40),
+// which sets nodeClock. Controls: each file's own lines in an untagged
+// copy are found, and each file with its build line removed is not exempt.
 func TestSensorSeamsUnsetInProduct(t *testing.T) {
 	var found []string
-	for _, dir := range []string{".", filepath.Join("..", "sensorlink")} {
+	for _, dir := range seamDirs {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)
@@ -375,6 +391,9 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if seamExempt(p, string(b)) {
+				continue
+			}
 			srcs = append(srcs, seamSrc{p, string(b)})
 		}
 		got, n, err := seamWrites(srcs)
@@ -382,13 +401,59 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 			t.Fatal(err)
 		}
 		if n == 0 {
-			t.Fatalf("%s: no package-level bool found; the check reads nothing", dir)
+			t.Fatalf("%s: no package-level variable found; the check reads nothing", dir)
 		}
 		found = append(found, got...)
 	}
 	if len(found) != 0 {
 		t.Fatalf("test seams set outside the tests: %q", found)
 	}
+	t.Run("control: the exempt files", func(t *testing.T) {
+		for path := range seamExemptLines {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := string(b)
+			if !seamExempt(path, src) {
+				t.Fatalf("%s is not exempt as it stands", path)
+			}
+			bare := stripBuildLine(src)
+			if bare == src {
+				t.Fatalf("%s: no build line to remove", path)
+			}
+			if seamExempt(path, bare) {
+				t.Errorf("%s with its build line removed is still exempt", path)
+			}
+			if seamExempt(filepath.Join(filepath.Dir(path), "copy_"+filepath.Base(path)), src) {
+				t.Errorf("a copy of %s under another name is exempt", path)
+			}
+			// Its own lines, in a file that is not exempt, are found. The
+			// package's declarations come with it, as the package gives them.
+			srcs := []seamSrc{{"copy.go", bare}}
+			for _, p := range []string{"sensormgr.go", "sensordial.go", "clock.go"} {
+				d, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srcs = append(srcs, seamSrc{p, string(d)})
+			}
+			if got, _, err := seamWrites(srcs); err != nil || !slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "copy.go:") }) {
+				t.Errorf("%s's lines in an untagged copy were not found (%v): %q", path, err, got)
+			}
+		}
+	})
+	t.Run("control: B2's classes", func(t *testing.T) {
+		for _, src := range []string{
+			"package node\nvar enrolKill bool\nvar parseAuditRecord = audit.ParseRecord\nfunc f() { parseAuditRecord = nil }\n",
+			"package node\nvar enrolKill bool\nvar RelayTimeout = 30 * time.Second\nfunc f() { RelayTimeout = 0 }\n",
+			"package node\nvar enrolKill bool\nvar handshakeTimeout = 10 * time.Second\nfunc f() { p := &handshakeTimeout; *p = 0 }\n",
+		} {
+			if got, _, err := seamWrites([]seamSrc{{"product.go", src}}); err != nil || len(got) == 0 {
+				t.Fatalf("the check found nothing in %q (%v)", src, err)
+			}
+		}
+	})
 	t.Run("control: a product file that sets one", func(t *testing.T) {
 		for _, src := range []string{
 			"package node\nvar enrolKill bool\nfunc f() { enrolKill = true }\n",
@@ -409,15 +474,59 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 
 type seamSrc struct{ name, src string }
 
+// seamDirs are the packages TestSensorSeamsUnsetInProduct reads.
+var seamDirs = []string{".", filepath.Join("..", "sensorlink"), filepath.Join("..", "store"), filepath.Join("..", "..", "modules", "security", "collector")}
+
+// seamExemptLines are the tagged files the check skips, each with the one
+// build line under which it is skipped.
+var seamExemptLines = map[string]string{
+	"sensorrig.go": "otsec_rig && !otsec_testclock",
+	"testclock.go": "otsec_testclock",
+}
+
+// seamExempt reports whether the file at path is skipped: it is one of
+// seamExemptLines, in this package, and its build line is exactly that
+// file's.
+func seamExempt(path, src string) bool {
+	want, ok := seamExemptLines[path]
+	return ok && buildLine(src) == want
+}
+
+// buildLine is the expression of src's //go:build line, "" when it has
+// none before the package clause or it does not parse.
+func buildLine(src string) string {
+	for _, l := range strings.Split(src, "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "package ") {
+			return ""
+		}
+		if constraint.IsGoBuild(l) {
+			x, err := constraint.Parse(l)
+			if err != nil {
+				return ""
+			}
+			return x.String()
+		}
+	}
+	return ""
+}
+
+// stripBuildLine is src with its //go:build line removed.
+func stripBuildLine(src string) string {
+	lines := strings.Split(src, "\n")
+	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return constraint.IsGoBuild(strings.TrimSpace(l)) }), "\n")
+}
+
 // exportedSeams are sensorlink's test seams that platform/node's tests set,
 // so exported: each is a package-level bool of sensorlink, checked there as
 // any seam, and here where a node file names it as sensorlink.Name.
 var exportedSeams = map[string]bool{"StartHoldForked": true}
 
 // seamWrites finds, in srcs, each package-level bool declared with a value,
-// and each assignment to one, or to a package-level func declared with no
-// value (D3's N6 on #837), address taken of one, or write to a field named
-// slinks; n is the number of package-level bools and such funcs declared.
+// and each assignment to a package-level variable (a bool, a func declared
+// with no value (D3's N6 on #837), and since B2 any other), address taken
+// of one, or write to a field named slinks or sdials; n is the number of
+// package-level variables declared.
 func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 	fset := token.NewFileSet()
 	var files []*ast.File
@@ -443,11 +552,17 @@ func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 						continue
 					}
 				}
-				_, fn := vs.Type.(*ast.FuncType)
-				if typ == nil && !fn || typ != nil && typ.Name != "bool" || len(vs.Values) != 0 {
+				if typ != nil && typ.Name == "bool" && len(vs.Values) != 0 {
+					found = append(found, fmt.Sprintf("%s: %s declared with a value", fset.Position(vs.Pos()), vs.Names[0].Name))
 					continue
 				}
+				// Every other package-level variable is a seam too: a
+				// function variable declared with a value, or a tunable
+				// that is not a bool (B2).
 				for _, nm := range vs.Names {
+					if nm.Name == "_" {
+						continue
+					}
 					seams[nm.Name] = true
 					n++
 				}
