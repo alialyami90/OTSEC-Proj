@@ -23,7 +23,12 @@ key C13 0.1 section 4.1 gives `undecoded`: for IP, the server's address,
 port); for layer 2, the source MAC and the EtherType, with
 `basis=ethertype`. A seen-not-decoded row lists every frame of its key that
 tshark decodes as the protocol. No `service` row: plan section 2A keeps
-these out of `service` until a decoder is briefed.
+these out of `service` until a decoder is briefed. The `protocol` column
+(iec104, mms, goose, lldp) is the labeller's name, read by tshark, not the
+token the product must give: a correct first sensor gives each IP flow here
+`protocol: unknown` and one `undecoded` record with `basis: none` (CH-48,
+U-1), and the GOOSE and OT SDN frames an `undecoded` record keyed by
+EtherType (D4's N1 on #861).
 """
 
 import struct
@@ -49,6 +54,9 @@ NOTES = [
     "MACs, l4 empty, the key the source MAC and the ethertype, basis=ethertype; its asset is the source MAC's owner "
     "in this table (C1 holds no MAC). frames: every frame of the key tshark decodes as the protocol. No service "
     "rows (plan section 2A).",
+    "# protocol (iec104, mms, goose, lldp) is the labeller's name, read by tshark, not the token the product must "
+    "give: a correct first sensor gives each IP flow here protocol: unknown and one undecoded record with basis: "
+    "none (C13 0.2 CH-48, U-1), and the GOOSE and OT SDN frames an undecoded record keyed by EtherType.",
 ]
 
 
@@ -167,16 +175,20 @@ def mms():
 
 # GOOSE: P1 publishes to 01:0C:CD:01:00:01, an address in IEC 61850-8-1's
 # GOOSE multicast range: a state change (stNum 1) repeated twice, then a
-# second change (stNum 2), untagged. The data set is empty (numDatSetEntries
-# 0): the pinned tshark 4.2.2's GOOSE dissector fails an assertion
+# second change (stNum 2) with its own `t`, untagged. The data set is empty
+# (numDatSetEntries 0), which no publisher sends: it is a workaround for the
+# pinned tshark 4.2.2, whose GOOSE dissector fails an assertion
 # (packet-goose.c:717, "recursion_depth <= 100") on the first element of a
-# data set of two booleans, so it could read no frame whole (a6-gt-pcap's
-# kinds job on #861 at 945abf3f).
+# valid data set of two booleans, so it could read no frame whole
+# (a6-gt-pcap's kinds job on #861 at 945abf3f). The frames serve only the
+# (source MAC, EtherType) key, never a GOOSE decode or length expectation.
 GOOSE_DST = "01:0c:cd:01:00:01"
 
 
-def goose_pdu(st, sq, t_s):
-    utc = struct.pack("!I", t_s) + b"\x00\x00\x00\x0a"
+def goose_pdu(st, sq, t_s, t_ns=0):
+    """t is the time of the last state change, t_s seconds and t_ns
+    nanoseconds, in UtcTime's 24-bit fraction, with quality 0x0a."""
+    utc = struct.pack("!I", t_s) + (t_ns * (1 << 24) // 1_000_000_000).to_bytes(3, "big") + b"\x0a"
     pdu = tlv(0x61, tlv(0x80, b"GTP1LD0/LLN0$GO$gcb01") + tlv(0x81, b"\x07\xd0") + tlv(0x82, b"GTP1LD0/LLN0$GooseDS") +
               tlv(0x83, b"GTP1_GOOSE1") + tlv(0x84, utc) + tlv(0x85, bytes([st])) + tlv(0x86, bytes([sq])) +
               tlv(0x87, b"\x00") + tlv(0x88, b"\x01") + tlv(0x89, b"\x00") + tlv(0x8A, b"\x00") + tlv(0xAB, b""))
@@ -184,12 +196,18 @@ def goose_pdu(st, sq, t_s):
 
 
 def goose():
-    cap = capture("goose", "GOOSE from P1 to 01:0C:CD:01:00:01: a state change, two repetitions, a second change")
+    cap = capture("goose", "GOOSE from P1 to 01:0C:CD:01:00:01: a state change, two repetitions, a second change "
+                           "with its own t. The data set is empty, which no publisher sends: a workaround for tshark "
+                           "4.2.2's assertion on a valid two-boolean data set (945abf3f). The frames serve only the "
+                           "(source MAC, EtherType) key")
     clock = synth.Clock()
     t = 1_762_545_600
-    for st, sq, gap in ((1, 0, None), (1, 1, 2_000_000), (1, 2, 4_000_000), (2, 0, 500_000_000)):
+    # Each change is 1 ms before its first frame: the clock's default step
+    # puts the first frame at 1 ms, and the gaps the second change's at 507 ms.
+    for st, sq, gap, t_ns in ((1, 0, None, 0), (1, 1, 2_000_000, 0), (1, 2, 4_000_000, 0),
+                              (2, 0, 500_000_000, 506_000_000)):
         cap.add([kinds.pcapfile.Frame(clock.tick(gap), synth.eth(GOOSE_DST, "02:00:00:00:00:45", 0x88B8,
-                                                                goose_pdu(st, sq, t)))])
+                                                                goose_pdu(st, sq, t, t_ns)))])
     l2_row(cap, [1, 2, 3, 4], "02:00:00:00:00:45", GOOSE_DST, "goose", 0x88B8)
     return cap
 

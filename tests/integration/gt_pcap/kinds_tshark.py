@@ -39,7 +39,8 @@ frame. What each row kind must show:
   value read in clear from the server end), and tshark places the value in
   each (a telnet.data line holding "FID=<value>" and the like, or the SER
   report's "FID = <value>", the banner, http.server, the sysDescr varbind,
-  msgAuthoritativeEngineID);
+  msgAuthoritativeEngineID), a repeated segment (a retransmission or a PRP
+  copy, which tshark does not dissect again) through its first copy;
 - `function`: modbus.func_code and mbtcp.unit_id in a frame to the server;
 - `secret-slot`: the set of slots in the capture, each (frame, offset,
   length, slot, reason), equals the set tshark's fields give, so no slot is
@@ -454,18 +455,19 @@ def check_ap30(cap, d, log):
         if r["kind"] != "case":
             ok = False
         elif nt["frame"] in ("twin", "part", "oversize"):
-            ok = want == "clean" and not found
+            ok = want == "none" and not found
         elif want.startswith("field:"):
             ok = want[6:] in p.fields
         else:
-            ok = want in found or (want == "clean" and not found)
+            ok = want in found or (want == "none" and not found)
         if not ok:
             bad.append(f"{cap.name}: frame {n}: labelled {nt['frame']} {want}, tshark reports {sorted(found) or 'nothing'}")
         if str(wire) != nt["wire_len"] or len(p.data) != wire:
             bad.append(f"{cap.name}: frame {n}: wire_len {nt['wire_len']}, tshark's frame.len {wire}")
         if nt["frame"] == "oversize" and (nt["stored_len"] != str(min(wire, MAX_FRAME_BYTES)) or nt["mtu"] != str(wire - 14)):
             bad.append(f"{cap.name}: frame {n}: stored_len {nt['stored_len']} and mtu {nt['mtu']} for {wire} octets")
-        log.append([cap.name, r["kind"], r["frames"], f"{sorted(found) or 'clean'}; frame.len {wire}; " +
+        log.append([cap.name, r["kind"], r["frames"], f"{sorted(found) or 'none'}; frame.len {wire}; "
+                    f"frame.protocols {''.join(p.shows('frame.protocols')[:1])}; " +
                     "; ".join(sorted({f.get('showname', '') for f in p.fields.get('_ws.expert.message', [])}))[:300]])
     return bad
 
@@ -555,7 +557,7 @@ def check_capture(kind, cap, d, log):
             if got != r["version"]:
                 fail(r, f"tshark reads version {got!r}")
         elif r["kind"] == "identity":
-            got = identity(r, nt, pkts, c.server)
+            got = identity(r, nt, pkts, c)
             if got != nt["value"]:
                 fail(r, f"tshark reads {nt['attribute']} {got!r}")
         elif r["kind"] == "insecure":
@@ -638,15 +640,16 @@ def service_version(r, pkts, c):
     return ""
 
 
-def identity(r, nt, pkts, server):
+def identity(r, nt, pkts, c):
     """The value tshark places in each cited frame, when every one is the
-    server end's and all agree; else what was read instead."""
+    server end's and all agree; else what was read instead. A repeated
+    segment (Conv.dup: a retransmission or a PRP copy, which tshark does not
+    dissect again) carries its first copy's value."""
     got = set()
     for n in nums(r):
-        p = pkts[n - 1]
-        if ends(p)[1:3] != server:
+        if ends(pkts[n - 1])[1:3] != c.server:
             return f"frame {n}, which is not the server end's"
-        got.add(identity_in(p, nt["attribute"]))
+        got.add(identity_in(pkts[c.dup.get(n, n) - 1], nt["attribute"]))
     return got.pop() if len(got) == 1 else f"values {sorted(got)}"
 
 
@@ -850,13 +853,13 @@ CONTROLS = [
     ("undecoded", "undecoded-goose", "seen-not-decoded", "ethertype=0x88b8", "ethertype=0x88ba"),
     ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", "\t02:00:00:00:00:46\t", "\t02:00:00:00:00:47\t"),
     ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", None, None),
-    # AP-30 (part 3): a twin given a finding, a defect called clean or given
-    # another finding, and an oversized frame's lengths.
-    ("ap30", "ap30-ipv4-bad-checksum", "case", "frame=twin;defect=ipv4-bad-checksum;tshark=clean",
+    # AP-30 (part 3): a twin given a finding, a defect given none or another
+    # finding, and an oversized frame's lengths.
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "frame=twin;defect=ipv4-bad-checksum;tshark=none",
      "frame=twin;defect=ipv4-bad-checksum;tshark=checksum"),
-    ("ap30", "ap30-ipv4-bad-checksum", "case", "tshark=checksum", "tshark=clean"),
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "tshark=checksum", "tshark=none"),
     ("ap30", "ap30-eth-runt", "case", "tshark=malformed", "tshark=checksum"),
-    ("ap30", "ap30-ipv4-frag-overlap", "case", "frame=twin;defect=ipv4-frag-overlap;tshark=clean",
+    ("ap30", "ap30-ipv4-frag-overlap", "case", "frame=twin;defect=ipv4-frag-overlap;tshark=none",
      "frame=defect;defect=ipv4-frag-overlap;tshark=field:ip.fragment.overlap.conflict"),
     ("ap30", "ap30-prp-lsdu-wrong", "case", "tshark=prp-lsdu-wrong", "tshark=malformed"),
     ("ap30", "ap30-oversize-2049", "case", "stored_len=2048", "stored_len=2049"),
@@ -880,6 +883,10 @@ CONTROLS = [
     ("snmp", "snmp-v3-authpriv", "identity", "\t2\t", "\t1\t"),
     ("snmp", "snmp-v3-noauthnopriv", "encrypted", "boots=7;time=123456", "boots=0;time=0"),
     ("modbus", "modbus-tls", "encrypted", "version=0x0303", "version=0x0303;sni="),
+    # A repeated segment is read through its first copy (the PRP banner's
+    # LAN B copy); a server frame that is no copy and holds no value, the
+    # server's bare ACK, is still refused.
+    ("secret", "secret-telnet-prp", "identity", "\t7,8\t", "\t7,13\t"),
 ]
 
 

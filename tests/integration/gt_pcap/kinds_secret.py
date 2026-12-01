@@ -147,7 +147,11 @@ def telnet_cases():
     cap, f, banner = telnet("telnet-iac", "a third party's Telnet password in one segment with a window-size "
                                           "subnegotiation before it (IAC SB NAWS 80 24 IAC SE) and an escaped 0xFF "
                                           "(IAC IAC) after it, so the slot is the password and the escaped octet's two "
-                                          "wire octets, and not the option bytes (D2)", 41702)
+                                          "wire octets, and not the option bytes (D2). The subnegotiation is sent "
+                                          "without the NAWS negotiation RFC 1073 requires first (IAC WILL NAWS, IAC DO "
+                                          "NAWS). R1's replies are reused from the SEL-751's text, but a SEL-751 Level 1 "
+                                          "password is printable ASCII: the device that accepts this line is a third "
+                                          "party's (D3's weak device), not a SEL-751", 41702)
     f.send(True, b"ACC" + CRLF)
     f.send(False, PROMPT)
     pw = b"G1sTelIac3c"
@@ -179,7 +183,10 @@ def telnet_cases():
 
     cap, f, banner = telnet("telnet-echo", "a third party's Telnet password typed one character per frame, and a "
                                            "relay that echoes each character back before the next, so a slot that ends "
-                                           "at the server's first reply ends after one octet (D3)", 41705)
+                                           "at the server's first reply ends after one octet (D3). The echo is not "
+                                           "negotiated (no IAC WILL ECHO, IAC DO ECHO; RFC 857). R1's replies are reused "
+                                           "from the SEL-751's text, but the echoing device is a third party's (D3's weak "
+                                           "device): no held source shows a SEL relay echoing a password", 41705)
     f.send(True, b"ACC" + CRLF)
     f.send(False, PROMPT)
     pw = b"G1sTelEcho6f"
@@ -295,6 +302,17 @@ def get_with(cookies):
                               (b"Cookie", b"; ".join(b"c%02d=%s" % (i, v) for i, v in cookies))])
 
 
+def get_session(cookie):
+    """The next request, returning the cookie under the name it was set
+    (RFC 6265 section 5.4)."""
+    return kinds.http_message(b"GET /status HTTP/1.1", [(b"Host", b"192.0.2.40"), (b"Cookie", b"session=" + cookie)])
+
+
+def placed_session(f, n, cookie):
+    at = kinds.find(f.cap, n, b"session=") + len(b"session=")
+    assert slot(f, [n], at, len(cookie), "http-cookie") == cookie
+
+
 def placed_cookies(f, n, cookies):
     for i, v in cookies:
         at = kinds.find(f.cap, n, b"c%02d=" % i) + 4
@@ -360,14 +378,14 @@ def http_cases():
     cut = reply.index(cookie) + 5
     sa = f.send(False, reply[:cut])
     sb = f.send(False, reply[cut:])
-    get = f.send(True, get_with([(1, cookie)]))
+    get = f.send(True, get_session(cookie))
     f.send(False, ok())
     f.close()
     http_rows(f, served)
     assert slot(f, [post], kinds.body_start(cap, post), len(body), "http-form-body") == body
     unplaced(f, sa, "http-set-cookie", from_client=False)
     unplaced(f, sb, "http-set-cookie", from_client=False)
-    placed_cookies(f, get, [(1, cookie)])
+    placed_session(f, get, cookie)
     out.append(cap)
 
     cap, f = http("http-set-cookie-lost", "a form login to R1 whose 302 reply's first segment, the status line and "
@@ -383,13 +401,13 @@ def http_cases():
     lost = f.conv.send(False, reply[:cut])
     f.nums += f.cap.add(lost[1:])
     sb = f.send(False, reply[cut:])
-    get = f.send(True, get_with([(1, cookie)]))
+    get = f.send(True, get_session(cookie))
     f.send(False, ok())
     f.close()
     http_rows(f, served)
     assert slot(f, [post], kinds.body_start(cap, post), len(body), "http-form-body") == body
     unplaced(f, sb, "http-set-cookie", from_client=False)
-    placed_cookies(f, get, [(1, cookie)])
+    placed_session(f, get, cookie)
     out.append(cap)
 
     cap, f = http("http-cookies-16", "a request to R1 with 16 cookie values in one frame: 16 credential redactions, "

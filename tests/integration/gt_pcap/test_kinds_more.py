@@ -173,8 +173,36 @@ def test_ap30_twins_and_defects():
             n = int(cap.name.rsplit("-", 1)[1])
             assert len(cap.frames[int(r["frames"]) - 1].data) == n
             assert note(r)["stored_len"] == str(min(n, 2048)) and note(r)["mtu"] == str(n - 14)
+            # The SYN and SYN-ACK each carry an MSS of the MTU less 40, so the
+            # reply's segment is lawful (RFC 9293 section 3.7.1).
+            for syn in cap.frames[:2]:
+                assert syn.data[46] >> 4 == 6 and syn.data[54:58] == struct.pack("!BBH", 2, 4, n - 54), cap.name
         else:
             assert len(twins) >= 1 and len(defects) == 1, cap.name
+
+
+def test_ap30_rows_give_tshark_protocol_and_rule():
+    """D4's B1 on #861: `tshark` is none or a finding, never clean; `protocol`
+    is valid on every twin, part and oversized frame, and on a defect
+    invalid, valid for the PRP trailer alone, or ambiguous for the overlap
+    alone; every defect, and nothing else, has a `rule`."""
+    seen = {}
+    for cap in kinds.build(("ap30",)):
+        for r in rows_of(cap):
+            nt = note(r)
+            assert nt["tshark"] != "clean", cap.name
+            if nt["frame"] != "defect":
+                assert nt["protocol"] == "valid" and "rule" not in nt, cap.name
+                continue
+            seen[cap.name] = (nt["tshark"], nt["protocol"], nt["rule"])
+            want = {"ap30-ipv4-frag-overlap": "ambiguous", "ap30-prp-lsdu-wrong": "valid"}.get(cap.name, "invalid")
+            assert nt["protocol"] == want and nt["rule"], cap.name
+    assert seen["ap30-prp-lsdu-wrong"][1:] == ("valid", "prp-lsdu-mismatch")
+    assert seen["ap30-modbus-length-zero"] == ("none", "invalid", "mbap-length-below-2")
+    assert seen["ap30-snmp-ber-length"] == ("none", "invalid", "ber-length-past-datagram")
+    assert seen["ap30-ipv4-option-length"] == ("warning", "invalid", "ipv4-option-length-below-4")
+    assert seen["ap30-eth-runt"][2] == seen["ap30-vlan-runt"][2] == "eth-below-minimum"
+    assert len(seen) == 18
 
 
 def test_the_undecoded_rows_name_their_keys():
@@ -190,6 +218,13 @@ def test_the_undecoded_rows_name_their_keys():
                 et = int(note(r)["ethertype"], 16)
                 want = [i for i, fr in enumerate(cap.frames, 1) if fr.data[12:14] == struct.pack("!H", et)]
                 assert note(r)["basis"] == "ethertype" and [int(n) for n in r["frames"].split(",")] == want
+    # GOOSE's t is the time of the last state change: it moves with stNum.
+    goose = next(c for c in kinds.build(("undecoded",)) if c.name == "undecoded-goose")
+    t_of = {}
+    for fr in goose.frames:
+        at = fr.data.index(bytes([0x84, 8]))
+        t_of.setdefault(fr.data[fr.data.index(bytes([0x85, 1])) + 2], set()).add(fr.data[at + 2:at + 10])
+    assert len(t_of[1]) == len(t_of[2]) == 1 and t_of[1] != t_of[2]
 
 
 def r6_keys(cap):
