@@ -15,7 +15,8 @@ import (
 	"otsec.local/otsec/modules/telemetry/sensor/holder"
 )
 
-// A test build (the otsec_sensortest tag; D7's finding 3 on #841) adds two
+// testFlags, in a test build (the otsec_sensortest tag; D7's finding 3 on
+// #841; release_linux.go is its complement, D3's B1 on #865), adds two
 // flags for the rig's SL-T21 and SL-T22 legs and their controls, which a
 // D6 instance writes. A release build has neither, and docs/release.md §1
 // builds with no tag, so its `go version -m` shows no -tags line.
@@ -32,30 +33,28 @@ import (
 // Every frame a send path sends is marker(path): broadcast, from a locally
 // administered MAC, with the local experimental EtherType 0x88B5 and the
 // text "otsec-holder-test:<path>", padded to 60 octets.
-func init() {
-	testFlags = func(fs *flag.FlagSet) (func(int, int) error, func()) {
-		mode := fs.String("test-confine", "full", "test builds only: full, drop or none")
-		path := fs.String("test-send", "", "test builds only: a send path to try once after confinement")
-		confine := func(sock, pipe int) error {
-			switch *mode {
-			case "full":
-				return sensorconfine.Confine(sock, pipe)
-			case "drop":
-				return dropAll()
-			case "none":
-				return nil
-			}
-			return fmt.Errorf("unknown -test-confine %q", *mode)
+func testFlags(fs *flag.FlagSet) (func(int, int) error, func()) {
+	mode := fs.String("test-confine", "full", "test builds only: full, drop or none")
+	path := fs.String("test-send", "", "test builds only: a send path to try once after confinement")
+	confine := func(sock, pipe int) error {
+		switch *mode {
+		case "full":
+			return sensorconfine.Confine(sock, pipe)
+		case "drop":
+			return dropAll()
+		case "none":
+			return nil
 		}
-		after := func() {
-			if *path == "" {
-				return
-			}
-			err := sendPath(*path)
-			fmt.Fprintf(os.Stderr, "otsec-sensor-holder: test-send %s: %v\n", *path, err)
-		}
-		return confine, after
+		return fmt.Errorf("unknown -test-confine %q", *mode)
 	}
+	after := func() {
+		if *path == "" {
+			return
+		}
+		err := sendPath(*path)
+		fmt.Fprintf(os.Stderr, "otsec-sensor-holder: test-send %s: %v\n", *path, err)
+	}
+	return confine, after
 }
 
 func marker(path string) []byte {

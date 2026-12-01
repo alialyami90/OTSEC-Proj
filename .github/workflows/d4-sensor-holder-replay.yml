@@ -10,7 +10,8 @@
 # #841; brief P4-4-SB-S2).
 #
 # GT-PCAP is rebuilt by its own builders and checked against its committed
-# hashes, as a6-gt-pcap.yml does; the PRP-derived set needs the public
+# hashes, as a6-gt-pcap.yml does, and a guard fails if any committed set
+# is not checked (D3's N2 on #865); the PRP-derived set needs the public
 # captures, fetched at their pinned SHA-256s by D4's fetch script. Nothing
 # is uploaded. No secrets, read-only token. Nothing captures a real network:
 # the holder reads mon0, one end of a veth pair the test makes, and every
@@ -61,27 +62,54 @@ jobs:
           g="$RUNNER_TEMP/gt"
           gt=tests/integration/gt_pcap
           pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap"
+          : > "$RUNNER_TEMP/checked"
+          # chk DIR HASHFILE: the set in DIR equals its committed hash file,
+          # and the hash file is recorded as checked for the guard below.
+          chk() {
+            (cd "$1" && sha256sum -c --quiet "$pins/$2")
+            echo "$2" >> "$RUNNER_TEMP/checked"
+          }
           for f in dnp3-read dnp3-write dnp3-select-operate dnp3-malformed dnp3-digitalbond-part1 dnp3-digitalbond-part2 modbus modbus-digitalbond-part1 modbus-digitalbond-part2; do
             python3 "$gt/prp.py" "$RUNNER_TEMP/caps/$f.pcap" "$g/prp"
           done
-          (cd "$g/prp" && sha256sum -c --quiet "$pins/prp-derived.sha256")
+          chk "$g/prp" prp-derived.sha256
           python3 "$gt/dnp3_cases.py" "$g/dnp3"
-          (cd "$g/dnp3" && sha256sum -c --quiet "$pins/dnp3/dnp3.sha256")
+          chk "$g/dnp3" dnp3/dnp3.sha256
           python3 "$gt/prp_pairs.py" "$g/prp-pairs"
-          (cd "$g/prp-pairs" && sha256sum -c --quiet "$pins/prp-pairs/prp-pairs.sha256")
+          chk "$g/prp-pairs" prp-pairs/prp-pairs.sha256
           python3 "$gt/movedport.py" "$RUNNER_TEMP/caps/modbus.pcap" "$g/modbus"
-          (cd "$g/modbus" && sha256sum -c --quiet "$pins/modbus/modbus-moved-port.sha256")
+          chk "$g/modbus" modbus/modbus-moved-port.sha256
           python3 "$gt/resync_cases.py" "$g/resync"
-          (cd "$g/resync" && sha256sum -c --quiet "$pins/resync/resync.sha256")
+          chk "$g/resync" resync/resync.sha256
           python3 "$gt/hr23_cases.py" "$g/hr23"
-          (cd "$g/hr23" && sha256sum -c --quiet "$pins/hr23/hr23.sha256")
+          chk "$g/hr23" hr23/hr23.sha256
           python3 "$gt/fp_set.py" "$g/fp"
-          (cd "$g/fp" && sha256sum -c --quiet "$pins/fp/fp.sha256")
+          chk "$g/fp" fp/fp.sha256
           python3 "$gt/hr24_cases.py" "$g/hr24"
-          (cd "$g/hr24" && sha256sum -c --quiet "$pins/hr24/hr24.sha256")
-          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24; do
+          chk "$g/hr24" hr24/hr24.sha256
+          # P4-4-SB-G1's sets (#856), as a6-gt-pcap.yml's kinds job writes them.
+          python3 "$gt/kinds.py" "$g/kinds"
+          for k in telnet ftp http tls snmp modbus; do
+            chk "$g/kinds/$k" "$k/$k.sha256"
+          done
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus; do
             echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
           done
+      - name: Guard, every committed GT-PCAP set is checked and replayed
+        run: |
+          set -eu
+          # Fails when a hash file under the fixtures was not checked above,
+          # so a new set cannot go unreplayed. Control: the same comparison
+          # with the last checked set left out must fail.
+          (cd tests/fixtures/network/gt-pcap && find . -name '*.sha256' | sed 's|^\./||' | sort) > "$RUNNER_TEMP/committed"
+          sort "$RUNNER_TEMP/checked" > "$RUNNER_TEMP/checked.sorted"
+          diff -u "$RUNNER_TEMP/committed" "$RUNNER_TEMP/checked.sorted"
+          echo "guard: $(wc -l < "$RUNNER_TEMP/committed") sets committed, all checked"
+          sed '$d' "$RUNNER_TEMP/checked" | sort > "$RUNNER_TEMP/control"
+          if diff -q "$RUNNER_TEMP/committed" "$RUNNER_TEMP/control" > /dev/null; then
+            echo "control: a set left out was not found"; exit 1
+          fi
+          echo "control: a set left out is found"
       - name: Build the holder in its release form, and the tests
         run: |
           set -eu

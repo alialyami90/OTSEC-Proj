@@ -141,6 +141,8 @@ func TestRefusals(t *testing.T) {
 		{"cont offset below first chunk", set("cont", 4, 0xe3), ErrField},
 		{"cont empty", set("cont", 8, 0, 0)[:ContHeaderLen], ErrField},
 		{"cont past MaxCapLen", set("cont", 4, 0xff, 0xff, 0, 0), ErrField},
+		{"cont offset 0xFFFFFFFF, which wraps", set("cont", 4, 0xff, 0xff, 0xff, 0xff), ErrField},
+		{"cont offset that wraps with its chunk", set("cont", 4, 0xfe, 0xff, 0xff, 0xff), ErrField},
 		{"counters reserved", set("counters", 7, 1), ErrReserved},
 		{"short frame header", g["frame"][:FrameHeaderLen-1], ErrShort},
 		{"short frame data", g["frame"][:len(g["frame"])-1], ErrShort},
@@ -184,6 +186,8 @@ func TestEncodeRefusesOtherKindsFields(t *testing.T) {
 		{Kind: KindCounters, Slot: 1, TimeNS: 1},
 		{Kind: KindStart, Version: 1, MaxCap: 1, Received: 1},
 		{Kind: KindCont, Offset: MaxFirstChunk, Data: []byte{1}, Slot: 1},
+		{Kind: KindCont, Offset: 0xFFFFFFFF, Data: []byte{1}},
+		{Kind: KindCont, Offset: 0xFFFFFFFF - 1, Data: []byte{1, 2, 3}},
 		{Kind: KindFrame, CapLen: 1, OrigLen: 1, Data: []byte{1}, MaxCap: 1},
 		{Kind: 9},
 	} {

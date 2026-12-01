@@ -246,8 +246,10 @@ func (r *Record) check() error {
 		}
 		own = 1<<4 | 1<<5 | 1<<6 | 1<<7 | 1<<8 | 1<<9 | 1<<10
 	case KindCont:
+		// Offset > MaxCapLen-d, never Offset+d > MaxCapLen, which wraps in
+		// uint32 (D3's N1 on #865); d is 1 to MaxContChunk here.
 		d := uint32(len(r.Data))
-		if r.Offset < MaxFirstChunk || d == 0 || d > MaxContChunk || r.Offset+d > MaxCapLen || r.Slot != 0 {
+		if r.Offset < MaxFirstChunk || d == 0 || d > MaxContChunk || r.Offset > MaxCapLen-d || r.Slot != 0 {
 			return ErrField
 		}
 		own = 1 << 11
