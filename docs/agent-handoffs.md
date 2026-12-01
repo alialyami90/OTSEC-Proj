@@ -3913,6 +3913,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - A mark that the node writes but the detector refuses raises an alarm. (b) prevents it.
   - The Windows run shard is near its stop (D4-144 item 4.1).
 - Scratch files: `d5-intd5b-*`
+- Result: #887, merged as `5b339af6` at `03996dca` (D4-146 item 2.3).
 
 ### P4-4-C13-05-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.5` proposal
 - Objective and rationale: D4-145 items 2.1 and 2.2. The frame stage counts `prp_unchecked`, which reaches the heartbeat only through a C13 minor, and CH-53's wording follows issue #888's ruling. Items owed before S4 ride with them.
@@ -3926,6 +3927,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: code; any change to approved text.
 - Uncertainty or safety risks: a key left out of 0.5 takes 0.6 later.
 - Scratch files: `d4-c1305-*`
+- Result: #890, merged as `13e3cbed` at `aee41b8d`; C13 0.5 and C4 0.7 approved (D4-146 item 2.2).
 
 ### P4-4-SB-S3b (D4; D3 first, then D6 and D2 review): the frame stage's redaction, ring and overlap records
 - Objective and rationale: R6, AP-30 and HR-24. This is plan v2 §1 "S3b" (#841, 7291718967), adopted in D4-140. HR-24's counted run needs this cut. S3a (#884, merged as `2a42e154`) built the frame stage's pipes, the PRP discard and the clock frames.
