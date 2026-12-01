@@ -3652,10 +3652,12 @@ The briefs below carry the exclusions listed under "After D4-140".
   - G4's read and write legs. A 0.3 build refuses a 0.4 checkpoint as `schema` and takes CH-35's bridge (`TestDetectorLaterCheckpoint`).
   - `would_tie` keying: with control (a) "keyed by `node.skewed`, which aggregates the flow without the field"; control (b) "keyed by `node.backlog`"; and the refusal below 0.4 by key presence (`""`, `0`, `[]` and `null` included).
   - The `assets_total` bound: exact at 32, a bound at 33 and above, never above `hits`.
+  - C13 0.4 §9's Q-3 (each row of §4.2's table), Q-4's other legs and controls (the shared address 192.0.2.21, keying by the counted asset, a reader of `clock-skew` alone) and Q-5 (a `would_tie` on a flow not from a node address changes no key), or the PR names the PR that carries each. With `self` at 0.3, §4.2's rules are reached only by a checker at minor 4 in a unit test, and the PR says so.
+  - A dispatched `a6-gt-pcap` run at the PR's head, with the `hr24` job green (C13 0.4 §7; D4-143 item 4.2).
   - Self-check items 1 to 11. Both `go` jobs and both Windows shards green. `integration-long` under `full-ci`.
   - F-027's greps in the PR body.
 - Owed:
-  - T-6's `own-session-outside-record` half and the aggregating restore legs, owed by INT-D5b, as above.
+  - T-6's `own-session-outside-record` half and the aggregating restore legs, owed by INT-D5b, which runs after C13 0.4's code PR moves `self` to 0.4 (D4-143 item 4.2).
   - T-12 and `TestResultTimeoutKeepsSession`, owed by INT-D5b.
   - Each surface's `assets_total` leg (Q-17 and the status and D8 legs), owed by that surface's first PR.
 - Explicit exclusions:
@@ -3677,7 +3679,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Expected interfaces: as P4-4-HR24-S2.
 - Deliverable: one PR with §6.4 items 3, 4 and 5; the echo and sensor-restart pairs; D4-142 item 4.3's pair for an attacker-forced `idle` cut; and §6.6's own runs at *n* = 12,000, seeded, with the generator and seeds pinned. A smaller *n* needs D1's ruling.
 - Acceptance tests: as P4-4-HR24-S2.
-- Owed: §6.4 item 7 and §6.7's pass conditions, after D4-142 items 4.1 and 4.2.
+- Owed: §6.4 item 7 and §6.7's pass conditions, by HR-24 stage 2's part 5, briefed after D4-142 items 4.1 and 4.2.
 - Explicit exclusions: as P4-4-HR24-S2.
 - Uncertainty or safety risks: as P4-4-HR24-S2.
 - Scratch files: `d6-hr24s2p3-*`
@@ -3711,6 +3713,8 @@ The briefs below carry the exclusions listed under "After D4-140".
   3. Every result reads "test-built node (`otsec_rig`) at <sha>", `simulated`.
   4. The tagged binary is built into the job's temporary folder, and is never uploaded or cached (G1 to G5).
   5. The second link and namespace, the fixed-rate source, and the `ip_forward` and `rp_filter` pins with their check.
+  6. W0's owed P2 and P3 (D4-141 item 4.1.6): one tagged D6 test in `tests/security/`, written by this instance, with P2 run after P3 in the same binary so that a no-op undo is found (D6's 7300870282), and its control.
+  7. G4's check of this workflow: no upload or cache step names the tagged binary, with `wf_testc_upload` as its control. Each run counts "held its step past 5s" (the hand-off holds `settleMu` for up to 5 s), and no act, relay or revocation latency is taken from a run where it appears (D3's and D6's point 2 on #869).
 - Acceptance tests:
   - `a6-sensor-rig`'s `COUNTED` line shows 0 unknown on every counted leg, with each control's failure in the log.
   - The `not-counted` marking's control: an untagged run marks nothing, and a tagged run marks exactly the four named legs.
