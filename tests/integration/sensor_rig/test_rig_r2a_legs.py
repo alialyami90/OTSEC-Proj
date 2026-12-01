@@ -17,11 +17,17 @@ own:
       asset holds, from the first
       hello until twice the time the observation class took to fill
       (store.network-full), with GT-PCAP's dnp3-sa-failed-master case sent at the
-      fill, the middle. Its sa-failed alert is stored and forwarded, its
+      fill, the middle, once the class is back at its prune target (the
+      node prunes confirmed observations above 0.8 of the quota at each
+      Tick, so a full class drops records as class-full until then). The
+      case's responder is the same asset's address, so its records draw
+      nothing from the unresolved budget, which the flood's unresolved
+      half keeps empty. Its sa-failed alert is stored and forwarded, its
       latency is the alert's rcv less the case's send, on the runner's one
       clock, and when that latency is above 60 s, network-detector-lag
-      stood (F3, section 1.9 item 3). The node's store is a tmpfs, a volume
-      the flood would take without the class's quota (control (4)).
+      stood (F3, section 1.9 item 3). The class's byte count, sampled
+      throughout, never passes its quota. The node's store is a tmpfs, a
+      volume the flood would take without the class's quota (control (4)).
   (b) 8b-cut-stall: the connection killed every 5 s for 10 minutes; the
       link stalled; every packet dropped (D4-136 item 3.2); then a peer at
       the enrolled address that accepts TCP and never completes TLS. The
@@ -44,16 +50,19 @@ own:
 
 The controls (long-r2a-controls, rig_control.py): (1) the ceiling removed
 and (4) the observation class's quota check removed, on (a); (3) the time
-cap removed, on (h); and (h)'s own, no back-off between dials.
+cap removed, on (h); and (h)'s own, no back-off between dials, which
+stands in for control (5) here (D1 on #879, 7305809109).
 
-Not here, and why (each a "For D1" on the PR): (a)'s F4 half and control
-(2), since on the test-built node the scheduler's calls take the intake
-link's lock, which no record crosses (sensorrig.go: the dialled link is a
-link of its own); (g), since main's node runs one sensor
-(D5-sensor-node.md section 1.2); and control (5), the redial floor
-removed, since no serve function on main returns a sensorlink.ConnEnd, so
-the dialer never reaches the floor (nor resets its back-off). The rig's half of (g), the second sensor's
-namespace and link, is test_rig_r2a_selftest.py's.
+Owed at PR 8's head, not run here (D1's rulings on #879, 7305809109):
+(a)'s F4 half and control (2), since on the test-built node the
+scheduler's calls take the intake link's lock, which no record crosses
+(sensorrig.go: the dialled link is a link of its own), so a zero there is
+true by construction; (g), since main's node runs one sensor
+(D5-sensor-node.md section 1.2), and F-027 does not close on a
+conditional leg; and control (5), the redial floor removed, since no
+serve function on main returns a sensorlink.ConnEnd, so the dialer never
+reaches the floor (nor resets its back-off). The rig's half of (g), the
+second sensor's namespace and link, is test_rig_r2a_selftest.py's.
 
 Linux and root; OTSEC_RIG_REQUIRED=1 turns a leg that can't run into a
 failure. Evidence class: CI-Linux, simulated, under G1's label.
@@ -62,6 +71,7 @@ failure. Evidence class: CI-Linux, simulated, under G1's label.
 import json
 import os
 import subprocess
+import threading
 import time
 
 import pytest
@@ -75,12 +85,49 @@ REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 # is above the floor C + S for one 60 s schedule and outage_hours 1:
 # 491,520 + 200,704 bytes (sensorceiling.go, PlatformFloor).
 QUOTAS = ("-quota", "platform=2097152,audit=4194304")
-OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(32 << 20)))
+# 8 MiB: at 32 and 64 MiB the class never filled in 600 s (jobs
+# 142500975609 and 142512428622): the node prunes it back to 0.8 of its
+# quota at each Tick, and the flood adds less than a fifth of 32 MiB a minute.
+OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(8 << 20)))
+PRUNE_TARGET = 0.8  # Runtime's PruneTarget: the class is pruned back to this share of its quota
 # (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
 # observation class's quota check is removed (control (4)), and that the
 # class's quota keeps it from otherwise.
 TMPFS_MIB = int(os.environ.get("OTSEC_R2A_TMPFS_MIB", "192"))
 FILL_LIMIT = 600  # seconds the flood is given to fill the class
+
+
+class ClassSampler:
+    """Samples the observation class's byte count every half second while
+    a leg runs (Rehearsal.class_bytes): its largest value and each minute's."""
+
+    def __init__(self, r):
+        self.r, self.samples, self.stop = r, [], threading.Event()
+        self.t = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        t0 = time.monotonic()
+        while not self.stop.wait(0.5):
+            n = self.r.class_bytes()
+            if n is not None:
+                self.samples.append((time.monotonic() - t0, n))
+
+    def __enter__(self):
+        self.t.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.t.join()
+
+    def most(self):
+        return max((n for _, n in self.samples), default=None)
+
+    def minutes(self):
+        out = {}
+        for at, n in self.samples:
+            out[int(at // 60)] = max(out.get(int(at // 60), 0), n)
+        return [out[k] for k in sorted(out)]
 
 
 @pytest.fixture(autouse=True)
@@ -128,13 +175,17 @@ def acked_after(source, t):
 def test_8a_flood(tmp_path, request):
     leg(request, "8a-flood")
     lab = tmp_path / "labelled.json"
-    lab.write_text(json.dumps(rig_r2a.labelled_case()))
+    # The case's responder is the slice asset's address, as the flood's
+    # resolved half is, so it draws nothing from the unresolved budget.
+    lab.write_text(json.dumps([dict(rec, ip=dict(rec["ip"], dst=rig_r2a.DEVICE)) for rec in rig_r2a.labelled_case()]))
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS, obs_quota=OBS_QUOTA,
                            tmpfs_mib=TMPFS_MIB,
                            peer=("-flood", "-flood-frames", "8", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s",
                                  "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
+        sampler = ClassSampler(r).__enter__()
+        r.stack.callback(sampler.__exit__)
         # A sensor database's store alarm is a health event, not a status
         # alarm (Runtime.storeAlarm): the class's fill is store.network-full,
         # forwarded.
@@ -142,7 +193,13 @@ def test_8a_flood(tmp_path, request):
                                and m["hd"].get("class") == "network-observation"]
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
+        pruned = None
         if full:
+            # A full class drops records (class-full) until the next Tick's
+            # prune; the case is sent once the class is back at its target.
+            at_target = lambda n: n is not None and n <= PRUNE_TARGET * OBS_QUOTA
+            back = r.run_until(lambda: at_target(r.class_bytes()), 75)
+            pruned = time.monotonic() - start - fill if back else None
             r.source.send("mark")
             r.run_for(fill)
         # A class that never filled has no middle: no case is sent, and the
@@ -172,6 +229,8 @@ def test_8a_flood(tmp_path, request):
         elapsed = time.monotonic() - start
         volume = subprocess.run(["df", "-B1", "--output=used,size", os.path.join(r.d, "slice")],
                                 capture_output=True, text=True).stdout.split()[-2:]
+        sampler.__exit__()
+        most, minutes = sampler.most(), sampler.minutes()
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
           f"(store.network-full {full}, forwarded {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
           f"records made; highest ack seq {max((e.get('seq', 0) for e in acks), default=0)}; detector took "
@@ -179,11 +238,15 @@ def test_8a_flood(tmp_path, request):
           f"{volume[1] if volume else '?'} bytes; the labelled case's function at seq {fn_seq}, its sa-failed alert's latency "
           f"{latency if latency is None else round(latency, 3)} s on the runner's clock; network-detector-lag raised "
           f"{len(lag)} times, before the alert: {bool(lag_before)}; health types forwarded {htypes}; status alarms {codes}; "
-          f"the network database's files {dbs}")
+          f"the network database's files {dbs}; the class's byte count at most {most} in {len(sampler.samples)} samples, "
+          f"each minute's most {minutes}; the class back at its prune target and the case marked "
+          f"{pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within 75 s)")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
-          "(status reads that link). For D1 on the PR.")
+          "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
     conds["(a) the observation class filled, so the flood ran twice its fill time"] = (full, f"{fill:.0f} s")
+    conds["(a) the observation class held at most its quota"] = (
+        most is not None and most <= OBS_QUOTA, f"at most {most} of {OBS_QUOTA} bytes in {len(sampler.samples)} samples")
     conds["(a) the labelled case's sa-failed alert stored and forwarded"] = (bool(alerts), f"latency {latency} s")
     conds["(a) F3: above 60 s of latency, network-detector-lag stood"] = (
         latency is not None and (latency <= 60 or bool(lag_before)), f"latency {latency} s, lag alarm before it {bool(lag_before)}")

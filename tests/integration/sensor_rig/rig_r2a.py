@@ -370,6 +370,21 @@ class Rehearsal:
             print(f"rig: the audit database was not read: {e}")
             return []
 
+    def class_bytes(self, cls="network-observation"):
+        """The bytes the node's store counts for cls in the network
+        database (its class_bytes row, the count the quota check reads),
+        read read-only while the node runs; None when it can't be read."""
+        path = os.path.join(self.slice.layout["store_dir"], "network.db")
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
+            try:
+                row = db.execute("SELECT bytes FROM class_bytes WHERE class = ?", (cls,)).fetchone()
+                return row[0] if row else 0
+            finally:
+                db.close()
+        except sqlite3.Error:
+            return None
+
     def node_link(self):
         """The node's TCP states toward the source's address and port, read
         in the node's namespace (ss): [] once it holds no connection."""

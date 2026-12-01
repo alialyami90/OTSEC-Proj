@@ -32,8 +32,9 @@
 #          the step: an error, never a kill); the mutant node is built
 #          into the job's temporary folder; and rig_control.py calls a
 #          kill only on the leg's own failure on the condition the control
-#          breaks. ci.yml never applies a patch. undo-noop is W0's owed
-#          P2/P3 control (tf_undo_noop), on the tagged Go test.
+#          breaks. ci.yml never applies a patch. Each condition prints
+#          its own CONDITION line. undo-noop is W0's owed P2/P3 control
+#          (tf_undo_noop), on the tagged Go test.
 #
 # The terms (the brief; D7's finding 6 on #841): every job runs on
 # ubuntu-24.04 with its own timeout, every action is pinned to a full
@@ -221,11 +222,14 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
+      # (1) ceiling-off and (4) obs-quota-off on (a); (3) refusal-cap-off
+      # on (h); no-backoff is (h)'s own control, standing in for control
+      # (5), which is owed at PR 8's head with control (2) (D1 on #879).
       matrix:
         include:
           - {ctl: undo-noop, leg: "", want: ""}
           - {ctl: ceiling-off, leg: 8a, want: "scheduled runs|collection alarm"}
-          - {ctl: obs-quota-off, leg: 8a, want: "scheduled runs|collection alarm|Syslog received"}
+          - {ctl: obs-quota-off, leg: 8a, want: "scheduled runs|collection alarm|Syslog received|at most its quota"}
           - {ctl: refusal-cap-off, leg: 8h, want: "within the cap"}
           - {ctl: no-backoff, leg: 8h, want: "10 a minute"}
     steps:
@@ -254,24 +258,37 @@ jobs:
           CTL: ${{ matrix.ctl }}
           LEG: ${{ matrix.leg }}
           WANT: ${{ matrix.want }}
+        # Each of D4-85 item 4's four conditions prints its own CONDITION
+        # line (D1 on #879, 7305809109); a condition that does not hold is
+        # an ::error:: and the job fails, never a kill.
         run: |
           set -e
           bin="$RUNNER_TEMP/rig-bin"
           patch="tests/integration/sensor_rig/controls/$CTL.patch"
+          if grep -nE 'git apply|patch -p|controls/' .github/workflows/ci.yml; then
+            echo "::error::CONDITION 4 does not hold: ci.yml applies a patch"; exit 1
+          fi
+          echo "CONDITION 4 holds: ci.yml applies no patch (no git apply, patch -p or controls/ in it)"
+          mutate() {
+            git apply "$patch" || { echo "::error::CONDITION 2: $CTL.patch did not apply: an error, not a kill"; exit 1; }
+            "$@" || { git apply -R "$patch"; echo "::error::CONDITION 2: the mutant did not build: an error, not a kill"; exit 1; }
+          }
           if [ "$CTL" = undo-noop ]; then
-            go test -count=1 -tags otsec_rig -run TestRigRelayProbeP3ThenP2 -v ./tests/security > "$RUNNER_TEMP/u.txt" 2>&1 || { tail -50 "$RUNNER_TEMP/u.txt"; echo "::error::the unmutated test did not pass first"; exit 1; }
+            go test -count=1 -tags otsec_rig -run TestRigRelayProbeP3ThenP2 -v ./tests/security > "$RUNNER_TEMP/u.txt" 2>&1 || { tail -50 "$RUNNER_TEMP/u.txt"; echo "::error::CONDITION 1 does not hold: the unmutated test did not pass first"; exit 1; }
             grep -E -- '--- (PASS|FAIL)' "$RUNNER_TEMP/u.txt"
-            git apply "$patch"
-            go vet -tags otsec_rig ./platform/node ./tests/security
+            echo "CONDITION 1 holds: TestRigRelayProbeP3ThenP2 passed unmutated, in this job"
+            mutate go vet -tags otsec_rig ./platform/node ./tests/security
+            echo "CONDITION 2 holds: $CTL.patch applied and the mutant built (go vet compiles the package and its tests)"
             rc=0
             go test -count=1 -tags otsec_rig -run TestRigRelayProbeP3ThenP2 -v ./tests/security > "$RUNNER_TEMP/m.txt" 2>&1 || rc=$?
             git apply -R "$patch"
             grep -E -- '--- (PASS|FAIL)|relayed' "$RUNNER_TEMP/m.txt" | head -40
             if [ "$rc" -ne 0 ] && grep -q -- '--- FAIL: TestRigRelayProbeP3ThenP2/P2/not-relayed' "$RUNNER_TEMP/m.txt"; then
+              echo "CONDITION 3 holds: the kill is the named test's own failure, TestRigRelayProbeP3ThenP2/P2/not-relayed"
               echo "CONTROL undo-noop KILLED: P2, run after P3 in the same binary, fails when the undo removes nothing"
               exit 0
             fi
-            echo "::error::control undo-noop not killed by P2 (exit $rc)"
+            echo "::error::CONDITION 3: control undo-noop not killed by P2's own failure (exit $rc)"
             exit 1
           fi
           leg() {
@@ -281,9 +298,10 @@ jobs:
           }
           : > "$RUNNER_TEMP/legs.jsonl"
           leg "$RUNNER_TEMP/u.xml" "$bin/node-rig.test"
-          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/u.xml" --legs "$RUNNER_TEMP/legs.jsonl"
-          git apply "$patch"
-          go test -c -tags otsec_rig -o "$bin/node-ctl.test" ./cmd/otsec
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/u.xml" --legs "$RUNNER_TEMP/legs.jsonl" || { echo "::error::CONDITION 1 does not hold: test_$LEG did not pass unmutated first"; exit 1; }
+          echo "CONDITION 1 holds: test_$LEG passed on the unmutated test-built node, in this job"
+          mutate go test -c -tags otsec_rig -o "$bin/node-ctl.test" ./cmd/otsec
           git apply -R "$patch"
+          echo "CONDITION 2 holds: $CTL.patch applied and the mutant node built, into the job's temporary folder"
           leg "$RUNNER_TEMP/m.xml" "$bin/node-ctl.test"
           cd tests/integration/sensor_rig && python3 rig_control.py "$CTL" "$RUNNER_TEMP/u.xml" "$RUNNER_TEMP/m.xml" "$WANT"
