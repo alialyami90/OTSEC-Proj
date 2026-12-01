@@ -71,8 +71,8 @@ func sized(n int) c5.Record {
 // F1's ceiling in bytes (section 1.9 item 5), in process on the test clock
 // over main's sensor events (intake.drop-counted): the platform class is
 // filled to just under its quota less collection's need C, then the
-// sensor's drops are counted and written once a minute for a quarter of an
-// hour. The sensor's events stop beneath the ceiling and are counted in
+// sensor's drops are counted for a quarter of an hour, and written at
+// once and SensorDropReportEvery later. The sensor's events stop beneath the ceiling and are counted in
 // health_held, so collection's C is still there: C's worth of collection
 // records, at 4,096 bytes each, all commit. Control 1 (the ceiling
 // removed: ceilingFits always true) lets the sensor's events into C, and
@@ -105,6 +105,13 @@ func TestSensorEventsUnderPlatformCeiling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Then closer, so that at most one drop-count event fits: the second,
+	// SensorDropReportEvery after the first, is held.
+	for used()+600 < quota-col-900 {
+		if _, err := r.Log(node.HealthStream).Append(bg, sized(500)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	seq := 0
 	for range 15 {
 		var recs []any
@@ -133,4 +140,81 @@ func TestSensorEventsUnderPlatformCeiling(t *testing.T) {
 	if s == nil || s.HealthHeld == 0 || s.Dropped["unresolved-budget"] == 0 {
 		t.Fatalf("no sensor event held at the ceiling: %+v", s)
 	}
+}
+
+// The ceiling's outage leg (section 1.9 item 5; F1; P4-4-DE PR 6d): the
+// forward target down for H hours on the test clock, so no consumer
+// confirms anything and the platform class is never pruned, with the
+// quota at C + S and the ceiling in place. Every 5 minutes, one run's two
+// records of collection's need (R = 12 an hour, at 4,096 bytes each, as
+// sized records, as TestSensorEventsUnderPlatformCeiling makes them), the
+// sensor's drops counted and written, and 20 sensor events of about 3,500
+// bytes each, more than the sensor's whole share S, through the node's
+// sensor sink. Every collection record of the H hours commits, so no run is
+// held for want of room, and the sensor's events stop at the ceiling,
+// counted in health_held. Control 1 (the ceiling removed), emulated in the
+// test by sensor events appended past the ceiling: a collection record is
+// refused at the quota. The scheduler's own records are not driven here;
+// TestPlatformFloorShortNodeStarts runs a real run under the floor.
+func TestCeilingOutageHoldsNoRun(t *testing.T) {
+	const h = 1
+	run := func(past bool) (refused error, held uint64) {
+		col, sen := int64(12*2*node.SensorHealthRecordBytes*h), int64(node.SensorHealthEventsHour*node.SensorHealthRecordBytes*h)
+		g := newRig(t, func(nc *nodeconfigtest.Config) {
+			nc.NetworkSensor["outage_hours"] = h
+			nc.Store.Quotas["platform"] = col + sen + 256<<10 // the node's own events at start beside C and S
+			nc.Store.Quotas["network-observation"] = 1 << 20
+		})
+		if c, s := g.c.PlatformFloor(); c != col || s != sen {
+			t.Fatalf("PlatformFloor %d, %d; want %d, %d", c, s, col, sen)
+		}
+		r, st := g.start(node.SensorSeams{})
+		defer r.Close()
+		sink := r.SensorHealthSink()
+		pad := strings.Repeat("s", 3000)
+		seq := 0
+		for step := range h * 12 {
+			var recs []any
+			for range 10 {
+				seq++
+				recs = append(recs, unresolvedFlow(seq))
+			}
+			if err := serveSensor(r, channel(t, recs...)); err != nil {
+				t.Fatal(err)
+			}
+			for i := range 20 {
+				d := map[string]string{"sensor_id": sensorID, "pad": pad, "n": strconv.Itoa(i)}
+				if past {
+					_, _ = r.Log(node.HealthStream).Append(bg, sized(3500)) // refused at the quota once full
+					continue
+				}
+				_ = sink.WriteHealth(bg, "sensor-buffer-filling", d) // past the ceiling: held
+			}
+			for i := range 2 {
+				if _, err := r.Log(node.HealthStream).Append(bg, sized(node.SensorHealthRecordBytes-96)); err != nil && refused == nil {
+					refused = fmt.Errorf("collection's record %d of the run at %d minutes: %w", i, 5*step, err)
+				}
+			}
+			g.advance(5 * time.Minute)
+			r.Tick(bg)
+			if err := r.WaitSensorStep(bg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := st.Snapshot("x").Sensor
+		if s == nil || s.Dropped["unresolved-budget"] == 0 {
+			t.Fatalf("the sensor's drops were not driven: %+v", s)
+		}
+		return refused, s.HealthHeld
+	}
+	if err, held := run(false); err != nil || held == 0 {
+		t.Fatalf("with the ceiling: %v; health_held %d, want above 0", err, held)
+	}
+	t.Run("control 1: the ceiling removed", func(t *testing.T) {
+		if err, _ := run(true); err == nil {
+			t.Fatal("the control passed: every collection record committed with the sensor's events past the ceiling")
+		} else {
+			t.Logf("control 1 fails: %v", err)
+		}
+	})
 }

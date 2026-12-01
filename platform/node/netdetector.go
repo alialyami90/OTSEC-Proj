@@ -217,7 +217,14 @@ type netDetector struct {
 	rc             refusedCounts
 	refusedRaised  map[string]bool
 	sessionRefused bool
+	// poison are the seqs whose detector step panicked at an earlier
+	// start, from the sensor's poison record: each is passed as refused,
+	// never judged (section 1.9 item 9).
+	poison map[uint64]bool
 }
+
+// errPoisoned is the refusal of an observation on the poison record.
+var errPoisoned = errors.New("node: the detector's step panicked on this observation at an earlier start")
 
 // unsentAlert is what the node keeps of an unsent alert beside its record:
 // whether frames_missing is above 0, and its drop key "<rule>.<asset>".
@@ -359,6 +366,14 @@ func (r *Runtime) startDetector(ctx context.Context) (err error) {
 	}
 	if err := r.restoreRefused(ctx, nd); err != nil {
 		return err
+	}
+	if h := r.opt.SensorSeams.Health; h != nil {
+		for _, seq := range h.Poisoned() {
+			if nd.poison == nil {
+				nd.poison = map[uint64]bool{}
+			}
+			nd.poison[seq] = true
+		}
 	}
 	first, err := odb.FirstRetained(ctx, nd.obs)
 	if err != nil {
@@ -806,19 +821,26 @@ func (r *Runtime) observeTo(ctx context.Context, nd *netDetector, to uint64, dv 
 			if st.Key.Seq > to || !dv.take() {
 				return
 			}
-			if f := r.opt.SensorSeams.Observe; f != nil {
-				f()
-			}
 			id := event.EventID{NodeID: r.cfg.NodeID, Stream: event.Stream(nd.obs), Seq: st.Key.Seq}
-			o, oerr := observationOf(st)
-			if oerr != nil {
-				o = nil // refused by Observe, which still takes its seq
+			var o *netobs.Observation
+			oerr := errPoisoned
+			if !nd.poison[uint64(st.Key.Seq)] {
+				// The step's seq, noted before it, for keepPoison.
+				r.smgr.observing.Store(uint64(st.Key.Seq))
+				if f := r.opt.SensorSeams.Observe; f != nil {
+					f()
+				}
+				o, oerr = observationOf(st)
+				if oerr != nil {
+					o = nil // refused by Observe, which still takes its seq
+				}
 			}
 			nd.index.note(o)
 			if nd.firstObs.IsZero() {
 				nd.firstObs = st.CommittedAt
 			}
 			alerts, err := nd.d.Observe(id, o)
+			r.smgr.observing.Store(0)
 			if err != nil {
 				r.refuseObservation(nd, st.Key.Seq, o, oerr)
 			}
@@ -842,18 +864,28 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 	}
 	reason := RefusedByDetector
 	switch {
+	case errors.Is(decodeErr, errPoisoned):
 	case errors.Is(decodeErr, netobs.ErrLaterMinor):
 		reason = RefusedLaterMinor
 	case decodeErr != nil:
 		reason = RefusedMalformed
 	}
 	nd.rc.count(reason, uint64(seq), r.opt.Mono())
-	if nd.refusedRaised[reason] {
+	// The poison skip is counted as detector-refused, and its alarm has
+	// its own once-key, so an earlier detector refusal in the run cannot
+	// mask it (D3's N1 on #859).
+	once := reason
+	if errors.Is(decodeErr, errPoisoned) && !poisonSharesKey {
+		once = refusedOncePoison
+	}
+	if nd.refusedRaised[once] {
 		return
 	}
-	nd.refusedRaised[reason] = true
+	nd.refusedRaised[once] = true
 	var detail string
 	switch {
+	case errors.Is(decodeErr, errPoisoned):
+		detail = fmt.Sprintf("the detector's step panicked on a stored observation at an earlier start (the sensor's poison record), so it was passed without judging: the detector raised no network alert for it. Every such record is counted. First at seq %d.", seq)
 	case reason == RefusedLaterMinor:
 		// The stamp is named by the Field of the error ErrLaterMinor
 		// matched, which is returned alone: schema for the C4 envelope,
@@ -877,6 +909,15 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 	}
 	r.opt.Status.Alarm(NetworkDB, c5.Alarm{Code: AlarmObservationRefused, At: r.opt.Now(), Stream: nd.obs, Detail: detail})
 }
+
+// refusedOncePoison is the poison skip's once-key in refusedRaised, which
+// is not one of C4's reasons.
+const refusedOncePoison = "poison"
+
+// poisonSharesKey is a test seam, false in the node: the poison skip's
+// alarm shares detector-refused's once-key, as at b1046469
+// (TestPoisonAlarmOwnKey's control).
+var poisonSharesKey bool
 
 // refuseSession raises AlarmSessionRefused at the first collection.run
 // refused with netobs.ErrLaterMinor in this process run; the caller has
