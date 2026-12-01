@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"net/netip"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -137,7 +139,19 @@ func keptUnderHoldTimeout(t *testing.T, o heldOutcome) {
 // own-session-unseen.
 func TestResultTimeoutKeepsSession(t *testing.T) {
 	seams, block, entered, release := blockSeams()
-	keptUnderHoldTimeout(t, timedOut(t, seams, lockTimeout(block, entered, release)))
+	var head string
+	o := timedOut(t, seams, func(g *retentionRig, s *Scheduler, h *heldRun) map[string]string {
+		// A record committed first, so that the head is above 0.
+		if err := serveSensor(s.rt, sensorChannel(t, relayFlow(2))); err != nil {
+			t.Fatal(err)
+		}
+		head = headBefore(t, s)
+		return lockTimeout(block, entered, release)(g, s, h)
+	})
+	keptUnderHoldTimeout(t, o)
+	if o.details["after_seq"] != head || head == "0" {
+		t.Fatalf("after_seq %s; want the head read before the call, %s, above 0 (D6's N9 on #887)", o.details["after_seq"], head)
+	}
 	t.Run("control: the session dropped", func(t *testing.T) {
 		timeoutDropsSession = true
 		t.Cleanup(func() { timeoutDropsSession = false })
@@ -185,10 +199,13 @@ func TestSchedulerPanicTakenAsTimeout(t *testing.T) {
 // the node reads the session's cause from its committed collection.run
 // alone, in the order hold-timeout, then sensor-records-late, then
 // clock-skew, and hands it to the detector. A collection.run with hold:
-// timeout committed before a restart, and handed over after it, alerts
-// under hold-timeout. Control: a node that takes the cause from its live
-// state, which a restart empties and which a record committed by another
-// path never filled, so the session alerts under its asset's own key.
+// timeout committed before a restart, and judged after it, alerts under
+// hold-timeout. Control: a node that takes the cause from its live state,
+// which a record committed by another path, as this one is, never filled,
+// so the session alerts under its asset's own key. The restart is not what
+// the control fails on: the detector may take the session at its commit,
+// before the restart, and its checkpoint keeps the cause (D6's N3 on
+// #887).
 func TestNodeFillsHoldTimeoutCause(t *testing.T) {
 	t.Run("the order", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -221,7 +238,7 @@ func TestNodeFillsHoldTimeoutCause(t *testing.T) {
 		if !s.health(bg, HealthCollectionRun, c.Schedule[0], "r-1", okInvocation, d) {
 			t.Fatal("collection.run not stored")
 		}
-		r.Close() // between the commit and the hand-over
+		r.Close() // after the commit
 		r, _, _ = start(t, c, dir)
 		defer r.Close()
 		if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
@@ -247,4 +264,159 @@ func TestNodeFillsHoldTimeoutCause(t *testing.T) {
 			t.Fatalf("own-session-unseen %+v; the control should alert under %s", got, relayID)
 		}
 	})
+}
+
+// handedOver commits d as run r-1's collection.run, lets the detector
+// judge its session, and returns its own-session-unseen alerts.
+func handedOver(t *testing.T, d map[string]string) []*netobs.Alert {
+	t.Helper()
+	c, dir := holdConfig(t)
+	r, _, _ := start(t, c, dir)
+	defer r.Close()
+	s := newScheduler(t, r, &fakeCollector{})
+	if !s.health(bg, HealthCollectionRun, c.Schedule[0], "r-1", okInvocation, d) {
+		t.Fatal("collection.run not stored")
+	}
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
+		t.Fatal(err)
+	}
+	tick(t, r)
+	tick(t, r)
+	var out []*netobs.Alert
+	for _, a := range committedAlerts(t, r) {
+		if a.alert.Rule == netobs.RuleOwnSessionUnseen {
+			out = append(out, a.alert)
+		}
+	}
+	return out
+}
+
+// TestNodeSessionMarksCause, D6's B2 on #887: the marks sessionDetails
+// writes from a Result's Released reach the detector as the session's
+// cause. A run released skewed has collection.run skewed: true and its
+// own-session-unseen under clock-skew; one released with the link broken
+// has backlog: true and it under sensor-records-late; one released with
+// neither has no mark, under the relay. The node's tests run the 0.1 link,
+// on which no skew or break stands, so Released is given here; the link's
+// half (Released.Skewed and Released.Backlog from a real Result) is
+// sensorlink's TestBrokenAtResult and TestWouldTieCappedWindow. Control:
+// sessionDetails without each mark, under which the alert comes under the
+// relay's own key.
+func TestNodeSessionMarksCause(t *testing.T) {
+	st, _ := time.Parse(time.RFC3339Nano, ownSession.StartedAt)
+	en, _ := time.Parse(time.RFC3339Nano, ownSession.EndedAt)
+	details := func(rel sensorlink.Released) map[string]string {
+		return sessionDetails(sensorlink.HoldRun{RequestID: "r-1", Endpoint: netip.MustParseAddrPort("127.0.0.1:2323"), L4: "tcp"},
+			sensorlink.Session{InvocationID: okInvocation, StartedAt: st, EndedAt: en, Connected: true}, rel)
+	}
+	for _, tc := range []struct {
+		mark, cause string
+		rel         sensorlink.Released
+	}{
+		{"skewed", netobs.AggregateClockSkew, sensorlink.Released{Skewed: true}},
+		{"backlog", netobs.AggregateRecordsLate, sensorlink.Released{Backlog: true}},
+	} {
+		t.Run(tc.mark, func(t *testing.T) {
+			d := details(tc.rel)
+			if d[tc.mark] != "true" {
+				t.Fatalf("collection.run %v; want %s: true", d, tc.mark)
+			}
+			if got := handedOver(t, d); len(got) != 1 || got[0].AssetID != tc.cause || !slices.Contains(got[0].Assets, relayID) {
+				t.Fatalf("own-session-unseen %+v; want one under %s naming %s", got, tc.cause, relayID)
+			}
+			t.Run("control: the mark not written", func(t *testing.T) {
+				sessionDrop = tc.mark
+				t.Cleanup(func() { sessionDrop = "" })
+				if got := handedOver(t, details(tc.rel)); len(got) != 1 || got[0].AssetID != relayID {
+					t.Fatalf("own-session-unseen %+v; the control should alert under %s", got, relayID)
+				}
+			})
+		})
+	}
+	t.Run("neither", func(t *testing.T) {
+		d := details(sensorlink.Released{})
+		if _, ok := d["skewed"]; ok || d["backlog"] != "" {
+			t.Fatalf("collection.run %v; want no mark", d)
+		}
+		if got := handedOver(t, d); len(got) != 1 || got[0].AssetID != relayID {
+			t.Fatalf("own-session-unseen %+v; want one under %s", got, relayID)
+		}
+	})
+}
+
+// headBefore is the observation stream's head as resultHold reads it
+// before the call.
+func headBefore(t *testing.T, s *Scheduler) string {
+	t.Helper()
+	db := s.rt.Store(s.rt.sensor.Load().stream)
+	seq, err := db.LastCommitted(bg, s.rt.sensor.Load().stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strconv.FormatUint(uint64(seq), 10)
+}
+
+// TestResultErrorWritesNoSession, D6's N9 on #887: only a Result that
+// times out keeps the session. One that fails otherwise writes no session:
+// collection.run carries none, runs_session_missing is 1 and no
+// own-session-unseen is raised. Here the node reads the head, the Result
+// waits for the link's lock behind a held network commit, and the call's
+// context ends before it has the lock, well within HoldLockWait, so the
+// link's own head read fails (head_unread). Control: a node that keeps the
+// session on any error.
+func TestResultErrorWritesNoSession(t *testing.T) {
+	run := func(t *testing.T) heldOutcome {
+		seams, block, entered, release := blockSeams()
+		return timedOut(t, seams, func(g *retentionRig, s *Scheduler, h *heldRun) map[string]string {
+			r := s.rt
+			block.Store(true)
+			served := make(chan error, 1)
+			go func() { served <- serveSensor(r, sensorChannel(g.t, relayFlow(3))) }()
+			<-entered
+			ctx, cancel := context.WithCancel(bg)
+			defer cancel()
+			got := make(chan map[string]string, 1)
+			go func() { got <- s.resultHold(ctx, h, okInvocation, ownSession) }()
+			waitFor(t, "the node's head read", func() bool {
+				r.intake.mu.Lock()
+				defer r.intake.mu.Unlock()
+				_, ok := r.intake.inflight[h.run.RequestID]
+				return ok
+			})
+			cancel()
+			block.Store(false)
+			release()
+			d := <-got
+			if err := <-served; err != nil {
+				g.t.Fatal(err)
+			}
+			return d
+		})
+	}
+	o := run(t)
+	if sn := o.st.Snapshot("x").Sensor; o.details != nil || len(o.unseen) != 0 || sn == nil || sn.SessionMissing != 1 || sn.ResultTimeouts != 0 || sn.Hold.HeadUnread != 1 {
+		t.Fatalf("session %v, %d own-session-unseen, status %+v; want none, runs_session_missing 1 and no timeout", o.details, len(o.unseen), sn)
+	}
+	t.Run("control: the session kept on any error", func(t *testing.T) {
+		sessionDrop = "timeoutOnly"
+		t.Cleanup(func() { sessionDrop = "" })
+		if o := run(t); o.details == nil {
+			t.Fatal("the control wrote no session")
+		}
+	})
+}
+
+// TestResyncStatus, D6's N6 on #887: status shows the link's resync
+// totals, bounds included, once a run has them, and none before. The
+// node's tests run the 0.1 link, on which no resync record is stored, so
+// the copy is pinned here and the counting in sensorlink's
+// TestResyncStoredCountedTied.
+func TestResyncStatus(t *testing.T) {
+	if rs := resyncStatus(sensorlink.ResyncStats{}); rs != nil {
+		t.Fatalf("before any resync record: %+v", rs)
+	}
+	in := sensorlink.ResyncStats{RunID: sensorRun, Stored: 3, Budget: 1, StoredBound: true, BudgetBound: true, Overflow: 2}
+	if rs := resyncStatus(in); rs == nil || *rs != in {
+		t.Fatalf("status %+v, want %+v", rs, in)
+	}
 }

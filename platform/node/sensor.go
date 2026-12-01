@@ -488,6 +488,15 @@ func (in *sensorIntake) counts(st sensorlink.Stats) dropCounts {
 // Only the sensor manager's goroutine calls it, at
 // each step Tick asks for and at its stop. It reports whether the
 // detector's drive stopped at its bound, with more to read.
+// resyncStatus is CH-62's run totals as status shows them (C13 0.4 §6.3):
+// none before a resync record of a run is committed.
+func resyncStatus(rs sensorlink.ResyncStats) *sensorlink.ResyncStats {
+	if rs.RunID == "" {
+		return nil
+	}
+	return &rs
+}
+
 func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	in := r.sensor.Load()
 	if in == nil || r.sensorFailed.Load() {
@@ -559,10 +568,7 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	}
 	s.DispatchTimeouts, s.ResultTimeouts, s.LockWaitMaxMS = st.DispatchTimeouts, st.ResultTimeouts, st.LockWaitMax.Milliseconds()
 	s.SchedPanics = st.SchedPanics
-	if st.Resync.RunID != "" {
-		rs := st.Resync
-		s.Resync = &rs
-	}
+	s.Resync = resyncStatus(st.Resync)
 	s.Coverage, s.Blind = sensorCoverage(in.link.BlindStatus())
 	s.HealthHeld = r.sensorHeld.Load()
 	s.LinkKeyPin = r.statusLinkPin()

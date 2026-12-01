@@ -607,6 +607,31 @@ func TestResyncStoredCountedTied(t *testing.T) {
 			t.Fatalf("status %+v", rs)
 		}
 	})
+	// D6's N6 on #887: the totals are per run; a new run's first resync
+	// record starts them again. Control: no reset at a new run.
+	t.Run("a new run", func(t *testing.T) {
+		next := func(t *testing.T) ResyncStats {
+			r := run(t)
+			p.end()
+			h := r.agreeHello(run6())
+			h.Schema = netobs.Identifier04
+			p := r.accepted(h)
+			o := resync04(1, "budget", false)
+			o.RunID, o.Citation.CaptureID = testRun2, "ring:"+testRun2+":3"
+			p.send(o)
+			p.taken()
+			return r.l.Stats().Resync
+		}
+		if rs := next(t); rs.RunID != testRun2 || rs.Stored != 1 || rs.Budget != 1 {
+			t.Fatalf("status %+v; want run 6's own totals, 1 and 1", rs)
+		}
+		t.Run("control: no reset", func(t *testing.T) {
+			withDrop(t, "resyncReset")
+			if rs := next(t); rs.Stored != 4 {
+				t.Fatalf("the control reset the totals: %+v", rs)
+			}
+		})
+	})
 	t.Run("control: dropped as an unknown phase", func(t *testing.T) {
 		withSeam(t, &resyncUnknownPhase)
 		if rs := run(t).l.Stats().Resync; rs.Stored != 0 {
@@ -626,7 +651,10 @@ func TestResyncStoredCountedTied(t *testing.T) {
 // TestWouldTieRestoreAtEveryCut, the aggregating-flow legs owed from
 // INT-D4b (D6's N2 on #878): the node's own stored records, with the flows
 // the link marked clock-skew, give the same alert records from a detector
-// restored at every cut as from one that ran without a stop.
+// restored at every cut as from one that ran without a stop. Controls (D6's
+// B4 on #887): a detector started afresh at each cut in place of the
+// restore, which differs at the first cut; and the records fed with
+// node.would_tie cleared, which raise no alert under clock-skew.
 func TestWouldTieRestoreAtEveryCut(t *testing.T) {
 	k := newSkewRun(t, netobs.Identifier04, 10*time.Minute, 0)
 	k.flow(40001, k.start.Add(time.Second))
@@ -677,41 +705,72 @@ func TestWouldTieRestoreAtEveryCut(t *testing.T) {
 			}
 		}
 	}
-	d, err := netdetect.NewDetector(cfg)
-	if err != nil {
-		t.Fatal(err)
+	whole := func(rs []rec) (alerts []string, aggregated bool) {
+		d, err := netdetect.NewDetector(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		feed(d, rs, &alerts)
+		for _, a := range alerts {
+			aggregated = aggregated || strings.Contains(a, `"AssetID":"clock-skew"`)
+		}
+		return alerts, aggregated
 	}
-	var want []string
-	feed(d, recs, &want)
-	aggregated := false
-	for _, a := range want {
-		aggregated = aggregated || strings.Contains(a, `"AssetID":"clock-skew"`)
+	// differs is the first cut at which a detector restored there (or,
+	// with fresh, started afresh there) gives other alerts than want; -1
+	// when none does.
+	differs := func(want []string, fresh bool) int {
+		for c := range len(recs) + 1 {
+			a, err := netdetect.NewDetector(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			feed(a, recs[:c], &got)
+			cp, err := a.Checkpoint(uint64(len(got)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var head uint64
+			if c > 0 {
+				head = uint64(recs[c-1].id.Seq)
+			}
+			b, err := netdetect.RestoreDetector(cfg, cp, nil, head)
+			if fresh {
+				b, err = netdetect.NewDetector(cfg)
+			}
+			if err != nil {
+				t.Fatalf("cut %d: %v", c, err)
+			}
+			feed(b, recs[c:], &got)
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				return c
+			}
+		}
+		return -1
 	}
+	want, aggregated := whole(recs)
 	if !aggregated {
 		t.Fatalf("no alert under clock-skew: %v", want)
 	}
-	for c := range len(recs) + 1 {
-		a, err := netdetect.NewDetector(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		feed(a, recs[:c], &got)
-		cp, err := a.Checkpoint(uint64(len(got)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var head uint64
-		if c > 0 {
-			head = uint64(recs[c-1].id.Seq)
-		}
-		b, err := netdetect.RestoreDetector(cfg, cp, nil, head)
-		if err != nil {
-			t.Fatalf("cut %d: %v", c, err)
-		}
-		feed(b, recs[c:], &got)
-		if fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Fatalf("cut %d: alerts\n%v\nwant\n%v", c, got, want)
-		}
+	if c := differs(want, false); c >= 0 {
+		t.Fatalf("restored at cut %d, the alerts differ from the uninterrupted run's", c)
 	}
+	t.Run("control: a fresh detector at each cut", func(t *testing.T) {
+		if c := differs(want, true); c != 1 {
+			t.Fatalf("the control first differs at cut %d, want 1", c)
+		}
+	})
+	t.Run("control: would_tie cleared", func(t *testing.T) {
+		var cleared []rec
+		for _, x := range recs {
+			o := *x.o
+			nd := *o.Node
+			nd.WouldTie, o.Node = "", &nd
+			cleared = append(cleared, rec{x.id, &o})
+		}
+		if _, aggregated := whole(cleared); aggregated {
+			t.Fatal("the control raised an alert under clock-skew")
+		}
+	})
 }

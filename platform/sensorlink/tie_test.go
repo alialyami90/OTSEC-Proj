@@ -80,9 +80,8 @@ func TestTieStoredTimeAfterNodeStep(t *testing.T) {
 	// 2 s after it both clocks stepped back 300 s; 340 s after the dial's
 	// end, true time, a session from the node's address to the relay,
 	// stamped about X + 50 s, past the capture floor.
-	minor := ""
 	a := func(t *testing.T) (*rig, time.Time) {
-		r, s, _ := t13(t, 60*time.Second, func(s *sim) { s.minor = minor }, nil)
+		r, s, _ := t13(t, 60*time.Second, nil, nil)
 		s.dialFails(1, 10*time.Second)
 		s.pass(2 * time.Second)
 		s.step(-300*time.Second, -300*time.Second)
@@ -103,21 +102,41 @@ func TestTieStoredTimeAfterNodeStep(t *testing.T) {
 			r, _ := a(t)
 			tiedTo(t, r.one(40001), 1)
 		})
-		// The alert-key leg, on a 0.4 run, as C13 0.4 CH-60 reads T-13 (a):
-		// the dial's run was released before the step, with no skew
-		// standing and the link not broken, so it is not in node.would_tie's
-		// memory, and the move of 300 s is above the cap besides (§4.3).
-		// So nothing of it is marked, and its session, whose collection.run
-		// is not marked skewed, alerts under its own key too.
+		// The alert-key leg, on a 0.4 run, as C13 0.4 CH-60 reads T-13 (a)
+		// (D1's item 5; D6's B1 on #887). node.would_tie is decided only on
+		// a flow start that carries node.skewed, and a failed dial's entry
+		// ties only a syn_only end, so the leg's session connected from the
+		// node's port 40002, with (a)'s timing, and its flow start, which the
+		// late index would tie by that connection, is refused by the move
+		// (node.skewed). The run was released before the step, with no skew
+		// standing and the link not broken, so its Released is not skewed
+		// and it is not in node.would_tie's memory: the flow is unmarked and
+		// alerts under the relay's own key, and the session, its
+		// collection.run not marked, under its own key too. Control: a link
+		// that marks every candidate, under which the flow is marked
+		// clock-skew.
+		start := func(t *testing.T) (*rig, Released) {
+			r, s, _ := t13(t, 60*time.Second, func(s *sim) { s.minor = netobs.Identifier04 }, nil)
+			_, rel := s.dialRel(1, 10*time.Second, 40002)
+			s.pass(2 * time.Second)
+			s.step(-300*time.Second, -300*time.Second)
+			s.pass(338 * time.Second)
+			s.flow(40002, s.now(), time.Time{}, false)
+			s.p.taken()
+			return r, rel
+		}
 		t.Run("the alert key, on a 0.4 run", func(t *testing.T) {
-			minor = netobs.Identifier04
-			t.Cleanup(func() { minor = "" })
-			r, _ := a(t)
-			nd := r.one(40001)
-			skewedUntied(t, nd)
-			if nd.WouldTie != "" || len(r.l.hold.would) != 0 {
-				t.Fatalf("would_tie %q, %d runs in the memory; want none", nd.WouldTie, len(r.l.hold.would))
+			r, rel := start(t)
+			skewedUntied(t, r.startOf(40002))
+			if rel.Skewed || len(r.l.hold.would) != 0 {
+				t.Fatalf("the dial released %+v, %d runs in the memory; want unmarked, none", rel, len(r.l.hold.would))
 			}
+			keyed(t, r, 40002, "")
+			t.Run("control: every candidate marked", func(t *testing.T) {
+				withSeam(t, &wouldTieAll)
+				r, _ := start(t)
+				keyed(t, r, 40002, netobs.AggregateClockSkew)
+			})
 		})
 	})
 	// (b): tie_grace_s 60 s; both clocks 300 s ahead; a failing dial

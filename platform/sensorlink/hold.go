@@ -685,11 +685,21 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 	// open table and lets the panic reach schedCall; after them it
 	// finishes the release and returns its after_seq.
 	l.hold.phase = nil
+	undo := "" // the run in node.would_tie's memory whose release has not ended
 	defer func() {
 		p := recover()
 		if after, done := l.endPhase(p); done {
-			out, err = Released{AfterSeq: after, OpenFlow: l.hold.repointed}, nil
+			// The release ended: its marks are kept, and its run stays in
+			// the memory (D6's N4 on #887).
+			out, err = Released{AfterSeq: after, OpenFlow: l.hold.repointed, Skewed: out.Skewed, Backlog: out.Backlog}, nil
+			if wouldTieDrop == "finished" { // the control: as at b6020b21
+				out.Skewed, out.Backlog = false, false
+				l.wouldUndo(undo)
+			}
 			return
+		}
+		if undo != "" && wouldTieDrop != "undo" {
+			l.wouldUndo(undo)
 		}
 		if p != nil {
 			panic(p)
@@ -777,20 +787,18 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 	// out again.
 	broken := l.broken()
 	planned := h.repoint != nil || slices.ContainsFunc(rel, func(x Release) bool { return x.Tie != nil })
-	added := !planned && (r.skewed || broken && !wouldTieSkewOnly) && r.live
-	if added {
+	if (!planned || wouldTieDrop == "anyRun") && (r.skewed || broken && !wouldTieSkewOnly) && r.live {
 		l.wouldAdd(wouldRun{run: rec.Run, s: s, stamps: r.stamps, resWall: now, mono: l.opt.Monotonic()})
-		defer func() {
-			if added {
-				l.wouldUndo(rec.Run.RequestID)
-			}
-		}()
+		undo = rec.Run.RequestID
 	}
+	// Set before the release, so that a panic after its receipts, which
+	// finishes it, keeps them.
+	out.Skewed, out.Backlog = r.skewed, broken
 	after, err := l.release(ctx, r, rec, rel, remaining)
 	if err != nil {
 		return Released{}, err
 	}
-	added = false // kept
+	undo = "" // kept
 	// A session released with no flow tied, none left waiting and its
 	// window not refused enters the late index (part (e); D3's L2 (i)).
 	tied := h.repointed || slices.ContainsFunc(rel, func(x Release) bool { return x.Tie != nil })
@@ -799,8 +807,6 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 	}
 	out.AfterSeq = after
 	out.OpenFlow = h.repointed
-	out.Skewed = r.skewed
-	out.Backlog = broken
 	return out, nil
 }
 

@@ -131,7 +131,8 @@ func (l *Link) breakEnd(h *netobs.SensorHello, gen, taken uint64) {
 	switch {
 	case !b.on:
 		*b = backlog{lastMono: b.lastMono, lastWall: b.lastWall, seen: b.seen, on: true, first: !b.seen,
-			long: long, from: b.lastWall, to: wall, length: length, toOff: off, ends: b.seen && oneClock}
+			long: long, from: b.lastWall, to: wall, length: length, toOff: off,
+			ends: b.seen && (oneClock || wouldTieDrop == "endsAnyClock") || !b.seen && wouldTieDrop == "endsFirst"}
 	case backlogLatestBreak:
 		b.long, b.from, b.to, b.length, b.toOff = long, b.lastWall, wall, length, off
 	case long:
@@ -139,7 +140,7 @@ func (l *Link) breakEnd(h *netobs.SensorHello, gen, taken uint64) {
 	case !b.long && length > b.length:
 		b.from, b.to, b.length, b.toOff = b.lastWall, wall, length, off
 	}
-	if extended {
+	if extended && wouldTieDrop != "endsExtended" {
 		b.ends = false
 	}
 	switch n := num(h.NewestSeq); {

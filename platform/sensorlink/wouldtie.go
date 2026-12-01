@@ -66,6 +66,23 @@ const (
 var wouldTieAll, wouldTieUncapped, wouldTieWidenCap, wouldTieSkewFirst, wouldTieNoEvict, wouldTieNoHorizon,
 	wouldTieWallHorizon, wouldTieNoCheck, wouldTieSkewOnly bool
 
+// wouldTieDrop is a test seam, "" in the node: the one rule a control
+// removes, by name (the reviews of #887). In wouldMeasure: "latest" (the
+// latest sample's distance from E), "closure" (the node's clock moved
+// since it), "floorBy" (a floor not raised by K taken as measure 0),
+// "floorMove" (the K move's size), "startBound", "ends" (the backlog's
+// ends), "blOffset" (the offset moved since the break's end); in
+// runMeasure, "runOffsets" and "runWall"; in wouldTie, "addrOnly" (the
+// endpoint by address alone) and "anySrc" (no node-address rule); in
+// result, "anyRun" (a run that tied a flow enters the memory) and "undo"
+// (no undo after a release that did not end) and "finished" (a release
+// finished after a panic past its receipts returns no mark and leaves the
+// memory, as at b6020b21); in broken, "brokenLive",
+// "brokenSeen" and "brokenBacklog", each term; in breakEnd,
+// "endsAnyClock", "endsFirst" and "endsExtended"; and Q-10's
+// "resyncReset" (countResync's reset at a new run).
+var wouldTieDrop string
+
 // wouldRun is a run in the memory: its endpoint, its window as its Result
 // recorded it, the stored-time half of that window, and the node's wall
 // and monotonic times at the Result.
@@ -122,7 +139,8 @@ func (l *Link) broken() bool {
 	s := &l.skew
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !live || !s.bl.seen || s.bl.on
+	return !live && wouldTieDrop != "brokenLive" || !s.bl.seen && wouldTieDrop != "brokenSeen" ||
+		s.bl.on && wouldTieDrop != "brokenBacklog"
 }
 
 // wouldCap is the cap for the link's g: WouldTieCap, lowered so that the
@@ -145,23 +163,33 @@ func (l *Link) wouldMeasure(capt time.Time, made string, backlog bool) (d, e tim
 		return 0, 0, false
 	}
 	e = s.minE()
-	d = max(absDur(s.latest-e), absDur(time.Duration(l.offNow()-s.latestOff)))
+	if wouldTieDrop != "latest" {
+		d = absDur(s.latest - e)
+	}
+	if wouldTieDrop != "closure" {
+		d = max(d, absDur(time.Duration(l.offNow()-s.latestOff)))
+	}
 	switch {
-	case !s.startBound.IsZero() && !capt.After(s.startBound):
+	case !s.startBound.IsZero() && !capt.After(s.startBound) && wouldTieDrop != "startBound":
 		return 0, e, false
 	case !s.floor.IsZero() && !capt.After(s.floor):
-		if s.floorBy != skewMoved {
+		switch {
+		case s.floorBy == skewMoved && wouldTieDrop != "floorMove":
+			d = max(d, s.floorMove)
+		case s.floorBy != skewMoved && wouldTieDrop != "floorBy":
 			return 0, e, false
 		}
-		d = max(d, s.floorMove)
 	}
 	if backlog {
 		b, m := &s.bl, parseUTC(made)
-		if !b.ends || m.IsZero() {
+		if !b.ends && wouldTieDrop != "ends" || m.IsZero() {
 			return 0, e, false
 		}
 		at := s.toNodeLocked(m)
-		d = max(d, b.from.Sub(at), at.Sub(b.to), absDur(time.Duration(l.offNow()-b.toOff)))
+		d = max(d, b.from.Sub(at), at.Sub(b.to))
+		if wouldTieDrop != "blOffset" {
+			d = max(d, absDur(time.Duration(l.offNow()-b.toOff)))
+		}
 	}
 	return d, e, true
 }
@@ -175,9 +203,14 @@ func (l *Link) runMeasure(e wouldRun) (time.Duration, bool) {
 	if !e.live || !e.resulted {
 		return 0, false
 	}
-	off := l.offStored()
-	d := max(absDur(time.Duration(off-e.dispOff)), absDur(time.Duration(off-e.resOff)))
-	return max(d, e.dispWall.Sub(e.s.StartedAt), e.s.EndedAt.Sub(e.resWall)), true
+	off, d := l.offStored(), time.Duration(0)
+	if wouldTieDrop != "runOffsets" {
+		d = max(absDur(time.Duration(off-e.dispOff)), absDur(time.Duration(off-e.resOff)))
+	}
+	if wouldTieDrop != "runWall" {
+		d = max(d, e.dispWall.Sub(e.s.StartedAt), e.s.EndedAt.Sub(e.resWall))
+	}
+	return d, true
 }
 
 // wouldTie is the value of node.would_tie for st, committed untied with
@@ -204,7 +237,7 @@ func (l *Link) wouldTie(st *netobs.Observation, skewed bool) string {
 	}
 	src, err := netip.ParseAddr(st.IP.Src)
 	k, ok := h.keyOf(st)
-	if err != nil || !ok || !h.addrs[src.Unmap().WithZone("")] {
+	if err != nil || !ok || !h.addrs[src.Unmap().WithZone("")] && wouldTieDrop != "anySrc" {
 		return "" // only a flow from a node address (§4.2)
 	}
 	if wouldTieAll {
@@ -215,7 +248,8 @@ func (l *Link) wouldTie(st *netobs.Observation, skewed bool) string {
 	at, g, limit := l.toNode(capt), h.grace(), l.wouldCap()
 	for i := len(h.would) - 1; i >= 0; i-- {
 		w := h.would[i]
-		if w.run.Endpoint != k.Peer || w.run.L4 != k.L4 || l.wouldPast(w) {
+		same := w.run.Endpoint == k.Peer || wouldTieDrop == "addrOnly" && w.run.Endpoint.Addr() == k.Peer.Addr()
+		if !same || w.run.L4 != k.L4 || l.wouldPast(w) {
 			continue
 		}
 		d1, ok1 := l.runMeasure(w)
@@ -300,7 +334,7 @@ func (l *Link) countResync(hr HeldRecord) {
 		return
 	}
 	rs := &l.stats.Resync
-	if rs.RunID != hr.RunID {
+	if rs.RunID != hr.RunID && wouldTieDrop != "resyncReset" {
 		*rs = ResyncStats{RunID: hr.RunID}
 	}
 	rs.Stored++

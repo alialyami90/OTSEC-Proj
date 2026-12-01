@@ -406,7 +406,7 @@ func (s *Scheduler) resultHold(ctx context.Context, h *heldRun, invocationID str
 	}
 	s.rt.intake.enter(h.run.RequestID, head, false)
 	rel, err := s.rt.sensor.Load().link.Result(ctx, h.run.RequestID, sess)
-	if errors.Is(err, sensorlink.ErrHoldTimeout) && headRead && !timeoutDropsSession {
+	if (errors.Is(err, sensorlink.ErrHoldTimeout) || err != nil && sessionDrop == "timeoutOnly") && headRead && !timeoutDropsSession {
 		// Kept and marked: the link committed nothing of the run, so the
 		// head read before the call is the after_seq.
 		d := sessionDetails(h.run, sess, sensorlink.Released{AfterSeq: head})
@@ -455,10 +455,10 @@ func sessionDetails(run sensorlink.HoldRun, s sensorlink.Session, rel sensorlink
 	}
 	// The marks the session's cause is read from (G4 §6.2): written at
 	// this commit, from the Result alone.
-	if rel.Skewed {
+	if rel.Skewed && sessionDrop != "skewed" {
 		d["skewed"] = "true"
 	}
-	if rel.Backlog {
+	if rel.Backlog && sessionDrop != "backlog" {
 		d["backlog"] = "true"
 	}
 	return d
@@ -472,9 +472,13 @@ const holdTimeout = "timeout"
 // for a Result that timed out, as before INT-D5b. causeFromLive is the
 // restart leg's control (G4 §6.2): a node that takes the cause from its
 // live state, liveCauses by invocation, not from the committed record.
+// sessionDrop names a rule the node drops, the controls of D6's B2 and N9
+// on #887: a mark sessionDetails does not write ("skewed" or "backlog"),
+// or "timeoutOnly", a node that keeps the session on any Result error.
 var (
 	timeoutDropsSession, causeFromLive bool
 	liveCauses                         sync.Map
+	sessionDrop                        string
 )
 
 // sessionCause is the aggregate key a run's own-session-unseen alert goes
