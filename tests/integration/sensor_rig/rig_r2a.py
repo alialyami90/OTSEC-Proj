@@ -23,6 +23,13 @@ Every result is G1's label: "test-built node (<tags>) at <commit>",
 simulated, read from the binary (rig_rehearsal.py). A rehearsal closes
 nothing (D4-140 item 1.3).
 
+W0's hand-off waits up to 5 s for the sensor manager's step lock, and past
+that leaves the part pending, "held its step past 5s", tried again at the
+next relay (sensorrig.go, rigHand). That wait is the test-built node's, not
+PR 8's (D3's point 2 and D6's point 2 on #869). So each run counts the
+status writes that show it (held()), and a leg takes no act, relay or
+revocation latency from a run where it appears (D1, 2026-12-01).
+
 What the test-built node does not do, so a leg here does not show it
 (sensorrig.go's own list, read by D6 at main dff6002d): the dialled link is
 a link of its own, so the scheduler's Dispatch and Result, the intake hold,
@@ -35,7 +42,6 @@ forwarded messages, and SER and Syslog collection.
 Linux and root only. Used by no product code.
 """
 
-import base64
 import contextlib
 import datetime
 import json
@@ -45,6 +51,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -235,6 +242,7 @@ class Rehearsal:
         self.stack = contextlib.ExitStack()
         self.syslog_sent = []
         self.source = None
+        self.held_seen = set()
 
     def __enter__(self):
         try:
@@ -253,6 +261,11 @@ class Rehearsal:
             self.udp, self.tcp = harness.free_port(udp=True), harness.free_port()
             self.slice.start(setup_extra=("-syslog-udp", str(self.udp), "-syslog-tcp", str(self.tcp), *self.setup_args))
         self.started = time.monotonic()
+        stop = threading.Event()
+        watcher = threading.Thread(target=self._watch_held, args=(stop,), daemon=True)
+        watcher.start()
+        self.stack.callback(watcher.join)
+        self.stack.callback(stop.set)
         print(f"REHEARSAL {self.label}")
         self.source = Source(self.d, "sensor-a", self.rig.sensor_ns, f"{rig_node.SENSOR_ADDR}:{SENSOR_PORT}", self.runs,
                              self.link_pin, self.key, self.peer_args).start()
@@ -301,6 +314,22 @@ class Rehearsal:
         assert harness.wait_for(lambda: self.source.events("hello"), 120, step=1.0), \
             f"the node never reached the source's hello: {self.source.text()[-3000:]}\n{self.node_log()}"
         self.enrolled = time.monotonic()
+
+    HELD = "held its step past"
+
+    def _watch_held(self, stop):
+        """Every status write that shows an admin request's part pending
+        because the hand-off held the manager's step past its bound, by the
+        file and the write's time."""
+        while not stop.wait(0.5):
+            st = self.status()
+            for a in st.get("admin_requests") or []:
+                if self.HELD in (a.get("detail") or ""):
+                    self.held_seen.add((a.get("file"), st.get("written")))
+
+    def held(self):
+        """How many status writes showed the hand-off's wait past 5 s."""
+        return len(self.held_seen)
 
     # Readers.
 

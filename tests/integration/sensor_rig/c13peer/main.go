@@ -77,6 +77,7 @@ func main() {
 	hbEvery := flag.Duration("heartbeat-every", 0, "gen.go: a heartbeat on the current run this often; 0: none made")
 	flat := flag.String("flat", "", "gen.go: interfaces, comma-separated, whose packets never rise in the made heartbeats")
 	labelled := flag.String("labelled", "", "gen.go: a JSON list of records made once, after a mark line on stdin")
+	resolvedDst := flag.String("resolved-dst", "", "gen.go: the destination of every other flow start; empty: the run's own")
 	flag.Parse()
 
 	var mu sync.Mutex
@@ -94,7 +95,8 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	var gen *Gen
 	if *flood || *floodRate > 0 || *hbEvery > 0 {
-		gen = &Gen{Rate: *floodRate, Observations: *flood || *floodRate > 0, HeartbeatEvery: *hbEvery, Flat: map[string]bool{}}
+		gen = &Gen{Rate: *floodRate, Observations: *flood || *floodRate > 0, HeartbeatEvery: *hbEvery, Flat: map[string]bool{},
+			ResolvedDst: *resolvedDst}
 		for _, f := range strings.Split(*flat, ",") {
 			if f != "" {
 				gen.Flat[f] = true

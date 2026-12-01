@@ -14,10 +14,10 @@ import (
 // ack trims them and a resume sends them again as a sensor's buffer does.
 //
 //   - Observations: a flow start a record, from the run's first flow start,
-//     each a flow of its own (its own source port), every other one to the
-//     run's destination, ResolvedAddr in the rig (an asset's address: it
-//     resolves), and the rest between two benchmark addresses (RFC 2544,
-//     198.18.0.0/15), which no asset holds. Rate is how many a second; 0 is
+//     each a flow of its own (its own source port), every other one to
+//     ResolvedDst, or the run's own destination when it is empty (in the
+//     rig, an asset's address: it resolves), and the rest between two
+//     benchmark addresses (RFC 2544, 198.18.0.0/15), which no asset holds. Rate is how many a second; 0 is
 //     as fast as the link takes them: a batch is made whenever the source
 //     has sent everything made (section 1.9 item 8 (a), "the link's full
 //     rate").
@@ -37,6 +37,7 @@ type Gen struct {
 	HeartbeatEvery time.Duration
 	Flat           map[string]bool
 	Labelled       []json.RawMessage
+	ResolvedDst    string
 	Offset         time.Duration
 	Event          func(Event)
 
@@ -205,6 +206,9 @@ func (g *Gen) record(seq uint64) ([]byte, bool, error) {
 		m = clone(g.obs)
 		ip := m["ip"].(map[string]any)
 		ip["sport"] = 1024 + e.i%64000
+		if e.i%2 == 0 && g.ResolvedDst != "" {
+			ip["dst"] = g.ResolvedDst
+		}
 		if e.i%2 == 1 {
 			k := e.i / 2
 			ip["src"] = fmt.Sprintf("198.18.%d.%d", k/250%256, k%250+1)

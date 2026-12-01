@@ -42,14 +42,6 @@ import (
 // LinkKeyRef is the node's link key reference.
 const LinkKeyRef = "nodekey_rigr2a01"
 
-// ResolvedAssetID is the asset setup adds, with no schedule, at
-// ResolvedAddr, so a flood's records to that address resolve to an asset
-// (section 1.9 item 8 (a): resolved and unresolved).
-const (
-	ResolvedAssetID = "4e1c2b3a-5d6f-4a7b-8c9d-0e1f2a3b4c5d"
-	ResolvedAddr    = "192.0.2.20" // TEST-NET-1, GT-PCAP's outstation address
-)
-
 // layout is the part of slicehelper's layout.json this command reads.
 type layout struct {
 	NodeConfig    string `json:"node_config"`
@@ -125,8 +117,8 @@ func writeJSON(path string, m map[string]any) error {
 	return os.WriteFile(path, append(b, '\n'), 0o600)
 }
 
-// setup gives the node its network_sensor section, the network classes'
-// quotas and the unscheduled asset at ResolvedAddr; writes the link key and
+// setup gives the node its network_sensor section and the network classes'
+// quotas; writes the link key and
 // its file into tls_dir, locked again as slicehelper left it (files 0400,
 // the folder 0500); and lets the collector's administrator key sign the two
 // sensor kinds beside the kinds every key has (C7 0.11: a key with no list
@@ -157,15 +149,6 @@ func setup(l layout, sensorID, nodeAddr string, obsQuota, alertQuota int64, outa
 	if _, ok := quotas["configuration"]; !ok {
 		quotas["configuration"] = 16 << 20
 	}
-	assets, _ := cfg["assets"].([]any)
-	if len(assets) == 0 {
-		return errors.New("the node configuration has no asset to copy")
-	}
-	resolved, err := copyAsset(assets[0])
-	if err != nil {
-		return err
-	}
-	cfg["assets"] = append(assets, resolved)
 	if err := writeJSON(l.NodeConfig, cfg); err != nil {
 		return err
 	}
@@ -179,43 +162,6 @@ func setup(l layout, sensorID, nodeAddr string, obsQuota, alertQuota int64, outa
 	out, _ := json.Marshal(map[string]string{"link_pin": pin})
 	fmt.Println(string(out))
 	return nil
-}
-
-// copyAsset is the slice asset's record at ResolvedAddr under its own ID
-// and serial: declared to the node, and on no schedule, so nothing dials it.
-func copyAsset(a any) (map[string]any, error) {
-	b, err := json.Marshal(a)
-	if err != nil {
-		return nil, err
-	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, err
-	}
-	m["asset_id"] = ResolvedAssetID
-	// Its Telnet endpoint only: the Syslog endpoints' sender address is the
-	// slice asset's, and an address two assets share resolves to neither.
-	var tel []any
-	eps, _ := m["endpoints"].([]any)
-	for _, e := range eps {
-		if em := e.(map[string]any); em["transport"] == "telnet" {
-			em["host"] = ResolvedAddr
-			tel = append(tel, em)
-		}
-	}
-	if len(tel) != 1 {
-		return nil, fmt.Errorf("the slice asset has %d Telnet endpoints, want 1", len(tel))
-	}
-	m["endpoints"] = tel
-	for _, at := range m["attributes"].([]any) {
-		if am := at.(map[string]any); am["name"] == "serial_number" {
-			am["value"] = "SIMR2ARESOLVED01"
-			for _, o := range am["observations"].([]any) {
-				o.(map[string]any)["value"] = am["value"]
-			}
-		}
-	}
-	return m, nil
 }
 
 // writeLinkKey makes the link key in tls_dir, as an administrator does with

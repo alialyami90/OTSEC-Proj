@@ -126,7 +126,8 @@ def test_the_node_reaches_each_sensor_over_its_own_link():
 
 
 def test_g2_marks_the_four_families_on_the_test_built_node_and_nothing_on_the_product():
-    need(rig_r2a.why_not() if not (rig_r2a.BIN and rig_r2a.NODE_BIN) else "")
+    need("" if rig_r2a.BIN and rig_r2a.NODE_BIN and rig_r2a.shutil.which("go") else
+         "OTSEC_RIG_BIN, OTSEC_RIG_NODE_BIN and go are needed")
     product, tagged = rig_r2a.exe("otsec"), rig_r2a.NODE_BIN
     tags = {b: rig_rehearsal.build_tags(b) for b in (product, tagged)}
     marks = {b: rig_rehearsal.not_counted(rig_rehearsal.LEGS, tags[b]) for b in (product, tagged)}
@@ -140,10 +141,10 @@ def test_g2_marks_the_four_families_on_the_test_built_node_and_nothing_on_the_pr
     assert all(rig_rehearsal.family(leg) in rig_rehearsal.HANDOFF_FAMILIES for leg in marks[tagged])
 
 
-def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path, request):
+def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path):
     need(rig_r2a.why_not())
     with rig_r2a.Rehearsal(tmp_path) as r:
-        hello_after = r.enrolled - r.started
+        hello_after = None if r.held() else r.enrolled - r.started
         runs = rig_r2a.committed_runs()
         last = runs[-1]
         acked = lambda: any(e.get("run") == 4 and e.get("seq") == len(last["records"]) for e in r.source.events("ack"))
@@ -154,7 +155,8 @@ def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path, r
         detector = (r.status().get("sensor") or {}).get("detector") or {}
         closes = [e.get("reason") for e in r.source.events("close")]
         accepts = len(r.source.events("accept"))
-    print(f"MEASURED {r.label}: enrolled and first hello {hello_after:.0f} s after the slice started; "
+    when = "not taken: the hand-off held its step past 5 s" if hello_after is None else f"{hello_after:.0f} s after the slice started"
+    print(f"MEASURED {r.label}: enrolled and first hello {when}; "
           f"{accepts} connections, closes {closes}; run 4 acked to its last record: {streamed}; detector took "
           f"{detector.get('through')}; alerts forwarded {[(m['hd'].get('rule'), m['hd'].get('asset_id')) for m in alerts]}")
     assert streamed, "the node did not ack the current run to its last record"

@@ -288,3 +288,24 @@ func TestGenSetFlat(t *testing.T) {
 		t.Fatalf("before %v, after %v", before, after)
 	}
 }
+
+// ResolvedDst replaces the destination of every other flow start, and of no
+// other. Control: TestGenFloodAtFullRate, where it is empty and the run's own
+// destination is kept.
+func TestGenResolvedDst(t *testing.T) {
+	j := newJudge(t)
+	p, addr, _, base := genPeer(t, j, &Gen{Observations: true, ResolvedDst: "127.0.0.2"})
+	m := readMade(t, j, addr, p.Pin, base, 5*time.Second, func(m *made) bool { return len(m.obs) >= 1000 })
+	to := map[string]int{}
+	for _, o := range m.obs {
+		if strings.HasPrefix(o.IP.Dst, "198.19.") {
+			to["unresolved"]++
+		} else {
+			to[o.IP.Dst]++
+		}
+	}
+	t.Logf("MEASURED destinations of %d flow starts: %v", len(m.obs), to)
+	if len(to) != 2 || to["127.0.0.2"] == 0 || to["unresolved"] == 0 {
+		t.Fatalf("destinations %v", to)
+	}
+}

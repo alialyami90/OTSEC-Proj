@@ -11,7 +11,9 @@ section 1.9 item 8's absolute pass conditions (Rehearsal.absolute) and its
 own:
 
   (a) 8a-flood: flow starts at the link's full rate, half to an asset's
-      address and half between addresses no asset holds, from the first
+      address (the slice asset's Syslog sender, 127.0.0.2: a collection
+      endpoint must be loopback, D2-10) and half between addresses no
+      asset holds, from the first
       hello until twice the time the observation class took to fill
       (network-full), with GT-PCAP's dnp3-sa-failed-master case sent at the
       fill, the middle. Its sa-failed alert is stored and forwarded, its
@@ -79,7 +81,9 @@ def leg(request, name):
     print(f"LEG {name}: {rig_rehearsal.LEGS[name]}; {line['label']}; not-counted: {line['not_counted']}")
 
 
-def finish(name, conds):
+def finish(name, conds, r=None):
+    if r is not None:
+        print(f"MEASURED {name}: the hand-off held the manager's step past 5 s in {r.held()} status writes")
     bad = rig_r2a.report(name, conds)
     assert not bad, "LEG-CONDITION " + name + ": " + "; ".join(bad)
 
@@ -110,7 +114,7 @@ def test_8a_flood(tmp_path, request):
     lab = tmp_path / "labelled.json"
     lab.write_text(json.dumps(rig_r2a.labelled_case()))
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS, obs_quota=OBS_QUOTA,
-                           peer=("-flood", "-heartbeat-every", "10s", "-labelled", str(lab))) as r:
+                           peer=("-flood", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s", "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
         full = r.run_until(lambda: "network-full" in r.alarm_codes(since), 900)
@@ -147,7 +151,7 @@ def test_8a_flood(tmp_path, request):
     conds["(a) the labelled case's sa-failed alert stored and forwarded"] = (bool(alerts), f"latency {latency} s")
     conds["(a) F3: above 60 s of latency, network-detector-lag stood"] = (
         latency is not None and (latency <= 60 or bool(lag_before)), f"latency {latency} s, lag alarm before it {bool(lag_before)}")
-    finish("8a-flood", conds)
+    finish("8a-flood", conds, r)
 
 
 def test_8b_cut_and_stall(tmp_path, request):
@@ -195,7 +199,7 @@ def test_8b_cut_and_stall(tmp_path, request):
         served["kills"] and served["stall"][0] and served["drop"][0], f"{served}")
     conds["(b) the dials to a peer that never speaks TLS stay bounded (at most 10 a minute)"] = (
         0 < never_dials <= 10, f"{never_dials} in the busiest minute")
-    finish("8b-cut-stall", conds)
+    finish("8b-cut-stall", conds, r)
 
 
 def test_8c_blind(tmp_path, request):
@@ -223,7 +227,7 @@ def test_8c_blind(tmp_path, request):
         "(c) both named once both are flat": (any("mon0" in str(h) and "mon1" in str(h) for h in forwarded)
                                               or any("mon0" in a.get("detail", "") and "mon1" in a.get("detail", "")
                                                      for a in phases["both flat"]), f"{forwarded}")})
-    finish("8c-blind", conds)
+    finish("8c-blind", conds, r)
 
 
 def test_8f_skew(tmp_path, request):
@@ -239,7 +243,7 @@ def test_8f_skew(tmp_path, request):
     print(f"MEASURED {r.label}: a sensor_utc offset of 10 s for {20 * rig_r2a.EVERY + 30} s; alarms raised {codes}; "
           f"{acks} acks")
     conds["(f) the link went on under the offset"] = (acks > 0, f"{acks} acks")
-    finish("8f-skew", conds)
+    finish("8f-skew", conds, r)
 
 
 def test_8h_close_loop(tmp_path, request):
@@ -254,7 +258,7 @@ def test_8h_close_loop(tmp_path, request):
     print(f"MEASURED {r.label}: {len(ts)} connections in about 300 s, at most {busiest} in a minute; the gaps between "
           f"them {gaps} s")
     conds["(h) the dials stay within 10 a minute"] = (0 < busiest <= 10, f"{busiest} in the busiest minute")
-    finish("8h-close-loop", conds)
+    finish("8h-close-loop", conds, r)
 
 
 def test_sl_t10_revoke_close_unread(tmp_path, request):
@@ -276,14 +280,21 @@ def test_sl_t10_revoke_close_unread(tmp_path, request):
         accepts_after = len(r.source.events("accept"))
         revoked = [m["audit"] for m in r.forwarded() if m["audit"] and m["audit"].get("action") == "sensor.revoked"]
         conds = r.absolute(since)
-    after = (close_at - acted_at).total_seconds() if close_at else None
+    held = r.held()
+    after = (close_at - acted_at).total_seconds() if close_at and not held else None
     print(f"MEASURED {r.label}: closes before the revocation was written {before}; the revocation acted on {acted}; the "
           f"connection closed {after} s after status showed it done (negative: before status was read, at most 1 s "
           f"apart); connections after the close: {accepts_after - accepts_before}; "
           f"sensor.revoked forwarded: {[(a.get('outcome'), (a.get('sensor') or {}).get('generation')) for a in revoked]}")
     conds["(sl-t10) the revocation acted on through the relay"] = (acted, f"{acted}")
-    conds["(sl-t10) the connection closed within 10 s, the end not reading"] = (
-        closed and before == [] and after is not None and -2 <= after <= 10, f"{after} s; closes before {before}")
+    if held:
+        # The hand-off waited past its bound in this run: its revocation
+        # latency is the test-built node's, so none is taken (D1).
+        print(f"NOT MEASURED the revocation's close latency: the hand-off held its step past 5 s in {held} status writes")
+        conds["(sl-t10) the connection closed, the end not reading"] = (closed and before == [], f"closes before {before}")
+    else:
+        conds["(sl-t10) the connection closed within 10 s, the end not reading"] = (
+            closed and before == [] and after is not None and -2 <= after <= 10, f"{after} s; closes before {before}")
     conds["(sl-t10) no dial after the close"] = (accepts_after == accepts_before, f"{accepts_after - accepts_before}")
     conds["(sl-t10) sensor.revoked written and forwarded"] = (bool(revoked), f"{len(revoked)}")
-    finish("sl-t10/revoke-close-unread", conds)
+    finish("sl-t10/revoke-close-unread", conds, r)
