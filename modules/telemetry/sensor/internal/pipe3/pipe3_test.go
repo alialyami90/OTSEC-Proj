@@ -222,9 +222,10 @@ func FuzzDecode(f *testing.F) {
 		all = append(all, unhex(g.hex)...)
 	}
 	f.Add(append(bytes.Clone(start), all...))
-	// Seeds for the two stream rules a mutation seldom reaches: LANsSeen
-	// losing a bit while its value rises, and FlagHolder lost on a slot
-	// whose holder counts are 0.
+	// Seeds for the three stream rules a mutation seldom reaches: LANsSeen
+	// losing a bit while its value rises, FlagHolder lost on a slot whose
+	// holder counts are 0, and a count that falls (which run
+	// 46653686010's three minutes did not reach).
 	enc := func(rs ...Record) []byte {
 		b := bytes.Clone(start)
 		for _, r := range rs {
@@ -236,6 +237,7 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Add(enc(Record{Kind: KindStage, W: [Words]uint64{SLANsSeen: LANA}}, Record{Kind: KindStage, W: [Words]uint64{SLANsSeen: LANB}}))
 	f.Add(enc(Record{Kind: KindInterface, Flags: FlagHolder}, Record{Kind: KindInterface}))
+	f.Add(enc(Record{Kind: KindStage, W: [Words]uint64{SPackets: 5}}, Record{Kind: KindStage, W: [Words]uint64{SPackets: 4}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if DecodeStart(b) == nil {
 			b = b[StartLen:]
