@@ -79,18 +79,21 @@ func TestSensorDrainOnlyDoesNotStallSyslog(t *testing.T) {
 	ticked := make(chan struct{})
 	go func() { r.Tick(bg); close(ticked) }()
 	resume.entered(t, "the sensor database's Resume")
-	select {
-	case <-ticked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Tick did not return within 2 s while a sensor database's Resume runs")
+	// Each check is told apart on a timeout as held behind the Resume or
+	// slow (P4-NODE-WIN2S).
+	const held = "the sensor database's Resume"
+	if err := heldOrSlow(t.Logf, "Tick", resume, held, 2*time.Second, heldWindow, 2*time.Second, func() error { <-ticked; return nil }); err != nil {
+		t.Fatalf("while a sensor database's Resume runs: %v", err)
 	}
-	collecting(t, r, 1)
-	within(t, 2*time.Second, "the sensor's accessor", func() error {
+	collectingHeld(t, r, resume, held)
+	if err := heldOrSlow(t.Logf, "the sensor's accessor", resume, held, 2*time.Second, heldWindow, 2*time.Second, func() error {
 		if r.Store(node.NetAlertStream(sensorID)) != nil {
 			return errorf("the alert stream's database reads as open while it resumes")
 		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	resume.open()
 	eventually(t, "the network database resumed", func() bool {
 		return r.Mode(node.NetworkDB) == c5.ModeCollecting && r.Store(node.NetAlertStream(sensorID)) != nil
@@ -112,24 +115,26 @@ func TestCannotKeepPrunesEvidenceOnly(t *testing.T) {
 	// The gate opens before Close, so a control that holds Close behind it ends.
 	t.Cleanup(func() { r.Close() })
 	t.Cleanup(prune.open)
-	within(t, 2*time.Second, "Tick", func() error { r.Tick(bg); return nil })
-	prune.entered(t, "the sensor database's prune")
-	within(t, 2*time.Second, "Runtime.Prune while a sensor database's prune is held", func() error { r.Prune(bg); return nil })
-	// Each of collecting's steps, told apart on a timeout as held behind
-	// the prune or slow (D6's N1 on #838; job 141950106730's failure).
-	for _, s := range collectSteps(r, 1) {
-		if err := heldOrSlow(prune, 2*time.Second, heldWindow, 2*time.Second, s.f); err != nil {
-			t.Fatalf("%s while a sensor database's prune is held: %v", s.what, err)
-		}
+	// Each check, told apart on a timeout as held behind the prune or slow
+	// (D6's N1 on #838; job 141950106730's failure; P4-NODE-WIN2S).
+	const held = "the sensor database's prune"
+	if err := heldOrSlow(t.Logf, "Tick", prune, held, 2*time.Second, heldWindow, 2*time.Second, func() error { r.Tick(bg); return nil }); err != nil {
+		t.Fatal(err)
 	}
+	prune.entered(t, held)
+	if err := heldOrSlow(t.Logf, "Runtime.Prune", prune, held, 2*time.Second, heldWindow, 2*time.Second, func() error { r.Prune(bg); return nil }); err != nil {
+		t.Fatalf("while a sensor database's prune is held: %v", err)
+	}
+	collectingHeld(t, r, prune, held)
 	prune.open()
 }
 
-// heldWindow is how long heldOrSlow waits, after the bound, with the prune
-// still held. It is above F-016's worst measured hold of a store call on
-// the hosted Windows runner (37.9 s; docs/verification.md, F-016), so a
-// call that is only slow returns inside it and reads as slow, not as held
-// (D6's B1 on #839, D1's ruling item 1). It costs time only on a failure.
+// heldWindow is how long heldOrSlow and within wait, after the bound,
+// before they read a call as held. It is above F-016's worst measured hold
+// of a store call on the hosted Windows runner (37.9 s;
+// docs/verification.md, F-016), so a call that is only slow returns inside
+// it and reads as slow, not as held (D6's B1 on #839, D1's ruling item 1;
+// P4-NODE-WIN2S). It costs time only when a call is past its bound.
 const heldWindow = 60 * time.Second
 
 // Controls of heldOrSlow, each false but in TestHeldOrSlowTellsApart:
@@ -138,13 +143,17 @@ const heldWindow = 60 * time.Second
 // after the release as held.
 var heldNoWindow, heldNoRelease, heldAnyAfterRelease bool
 
-// heldOrSlow runs f, and returns nil if it returns within bound. If it has
-// not, it tells the readings apart, each an error with the times:
-//   - f returns within window more, with g still held: "slow, not held";
-//   - else g is opened, and f returns within soon of the release: "held
-//     behind the prune";
-//   - else, whether f returns within window more or not: "not told apart".
-func heldOrSlow(g *gate, bound, window, soon time.Duration, f func() error) error {
+// heldOrSlow runs f, and returns f's error if it returns within bound. If
+// it has not, it tells the readings apart:
+//   - f returns within window more, with g (named gname) still held: slow,
+//     not held. It passes with f's error, and logs an "F-016 reading:"
+//     line with the time (P4-NODE-WIN2S): a return while the gate is held
+//     proves f was not waiting on it;
+//   - else g is opened, and f returns within soon of the release: an
+//     error, "held behind" the gate;
+//   - else, whether f returns within window more or not: an error, "not
+//     told apart".
+func heldOrSlow(logf func(string, ...any), what string, g *gate, gname string, bound, window, soon time.Duration, f func() error) error {
 	began := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- f() }()
@@ -156,7 +165,8 @@ func heldOrSlow(g *gate, bound, window, soon time.Duration, f func() error) erro
 	if !heldNoWindow {
 		select {
 		case err := <-done:
-			return fmt.Errorf("did not return within %s: slow, not held: it returned %s after it began, with the prune still held (error %v)", bound, time.Since(began).Round(time.Millisecond), err)
+			logf("F-016 reading: %s returned in %s, past its %s bound, with %s still held: slow, not held", what, time.Since(began).Round(time.Millisecond), bound, gname)
+			return err
 		case <-time.After(window):
 		}
 	}
@@ -166,47 +176,58 @@ func heldOrSlow(g *gate, bound, window, soon time.Duration, f func() error) erro
 	opened := time.Now()
 	select {
 	case err := <-done:
-		return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released, within %s, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), soon, time.Since(began).Round(time.Millisecond), err)
+		return fmt.Errorf("%s did not return within %s: held behind %s: it returned %s after %s was released, within %s, %s after it began (error %v)", what, bound, gname, time.Since(opened).Round(time.Millisecond), gname, soon, time.Since(began).Round(time.Millisecond), err)
 	case <-time.After(soon):
 	}
 	select {
 	case err := <-done:
 		if heldAnyAfterRelease {
-			return fmt.Errorf("did not return within %s: held behind the prune: it returned %s after the prune was released (error %v)", bound, time.Since(opened).Round(time.Millisecond), err)
+			return fmt.Errorf("%s did not return within %s: held behind %s: it returned %s after %s was released (error %v)", what, bound, gname, time.Since(opened).Round(time.Millisecond), gname, err)
 		}
-		return fmt.Errorf("did not return within %s: not told apart: it returned %s after the prune was released, later than %s, %s after it began (error %v)", bound, time.Since(opened).Round(time.Millisecond), soon, time.Since(began).Round(time.Millisecond), err)
+		return fmt.Errorf("%s did not return within %s: not told apart: it returned %s after %s was released, later than %s, %s after it began (error %v)", what, bound, time.Since(opened).Round(time.Millisecond), gname, soon, time.Since(began).Round(time.Millisecond), err)
 	case <-time.After(window):
-		return fmt.Errorf("did not return within %s: not told apart: it had not returned %s after it began, %s with the prune held and %s after the release", bound, time.Since(began).Round(time.Millisecond), window, soon+window)
+		return fmt.Errorf("%s did not return within %s: not told apart: it had not returned %s after it began, %s with %s held and %s after the release", what, bound, time.Since(began).Round(time.Millisecond), window, gname, soon+window)
 	}
 }
 
 // TestHeldOrSlowTellsApart is heldOrSlow's leg: a call within the bound
-// passes; a call that only sleeps past the bound reads as slow; a call
-// that waits for the gate's release reads as held; and a call that waits
-// for the release and then sleeps past soon reads as not told apart. Each
-// reading has its control, under which the call does not read so: the
-// gate released at the bound (heldNoWindow) for the slow call, the gate
-// never released (heldNoRelease) for the held one, and any return after
-// the release read as held (heldAnyAfterRelease) for the last.
+// passes with no reading; a call that only sleeps past the bound passes
+// and logs its F-016 reading; a call that waits for the gate's release
+// reads as held; and a call that waits for the release and then sleeps
+// past soon reads as not told apart. Each reading has its control, under
+// which the call does not read so: the gate released at the bound
+// (heldNoWindow) for the slow call, the gate never released
+// (heldNoRelease) for the held one, and any return after the release read
+// as held (heldAnyAfterRelease) for the last.
 func TestHeldOrSlowTellsApart(t *testing.T) {
 	const bound, window, soon = 200 * time.Millisecond, time.Second, 500 * time.Millisecond
-	if err := heldOrSlow(newGate(), bound, window, soon, func() error { return nil }); err != nil {
-		t.Fatalf("a call within the bound: %v", err)
+	var logged []string
+	logf := func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	if err := heldOrSlow(logf, "a call", newGate(), "the gate", bound, window, soon, func() error { return nil }); err != nil || len(logged) != 0 {
+		t.Fatalf("a call within the bound: %v, logged %q", err, logged)
 	}
 	for _, c := range []struct {
-		name, want string
+		name, want string // want "" is a pass with an F-016 reading
 		f          func(g *gate) error
 		control    *bool
 		cname      string
 	}{
-		{"a slow call", "slow, not held", func(*gate) error { time.Sleep(600 * time.Millisecond); return nil }, &heldNoWindow, "heldNoWindow"},
-		{"a held call", "held behind the prune", func(g *gate) error { <-g.release; return nil }, &heldNoRelease, "heldNoRelease"},
+		{"a slow call", "", func(*gate) error { time.Sleep(600 * time.Millisecond); return nil }, &heldNoWindow, "heldNoWindow"},
+		{"a held call", "held behind the gate", func(g *gate) error { <-g.release; return nil }, &heldNoRelease, "heldNoRelease"},
 		{"a call held, then slow", "not told apart", func(g *gate) error { <-g.release; time.Sleep(1200 * time.Millisecond); return nil }, &heldAnyAfterRelease, "heldAnyAfterRelease"},
 	} {
 		run := func() error {
 			g := newGate()
 			defer g.open()
-			err := heldOrSlow(g, bound, window, soon, func() error { return c.f(g) })
+			logged = nil
+			err := heldOrSlow(logf, c.name, g, "the gate", bound, window, soon, func() error { return c.f(g) })
+			if c.want == "" {
+				if err != nil || len(logged) != 1 || !strings.HasPrefix(logged[0], "F-016 reading: "+c.name+" returned in ") {
+					return fmt.Errorf("%s: %v, logged %q, want a pass with an F-016 reading", c.name, err, logged)
+				}
+				t.Log(logged[0])
+				return nil
+			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				return fmt.Errorf("%s: %v, want %q", c.name, err, c.want)
 			}
@@ -219,6 +240,62 @@ func TestHeldOrSlowTellsApart(t *testing.T) {
 			*c.control = true
 			defer func() { *c.control = false }()
 			return run()
+		}()
+		if err == nil {
+			t.Fatalf("control %s: the check passed", c.cname)
+		}
+		t.Logf("control %s fails: %v", c.cname, err)
+	}
+}
+
+// TestWithinTellsApart is within's leg: a call within the bound passes
+// with no reading; a call that returns at about 2.5 s, past the 2 s bound,
+// passes and logs its F-016 reading; a call that never returns fails as
+// held; and f's own error still fails. The held leg runs on a 200 ms bound
+// and a 1 s window, so that it does not cost heldWindow. Controls:
+// withinSlowFails for the slow call, withinHeldPasses for the held one.
+func TestWithinTellsApart(t *testing.T) {
+	var logged []string
+	logf := func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }
+	if err := withinErr(logf, 2*time.Second, heldWindow, "a call", func() error { return nil }); err != nil || len(logged) != 0 {
+		t.Fatalf("a call within the bound: %v, logged %q", err, logged)
+	}
+	if err := withinErr(logf, 2*time.Second, heldWindow, "a failing call", func() error { return errorf("refused") }); err == nil {
+		t.Fatal("a call's own error passed")
+	}
+	slow := func() error {
+		logged = nil
+		if err := withinErr(logf, 2*time.Second, heldWindow, "a slow call", func() error { time.Sleep(2500 * time.Millisecond); return nil }); err != nil {
+			return err
+		}
+		if len(logged) != 1 || !strings.HasPrefix(logged[0], "F-016 reading: a slow call returned in ") {
+			return fmt.Errorf("a slow call logged %q", logged)
+		}
+		t.Log(logged[0])
+		return nil
+	}
+	held := func() error {
+		never := make(chan struct{})
+		defer close(never)
+		err := withinErr(logf, 200*time.Millisecond, time.Second, "a held call", func() error { <-never; return nil })
+		if err == nil || !strings.Contains(err.Error(), "held") {
+			return fmt.Errorf("a held call: %v, want held", err)
+		}
+		t.Log(err)
+		return nil
+	}
+	for _, c := range []struct {
+		run     func() error
+		control *bool
+		cname   string
+	}{{slow, &withinSlowFails, "withinSlowFails"}, {held, &withinHeldPasses, "withinHeldPasses"}} {
+		if err := c.run(); err != nil {
+			t.Fatal(err)
+		}
+		err := func() error {
+			*c.control = true
+			defer func() { *c.control = false }()
+			return c.run()
 		}()
 		if err == nil {
 			t.Fatalf("control %s: the check passed", c.cname)
@@ -704,7 +781,7 @@ func TestSensorStartupStuckDoesNotHoldStart(t *testing.T) {
 	if after > 2*time.Second {
 		t.Fatalf("Start returned %s after the stuck startup was entered, with the startup still stuck: it waited on the startup for a time; it took %s, and the control Start %s; %s", after, s.took, plain, r.StartLine())
 	}
-	collecting(t, r, 1)
+	collectingHeld(t, r, stuck, "the sensor database's startup")
 	select {
 	case <-r.SensorFirstStep():
 		t.Fatal("the first step ended while its startup is held")

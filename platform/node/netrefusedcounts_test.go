@@ -528,6 +528,19 @@ func TestRefusedCountsBeginAgain(t *testing.T) {
 			g.advance(time.Hour)
 			r, st = g.start()
 			defer r.Close()
+			if leg == "not-restored" {
+				// The start's first step can end with the replay of seqs 1
+				// to 3 not done, when one drive outlasts DriveTime on a slow
+				// runner (job 142458530144), and status is refreshed only by
+				// a full step. So the leg waits for the drives to settle,
+				// then for one full step (P4-NODE-WIN2S).
+				ctx, cancel := context.WithTimeout(bg, 30*time.Second)
+				defer cancel()
+				if err := r.waitSettled(ctx, 1); err != nil {
+					t.Fatalf("the replay: %v", err)
+				}
+				sensorStep(t, r)
+			}
 			d := detectorStatus(t, st)
 			switch leg {
 			case "retained":
