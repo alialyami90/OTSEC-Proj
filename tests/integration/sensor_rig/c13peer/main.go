@@ -37,8 +37,8 @@
 // current run at that many a second, or as fast as the link takes them with
 // -flood-rate 0 and -flood; -heartbeat-every adds a heartbeat that often,
 // with -flat naming the interfaces whose packets never rise; -labelled names
-// a JSON list of records made once, at the next record after a "mark" line
-// on stdin. A "stop" line ends the observations, and a "flat a,b" line sets
+// a JSON list of records made once after a "mark" line on stdin, as the next
+// records sent. A "stop" line ends the observations, and a "flat a,b" line sets
 // the interfaces whose packets never rise from the next heartbeat on.
 //
 // Output: one JSON line per event on stdout, the first

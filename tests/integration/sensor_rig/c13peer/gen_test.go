@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -230,6 +231,131 @@ func TestGenLabelledAtMark(t *testing.T) {
 	t.Logf("CONTROL no mark: %d function records among %d made", n, len(m2.obs))
 	if n != 0 {
 		t.Fatalf("without a mark %d labelled records were made", n)
+	}
+}
+
+// After Mark, the labelled records take the seq the session sends next,
+// ahead of every made record not yet sent, which keep their order behind
+// them; so only what is already on the link is ahead of the case (section
+// 1.9 item 8 (a)). Control: with every made record sent, they come after
+// the last, and none is moved.
+func TestGenLabelledAheadOfUnsent(t *testing.T) {
+	runs, _ := testRuns(t)
+	var lab []json.RawMessage
+	for _, b := range runs[2].Records { // dnp3-sa-failed-master
+		if !strings.Contains(string(b), `"type": "heartbeat"`) && !strings.Contains(string(b), `"type":"heartbeat"`) {
+			lab = append(lab, b)
+		}
+	}
+	cur := runs[len(runs)-1]
+	place := func(sent uint64) (*Gen, Event) {
+		var made []Event
+		g := &Gen{Observations: true, Labelled: lab, Event: func(e Event) { made = append(made, e) }}
+		if err := g.attach(cur); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		g.begin(now)
+		g.extend(now, g.base+1, true) // one batch made, none sent
+		g.Mark()
+		g.extend(now, g.base+1+sent, false)
+		if len(made) != 1 {
+			t.Fatalf("%d labelled-made events", len(made))
+		}
+		return g, made[0]
+	}
+	kinds := func(g *Gen) string {
+		var b strings.Builder
+		for _, e := range g.made {
+			b.WriteByte(e.kind)
+		}
+		return b.String()
+	}
+	g, ev := place(10)
+	ks := kinds(g)
+	want := strings.Repeat("o", 10) + strings.Repeat("l", len(lab)) + strings.Repeat("o", 246)
+	_, labelled, err := g.record(g.base + 11)
+	t.Logf("MEASURED 10 of 256 made records sent at the mark: labelled-made %v", ev)
+	if ks != want || ev["first_seq"] != g.base+11 || ev["moved_behind"] != uint64(246) || err != nil || !labelled {
+		t.Fatalf("made %q, event %v, seq %d labelled %v (%v)", ks, ev, g.base+11, labelled, err)
+	}
+	for k, n := 0, uint64(0); k < len(g.made); k++ {
+		if e := g.made[k]; e.kind == 'o' {
+			if e.i != n {
+				t.Fatalf("made record %d is flow start %d, want %d: the moved records changed order", k, e.i, n)
+			}
+			n++
+		}
+	}
+
+	g2, ev2 := place(256)
+	t.Logf("CONTROL every made record sent at the mark: labelled-made %v", ev2)
+	if kinds(g2) != strings.Repeat("o", 256)+strings.Repeat("l", len(lab)) || ev2["first_seq"] != g2.base+257 || ev2["moved_behind"] != uint64(0) {
+		t.Fatalf("control: made %q, event %v", kinds(g2), ev2)
+	}
+}
+
+// A mark ends the batch the source is sending, so its labelled records go
+// ahead of the batch's records not yet sent. Until the marks are made the
+// reader takes a record a millisecond, and the records cite 8 full-size
+// frames, so the source's writes wait mid-batch; of three marks, at least
+// one finds records to move (a mark misses only when it falls between a
+// batch's last record and the next batch). Control: a fixed-rate source,
+// which has sent all it made at every mark, moves none.
+func TestGenMarkEndsBatch(t *testing.T) {
+	runs, _ := testRuns(t)
+	var lab []json.RawMessage
+	for _, b := range runs[2].Records { // dnp3-sa-failed-master
+		if !strings.Contains(string(b), `"type": "heartbeat"`) && !strings.Contains(string(b), `"type":"heartbeat"`) {
+			lab = append(lab, b)
+		}
+	}
+	moved := func(g *Gen, slow time.Duration) []any {
+		j := newJudge(t)
+		p, addr, ev, base := genPeer(t, j, g)
+		var marked atomic.Bool
+		go func() {
+			for range 3 {
+				time.Sleep(500 * time.Millisecond)
+				g.Mark()
+			}
+			time.Sleep(200 * time.Millisecond)
+			marked.Store(true)
+		}()
+		seen, n := 0, 0
+		readMade(t, j, addr, p.Pin, base, 20*time.Second, func(m *made) bool {
+			if !marked.Load() {
+				time.Sleep(slow)
+			}
+			for ; n < len(m.obs); n++ {
+				if m.obs[n].Function != nil && m.obs[n].Function.SA == "failed" {
+					seen++
+				}
+			}
+			return seen >= 3
+		})
+		var out []any
+		for _, e := range ev.waitFor(t, "labelled-made", 3) {
+			out = append(out, e["moved_behind"])
+		}
+		if seen < 3 || len(out) != 3 {
+			t.Fatalf("%d SA failures read and %d labelled-made events, want 3 of each", seen, len(out))
+		}
+		return out
+	}
+	anyMoved := func(ms []any) bool {
+		for _, m := range ms {
+			if m != uint64(0) {
+				return true
+			}
+		}
+		return false
+	}
+	full := moved(&Gen{Observations: true, Frames: 8, Labelled: lab}, time.Millisecond)
+	fixed := moved(&Gen{Observations: true, Rate: 200, Labelled: lab}, 0)
+	t.Logf("MEASURED at the link's full rate, made records moved behind each mark's: %v; CONTROL at 200 a second: %v", full, fixed)
+	if !anyMoved(full) || anyMoved(fixed) {
+		t.Fatalf("moved behind the marks: full rate %v, fixed rate %v", full, fixed)
 	}
 }
 
