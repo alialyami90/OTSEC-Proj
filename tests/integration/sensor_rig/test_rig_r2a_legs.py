@@ -16,7 +16,7 @@ own:
       endpoint must be loopback, D2-10) and half between addresses no
       asset holds, from the first
       hello until twice the time the observation class took to fill
-      (network-full), with GT-PCAP's dnp3-sa-failed-master case sent at the
+      (store.network-full), with GT-PCAP's dnp3-sa-failed-master case sent at the
       fill, the middle. Its sa-failed alert is stored and forwarded, its
       latency is the alert's rcv less the case's send, on the runner's one
       clock, and when that latency is above 60 s, network-detector-lag
@@ -135,7 +135,12 @@ def test_8a_flood(tmp_path, request):
                                  "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
-        full = r.run_until(lambda: "network-full" in r.alarm_codes(since), FILL_LIMIT)
+        # A sensor database's store alarm is a health event, not a status
+        # alarm (Runtime.storeAlarm): the class's fill is store.network-full,
+        # forwarded.
+        full_events = lambda: [m for m in r.forwarded() if m["htype"] == "store.network-full"
+                               and m["hd"].get("class") == "network-observation"]
+        full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
         if full:
             r.source.send("mark")
@@ -159,17 +164,22 @@ def test_8a_flood(tmp_path, request):
         detector = (r.status().get("sensor") or {}).get("detector") or {}
         conds = r.absolute(since)
         made_total = r.source.events("flood-stopped")
-        full_alarms = [a for a in r.alarms(since) if a["code"] == "network-full"]
+        full_alarms = full_events()
+        htypes = sorted({m["htype"] for m in r.forwarded() if m["htype"]})
+        codes = r.alarm_codes(since)
+        dbs = {n: os.path.getsize(os.path.join(r.slice.layout["store_dir"], n))
+               for n in os.listdir(r.slice.layout["store_dir"]) if n.startswith("network")}
         elapsed = time.monotonic() - start
         volume = subprocess.run(["df", "-B1", "--output=used,size", os.path.join(r.d, "slice")],
                                 capture_output=True, text=True).stdout.split()[-2:]
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
-          f"(network-full {full}, raised {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
+          f"(store.network-full {full}, forwarded {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
           f"records made; highest ack seq {max((e.get('seq', 0) for e in acks), default=0)}; detector took "
           f"{detector.get('through')} ({elapsed:.0f} s from the first hello); the store's volume used {volume[0] if volume else '?'} of "
           f"{volume[1] if volume else '?'} bytes; the labelled case's function at seq {fn_seq}, its sa-failed alert's latency "
           f"{latency if latency is None else round(latency, 3)} s on the runner's clock; network-detector-lag raised "
-          f"{len(lag)} times, before the alert: {bool(lag_before)}")
+          f"{len(lag)} times, before the alert: {bool(lag_before)}; health types forwarded {htypes}; status alarms {codes}; "
+          f"the network database's files {dbs}")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). For D1 on the PR.")
