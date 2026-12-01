@@ -55,6 +55,9 @@ func (r *rig) tickO(p *peer, o time.Duration, newest, sent int) {
 	r.pass(netobs.TickMinSpacing + time.Second)
 	tk := tick02(newest, sent, 0)
 	tk.SensorUTC = canonUTC(r.now().Add(-o))
+	if r.minor != "" {
+		tk.Schema = r.minor
+	}
 	p.send(tk)
 	p.taken()
 }
@@ -263,29 +266,40 @@ func TestSkewAlarmMarksObservations(t *testing.T) {
 	})
 }
 
-// T-10, without its alert-key leg (D4's B3 on #633; D5-p44int-split.md
-// section 2.3): a latest sample above 2,000 ms with E below, from a
+// T-10 (D4's B3 on #633; D5-p44int-split.md section 2.4): a latest sample
+// above 2,000 ms with E below, from a
 // stepped clock and from a read loop held 3 s by a commit seam: no tie is
 // made, the observations committed then carry node.skewed (the run's own
 // flow among them, untied, and its Result reports the window refused),
 // sensor-clock-skew is not raised, and status counts skew_latest_windows,
 // and skew_samples_after_hold for the held read, no other window count
 // moving. Control: marking only while the alarm stands, under which the
-// flows commit unmarked.
+// flows commit unmarked. Its alert-key leg, on a 0.4 run (C13 0.4 §4.5's
+// T-10): the run's own flow, inside its window, is marked clock-skew by
+// node.would_tie and alerts under it; control, the rule before INT-D5b,
+// which holds nothing under skew, so the flow commits before its window
+// is known and alerts under the relay's own key.
 func TestSkewLatestSampleMarks(t *testing.T) {
 	type outcome struct {
 		stored []*netobs.Observation
 		rel    Released
 		st     SkewStats
 		raised int
+		r      *rig
 	}
+	minor := ""
 	run := func(t *testing.T, held bool) outcome {
 		hs := &holdingStore{}
 		r, _ := holdRig02With(t, func(o *Options) {
 			hs.Appender = o.Store
 			o.Store = hs
 		})
-		p := r.accepted(r.agreeHello(live02()))
+		r.minor = minor
+		h := r.agreeHello(live02())
+		if minor != "" {
+			h.Schema = minor
+		}
+		p := r.accepted(h)
 		r.tickO(p, 0, 20, 0)
 		r.tickO(p, 0, 20, 0)
 		if held {
@@ -310,14 +324,27 @@ func TestSkewLatestSampleMarks(t *testing.T) {
 		if !held {
 			n = 1
 		}
-		p.send(nodeFlow02(n), obs02(n+1))
+		own, other := nodeFlow02(n), obs02(n+1)
+		if minor != "" {
+			own.Schema, other.Schema = minor, minor
+		}
+		p.send(own, other)
 		p.ack(uint64(n + 1))
 		rel, err := r.l.Result(bg, "req-1", session09("0e4d8a2c-6b1f-4c3e-9a5d-7f2b1c0d9e8f", 40000+n, 0))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return outcome{stored: storedObs(t, r.s), rel: rel, st: r.l.SkewStats(), raised: r.al.count(AlarmClockSkew)}
+		return outcome{stored: storedObs(t, r.s), rel: rel, st: r.l.SkewStats(), raised: r.al.count(AlarmClockSkew), r: r}
 	}
+	t.Run("the alert key, on a 0.4 run", func(t *testing.T) {
+		minor = netobs.Identifier04
+		t.Cleanup(func() { minor = "" })
+		keyed(t, run(t, false).r, 40001, netobs.AggregateClockSkew)
+		t.Run("control: nothing held under skew", func(t *testing.T) {
+			withSeam(t, &skewDispatchNoHold)
+			keyed(t, run(t, false).r, 40001, "")
+		})
+	})
 	for _, held := range []bool{false, true} {
 		name := map[bool]string{false: "a stepped clock", true: "a read loop held 3 s"}[held]
 		t.Run(name, func(t *testing.T) {
@@ -547,9 +574,12 @@ func TestCaptureFloorAcrossStart(t *testing.T) {
 
 // The race between observe's mark and the hold (forced by a seam): the
 // node's wall clock stepped 3 s after observe read no cause and before the
-// hold takes the record, which the run's endpoint would hold. The closure
-// then refuses: the record commits untied, marked, and counted once under
-// skew_moved_windows. Control: a hold that commits it without the mark.
+// hold takes the record, which the run's endpoint holds. The closure then
+// refuses: the run is refused there, counted once under
+// skew_moved_windows, and its Result commits the record untied and marked
+// (INT-D5b holds it, so that node.would_tie is decided at the Result).
+// Control: the rule before INT-D5b, a hold that commits the record at once,
+// here without the mark.
 func TestSkewCauseAfterMarkStillMarks(t *testing.T) {
 	run := func(t *testing.T) (*netobs.Observation, SkewStats) {
 		r, _ := holdRig02(t)
@@ -560,7 +590,10 @@ func TestSkewCauseAfterMarkStillMarks(t *testing.T) {
 		afterMarkSeam = func() { r.addWall(3 * time.Second) }
 		t.Cleanup(func() { afterMarkSeam = nil })
 		p.send(nodeFlow02(1))
-		p.ack(1)
+		p.taken()
+		if _, err := r.l.Result(bg, "req-1", session09(inv1, 40001, 0)); err != nil {
+			t.Fatal(err)
+		}
 		return storedObs(t, r.s)[0], r.l.SkewStats()
 	}
 	o, st := run(t)
@@ -568,7 +601,7 @@ func TestSkewCauseAfterMarkStillMarks(t *testing.T) {
 		t.Fatalf("stored %+v; window counts %v", o.Node, windows(st))
 	}
 	t.Run("control: committed without the mark", func(t *testing.T) {
-		withSeam(t, &skewTakeHeldUnmarked)
+		withSeams(t, &skewTakeHeldUnmarked, &skewDispatchNoHold)
 		if o, _ := run(t); o.Node.Skewed {
 			t.Fatal("the control marked")
 		}
@@ -873,8 +906,9 @@ func TestSkewLaterWindowAddsE(t *testing.T) {
 // nothing and commits nothing twice. The run is counted once, under the
 // cause that stands (D4's F1, D6's B1 on #748): a flow to its endpoint
 // while the cause stands, and a later record of the flow held after the
-// cause clears, are committed untied and marked, and counted no more. Control: a node that releases nothing
-// at the onset, which still holds the record after that tick.
+// cause clears, are both held, then committed untied and marked at the
+// Result (INT-D5b), and counted no more. Control: a node that releases
+// nothing at the onset, which still holds the record after that tick.
 func TestSkewOnsetReleasesHeld(t *testing.T) {
 	var st SkewStats
 	run := func(t *testing.T) (atOnset int, rel Released, got []*netobs.Observation) {
@@ -899,15 +933,14 @@ func TestSkewOnsetReleasesHeld(t *testing.T) {
 		if skewNoOnset {
 			return atOnset, Released{}, nil
 		}
-		// While the cause stands, a flow to the run's endpoint commits
-		// untied at the hold. Then the clock put right: the cause clears,
-		// and a later record of the flow, past the floor the step raised,
-		// is held by the run.
+		// While the cause stands, a flow to the run's endpoint is held. Then
+		// the clock put right: the cause clears, and a later record of the
+		// flow, past the floor the step raised, is held by the run.
 		p.send(ownFlow02(2, 40002, r.now(), false))
 		r.tickO(p, 0, 20, 2)
 		p.send(ownFlow02(3, 40001, r.now(), false))
 		p.taken()
-		if n := len(storedObs(t, r.s)); n != 2 || r.l.Stats().Hold.Held != 1 {
+		if n := len(storedObs(t, r.s)); n != 1 || r.l.Stats().Hold.Held != 2 {
 			t.Fatalf("%d stored before the Result: the later record not held: %+v", n, r.l.Stats())
 		}
 		r.pass(30 * time.Second)
@@ -917,6 +950,10 @@ func TestSkewOnsetReleasesHeld(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The flow from 40002 waits as a failed dial, and gives way untied
+		// at its wait (part (c)).
+		r.pass(HoldDialLimit + netobs.DefaultFlowIdleS*time.Second + 30*time.Second)
+		r.l.TickHold(bg)
 		return atOnset, rel, storedObs(t, r.s)
 	}
 	n, rel, got := run(t)
