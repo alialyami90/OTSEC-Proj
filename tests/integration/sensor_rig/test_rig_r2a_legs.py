@@ -29,15 +29,26 @@ own:
       stood (F3, section 1.9 item 3). The class's byte count, sampled
       throughout, never passes its quota. The node's store is a tmpfs, a
       volume the flood would take without the class's quota (control (4)).
-  (b) 8b-cut-stall: the connection killed every 5 s for 10 minutes; the
-      link stalled; every packet dropped (D4-136 item 3.2); then a peer at
-      the enrolled address that accepts TCP and never completes TLS. The
-      node serves the link again after each, and its dials stay bounded.
+  (b) 8b-cut-stall: a kill of the connection tried every 5 s for 10
+      minutes; the link stalled; every packet dropped (D4-136 item 3.2);
+      then a peer at the enrolled address that accepts TCP and never
+      completes TLS. The node serves the link again after each, and its
+      dials stay bounded. (b)'s and (h)'s dial bounds come from a back-off
+      that never resets here, since no serve function returns a ConnEnd;
+      at PR 8's head the same legs measure the reset and the redial floor,
+      which is a different thing (D5's N2 on #879).
   (c) 8c-blind: heartbeats every 10 s whose packets rise (the leg's
       control: no sensor-blind), then flat on mon0 (sensor-blind, naming
       mon0 and not mon1), then flat on both.
   (f) 8f-skew: the source's sensor_utc and its records' times 10 s ahead,
-      across 20 scheduled runs.
+      across 20 scheduled runs. The offset reaches the node: sensor-clock-
+      skew is raised at the first hello, its E within 2 s of -10 s, read
+      from status's alarms without the leg's since (the enrolment waits
+      for that hello). Its control runs first: the same source at offset
+      0 for 180 s raises none. Not exercised here: (f)'s purpose on the
+      node, the runs' ties refused under the skew (section 1.5;
+      standingLocked), since the scheduler's Dispatch and Result use the
+      intake link, which holds no runs. That half is owed at PR 8's head.
   (h) 8h-close-loop: a source that closes cleanly after every hello: the
       node's dials stay within 10 a minute. Then a source with another key
       at the enrolled address, whose every dial the dialer refuses as
@@ -58,7 +69,8 @@ Owed at PR 8's head, not run here (D1's rulings on #879, 7305809109):
 (a)'s F4 half and control (2), since on the test-built node the
 scheduler's calls take the intake link's lock, which no record crosses
 (sensorrig.go: the dialled link is a link of its own), so a zero there is
-true by construction; (g), since main's node runs one sensor
+true by construction; (f)'s tie half, the runs' ties refused under the
+skew, for the same reason; (g), since main's node runs one sensor
 (D5-sensor-node.md section 1.2), and F-027 does not close on a
 conditional leg; and control (5), the redial floor removed, since no
 serve function on main returns a sensorlink.ConnEnd, so the dialer never
@@ -74,6 +86,7 @@ failure. Evidence class: CI-Linux, simulated, under G1's label.
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -396,7 +409,8 @@ def test_8b_cut_and_stall(tmp_path, request):
         never_dials = accepts_per_minute(never)
         conds = r.absolute(since)
         closes = sorted({e.get("reason") for e in r.source.events("close")})
-    print(f"MEASURED {r.label}: {kills} kills in 600 s, {killed} connections the source saw end; the link served again after the kills, the stall and the drop: "
+    print(f"MEASURED {r.label}: {kills} kill attempts in 600 s (ss -K runs that returned 0, which it does whether or not "
+          f"it found a socket), {killed} connections the source saw end; the link served again after the kills, the stall and the drop: "
           f"{ {k: v if isinstance(v, bool) else v[0] for k, v in served.items()} }; netem's counts while on "
           f"{ {k: v[1] for k, v in served.items() if not isinstance(v, bool)} }; at most {dials_live} connections in a "
           f"minute; the source's closes {closes}; the peer that never speaks TLS: at most {never_dials} connections in a minute")
@@ -435,18 +449,61 @@ def test_8c_blind(tmp_path, request):
     finish("8c-blind", conds, r)
 
 
+SKEW_CONTROL = 180  # seconds (f)'s control at offset 0 runs: 18 ticks
+SKEW_E = re.compile(r"the estimate E is (-?[0-9.]+)(ns|us|µs|ms|s)\b")
+
+
+def skew_raised(r):
+    """sensor-clock-skew's raises in status's alarms, unfiltered: the one at
+    the first hello comes before any leg's since, since the enrolment waits
+    for that hello (D5's B2 on #879)."""
+    return [a for a in r.alarms() if a["code"] == "sensor-clock-skew"]
+
+
+def skew_estimate(a):
+    """E, in seconds, read from a sensor-clock-skew raise's detail (skew.go:
+    "the estimate E is <Go duration>, above 2s"), or None."""
+    m = SKEW_E.search(a.get("detail") or "")
+    if not m:
+        return None
+    return float(m.group(1)) * {"ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1.0}[m.group(2)]
+
+
 def test_8f_skew(tmp_path, request):
     leg(request, "8f-skew")
-    with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS,
-                           peer=("-flood-rate", "5", "-heartbeat-every", "10s", "-faults",
-                                 faults(tmp_path, clock_offset="10s"))) as r:
+    peer = ("-flood-rate", "5", "-heartbeat-every", "10s")
+    runs = rig_r2a.current_only(dnp3_udp())
+    # The control first: the same source at offset 0 raises no
+    # sensor-clock-skew, read the same way. (a) is no control: its flood
+    # queues the ticks behind its records and raises it with no offset.
+    (tmp_path / "control").mkdir()
+    with rig_r2a.Rehearsal(tmp_path / "control", runs=runs, setup=QUOTAS, peer=peer) as c:
+        c.run_for(SKEW_CONTROL)
+        control = skew_raised(c)
+        control_acks = len(c.source.events("ack"))
+    (tmp_path / "offset").mkdir()
+    with rig_r2a.Rehearsal(tmp_path / "offset", runs=runs, setup=QUOTAS,
+                           peer=peer + ("-faults", faults(tmp_path, clock_offset="10s"))) as r:
+        hello = r.source.events("hello")[0]["at"]
         since = rig_r2a.now_utc()
+        # Read at the start as well as at the end: status keeps its last
+        # 200 alarms (MaxStatusAlarms).
+        early = skew_raised(r)
         r.run_for(20 * rig_r2a.EVERY + 30)
         conds = r.absolute(since)
         codes = r.alarm_codes(since)
+        raised = list({(a["at"], a.get("detail")): a for a in early + skew_raised(r)}.values())
         acks = len(r.source.events("ack"))
-    print(f"MEASURED {r.label}: a sensor_utc offset of 10 s for {20 * rig_r2a.EVERY + 30} s; alarms raised {codes}; "
-          f"{acks} acks")
+    es = [skew_estimate(a) for a in raised]
+    print(f"MEASURED {c.label}: (f)'s control, offset 0 at 5 records a second for {SKEW_CONTROL} s: sensor-clock-skew "
+          f"raised {[(a['at'], a.get('detail')) for a in control]}; {control_acks} acks")
+    print(f"MEASURED {r.label}: a sensor_utc offset of 10 s for {20 * rig_r2a.EVERY + 30} s; the source's first hello at "
+          f"{hello}; sensor-clock-skew raised {[(a['at'], a.get('detail')) for a in raised]}, E {es} s; alarms raised "
+          f"after the hello {codes}; {acks} acks")
+    conds["(f) the control at offset 0 raised no sensor-clock-skew, its link running"] = (
+        not control and control_acks > 0, f"{len(control)} raised, {control_acks} acks")
+    conds["(f) the offset reached the node: sensor-clock-skew raised, E within 2 s of -10 s"] = (
+        bool(raised) and all(e is not None and abs(e + 10) <= 2 for e in es), f"E {es} s")
     conds["(f) the link went on under the offset"] = (acks > 0, f"{acks} acks")
     finish("8f-skew", conds, r)
 
