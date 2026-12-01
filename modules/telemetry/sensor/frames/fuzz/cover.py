@@ -38,13 +38,15 @@ def main(argv):
         name = src.replace(os.sep, "/")
         key = next((k for k in prof if name.endswith(k.split("/", 1)[-1]) or k.endswith("/" + name)), None)
         if key is None:
-            print(f"{src}: not in the profile")
+            print(f"coverage condition, {src}: not in the profile")
             ok = False
             continue
         with open(src, encoding="utf-8") as f:
             sites = [i for i, line in enumerate(f, 1) if re.search(rx, line)]
         missed = [i for i in sites if not any(a <= i <= b and n > 0 for a, b, n in prof[key])]
-        print(f"{src}: {len(sites) - len(missed)} of {len(sites)} refusal sites reached"
+        # Not "path:line"-shaped: setup-go's problem matcher would read it as
+        # a Go error and annotate the run (run 46657106200).
+        print(f"coverage condition, {src}: {len(sites) - len(missed)} of {len(sites)} refusal sites reached"
               + (f"; not reached: {', '.join(f'line {i}' for i in missed)}" if missed else ""))
         ok = ok and sites and not missed
     return 0 if ok else 1
