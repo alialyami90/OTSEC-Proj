@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -296,13 +297,16 @@ func TestGenLabelledAheadOfUnsent(t *testing.T) {
 }
 
 // A mark ends the batch the source is sending, so its labelled records go
-// ahead of the batch's records not yet sent. Until the marks are made the
-// reader takes a record a millisecond, and the records cite 8 full-size
-// frames, so the source's writes wait mid-batch; of three marks, at least
-// one finds records to move (a mark misses only when it falls between a
-// batch's last record and the next batch). Control: a fixed-rate source,
-// which has sent all it made at every mark, moves none.
+// ahead of the batch's records not yet sent: up to 255 of a 256-record
+// batch. Until the marks are made the reader takes a record a millisecond,
+// and the records cite 8 full-size frames, so the source's writes wait
+// mid-batch, at a point that differs from mark to mark; of five marks, at
+// least one moves markMoves or more (each falls in a batch's last
+// markMoves records with odds 1 in 16). Control: a fixed-rate source has
+// no backlog, and moves only what it made since its last send, fewer than
+// markMoves at each mark.
 func TestGenMarkEndsBatch(t *testing.T) {
+	const marks, markMoves = 5, 16
 	runs, _ := testRuns(t)
 	var lab []json.RawMessage
 	for _, b := range runs[2].Records { // dnp3-sa-failed-master
@@ -310,13 +314,13 @@ func TestGenMarkEndsBatch(t *testing.T) {
 			lab = append(lab, b)
 		}
 	}
-	moved := func(g *Gen, slow time.Duration) []any {
+	moved := func(g *Gen, slow time.Duration) uint64 {
 		j := newJudge(t)
 		p, addr, ev, base := genPeer(t, j, g)
 		var marked atomic.Bool
 		go func() {
-			for range 3 {
-				time.Sleep(500 * time.Millisecond)
+			for range marks {
+				time.Sleep(300 * time.Millisecond)
 				g.Mark()
 			}
 			time.Sleep(200 * time.Millisecond)
@@ -332,30 +336,23 @@ func TestGenMarkEndsBatch(t *testing.T) {
 					seen++
 				}
 			}
-			return seen >= 3
+			return seen >= marks
 		})
-		var out []any
-		for _, e := range ev.waitFor(t, "labelled-made", 3) {
-			out = append(out, e["moved_behind"])
+		var out []uint64
+		for _, e := range ev.waitFor(t, "labelled-made", marks) {
+			v, _ := e["moved_behind"].(uint64)
+			out = append(out, v)
 		}
-		if seen < 3 || len(out) != 3 {
-			t.Fatalf("%d SA failures read and %d labelled-made events, want 3 of each", seen, len(out))
+		if seen < marks || len(out) != marks {
+			t.Fatalf("%d SA failures read and %d labelled-made events, want %d of each", seen, len(out), marks)
 		}
-		return out
-	}
-	anyMoved := func(ms []any) bool {
-		for _, m := range ms {
-			if m != uint64(0) {
-				return true
-			}
-		}
-		return false
+		return slices.Max(out)
 	}
 	full := moved(&Gen{Observations: true, Frames: 8, Labelled: lab}, time.Millisecond)
 	fixed := moved(&Gen{Observations: true, Rate: 200, Labelled: lab}, 0)
-	t.Logf("MEASURED at the link's full rate, made records moved behind each mark's: %v; CONTROL at 200 a second: %v", full, fixed)
-	if !anyMoved(full) || anyMoved(fixed) {
-		t.Fatalf("moved behind the marks: full rate %v, fixed rate %v", full, fixed)
+	t.Logf("MEASURED at the link's full rate, the most made records moved behind a mark's: %d; CONTROL at 200 a second: %d", full, fixed)
+	if full < markMoves || fixed >= markMoves {
+		t.Fatalf("the most moved behind a mark: full rate %d, fixed rate %d, against %d", full, fixed, markMoves)
 	}
 }
 
