@@ -4214,7 +4214,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - D6: 7319705345 (not accepted), 7320178430, 7320221284;
      - D5: 7319835755 (not accepted), 7320136370, 7320218065.
 
-     records-auditor read `65600b49`. D1's rulings are 7319845526. Their item 1's third condition, a restored window's alert stamped 0.4, is **withdrawn**: `DetectorWindow.Alert` stamps the lowest minor that carries the alert's fields, so the condition rested on D7's own wrong premise (D7's 7320165951).
+     records-auditor read `65600b49`. D1's rulings are 7319845526. Their item 1's third condition, a restored window's alert stamped 0.4, is **withdrawn** (D1's 7320187716): `DetectorWindow.Alert` stamps the lowest minor that carries the alert's fields, so the condition rested on D7's own wrong premise (D7's 7320165951).
   3. **#887 (D5, P4-4-INT-D5b) as `5b339af6` at `03996dca`.** The reviews:
      - D4: 7317080209, 7318193931, 7321925983;
      - D3: 7318024179 (not accepted), 7320204043;
@@ -4243,20 +4243,34 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - **Q1, Q5 to Q7** (D1's 7320822731): S3b may change `internal/pipe3`, which D3 reviews; the on-disk ring moves beside S4; the `-redaction` and `-overlap` file forms; and three stacked PRs: (1) the overlap records, which is #891; (2) redaction; (3) the ring, beside S4.
      - **Q2 to Q4** (D1's 7321228210, on D2's 7320988172, D3's 7321038877 and D6's 7321212725). Redaction fails closed. A frame passes only when its payload parses as a protocol on the closed no-slot list, never by port alone. Port 102 is off the list, DNP3 function 29 is covered, and Modbus passes only public codes. The Telnet prompt is matched by containment (`pass`, `pwd`, or a `pw` token followed by `:`), with configured prompts, SEL's `PAS` command covered, and every fail-closed case. At its bounds the stage refuses new flows and never evicts a live one, and an overlong line is covered to its line end. D6's label change, its prompt union and plan §5's retrieval check are as ruled there.
      - **Residuals, owner D3, recorded under AP-33:** SNMPv3's HMAC, which can be guessed offline; an unknown prompt with echo never negotiated; and forged server data at the next server sequence after a prompt.
-  3. **The handshake payload, D3's B1 on #891** (D1's ruling 7322730915 on #891, on D3's 7322100759, D4's 7322443179, D2's 7322260062 and D6's 7322716385). Option (a): payload toward the device on a half-open entry frees the entry with no record, so the `end` reads `incomplete`. It covers a SYN carrying payload, the node's own third segment with data, and the fragmented and malformed forms on kept entries (D6). **CH-53's "a handshake carries no payload" is false** (RFC 9293 §3.10.7.3; RFC 7413). It is to be corrected in C13 0.5's approved text before 0.5's code brief (item 4.3). Three new cases, `ovl-40` to `ovl-42`, go to D6. **Nothing of it is built yet.**
-  4. **Issue #888's deadline** is the agent's join code (S4), not S3b (D1's correction on #888).
+  3. **The handshake payload, D3's B1 on #891** (D1's ruling 7322730915 on #891, on D3's 7322100759, D4's 7322443179, D2's 7322260062 and D6's 7322716385). With D1's correction on #891:
+     - **Option (a), on a half-open entry:** payload toward the device after the relay's SYN-ACK and before the node's ACK, whole or fragmented, frees the entry and writes no record, so the `end` reads `incomplete`. So does the node's own third segment with data (D2). A SYN carrying payload, TFO included, makes no entry.
+     - **On a kept entry** (D6's 7322716385 §2): a fragmented or malformed frame, a SYN carrying payload included, is a *late frame*. It writes the flagged record at that frame's time, and then the entry is freed. Without this, a kept entry with no held SYN, after an RST, would free on a fragmented substitute and write nothing.
+     - **CH-53's "a handshake carries no payload" is false** (RFC 9293 §3.10.7.3; RFC 7413). It is replaced by D4's wording in 7322443179, which also names the half-open triggers of a fragment or a malformed header on the key and between its two addresses, together with the two points above. It goes in as a correction to C13 0.5's approved text (item 4.3), **before #891's B1 is built** (item 5).
+     - **Tests.** D4 builds D6's 11 attack legs, the one-fragment legs and the 3 twins, each with its mutant. D4 also builds `FuzzOverlap`'s five additions in its own `overlap_test.go`: D3's liveness check, a frame order the fuzzer chooses, an oracle written from CH-53, a seed per leg, and coverage by state and event. D6 writes `ovl-40` to `ovl-42`, with D4 accepting the labels. No HR-24 label changes.
+     - **Nothing of it is built yet.**
+  5. **D2's two FTP points on Q2** (7320988172), ruled into part (2). An `ACCT` line's argument has no slot name, so its frames are covered as `slot-not-placed` and counted. After `AUTH` and a `234` reply, the rest of the flow is covered, because it is TLS. Both fail closed, and D6's part (2) cases include them.
+  4. **Issue #888's deadline** is the agent's join code (S4), not S3b (D1's correction 7319621530 on #888). **Issue #888 is closed:** S3b's brief and C13 0.5 carry its ruling.
 - **4. Open items.**
   1. **#891 (S3b part 1) stays open at `22566c2d`.** B2, B3 and N1 are fixed; B1 is ruled and not built. Its re-review waits for B1's build, so that one round covers both.
   2. **Redaction (S3b part 2) is not started.** No code was written.
-  3. **Owner D4: CH-53's correction** (item 3.3), and C13 0.5's code brief: the 0.5 reader and writer, C4 0.7, D5's three status lines, and D7's §7.1 row and C6 pair entry.
-  4. **Owner D3: the AP-33 residuals** of item 3.2. Also, recorded on #887 with no change asked: a `Result` that arrives on a new live connection before its hello, after a long outage, is unmarked. That is the loud side, and `sensor-unreachable` is already raised.
-  5. **Owner D6: #891's three new cases, `ovl-40` to `ovl-42`,** with D4 accepting the labels. D3's N2 and N3 on #891 are recorded: encapsulated frames the stage cannot read go uncounted, a CH-53 gap; and about 34 frames/s holds the overlap table full.
+  3. **C13 text and 0.5's code:**
+     - **Owner D4, approved by D1, before #891's B1 is built:** CH-53's correction (item 3.3).
+     - **Owner D4, before part (2)'s code merges:** C13 §3.2's `slot-not-placed`. It reads "the TCP payload that would hold a slot", but under Q2 (item 3.2) it also covers UDP payloads, non-TCP/UDP payloads, non-first fragments, GRE, ICMP errors, and every payload on an unlisted port (D3's 7321038877, D6's 7321212725). The node's check (`citation.go`) does not limit it to TCP, so the change is text only. D6's `tests/contract` rows follow it.
+     - **Owner D4:** C13 0.5's code brief (the 0.5 reader and writer, and C4 0.7). **Owner D5:** the three status lines. **Owner D7,** in its first change after 0.5's code merges and before any release (0.5 §1.4): the §7.1 row; the C6 pair entry; the reader node moving to the 0.5 merge (0.5 §1.2); and the rule that the first release is at or above that merge (0.5 §2.3).
+  4. **Owner D3: the AP-33 residuals** of item 3.2. Also recorded from #887, with no change asked (D3's 7320204043 and 7318024179):
+     - a `Result` that arrives on a new live connection before its hello, after a long outage, is unmarked. That is the loud side, and `sensor-unreachable` is already raised;
+     - a held run's deadline runs on the node's wall clock, so an attacker who steps that clock back again and again while a `Result` times out can hold the run indefinitely. The records are delayed, never suppressed.
+  5. **Owner D6:**
+     - #891's three new cases, `ovl-40` to `ovl-42`, with D4 accepting the labels;
+     - part (2)'s work under 7321228210: narrowing `secret-http-lost-segment`'s label, with D4 accepting it; restating plan §5's retrieval check; and the new `secret-*` cases, which continue G1's numbering and include the moved-`TPORT` Telnet leg and item 3.5's FTP cases.
+  8. **Owner D4, with D3, tracked under HR-24: encapsulated frames the frame stage cannot read** (D3's N2 on #891, 7322100759). A third VLAN tag, a lone `0x9100` tag, MPLS, PPPoE, and IP-in-IP, GRE or UDP tunnels are read by the engine as TCP, but the stage neither counts nor marks them: a CH-53 gap. D4 first confirms Zeek 9.0.1's decapsulation defaults in the pinned tarball. The outcome is then settled in comments before S4's brief: a fix, or a ruling that drops it. HR-24 closes only on a measured fix (D4-95, D4-98). D3's N3 is recorded: about 34 frames/s holds the overlap table full.
   6. **D1's slip:** D4's review of #892 was started a moment before the previous D4 agent's completion notice arrived. That agent had already handed back with nothing running, so two D4 instances overlapped only for that moment.
-  7. **Still open:** D4-145 items 4.1 to 4.12, with item 4.1 to be measured as item 2.4 says, and the earlier items D4-145 item 4.14 lists.
+  7. **Still open:** D4-145 items 4.1 to 4.4 and 4.6 to 4.10, with item 4.1 to be measured as item 2.4 says, and the earlier items D4-145 item 4.14 lists. D4-145 item 4.5 closes: its `direction` and Q-18 bullets are carried by 0.5 (7320239149), and its other two move to the threads of item 5.5 here. D4-145 item 4.11 is a recorded limit, and item 4.12 is dropped.
 - **5. Next, in order, when the owner resumes the work:**
   1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
-  2. #891: D4 builds B1 under item 3.3; then D3, D6 and D2 re-review; then the merge.
-  3. CH-53's correction (records), then C13 0.5's code brief (D4, with D5's status lines).
+  2. CH-53's correction (records, item 4.3), approved before B1 is built.
+  3. #891: D4 builds B1 and its tests under item 3.3, and D6 adds `ovl-40` to `ovl-42`; then D3, D6 and D2 re-review; then the merge. Then C13 0.5's code brief (D4, with D5's status lines), and §3.2's `slot-not-placed` correction (item 4.3).
   4. S3b part (2), redaction (D4, stacked on #891), under item 3.2.
   5. S4's brief, after the comment threads on HR-23's mapping cause, `why: budget`'s condition and the first-sight mechanism. Then S5, then S6a and S6b.
   6. HR-24 stage 2 part 5 (D6).

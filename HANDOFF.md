@@ -29,7 +29,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 **CHECKPOINT (D1), 2026-12-01, PAUSED at the owner's word (D4-146).** The owner said: "Merge prs after review then pause and update handoff.md". No agent is running.
 - **Merged since D4-145:** #889 (D4-145), #890 (C13 0.5 and C4 0.7, approved), #887 (INT-D5b) and #892 (R2a's flood-race fix; D4-146 item 2).
 - **Open PRs** (the order to resume is D4-146 item 5, where HR25-B3 comes first):
-  1. **#891 (S3b part 1, the overlap records, D4) at `22566c2d`.** B2, B3 and N1 are fixed. D3's B1, the handshake payload, is ruled (D4-146 item 3.3) and not built. On resume: D4 builds B1, D6 adds `ovl-40` to `ovl-42`, and D3, D6 and D2 re-review.
+  1. **#891 (S3b part 1, the overlap records, D4) at `22566c2d`.** B2, B3 and N1 are fixed. D3's B1, the handshake payload, is ruled (D4-146 item 3.3) and not built. On resume: CH-53's correction is approved first; then D4 builds B1 and its tests, including `FuzzOverlap`'s five additions, and D6 adds `ovl-40` to `ovl-42` (D4-146 items 3.3 and 5); then D3, D6 and D2 re-review.
   2. **#823 (HR25-B3)** waits on the owner (owner item 27).
 - **Not started:** S3b part (2), redaction, under D4-146 item 3.2; CH-53's correction and C13 0.5's code brief (D4-146 item 4.3).
 - **Resume with D4-146 item 5, in order.** Open items: D4-146 item 4, with the earlier items it lists. Owner items 1, 18, 20, 21 and 27 stand.
