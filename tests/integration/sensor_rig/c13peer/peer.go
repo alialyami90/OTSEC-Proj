@@ -605,14 +605,15 @@ func (s *session) serve() string {
 	}
 	for {
 		// At most a batch at a time, so the node's acks are read while
-		// the made records flow (gen.go).
-		for sent := 0; next <= s.r.newest() && sent < 256; next, sent = next+1, sent+1 {
+		// the made records flow (gen.go). A mark ends the batch, so its
+		// labelled records are made at next and sent next.
+		for sent := 0; next <= s.r.newest() && sent < 256 && !s.r.gen.pending(); next, sent = next+1, sent+1 {
 			if err := s.record(next); err != nil {
 				return ""
 			}
 		}
 		if g := s.r.gen; g != nil {
-			g.extend(time.Now(), next > s.r.newest())
+			g.extend(time.Now(), next, next > s.r.newest())
 		}
 		if next <= s.r.newest() {
 			// More to send: read every frame the node has sent, and a
