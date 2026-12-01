@@ -104,6 +104,62 @@ def sysctl(ns, key, value):
         f.write(str(value))
 
 
+# Forwarding and reverse-path filtering, pinned in every namespace the rig
+# makes (D4-142 item 4.8; D6's 7298345706). A new namespace does not start
+# at the kernel's defaults: with net.core.devconf_inherit_init_net at 0, its
+# IPv4 conf/all and conf/default are copied from the runner's own, so
+# ip_forward and rp_filter would be whatever the runner has (a runner with
+# Docker forwards). Strict reverse-path filtering holds for every flow the
+# rig makes, since each namespace has one route for each subnet it reaches.
+FORWARDING, RP_FILTER = 0, 1
+
+
+def _conf_dir(ns):
+    with in_ns(ns):
+        return sorted(os.listdir("/proc/sys/net/ipv4/conf"))
+
+
+def pin_forwarding(ns):
+    """ip_forward and every conf entry's forwarding and rp_filter in ns, set
+    to FORWARDING and RP_FILTER: all, default, lo and each interface there
+    now. Call it again after adding an interface."""
+    sysctl(ns, "net.ipv4.ip_forward", FORWARDING)
+    for conf in _conf_dir(ns):
+        sysctl(ns, f"net.ipv4.conf.{conf}.forwarding", FORWARDING)
+        sysctl(ns, f"net.ipv4.conf.{conf}.rp_filter", RP_FILTER)
+
+
+def forwarding_state(ns=None):
+    """{key: value} of ip_forward and of every conf entry's forwarding and
+    rp_filter, read in ns, or in this thread's namespace with None."""
+    def read():
+        def get(key):
+            with open("/proc/sys/" + key.replace(".", "/")) as f:
+                return int(f.read())
+        out = {"net.ipv4.ip_forward": get("net.ipv4.ip_forward")}
+        for conf in sorted(os.listdir("/proc/sys/net/ipv4/conf")):
+            for k in ("forwarding", "rp_filter"):
+                out[f"net.ipv4.conf.{conf}.{k}"] = get(f"net.ipv4.conf.{conf}.{k}")
+        return out
+    if ns is None:
+        return read()
+    with in_ns(ns):
+        return read()
+
+
+def forwarding_problems(state):
+    """Each value of state, a forwarding_state(), that is not its pin."""
+    return [f"{k} is {v}, not {RP_FILTER if k.endswith('rp_filter') else FORWARDING}"
+            for k, v in sorted(state.items()) if v != (RP_FILTER if k.endswith("rp_filter") else FORWARDING)]
+
+
+def check_forwarding(*namespaces):
+    """Raises, naming each value, when a namespace is not at its pins."""
+    bad = [f"{ns}: {p}" for ns in namespaces for p in forwarding_problems(forwarding_state(ns))]
+    if bad:
+        raise RuntimeError("a namespace is not at the rig's forwarding pins: " + "; ".join(bad))
+
+
 def packet_socket(ns, ifname, bypass=False):
     """A raw packet socket on the interface, opened in the namespace. With
     bypass, its sends skip the queueing layer (PACKET_QDISC_BYPASS), and so
@@ -215,6 +271,8 @@ class Rig:
     def _make(self):
         sh("ip", "netns", "add", self.rig_ns)
         sh("ip", "netns", "add", self.sensor_ns)
+        for ns in (self.rig_ns, self.sensor_ns):
+            pin_forwarding(ns)  # before the pairs, so each takes conf/default's pins
         # Set before the pair exists, so each end starts with the setting.
         every = self.noisy == {m for _, m in self.pairs}
         for ns, off in ((self.rig_ns, 1), (self.sensor_ns, 0 if every else 1)):
@@ -233,6 +291,9 @@ class Rig:
                 sh("ip", "-n", self.sensor_ns, "addr", "add", MON_TEST_ADDR if mon == MON else MON_B_TEST_ADDR, "dev", mon)
             else:
                 sh("ip", "-n", self.sensor_ns, "link", "set", mon, "arp", "off", "promisc", "on")
+        for ns in (self.rig_ns, self.sensor_ns):
+            pin_forwarding(ns)
+        check_forwarding(self.rig_ns, self.sensor_ns)
         return self
 
     def up(self):

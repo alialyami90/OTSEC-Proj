@@ -1,0 +1,13 @@
+diff --git a/platform/store/commit.go b/platform/store/commit.go
+index c370da03..6c5e4145 100644
+--- a/platform/store/commit.go
++++ b/platform/store/commit.go
+@@ -131,7 +131,7 @@ func (d *DB) CommitBatch(ctx context.Context, stream c5.StreamID, recs []c5.Reco
+ 		if err != nil {
+ 			return err
+ 		}
+-		if q, ok := d.quotas[class]; ok && used+add > q.Bytes {
++		if q, ok := d.quotas[class]; ok && used+add > q.Bytes && class != c5.ClassNetworkObservation { // R2a's control (4)
+ 			refusal = codeErr(c5.CodeQuotaReached, nil, "class %s: %d of %d bytes used, batch needs %d", class, used, q.Bytes, add)
+ 			if !d.full[class] {
+ 				d.full[class] = true
