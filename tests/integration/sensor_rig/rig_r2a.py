@@ -370,20 +370,30 @@ class Rehearsal:
             print(f"rig: the audit database was not read: {e}")
             return []
 
-    def class_bytes(self, cls="network-observation"):
-        """The bytes the node's store counts for cls in the network
-        database (its class_bytes row, the count the quota check reads),
-        read read-only while the node runs; None when it can't be read."""
+    def _network_one(self, query, args):
+        """query's first value in the node's network database, read
+        read-only while the node runs; None when it can't be read."""
         path = os.path.join(self.slice.layout["store_dir"], "network.db")
         try:
             db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
             try:
-                row = db.execute("SELECT bytes FROM class_bytes WHERE class = ?", (cls,)).fetchone()
+                row = db.execute(query, args).fetchone()
                 return row[0] if row else 0
             finally:
                 db.close()
         except sqlite3.Error:
             return None
+
+    def class_bytes(self, cls="network-observation"):
+        """The bytes the node's store counts for cls in the network
+        database: its class_bytes row, the count the quota check reads."""
+        return self._network_one("SELECT bytes FROM class_bytes WHERE class = ?", (cls,))
+
+    def network_events(self, like, newest=2000):
+        """How many of the network database's newest events hold the SQL
+        LIKE pattern like."""
+        return self._network_one("SELECT COUNT(*) FROM (SELECT event FROM events ORDER BY id DESC LIMIT ?) "
+                                 "WHERE event LIKE ?", (newest, like))
 
     def node_link(self):
         """The node's TCP states toward the source's address and port, read

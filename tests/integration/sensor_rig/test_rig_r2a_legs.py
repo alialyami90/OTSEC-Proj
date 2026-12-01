@@ -85,10 +85,16 @@ REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 # is above the floor C + S for one 60 s schedule and outage_hours 1:
 # 491,520 + 200,704 bytes (sensorceiling.go, PlatformFloor).
 QUOTAS = ("-quota", "platform=2097152,audit=4194304")
-# 8 MiB: at 32 and 64 MiB the class never filled in 600 s (jobs
-# 142500975609 and 142512428622): the node prunes it back to 0.8 of its
-# quota at each Tick, and the flood adds less than a fifth of 32 MiB a minute.
-OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(8 << 20)))
+# 16 MiB. The node prunes the class back to 0.8 of its quota at each Tick
+# (60 s), so the class fills only when the flood adds more than a fifth of
+# the quota a minute: at 32 and 64 MiB it never filled in 600 s (jobs
+# 142500975609 and 142512428622). At 8 MiB it filled in 105 s, about 5 MB a
+# minute (job 142526034120), and in one run of three the case's alert never
+# came (job 142526033939): inferred, its records dropped as class-full, since
+# the fifth left after a prune, 1.7 MB, lasts about 20 s at that rate. A
+# fifth of 16 MiB lasts about 40 s; ClassSampler shows whether the case was
+# stored.
+OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(16 << 20)))
 PRUNE_TARGET = 0.8  # Runtime's PruneTarget: the class is pruned back to this share of its quota
 # (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
 # observation class's quota check is removed (control (4)), and that the
@@ -99,10 +105,14 @@ FILL_LIMIT = 600  # seconds the flood is given to fill the class
 
 class ClassSampler:
     """Samples the observation class's byte count every half second while
-    a leg runs (Rehearsal.class_bytes): its largest value and each minute's."""
+    a leg runs (Rehearsal.class_bytes): its largest value and each minute's.
+    Once watch is set (at the mark), it also notes when a record of kind
+    function, which only the labelled case has, is first among the network
+    database's newest events (case_at, monotonic)."""
 
     def __init__(self, r):
         self.r, self.samples, self.stop = r, [], threading.Event()
+        self.watch, self.case_at = threading.Event(), None
         self.t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
@@ -111,6 +121,8 @@ class ClassSampler:
             n = self.r.class_bytes()
             if n is not None:
                 self.samples.append((time.monotonic() - t0, n))
+            if self.watch.is_set() and self.case_at is None and self.r.network_events('%"kind":"function"%'):
+                self.case_at = time.monotonic()
 
     def __enter__(self):
         self.t.start()
@@ -193,13 +205,15 @@ def test_8a_flood(tmp_path, request):
                                and m["hd"].get("class") == "network-observation"]
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
-        pruned = None
+        pruned = marked = None
         if full:
             # A full class drops records (class-full) until the next Tick's
             # prune; the case is sent once the class is back at its target.
             at_target = lambda n: n is not None and n <= PRUNE_TARGET * OBS_QUOTA
             back = r.run_until(lambda: at_target(r.class_bytes()), 75)
             pruned = time.monotonic() - start - fill if back else None
+            marked = time.monotonic()
+            sampler.watch.set()
             r.source.send("mark")
             r.run_for(fill)
         # A class that never filled has no middle: no case is sent, and the
@@ -231,6 +245,7 @@ def test_8a_flood(tmp_path, request):
                                 capture_output=True, text=True).stdout.split()[-2:]
         sampler.__exit__()
         most, minutes = sampler.most(), sampler.minutes()
+        stored = round(sampler.case_at - marked, 1) if sampler.case_at and marked else None
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
           f"(store.network-full {full}, forwarded {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
           f"records made; highest ack seq {max((e.get('seq', 0) for e in acks), default=0)}; detector took "
@@ -240,7 +255,8 @@ def test_8a_flood(tmp_path, request):
           f"{len(lag)} times, before the alert: {bool(lag_before)}; health types forwarded {htypes}; status alarms {codes}; "
           f"the network database's files {dbs}; the class's byte count at most {most} in {len(sampler.samples)} samples, "
           f"each minute's most {minutes}; the class back at its prune target and the case marked "
-          f"{pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within 75 s)")
+          f"{pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within 75 s); the case's function "
+          f"record first in the network database {stored} s after the mark (None: never seen there)")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
@@ -365,7 +381,7 @@ def test_8h_close_loop(tmp_path, request):
         conds = r.absolute(since)
     gaps = [round(b - a, 1) for a, b in zip(ts, ts[1:])]
     print(f"MEASURED {r.label}: {len(ts)} connections in about 300 s, at most {busiest} in a minute; the gaps between "
-          f"them {gaps} s; then {other_dials} dials to a source with another key, and sensor.link_refused records "
+          f"them {gaps[:40]}{' ...' if len(gaps) > 40 else ''} s; then {other_dials} dials to a source with another key, and sensor.link_refused records "
           f"{[(a.get('reason_code'), (a.get('sensor') or {}).get('count')) for a in refused]}")
     conds["(h) the dials stay within 10 a minute"] = (0 < busiest <= 10, f"{busiest} in the busiest minute")
     conds["(h) another key's dials refused as peer_key, more than once"] = (
