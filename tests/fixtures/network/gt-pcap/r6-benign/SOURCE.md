@@ -9,7 +9,7 @@
 
 ## The network
 
-One asset table: the DNP3 set's hosts (O1, O2, M1 to M5; `../SOURCE.md`) and part 1's R1 (192.0.2.40, a relay: Telnet 23, HTTP 80), S1 (192.0.2.42, an SNMP agent), Q1 (192.0.2.43, a Modbus/TCP server on 502) and W1 (192.0.2.60, an engineering workstation). H2 (192.0.2.62) is in no asset table: a talker that only vendor-neutral coverage would see. 192.0.2.5 is the platform's node. **`authorized_writers` for Q1** (set by a person, never learned; D4's baseline note §2.3): (W1, Q1, write) and (W1, Q1, control). For O1 and O2, `dnp3-cases.json`'s.
+One asset table: the DNP3 set's hosts (O1, O2, M1 to M5; `../SOURCE.md`) and part 1's R1 (192.0.2.40, a relay: Telnet 23, HTTP 80), S1 (192.0.2.42, an SNMP agent), Q1 (192.0.2.43, a generic Modbus/TCP server on 502; only `../r6-pairs/`'s 7Dh cases have it answer as a SEL-751 would) and W1 (192.0.2.60, an engineering workstation). H2 (192.0.2.62) is in no asset table: a talker that only vendor-neutral coverage would see. 192.0.2.5 is the platform's node. **`authorized_writers` for Q1** (set by a person, never learned; D4's baseline note §2.3): (W1, Q1, write) and (W1, Q1, control). For O1 and O2, `dnp3-cases.json`'s.
 
 ## What each series holds
 
@@ -20,7 +20,9 @@ One asset table: the DNP3 set's hosts (O1, O2, M1 to M5; `../SOURCE.md`) and par
 | H2 to Q1:502, one connection | Function 4 | 60 s |
 | W1 to R1:80, a new connection each time | `GET /status` and R1's page with its `Server` header: plain HTTP, no credential | 600 s |
 | The node to R1:23, a new connection each time | The platform's own Telnet session as C2 runs it, as part 1's `telnet-own-run`: `QUI`, `ID`, `ACC`, the password, `SER 8`, `QUI` | 900 s |
-| The node to S1:161, a new source port each run | The platform's own SNMPv3 run: a GetRequest at authPriv and its response, as part 1's `snmp-v3-authpriv` | 300 s |
+| The node to S1:161, a new source port each run | The platform's own SNMPv3 run: a GetRequest at authPriv and its response, as part 1's `snmp-v3-authpriv`, with S1's engine time advancing with the clock (below) | 300 s |
+
+**S1's engine time** (D2's N1 on #862; RFC 3414 §2.2.2, §3.2 step 7). S1 keeps boots 7, and its `msgAuthoritativeEngineTime` is 123,456 at the capture clock's origin, 2025-11-07T20:00:00Z, where part 1's SNMPv3 captures lie, and one more each second after it, in the request and in the response alike. So no run is outside the 150 s time window, and each run's `encrypted` row gives the agent's time in its response. The 12 authentication-parameter octets (`A5`) in every message are a placeholder, not an HMAC.
 
 Each period has seeded jitter. **The seed varies only what varies on a real network** (plan §3): the jitter, the order of W1's two reads, and every TCP and UDP source port. The two series have the same talkers, functions and session counts.
 
@@ -35,8 +37,12 @@ Each period has seeded jitter. **The seed varies only what varies on a real netw
 
 Every row as part 1's are read (`kinds_tshark.py`), each against the conversation that holds its first frame; for a `case` row, that every frame of the session lies in its `window`. The controls: an own session's window called `none`; W1's function 16 called 15; a password slot dropped. `test_kinds_more.py` checks, without tshark, that the training series holds every pair, service and function the held-out one uses (plan §3), that each series lies in its DNP3 series' window, and that the held-out one is the later.
 
-## `inference`, and points for D4 and D2
+## `inference`, and D4's and D2's answers
 
-- **D4:** whether the node's records of its own sessions are the four Telnet and twelve SNMPv3 `case` rows as written, and whether HR-24's `own-session-mismatch` judges these sessions: their C2 results' counts are R3's to give, from HR-24's model (`hr24/`), and are not in these labels.
-- **D4:** R6.2's pass value is zero alerts on the held-out pair; the false-positive rate's denominator is the held-out flows of both captures.
-- **D2:** Q1's Modbus/TCP server, W1's writes (function 6 to register 10, function 16 to registers 20 and 21) and H2's function 4 are this builder's; no device's register map is used.
+**D4's answers** (D4 on #862, 7297010741):
+
+- The four Telnet and twelve SNMPv3 `case` rows per series are the node's records, as written.
+- `own-session-mismatch` (HR-24) judges these sessions too. R3 gives each C2 result the counts the captured session shows, from HR-24's model (`hr24/`), so it raises nothing. Any alert on the held-out pair counts as a false positive.
+- R6.2's pass value is zero alerts. The false-positive rate's denominator is the held-out flows of `dnp3-heldout` and `r6-benign-heldout` together: confirmed.
+
+**D2's answer** (D2 on #862, 7296854552): Q1's register use (functions 6 to register 10, 16 to registers 20 and 21, 4 from H2) is the builder's, and no device's register map is used. That is fine for a generic Modbus/TCP server, which Q1 is here. Only `../r6-pairs/`'s 7Dh cases tie Q1 to a SEL-751.

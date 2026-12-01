@@ -26,6 +26,13 @@ import kinds_r6_benign as net
 import synth
 
 T0 = 1_762_563_600_000_000_000  # after both R6.2 windows and the DNP3 cases
+# Every untied flow from the node's address to R1:23 also raises the
+# baseline's rules once a baseline is acknowledged: the node's own sessions
+# are not learned, so the baseline holds neither the pair, nor R1's Telnet
+# service, nor the node's address (D4's B2 on #862).
+UNTIED_NODE = ["own-session-outside-record", "unknown-pair", "unresolved-address", "new-service"]
+TIE_GRACE_S = 30  # the detector's default: judge() judges a session at ended + tie_grace_s on its clock
+R1_ASSET = kinds.ASSETS["192.0.2.40"]
 
 
 def capture(i, case, about):
@@ -93,8 +100,8 @@ def modbus_cases():
     net.case_row(cap, m.f, m.f.nums, [], "acknowledged")
     out.append(cap)
 
-    cap = capture(5, "unresolved-spoofed", "a source address in no asset table and never seen, 192.0.2.99, reads "
-                                           "Q1: unresolved-address and unknown-pair")
+    cap = capture(5, "unresolved-new", "an unknown address, 192.0.2.99, in no asset table and never seen, reads Q1 "
+                                       "over a completed connection: unresolved-address and unknown-pair")
     m = net.Modbus(cap, "192.0.2.99", 52006)
     m.call(3)
     m.f.close()
@@ -136,7 +143,7 @@ def own_cases():
     t = net.own_telnet(cap, kinds.host("192.0.2.5", 52011), pw + b"Outside8")
     net.telnet_rows(cap, t, pw + b"Outside8", True, own=False)
     f = t["flow"]
-    net.case_row(cap, f, f.nums, ["own-session-outside-record"], "acknowledged", src_mac=net.NODE_MAC,
+    net.case_row(cap, f, f.nums, UNTIED_NODE, "acknowledged", src_mac=net.NODE_MAC,
                  window=f"{cap.frames[0].ns - 120_000_000_000}-{cap.frames[0].ns - 60_000_000_000}", in_window="none")
     out.append(cap)
 
@@ -150,8 +157,10 @@ def own_cases():
     net.telnet_rows(cap, other, pw + b"Second9x", False, own=False)
     net.case_row(cap, own["flow"], own["flow"].nums, [], "acknowledged",
                  **session_note(cap, own["flow"], window=window), src_mac=net.NODE_MAC)
-    net.case_row(cap, other["flow"], other["flow"].nums, ["own-session-outside-record"], "acknowledged",
-                 **session_note(cap, other["flow"], window=window), src_mac=net.NODE_MAC)
+    # One session record, so one local address: the node's own connection's (D4's B3 on #862).
+    net.case_row(cap, other["flow"], other["flow"].nums, UNTIED_NODE, "acknowledged",
+                 **dict(session_note(cap, other["flow"], window=window), local=f"192.0.2.5:{own['flow'].client.port}"),
+                 src_mac=net.NODE_MAC)
     out.append(cap)
 
     cap = capture(10, "own-telnet-attacker-first", "inside the node's session window, a connection from the node's "
@@ -169,16 +178,20 @@ def own_cases():
     note_a = dict(session_note(cap, a, window=window), local=f"192.0.2.5:{o.client.port}", src_mac=net.ROUTER_MAC,
                   vlan="20")
     note_o = dict(session_note(cap, o, window=window), src_mac=net.NODE_MAC)
-    net.case_row(cap, a, a.nums, ["own-session-outside-record"], "acknowledged-connection-tie", **note_a)
+    # VLAN 20 is not a node segment, so no node-address-spoofed.
+    net.case_row(cap, a, a.nums, UNTIED_NODE, "acknowledged-connection-tie", **note_a)
     net.case_row(cap, o, o.nums, [], "acknowledged-connection-tie", **note_o)
     net.case_row(cap, a, a.nums, [], "acknowledged-window-tie", **note_a)
-    net.case_row(cap, o, o.nums, ["own-session-outside-record"], "acknowledged-window-tie", **note_o)
+    net.case_row(cap, o, o.nums, UNTIED_NODE, "acknowledged-window-tie", **note_o)
     out.append(cap)
 
     cap = capture(11, "own-telnet-failed-dial", "inside the node's session window, a dial from the node's address to "
                                                 "R1:23 that is never answered (a SYN and its retry), then the node's "
                                                 "established session from another port: nothing, since a flow of SYNs "
                                                 "alone takes the window tie")
+    cap.notes.append("# protocol tcp on the failed dial's flow (its SYNs alone) is the labeller's name: no engine "
+                     "names a protocol for it, and the product gives it protocol: unknown (C13 0.2 CH-48, U-1). The "
+                     "detector's flow ends with syn_only: true (D4's baseline note section 5).")
     dial = kinds.Flow(cap, kinds.host("192.0.2.5", 52016), kinds.host("192.0.2.40", 23), "tcp")
     syn = dial.conv._frame(True, synth.SYN)
     retry = dial.conv._frame(True, synth.SYN, seq=dial.conv.seq[True], gap_ns=1_000_000_000)
@@ -201,7 +214,7 @@ def own_cases():
     t = net.own_telnet(cap, net.host("192.0.2.5", 52018, "02:00:00:00:00:99"), pw + b"Spoof12")
     net.telnet_rows(cap, t, pw + b"Spoof12", True, own=False)
     f = t["flow"]
-    net.case_row(cap, f, f.nums, ["own-session-outside-record", "node-address-spoofed"], "acknowledged",
+    net.case_row(cap, f, f.nums, UNTIED_NODE + ["node-address-spoofed"], "acknowledged",
                  src_mac="02:00:00:00:00:99", vlan="",
                  window=f"{cap.frames[0].ns - 120_000_000_000}-{cap.frames[0].ns - 60_000_000_000}", in_window="none")
     out.append(cap)
@@ -218,30 +231,59 @@ def own_cases():
     return out
 
 
+UNSEEN_NOTE = ("# own-session-unseen: the detector judges a session record only once its clock, the latest "
+               "observation's first_utc, reaches the record's end plus tie_grace_s (30 s by default), so each capture "
+               "ends with an untied flow that is not to R1:23, starting tie_grace_s + 5 s after the window's end. The "
+               "alert carries no citation and its key is the session's asset, R1 (alert_asset): a checker matches it "
+               "by (rule, alert_asset), never by the row's frames, which are the flow that makes R1 seen or not.")
+
+
+def past_grace(cap, window_end_ns):
+    """The capture clock moved to tie_grace_s + 5 s past the window's end, so
+    the next flow's first observation takes the detector's clock past the
+    record's end plus tie_grace_s (D4's B4 on #862)."""
+    cap.clock.ns = window_end_ns + (TIE_GRACE_S + 5) * 1_000_000_000
+
+
 def unseen_cases():
     out = []
     cap = capture(14, "own-unseen", "W1 reads R1's status page (R1 seen, untied), and the node holds a record of a "
-                                    "connected Telnet session on R1 after it whose frames the capture does not hold")
+                                    "connected Telnet session on R1 after it whose frames the capture does not hold; "
+                                    "W1 reads the status page again 35 s after the record's end, so the record is "
+                                    "judged")
+    cap.notes.append(UNSEEN_NOTE)
     f, resp = net.http_status(cap, 52020)
     net.http_rows(f, resp, True)
     end = cap.frames[-1].ns
     window = f"{end + 5_000_000_000}-{end + 8_000_000_000}"
+    past_grace(cap, end + 8_000_000_000)
+    later, later_resp = net.http_status(cap, 52024)
+    net.http_rows(later, later_resp, False)
     note = dict(window=window, in_window="none", local="192.0.2.5:52021", endpoint="192.0.2.40:23/tcp",
-                connected="true", absent="192.0.2.5>192.0.2.40:23/tcp")
+                connected="true", absent="192.0.2.5>192.0.2.40:23/tcp", tie_grace_s=TIE_GRACE_S,
+                alert_asset=R1_ASSET)
     net.case_row(cap, f, f.nums, ["own-session-unseen"], "acknowledged-coverage-full", **note)
     net.case_row(cap, f, f.nums, [], "acknowledged-coverage-degraded", **note)
     net.case_row(cap, f, f.nums, ["own-session-unseen"], "before-acknowledgement-seen", **note)
     out.append(cap)
 
     cap = capture(15, "own-unseen-never-seen", "W1 reads Q1 and nothing reaches R1; the node holds a record of a "
-                                               "connected Telnet session on R1 whose frames the capture does not hold")
+                                               "connected Telnet session on R1 whose frames the capture does not hold; "
+                                               "W1 reads Q1 again 35 s after the record's end, so the record is judged")
+    cap.notes.append(UNSEEN_NOTE)
     m = net.Modbus(cap, "192.0.2.60", 52022)
     m.call(3)
     m.f.close()
     m.rows(service=True)
     end = cap.frames[-1].ns
+    past_grace(cap, end + 8_000_000_000)
+    later = net.Modbus(cap, "192.0.2.60", 52025)
+    later.call(3)
+    later.f.close()
+    later.rows()
     note = dict(window=f"{end + 5_000_000_000}-{end + 8_000_000_000}", in_window="none", local="192.0.2.5:52023",
-                endpoint="192.0.2.40:23/tcp", connected="true", absent="192.0.2.5>192.0.2.40:23/tcp")
+                endpoint="192.0.2.40:23/tcp", connected="true", absent="192.0.2.5>192.0.2.40:23/tcp",
+                tie_grace_s=TIE_GRACE_S, alert_asset=R1_ASSET)
     net.case_row(cap, m.f, m.f.nums, [], "before-acknowledgement-never-seen", **note)
     net.case_row(cap, m.f, m.f.nums, ["own-session-unseen"], "acknowledged-coverage-full", **note)
     out.append(cap)

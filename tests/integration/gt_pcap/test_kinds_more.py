@@ -269,3 +269,68 @@ def test_r6_pairs_and_the_dnp3_cases_hold_a_sample_of_every_rule_but_hr24s():
     assert here >= {"unauthorized-write", "new-function", "new-service", "unknown-pair", "unresolved-address",
                     "own-session-outside-record", "node-address-spoofed", "own-session-unseen"}
     assert any(r["rules"] == "" for r in rows) and all(r["context"] for r in rows)
+
+
+def test_r6_pairs_fix_round_on_862():
+    """D2's B1 and D4's B1 to B4 on #862: 7Dh is built to S22 Table E.30
+    with control word 0x0000; every untied flow from the node's address to
+    R1:23 lists the baseline's rules too; one session record has one local
+    address; and each own-session-unseen capture runs past the record's end
+    plus tie_grace_s, its rows keyed to R1."""
+    caps = {c.name: c for c in kinds.build(("r6-pairs",))}
+    for name in ("r6-pairs-modbus-reader-writes", "r6-pairs-modbus-writer-writes"):
+        rs = [r for r in rows_of(caps[name]) if r["kind"] == "case" and note(r)["code"] == "125"]
+        for n in rs[0]["frames"].split(","):
+            d = caps[name].frames[int(n) - 1].data
+            # The MBAP after its transaction ID: protocol 0, length 5, unit 1;
+            # then 7Dh, the control word (request) or status word (response)
+            # 0x0000, and the embedded 7Eh NOP.
+            assert d[kinds.payload_offset(d) + 2:] == struct.pack("!HHB", 0, 5, 1) + bytes([0x7D, 0, 0, 0x7E]), name
+    untied = {"own-session-outside-record", "unknown-pair", "unresolved-address", "new-service"}
+    for name, cap in caps.items():
+        for r in rows_of(cap):
+            rules = set(filter(None, r["rules"].split(",")))
+            if r["kind"] == "case" and r["src"] == "192.0.2.5" and r["dport"] == "23" and rules:
+                assert rules >= untied, (name, rules)
+    for name in ("r6-pairs-own-telnet-second", "r6-pairs-own-telnet-attacker-first"):
+        assert len({note(r)["local"] for r in rows_of(caps[name]) if r["kind"] == "case"}) == 1, name
+    for name in ("r6-pairs-own-unseen", "r6-pairs-own-unseen-never-seen"):
+        cap = caps[name]
+        rs = [r for r in rows_of(cap) if r["kind"] == "case"]
+        for r in rs:
+            nt = note(r)
+            assert nt["tie_grace_s"] == "30" and nt["alert_asset"] == kinds.ASSETS["192.0.2.40"], name
+            end = int(nt["window"].split("-")[1])
+        later = [fr.ns for fr in cap.frames if fr.ns >= end + 35_000_000_000 and fr.data[26:30] != bytes([192, 0, 2, 5])]
+        assert later and all(not (fr.data[30:34] == bytes([192, 0, 2, 40]) and fr.data[36:38] == b"\x00\x17")
+                             for fr in cap.frames), name
+
+
+def test_r6_benign_snmpv3_engine_time_advances_with_the_clock():
+    """D2's N1 on #862: S1's engine time is kinds.TIME at the clock's origin
+    and one more each second, in the request and the response; each run's
+    encrypted row gives the agent's."""
+    for cap in kinds.builder("r6-benign")():
+        times = []
+        for r in rows_of(cap):
+            if r["kind"] != "encrypted":
+                continue
+            for n in r["frames"].split(","):
+                fr = cap.frames[int(n) - 1]
+                want = kinds.TIME + (fr.ns - kinds_r6_benign.CLOCK_ORIGIN_NS) // 1_000_000_000
+                assert snmp_time(fr.data) == want, cap.name
+                if fr.data[26:30] == bytes([192, 0, 2, 42]):
+                    assert note(r)["time"] == str(want), cap.name
+            times.append(int(note(r)["time"]))
+        assert len(times) == 12 and times == sorted(times) and len(set(times)) == 12, cap.name
+
+
+def snmp_time(d):
+    """msgAuthoritativeEngineTime of an SNMPv3 message in an untagged UDP
+    frame: the third INTEGER of the USM's SEQUENCE, read after the engine ID."""
+    p = d[kinds.payload_offset(d):]
+    usm = p.index(b"\x04\x10" + kinds.ENGINE_ID) + 2 + len(kinds.ENGINE_ID)
+    boots_len = p[usm + 1]
+    t = usm + 2 + boots_len
+    assert p[t] == 0x02
+    return int.from_bytes(p[t + 2:t + 2 + p[t + 1]], "big")

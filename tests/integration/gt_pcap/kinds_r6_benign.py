@@ -140,24 +140,37 @@ def telnet_rows(cap, t, password, first, own=True):
 
 # The platform's own SNMPv3 run on S1 (192.0.2.42:161): one GetRequest for
 # sysDescr.0 and its response at authPriv, from a new node port each run, as
-# kinds.py's snmp-v3-authpriv is built.
+# kinds.py's snmp-v3-authpriv is built. S1's engine time advances with the
+# capture clock (RFC 3414 section 2.2.2): kinds.TIME at the clock's origin,
+# where part 1's SNMPv3 captures lie, and one more each second, in the
+# request and in the response alike (D2's N1 on #862). The authentication
+# parameters are kinds.py's 12 filler octets, a placeholder, not an HMAC.
+CLOCK_ORIGIN_NS = synth.Clock().ns
+
+
+def engine_time(cap):
+    """S1's msgAuthoritativeEngineTime in the next frame the capture adds."""
+    return kinds.TIME + (cap.clock.ns + cap.clock.step - CLOCK_ORIGIN_NS) // 1_000_000_000
+
+
 def own_snmp(cap, port, label):
     f = kinds.Flow(cap, kinds.host("192.0.2.5", port), kinds.host("192.0.2.42", 161), "snmp", l4="udp")
-    req = f.send(True, snmpber.v3_message(port, 7, kinds.ENGINE_ID, kinds.BOOTS, kinds.TIME, b"gt-v3-user",
+    req = f.send(True, snmpber.v3_message(port, 7, kinds.ENGINE_ID, kinds.BOOTS, engine_time(cap), b"gt-v3-user",
                                           snmpber.octets(tlsrec.filler(label + ":request", 48))))
-    f.send(False, snmpber.v3_message(port, 3, kinds.ENGINE_ID, kinds.BOOTS, kinds.TIME, b"gt-v3-user",
+    agent_time = engine_time(cap)
+    f.send(False, snmpber.v3_message(port, 3, kinds.ENGINE_ID, kinds.BOOTS, agent_time, b"gt-v3-user",
                                      snmpber.octets(tlsrec.filler(label + ":response", 64))))
-    return f, req
+    return f, req, agent_time
 
 
-def snmp_rows(f, req, first):
+def snmp_rows(f, req, agent_time, first):
     f.flow_row(note="platform-own")
     if first:
         f.service_row([req], version="v3")
         # The engine ID is the agent's, from its response, f.data[1] (D4's B1 on #856).
         f.identity_row(f.data[1], "engine-id", kinds.ENGINE_ID.hex())
     f.encrypted_row(scheme="snmpv3", engine_id=kinds.ENGINE_ID.hex(), user="gt-v3-user", level="authPriv",
-                    boots=kinds.BOOTS, time=kinds.TIME)
+                    boots=kinds.BOOTS, time=agent_time)
 
 
 def mbap(tid, unit, pdu):
@@ -169,7 +182,12 @@ READS = {3: (struct.pack("!BHH", 3, 0, 2), struct.pack("!BB", 3, 4) + struct.pac
          "3b": (struct.pack("!BHH", 3, 40, 2), struct.pack("!BB", 3, 4) + struct.pack("!HH", 500, 600))}
 WRITES = {6: (struct.pack("!BHH", 6, 10, 1234), struct.pack("!BHH", 6, 10, 1234)),
           16: (struct.pack("!BHHB", 16, 20, 2, 4) + struct.pack("!HH", 5, 6), struct.pack("!BHH", 16, 20, 2)),
-          125: (bytes([125, 0x00, 0x04]) + b"\x7e\x00\x00\x00", bytes([125, 0x00, 0x04]) + b"\x7e\x00\x00\x00")}
+          # 7Dh as a SEL-751 builds it (S22 Table E.30 and E.32): the control
+          # word 0x0000, no control action (D4's choice on #862), and the
+          # embedded 7Eh NOP with no data; the response's status word is FAST
+          # STATUS 0, register 2100h (bit 3 of the control word, "Return Status
+          # 0/1", is 0; Table E.35), its value 0x0000 the builder's.
+          125: (bytes([0x7D, 0x00, 0x00, 0x7E]), bytes([0x7D, 0x00, 0x00, 0x7E]))}
 
 
 class Modbus:
@@ -276,13 +294,13 @@ def series(name, seed, start_ns, seconds):
         http_rows(f, resp, i == 0)
     for i, t in enumerate(own_t):
         telnet_rows(cap, t, password, i == 0)
-    for i, (f, req, port) in enumerate(own_s):
-        snmp_rows(f, req, i == 0)
+    for i, (f, req, agent_time, port) in enumerate(own_s):
+        snmp_rows(f, req, agent_time, i == 0)
     for t in own_t:
         f = t["flow"]
         case_row(cap, f, f.nums, [], "own-session-window", window=window_of(cap, f), in_window="all",
                  local=f"192.0.2.5:{f.client.port}", endpoint="192.0.2.40:23/tcp", connected="true")
-    for f, req, port in own_s:
+    for f, req, _, port in own_s:
         case_row(cap, f, f.nums, [], "own-session-window", window=window_of(cap, f), in_window="all",
                  local=f"192.0.2.5:{port}", endpoint="192.0.2.42:161/udp", connected="true")
     return cap
