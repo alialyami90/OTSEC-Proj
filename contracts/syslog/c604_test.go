@@ -15,7 +15,7 @@ import (
 // written as it is. Constructed details on the C4 golden netobs.alert,
 // desk only. Controls: the forwarder's text with 40 as a count
 // (hd assets_total=40); a renderer that tests above 33 instead of above 32,
-// which fails the 33 leg.
+// which fails the 33 leg; one that bounds every numeric detail.
 func TestQ17AssetsTotalBound(t *testing.T) {
 	if Identifier != "otsec.syslog/0.4" {
 		t.Fatalf("Identifier %s, want otsec.syslog/0.4", Identifier)
@@ -54,5 +54,20 @@ func TestQ17AssetsTotalBound(t *testing.T) {
 	}
 	if hd := render("ser.gap", "40").All("hd"); !slices.Contains(hd, "assets_total=40") {
 		t.Errorf("a ser.gap detail assets_total=40: hd %q, want it as it is", hd)
+	}
+	// Another numeric detail of a netobs.alert above 32 is written as it is
+	// (D6's N2 on #882). Control: the bound applied to every detail.
+	e := loadEvent(t, "health-netobs-alert")
+	e.Health.Details["hits"] = "40"
+	b, _, err := Render(e, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := ParseMessage(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hd := m.All("hd"); !slices.Contains(hd, "hits=40") {
+		t.Errorf("a netobs.alert detail hits=40: hd %q, want it as it is", hd)
 	}
 }
