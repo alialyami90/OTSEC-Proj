@@ -519,8 +519,9 @@ func pcapFiles(t *testing.T, skip ...string) []string {
 }
 
 // TestRigFramesInOrder: SL-T22's "frames arrive complete and in order"
-// leg at the frame stage. Every GT-PCAP capture but the PRP sets, which
-// the discard would thin, replayed onto tap0 through the holder: every
+// leg at the frame stage. Every GT-PCAP capture but the sets that carry
+// PRP copies (prp, prp-pairs and HR-24's own runs, hr24-own), which
+// the discard thins, replayed onto tap0 through the holder: every
 // frame reaches the engine once, complete and in order by hash, its tag
 // put back, so a frame replayed with a VLAN tag hashes as it was sent;
 // pipe 3's counts balance with the holder's; and when the holders stop,
@@ -536,7 +537,7 @@ func TestRigFramesInOrder(t *testing.T) {
 	tagged := 0
 	where := ""
 	const batch = 32
-	for _, p := range pcapFiles(t, "prp", "prp-pairs") {
+	for _, p := range pcapFiles(t, "prp", "prp-pairs", "hr24-own") {
 		frames, err := readPcap(p)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
