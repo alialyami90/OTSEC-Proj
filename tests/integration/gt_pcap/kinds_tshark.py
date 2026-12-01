@@ -454,18 +454,19 @@ def check_ap30(cap, d, log):
         if r["kind"] != "case":
             ok = False
         elif nt["frame"] in ("twin", "part", "oversize"):
-            ok = want == "clean" and not found
+            ok = want == "none" and not found
         elif want.startswith("field:"):
             ok = want[6:] in p.fields
         else:
-            ok = want in found or (want == "clean" and not found)
+            ok = want in found or (want == "none" and not found)
         if not ok:
             bad.append(f"{cap.name}: frame {n}: labelled {nt['frame']} {want}, tshark reports {sorted(found) or 'nothing'}")
         if str(wire) != nt["wire_len"] or len(p.data) != wire:
             bad.append(f"{cap.name}: frame {n}: wire_len {nt['wire_len']}, tshark's frame.len {wire}")
         if nt["frame"] == "oversize" and (nt["stored_len"] != str(min(wire, MAX_FRAME_BYTES)) or nt["mtu"] != str(wire - 14)):
             bad.append(f"{cap.name}: frame {n}: stored_len {nt['stored_len']} and mtu {nt['mtu']} for {wire} octets")
-        log.append([cap.name, r["kind"], r["frames"], f"{sorted(found) or 'clean'}; frame.len {wire}; " +
+        log.append([cap.name, r["kind"], r["frames"], f"{sorted(found) or 'none'}; frame.len {wire}; "
+                    f"frame.protocols {''.join(p.shows('frame.protocols')[:1])}; " +
                     "; ".join(sorted({f.get('showname', '') for f in p.fields.get('_ws.expert.message', [])}))[:300]])
     return bad
 
@@ -806,13 +807,13 @@ CONTROLS = [
     ("undecoded", "undecoded-goose", "seen-not-decoded", "ethertype=0x88b8", "ethertype=0x88ba"),
     ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", "\t02:00:00:00:00:46\t", "\t02:00:00:00:00:47\t"),
     ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", None, None),
-    # AP-30 (part 3): a twin given a finding, a defect called clean or given
-    # another finding, and an oversized frame's lengths.
-    ("ap30", "ap30-ipv4-bad-checksum", "case", "frame=twin;defect=ipv4-bad-checksum;tshark=clean",
+    # AP-30 (part 3): a twin given a finding, a defect given none or another
+    # finding, and an oversized frame's lengths.
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "frame=twin;defect=ipv4-bad-checksum;tshark=none",
      "frame=twin;defect=ipv4-bad-checksum;tshark=checksum"),
-    ("ap30", "ap30-ipv4-bad-checksum", "case", "tshark=checksum", "tshark=clean"),
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "tshark=checksum", "tshark=none"),
     ("ap30", "ap30-eth-runt", "case", "tshark=malformed", "tshark=checksum"),
-    ("ap30", "ap30-ipv4-frag-overlap", "case", "frame=twin;defect=ipv4-frag-overlap;tshark=clean",
+    ("ap30", "ap30-ipv4-frag-overlap", "case", "frame=twin;defect=ipv4-frag-overlap;tshark=none",
      "frame=defect;defect=ipv4-frag-overlap;tshark=field:ip.fragment.overlap.conflict"),
     ("ap30", "ap30-prp-lsdu-wrong", "case", "tshark=prp-lsdu-wrong", "tshark=malformed"),
     ("ap30", "ap30-oversize-2049", "case", "stored_len=2048", "stored_len=2049"),
