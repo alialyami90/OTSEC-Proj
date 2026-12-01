@@ -174,9 +174,17 @@ def dnp3_udp():
 
 
 def accepts_per_minute(source):
-    """The most connections the source accepted in any 60 s."""
+    """The most connections the source accepted in any 60 s from an accept:
+    a sliding window, linear in the accepts. (h)'s no-backoff control makes
+    some 10^5 of them, and counted pairwise its mutant run took 28 minutes
+    against the unmutated run's 10 (job 142500975239)."""
     ts = sorted(rig_r2a.parse_utc(e["at"]).timestamp() for e in source.events("accept"))
-    return max((sum(1 for u in ts if t <= u < t + 60) for t in ts), default=0)
+    most, hi = 0, 0
+    for lo, t in enumerate(ts):
+        while hi < len(ts) and ts[hi] < t + 60:
+            hi += 1
+        most = max(most, hi - lo)
+    return most
 
 
 def acked_after(source, t):
