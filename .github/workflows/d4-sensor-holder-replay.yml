@@ -193,3 +193,15 @@ jobs:
           expect_fail "$RUNNER_TEMP/holder-own-clock" "$RUNNER_TEMP/gt" TestRigStoppedHolder "from its send time"
           # N5: the holder as built, over a set with no tagged frame.
           expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt/dnp3" TestRigGTPCAP "no VLAN-tagged frame"
+          # D1's ruling 7301564247 on #872: the leg with no frame named as
+          # dropped by the kernel. The VLAN runt is then a dropped frame
+          # like any other, and the leg must fail on it.
+          rt=modules/telemetry/sensor/holder/rig_linux_test.go
+          perl -0pi -e 's/const kernelDropped = "[0-9a-f]{64}"/const kernelDropped = ""/' "$rt"
+          if git diff --quiet -- "$rt"; then echo "kernelDropped: the mutation did not apply"; exit 1; fi
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder-none-named.test" ./modules/telemetry/sensor/holder
+          git checkout -- "$rt"
+          cp "$RUNNER_TEMP/holder.test" "$RUNNER_TEMP/holder.test.orig"
+          cp "$RUNNER_TEMP/holder-none-named.test" "$RUNNER_TEMP/holder.test"
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "no frame "
+          mv "$RUNNER_TEMP/holder.test.orig" "$RUNNER_TEMP/holder.test"

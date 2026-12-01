@@ -164,6 +164,16 @@
 // frame or counters record that arrives while continuations are owed
 // discards the frame in progress.
 //
+// What the holder cannot see. The kernel drops some frames before any
+// packet socket sees them, and no counter of the holder or the driver
+// counts them. One is measured: a 16-octet 802.1Q runt (GT-PCAP's
+// ap30-vlan-runt.pcap, frame 2), which TestRigGTPCAP names by hash and
+// requires never to arrive (CI-Linux, simulated). The cause is D4's reading
+// of the kernel source (desk): skb_vlan_untag frees a tagged frame too short
+// for its tag and an inner EtherType before the packet taps. A real 802.3
+// MAC discards runts anyway, so only a replay or a veth carries one. D1
+// records it in D4-143 as a limit of AP-30's malformed-frame coverage.
+//
 // What S6 tests. Each leg runs on the running host, with its control:
 //   - From every other account, opening each FIFO for reading and for
 //     writing fails; and from every account, the FIFO's own writer and
