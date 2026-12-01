@@ -50,7 +50,7 @@ func TestLearnerCheckpointRules(t *testing.T) {
 		code Code
 		mut  func(k *LearnerCheckpoint)
 	}{
-		{"schema", CodeSchema, func(k *LearnerCheckpoint) { k.Schema = "otsec.netcheckpoint/0.4" }},
+		{"schema", CodeSchema, func(k *LearnerCheckpoint) { k.Schema = "otsec.netcheckpoint/0.5" }},
 		{"half", CodeForm, func(k *LearnerCheckpoint) { k.Half = HalfDetector }},
 		{"sensor", CodeForm, func(k *LearnerCheckpoint) { k.SensorID = "sensor-1" }},
 		{"other sensor's draft", CodeConflict, func(k *LearnerCheckpoint) { k.SensorID = fxAsset }},
@@ -332,6 +332,10 @@ func TestDetectorBounds(t *testing.T) {
 	if MaxDetectorWindows != 96 || MaxDetectorWindowBytes != 12288 || MaxDetectorCheckpointBytes != 1354752 {
 		t.Fatalf("bounds %d, %d, %d", MaxDetectorWindows, MaxDetectorWindowBytes, MaxDetectorCheckpointBytes)
 	}
+	// G4 §1.1 (N7): the literal 32, not MaxRelated.
+	if MaxAggregateAssetsHeld != 32 {
+		t.Fatalf("MaxAggregateAssetsHeld %d", MaxAggregateAssetsHeld)
+	}
 	own := []int{MaxPendingSessions, MaxPendingSessionBytes, MaxTiedSessions, MaxTiedSessionBytes, MaxTakenSessions, MaxDetectorEndpoints,
 		MaxDetectorEndpointBytes, MaxEndpointVLANs, MaxDegradedIntervals, MaxDegradedIntervalBytes}
 	if !slices.Equal(own, []int{128, 512, 256, 128, 128, 256, 192, 8, 64, 128}) {
@@ -342,6 +346,17 @@ func TestDetectorBounds(t *testing.T) {
 	if limit := config.RecordCap - config.RecordHeadroom; MaxDetectorCheckpointBytes > limit-limit/10 {
 		t.Fatalf("%d, within a tenth of the configuration record cap less headroom %d", MaxDetectorCheckpointBytes, limit)
 	}
+}
+
+// worstAggregate is worstWindow under the longest aggregate key, holding
+// MaxAggregateAssetsHeld asset IDs with a 19-digit assets_total (G4 §1.3).
+func worstAggregate() DetectorWindow {
+	w := worstWindow(AggregateRecordsLate)
+	for i := range MaxAggregateAssetsHeld {
+		w.Assets = append(w.Assets, fmt.Sprintf("ffffffff-ffff-4fff-bfff-%012x", i))
+	}
+	w.AssetsTotal = w.Hits
+	return w
 }
 
 // worstWindow is the longest window C13 allows, but for its coverage, which
@@ -383,11 +398,22 @@ func TestWorstDetectorCheckpointFits(t *testing.T) {
 		t.Fatalf("worst window %d bytes with its comma and coverage slack %d, above %d", len(w)+1, slack, MaxDetectorWindowBytes)
 	}
 	t.Logf("worst window %d bytes, slack %d", len(w)+1, slack)
+	// The worst aggregated window (G4 §1.3), which is the worst window.
+	k.Windows = []DetectorWindow{worstAggregate()}
+	if _, err := k.Encode(); err != nil {
+		t.Fatal(err)
+	}
+	wa, _ := json.Marshal(k.Windows[0])
+	if len(wa)+1+slack > MaxDetectorWindowBytes || len(wa) <= len(w) {
+		t.Fatalf("worst aggregated window %d bytes with its comma and coverage slack %d, above %d, or not above the asset's %d", len(wa)+1, slack, MaxDetectorWindowBytes, len(w)+1)
+	}
+	t.Logf("worst aggregated window %d bytes, slack %d", len(wa)+1, slack)
 	worstOwn(t, k)
 	k.Windows = nil
-	for i := range MaxDetectorWindows {
+	for i := range MaxDetectorWindows - 1 {
 		k.Windows = append(k.Windows, worstWindow(fmt.Sprintf("%s%04d", fxAsset[:len(fxAsset)-4], i)))
 	}
+	k.Windows = append(k.Windows, worstAggregate()) // sorts last: a letter after the digits
 	b, err = k.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +460,7 @@ func worstOwn(t *testing.T, k *DetectorCheckpoint) {
 	k.Sessions, k.Tied, k.Taken, k.Endpoints, k.Degraded = nil, nil, nil, nil, nil
 	for i := range MaxPendingSessions {
 		k.Sessions = append(k.Sessions, PendingSession{InvocationID: inv(i), AssetID: fxAsset, IP: ip(i), L4: "tcp", Port: 65535,
-			StartedUTC: utc, EndedUTC: utc, AfterSeq: 1<<64 - 1})
+			StartedUTC: utc, EndedUTC: utc, AfterSeq: 1<<64 - 1, Cause: AggregateRecordsLate})
 	}
 	for i := range MaxTiedSessions {
 		k.Tied = append(k.Tied, TiedSession{InvocationID: inv(1000 + i), ClockUTC: utc})

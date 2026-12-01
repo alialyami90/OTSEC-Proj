@@ -97,9 +97,11 @@
 //     Field of the body's errors (netobs.schema), except the whole-body
 //     Field netobs. A stored alert and a baseline of a later minor are
 //     still read forward.
-//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.3,
-//     which this code always writes, and the decoders read a 0.2 and a 0.1
-//     document strictly (CheckpointIdentifier02, CheckpointIdentifier01).
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.4,
+//     which this code always writes and which holds C13 0.3 records (G4 on
+//     #864), and the decoders read a 0.3, 0.2 and 0.1 document strictly
+//     (CheckpointIdentifier03, CheckpointIdentifier02,
+//     CheckpointIdentifier01).
 //
 // # Bounds
 //

@@ -798,11 +798,12 @@ func TestC13v02U1U2Forms(t *testing.T) {
 // deliverable 2): the 0.2 DecodeDetectorCheckpoint reads a 0.1 document
 // strictly, with coverage that lacks the two new fields. A 0.1 document
 // whose coverage carries either is refused, as is any key 0.1 does not
-// define, whatever its value. Since C13 0.3 (#689) the code that reads it
-// writes 0.3 (C13 0.3 §1.2), and the minor it does not know is 0.4.
+// define, whatever its value. Since G4's minor (#878) the code that reads it
+// writes 0.4, which holds C13 0.3 records, and the minor it does not know
+// is 0.5.
 func TestC13v02Checkpoint01(t *testing.T) {
-	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
-		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
+	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.4" || netobs.CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
+		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier03 %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
 	}
 	cov01 := func() map[string]any {
 		c := v2Coverage()
@@ -867,7 +868,7 @@ func TestC13v02Checkpoint01(t *testing.T) {
 	if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, m)); err != nil {
 		t.Errorf("a 0.2 checkpoint whose coverage has them: %v", err)
 	}
-	for _, schema := range []string{"otsec.netcheckpoint/0.4", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
+	for _, schema := range []string{"otsec.netcheckpoint/0.5", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
 		if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, doc(schema))); !v2Has(err, netobs.CodeSchema) {
 			t.Errorf("a checkpoint stamped %s: %v, want schema", schema, err)
 		}

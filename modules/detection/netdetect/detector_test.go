@@ -775,9 +775,73 @@ func (s *alertStream) after(seq uint64) []Committed {
 // same checkpoints. With a backward clock step after the checkpoint, the
 // alerts committed after it carry earlier stamps than the checkpoint, and
 // the restore, which goes by seq, is unchanged.
+//
+// The aggregate leg (G4's B1, D6's N2 on #864): sessions with each cause
+// over the same stream, more than 32 distinct assets under clock-skew,
+// with repeats of held and unheld assets on both sides of a cut (so
+// assets_total differs from both hits and the 32 held), and assets that
+// are not enrolled hit first, before enrolled ones, on both sides of a
+// cut. The legs that aggregate flows wait for INT-D5b's writer of
+// node.would_tie. Controls: a held set not rebuilt at restore; an
+// insertion point kept outside the checkpoint.
 func TestDetectorRestoreAtEveryCut(t *testing.T) {
 	base := dxBaseline(t)
 	restoreAtEveryCut(t, DetectorConfig{SensorID: lxSensor, NodeID: dxNode, Stream: dxStreamName, NodeAddresses: dxNodeAddrs, NodeMACs: dxNodeMACs, NodeVLANs: dxNodeVLANs, Baseline: base}, dxStream(t, 60), nil, false, 4, 4, true)
+
+	acc := accept(t, base)
+	hs := aggregateHandoffs()
+	sum := uninterrupted(t, agCfg(acc, 34), dxStream(t, 60), hs, netobs.RuleOwnSessionUnseen, netobs.AggregateClockSkew)
+	if len(sum) != 2 || sum[1].Hits != 44 || sum[1].AssetsTotal != 43 || sum[1].Assets[0] != capAsset(1) {
+		t.Fatalf("the aggregate leg's clock-skew records: %+v", sum)
+	}
+	for _, key := range []string{netobs.AggregateRecordsLate, netobs.AggregateHoldTimeout} {
+		if got := uninterrupted(t, agCfg(acc, 34), dxStream(t, 60), hs, netobs.RuleOwnSessionUnseen, key); len(got) != 2 {
+			t.Fatalf("%s: %+v", key, got)
+		}
+	}
+	for _, after := range []bool{false, true} {
+		restoreAtEveryCut(t, agCfg(acc, 34), dxStream(t, 60), hs, after, 4, 4, true)
+	}
+}
+
+// aggregateHandoffs are TestDetectorRestoreAtEveryCut's aggregate leg's
+// sessions, each ending 28 s before the observation it is handed over
+// after, so it is due 2 s after its handover and judged at the next
+// observation, and a cut can fall between the two: under clock-skew, 6 assets that are
+// not enrolled after observation 7, a 7th after 9 ahead of that
+// observation's enrolled ones, the 34 enrolled ones after 8 to 15 (the
+// 26th to the 32nd displacing those not enrolled, the 33rd and 34th not
+// held), and after 16 a held repeat, a displaced one and an unheld one:
+// hits 44, assets_total 43. Two each under sensor-records-late and
+// hold-timeout, and one under its asset's own key.
+func aggregateHandoffs() []handoff {
+	var hs []handoff
+	add := func(after uint64, asset string, cause string) {
+		n := len(hs) + 1
+		at := 5 * (int(after) - 1) // dxStream's time of observation after
+		hs = append(hs, handoff{after, agSession(uint64(n), n, asset, 1001+n%34, cause, at-29, at-28)})
+	}
+	for i := 1; i <= 6; i++ {
+		add(7, capAsset(900+i), netobs.AggregateClockSkew)
+	}
+	add(9, capAsset(907), netobs.AggregateClockSkew)
+	for i := 1; i <= 34; i++ {
+		add(uint64(8+(i-1)/5), capAsset(i), netobs.AggregateClockSkew)
+	}
+	add(9, capAsset(1), netobs.AggregateRecordsLate)
+	add(12, capAsset(2), netobs.AggregateRecordsLate)
+	add(9, capAsset(3), netobs.AggregateHoldTimeout)
+	add(12, capAsset(4), netobs.AggregateHoldTimeout)
+	add(12, capAsset(5), "")
+	add(16, capAsset(5), netobs.AggregateClockSkew)
+	add(16, capAsset(903), netobs.AggregateClockSkew)
+	add(16, capAsset(34), netobs.AggregateClockSkew)
+	// Handed over in observation order, each with the next health seq.
+	slices.SortStableFunc(hs, func(a, b handoff) int { return int(a.after) - int(b.after) })
+	for i := range hs {
+		hs[i].s.Seq = uint64(i + 1)
+	}
+	return hs
 }
 
 // restoreAtEveryCut runs obs uninterrupted, checkpointing every every
@@ -1064,7 +1128,8 @@ func dxRestamp(t *testing.T, cp []byte, schema string, set func(*netobs.Detector
 // is the check before the fix, which compared against the writer's own
 // re-encoding, stamped 0.2: it differs from every 0.1 document, so it
 // refused them all. At 0.3 (N-13's leg (3)) the same holds for a 0.2
-// checkpoint, and the next checkpoint is this code's 0.3 one.
+// checkpoint, and at G4's 0.4 for a 0.3 one: the next checkpoint is this
+// code's 0.4 one.
 func TestDetectorRestores01Checkpoint(t *testing.T) {
 	base := dxBaseline(t)
 	d := dxDetector(t, base)
@@ -1076,7 +1141,7 @@ func TestDetectorRestores01Checkpoint(t *testing.T) {
 	cp := must(d.Checkpoint(0))
 	cfg := DetectorConfig{SensorID: lxSensor, NodeID: dxNode, Stream: dxStreamName, NodeAddresses: dxNodeAddrs, NodeMACs: dxNodeMACs, NodeVLANs: dxNodeVLANs, Baseline: base,
 		Params: netobs.BaselineParams{TieGraceS: netobs.DefaultTieGraceS, CoalesceWindowS: 60}, Exclusions: dxExclusions, Endpoints: dxEndpoints}
-	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02} {
+	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier03} {
 		ordered, sorted := dxRestamp(t, cp, sch, nil)
 		for name, doc := range map[string][]byte{"ordered": ordered, "sorted": sorted} {
 			r, err := RestoreDetector(cfg, doc, nil, 6)
@@ -1113,7 +1178,7 @@ func TestDetectorRestoreNotItself(t *testing.T) {
 		Params: netobs.BaselineParams{TieGraceS: netobs.DefaultTieGraceS, CoalesceWindowS: 60}, Exclusions: dxExclusions, Endpoints: dxEndpoints}
 	bump := func(k *netobs.DetectorCheckpoint) { k.BaselineVersion++ }
 	docs := map[string][]byte{"0.2 trailing space": append(slices.Clone(cp), ' ')}
-	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier} {
+	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier} {
 		docs[sch+" ordered"], docs[sch+" sorted"] = dxRestamp(t, cp, sch, bump)
 		ok, _ := dxRestamp(t, cp, sch, nil)
 		if _, err := RestoreDetector(cfg, ok, nil, 1); err != nil {
