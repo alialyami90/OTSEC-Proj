@@ -179,8 +179,11 @@ jobs:
   # are written once (S1): the run shard runs the tests NODE_SHARD selects,
   # and the skip shard every other one, so a new test whose name matches no
   # prefix runs in the skip shard. On job 141699958107 (b88234bc) the split
-  # is 230 tests and 297.4 s, against 434 tests and 270.9 s. The guard step
-  # checks what each shard actually ran (S2). Both names are in the merge
+  # is 230 tests and 297.4 s, against 434 tests and 270.9 s. Brief
+  # P4-NODE-SHARD3 moved the Intake, Observation and Findings tests (33, with
+  # 45.8 s of per-test medians) to the skip shard: over main's push runs
+  # 46569052961 to 46623688006 the run shard's tests summed 389.1 s of
+  # medians against the skip shard's 297.6 s. The guard step checks what each shard actually ran (S2). Both names are in the merge
   # check in CLAUDE.md, "Testing and merging" (S7). Linux still runs the
   # whole package in one binary, in the go job's go test ./... above.
   #
@@ -204,7 +207,7 @@ jobs:
     env:
       # No "/": go test splits -run and -skip on it, and -list does not
       # (D6's S2). The guard fails if one is added.
-      NODE_SHARD: '^Test(Sensor|Dial|Link|Enrol|Fork|NoDial|Revoke|Detector|Net|Refused|Intake|Observation|Findings|C6)'
+      NODE_SHARD: '^Test(Sensor|Dial|Link|Enrol|Fork|NoDial|Revoke|Detector|Net|Refused|C6)'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
