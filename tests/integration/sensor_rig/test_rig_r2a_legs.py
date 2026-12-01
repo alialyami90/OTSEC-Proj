@@ -107,14 +107,10 @@ FILL_LIMIT = 600  # seconds the flood is given to fill the class
 class ClassSampler:
     """Samples the observation class's byte count every half second while
     a leg runs (Rehearsal.class_bytes), timed from t0 (monotonic): its
-    largest value and each minute's.
-    Once watch is set (at the mark), it also notes when a record of kind
-    function, which only the labelled case has, is first among the network
-    database's newest events (case_at, monotonic)."""
+    largest value and each minute's."""
 
     def __init__(self, r, t0):
         self.r, self.t0, self.samples, self.stop = r, t0, [], threading.Event()
-        self.watch, self.case_at = threading.Event(), None
         self.t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
@@ -122,8 +118,6 @@ class ClassSampler:
             n = self.r.class_bytes()
             if n is not None:
                 self.samples.append((time.monotonic() - self.t0, n))
-            if self.watch.is_set() and self.case_at is None and self.r.network_events('%"kind":"function"%'):
-                self.case_at = time.monotonic()
 
     def __enter__(self):
         self.t.start()
@@ -214,7 +208,7 @@ def test_8a_flood(tmp_path, request):
                                and m["hd"].get("class") == "network-observation"]
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
-        pruned = marked = None
+        pruned = None
         middle = fill
         if full:
             # From its fill the class drops records as class-full until the
@@ -231,8 +225,6 @@ def test_8a_flood(tmp_path, request):
             back = r.run_until(lambda: at_target(r.class_bytes()), 75)
             middle = time.monotonic() - start
             pruned = middle - fill if back else None
-            marked = time.monotonic()
-            sampler.watch.set()
             r.source.send("mark")
             r.run_for(middle)
         # A class that never filled has no middle: no case is sent, and the
@@ -268,7 +260,6 @@ def test_8a_flood(tmp_path, request):
         # of its quota, where a flood record (about 14 KB) no longer fits.
         after = [n for at, n in sampler.samples if at >= fill]
         at_quota = sum(1 for n in after if n > OBS_QUOTA - (16 << 10)) / len(after) if after else None
-        stored = round(sampler.case_at - marked, 1) if sampler.case_at and marked else None
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
           f"(store.network-full {full}, forwarded {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
           f"records made; highest ack seq {max((e.get('seq', 0) for e in acks), default=0)}; detector took "
@@ -280,8 +271,7 @@ def test_8a_flood(tmp_path, request):
           f"each minute's most {minutes}; after the fill, the class within 16 KiB of its quota in "
           f"{at_quota if at_quota is None else round(100 * at_quota)}% of the samples; the class back at its prune target "
           f"and the case marked {pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within "
-          f"{SETTLE + 75} s), {middle:.0f} s after the first hello; the case's function record first in the network "
-          f"database {stored} s after the mark (None: never seen there)")
+          f"{SETTLE + 75} s), {middle:.0f} s after the first hello")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
