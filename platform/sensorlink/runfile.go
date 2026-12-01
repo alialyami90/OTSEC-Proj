@@ -54,6 +54,11 @@ type runFileSensor struct {
 	// Refused is C8-5's last record time for each generation and code
 	// (refused.go), written with each record.
 	Refused map[string]string `json:"refused,omitempty"`
+	// RefusedHold is the wall time of the held start whose hour C8-5's
+	// start hold lasts (refused.go): written at a held start, and again at
+	// each later start inside that hour. A build without the field ignores
+	// it (OpenRunFile does not refuse an unknown field).
+	RefusedHold string `json:"refused_hold,omitempty"`
 	// Run is the run's second copy (section 1.4; SL-31), written at each
 	// new run accepted and not at a resume: the run the lost-database
 	// hello names (Link.NodeHello).
@@ -263,6 +268,7 @@ func (f *RunFile) Start(ctx context.Context, links ...*Link) error {
 		// (Link.fileCopy, SL-R6); with none handed, Began reads 0.
 		noPos := d.noPos && (e == nil || e.Run == nil || e.Run.Generation >= d.l.handedBegan() && !(copyStatusAboveOnly && e.Run.Generation == d.l.handedBegan()) || copyStatusAnyGen)
 		next := h.start(e, c == "", c == "" || c == "behind", c, d.cur, noPos)
+		d.l.startCap() // C8-5's cap takes the file's times and the hold here, not before
 		if next != nil {
 			errs = append(errs, d.l.saveStart(ctx, next))
 		}
