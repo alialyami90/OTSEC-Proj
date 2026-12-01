@@ -188,7 +188,8 @@ func storedAlerts(t *testing.T, r *Runtime) int {
 
 // The read of an older detector checkpoint at the upgrade: a 0.1 one (C13
 // 0.2 CH-35's table, "Read"; P4-4-CC deliverable 2, D5's node leg) and a
-// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12). A node at this
+// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12), and a 0.3 one,
+// main's before G4 (G4 section 5; D6's B3 on #878). A node at this
 // code, given the checkpoint an older node left, the only detector
 // checkpoint in the store, restores from it with no alarm and raises no
 // alert again, and its next checkpoint is otsec.netcheckpoint/0.4, after
@@ -202,6 +203,10 @@ func TestDetectorReads01Checkpoint(t *testing.T) {
 
 func TestDetectorReads02Checkpoint(t *testing.T) {
 	readsOlderCheckpoint(t, netobs.CheckpointIdentifier02)
+}
+
+func TestDetectorReads03Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier03)
 }
 
 func readsOlderCheckpoint(t *testing.T, schema string) {
