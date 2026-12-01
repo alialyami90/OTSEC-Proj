@@ -4204,7 +4204,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
 
 Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-145.
 
-- **1. The owner's word.** "Merge prs after review then pause and update handoff.md" (2026-12-01). D1 merged the PRs whose reviews were complete, items 2.2 to 2.4. It left #891 open and started no new work, and **the work is paused** with this entry. HANDOFF's checkpoint gives the order to resume.
+- **1. The owner's word.** "Merge prs after review then pause and update handoff.md" (2026-12-01). D1 merged the PRs whose reviews were complete, items 2.2 to 2.4; #889 (item 2.1) had merged just before. It left #891 open and started no new work, and **the work is paused** with this entry. HANDOFF's checkpoint gives the order to resume.
 - **2. Merged.**
   1. **#889 (D4-145) as `979a0227` at `91344001`,** documents only. records-auditor read `65d5a8cc`. D6 did not accept at first (7319527547, 7319607732) and then accepted at `fa549d55` (7319642753). `91344001` changes one line, for D6's N11, and D6 said it needs no further review.
   2. **#890 (D4, the C13 `otsec.netobs/0.5` proposal) as `13e3cbed` at `aee41b8d`,** documents only. **C13 0.5 and C4 0.7 are approved** (D1's 7320239149). The reviews:
@@ -4215,7 +4215,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - D5: 7319835755 (not accepted), 7320136370, 7320218065.
 
      records-auditor read `65600b49`. D1's rulings are 7319845526. Their item 1's third condition, a restored window's alert stamped 0.4, is **withdrawn**: `DetectorWindow.Alert` stamps the lowest minor that carries the alert's fields, so the condition rested on D7's own wrong premise (D7's 7320165951).
-  3. **#887 (D5, P4-4-INT-D5b) as ``5b339af6`` at `03996dca`.** The reviews:
+  3. **#887 (D5, P4-4-INT-D5b) as `5b339af6` at `03996dca`.** The reviews:
      - D4: 7317080209, 7318193931, 7321925983;
      - D3: 7318024179 (not accepted), 7320204043;
      - D6: 7318141481 (not accepted), 7320759293 (not accepted, B5), 7321882235.
@@ -4226,7 +4226,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - **The `collection.run` `backlog` mark** follows D4-145 item 2.4 (`brokenLong`).
      - Q-10's totals are in status, and a 0.4 run goes through the link.
      - **D6's B5 was R2a's, not #887's** (D5's 7320985196): `main` failed the same flood leg without #887. #892 fixes it.
-  4. **#892 (D6, R2a leg (a)'s flood race) as ``6e4c4ea4`` at `9827f803`.** D4 accepts (7322925306). D5 did not accept at first (7322928749), then accepted (7322954831).
+  4. **#892 (D6, R2a leg (a)'s flood race) as `6e4c4ea4` at `9827f803`.** D4 accepts (7322925306). D5 did not accept at first (7322928749), then accepted (7322954831).
      - **The cause.** The node commits a link's records in order (`Link.commitOne`), and c13peer queued the case behind every record it had already made. So the case sometimes landed as the flood refilled the class, and was dropped as `class-full`: 2 of 19 runs, `main` included (job 142732294184).
      - **The fix.** A mark ends c13peer's batch and the case is sent next. Leg (a) sets the source's `tcp_wmem` and the node's `tcp_rmem` to 64 KiB.
      - **The evidence.** In five dispatched runs the alert came every time: the case's record was stored about 0.5 to 1.1 s after the mark, with at least 1.91 MB of room. Both mutants are caught. The merge check: 110 runs, none bad, the 20 `integration-long` legs, and the rig 58 passed with 0 unknown in each of its six runs.
@@ -4243,7 +4243,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - **Q1, Q5 to Q7** (D1's 7320822731): S3b may change `internal/pipe3`, which D3 reviews; the on-disk ring moves beside S4; the `-redaction` and `-overlap` file forms; and three stacked PRs: (1) the overlap records, which is #891; (2) redaction; (3) the ring, beside S4.
      - **Q2 to Q4** (D1's 7321228210, on D2's 7320988172, D3's 7321038877 and D6's 7321212725). Redaction fails closed. A frame passes only when its payload parses as a protocol on the closed no-slot list, never by port alone. Port 102 is off the list, DNP3 function 29 is covered, and Modbus passes only public codes. The Telnet prompt is matched by containment (`pass`, `pwd`, or a `pw` token followed by `:`), with configured prompts, SEL's `PAS` command covered, and every fail-closed case. At its bounds the stage refuses new flows and never evicts a live one, and an overlong line is covered to its line end. D6's label change, its prompt union and plan §5's retrieval check are as ruled there.
      - **Residuals, owner D3, recorded under AP-33:** SNMPv3's HMAC, which can be guessed offline; an unknown prompt with echo never negotiated; and forged server data at the next server sequence after a prompt.
-  3. **The handshake payload, D3's B1 on #891** (D1's ruling on #891, on D3's 7322100759, D4's 7322443179, D2's 7322260062 and D6's 7322716385). Option (a): payload toward the device on a half-open entry frees the entry with no record, so the `end` reads `incomplete`. It covers a SYN carrying payload, the node's own third segment with data, and the fragmented and malformed forms on kept entries (D6). **CH-53's "a handshake carries no payload" is false** (RFC 9293 §3.10.7.3; RFC 7413). It is corrected in C13 0.5's approved text before 0.5's code brief. Three new cases, `ovl-40` to `ovl-42`, go to D6. **Nothing of it is built yet.**
+  3. **The handshake payload, D3's B1 on #891** (D1's ruling 7322730915 on #891, on D3's 7322100759, D4's 7322443179, D2's 7322260062 and D6's 7322716385). Option (a): payload toward the device on a half-open entry frees the entry with no record, so the `end` reads `incomplete`. It covers a SYN carrying payload, the node's own third segment with data, and the fragmented and malformed forms on kept entries (D6). **CH-53's "a handshake carries no payload" is false** (RFC 9293 §3.10.7.3; RFC 7413). It is to be corrected in C13 0.5's approved text before 0.5's code brief (item 4.3). Three new cases, `ovl-40` to `ovl-42`, go to D6. **Nothing of it is built yet.**
   4. **Issue #888's deadline** is the agent's join code (S4), not S3b (D1's correction on #888).
 - **4. Open items.**
   1. **#891 (S3b part 1) stays open at `22566c2d`.** B2, B3 and N1 are fixed; B1 is ruled and not built. Its re-review waits for B1's build, so that one round covers both.
