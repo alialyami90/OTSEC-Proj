@@ -39,7 +39,8 @@ frame. What each row kind must show:
   value read in clear from the server end), and tshark places the value in
   each (a telnet.data line holding "FID=<value>" and the like, or the SER
   report's "FID = <value>", the banner, http.server, the sysDescr varbind,
-  msgAuthoritativeEngineID);
+  msgAuthoritativeEngineID), a repeated segment (a retransmission or a PRP
+  copy, which tshark does not dissect again) through its first copy;
 - `function`: modbus.func_code and mbtcp.unit_id in a frame to the server;
 - `secret-slot`: the set of slots in the capture, each (frame, offset,
   length, slot, reason), equals the set tshark's fields give, so no slot is
@@ -480,7 +481,7 @@ def check_capture(kind, cap, d, log):
             if got != r["version"]:
                 fail(r, f"tshark reads version {got!r}")
         elif r["kind"] == "identity":
-            got = identity(r, nt, pkts, c.server)
+            got = identity(r, nt, pkts, c)
             if got != nt["value"]:
                 fail(r, f"tshark reads {nt['attribute']} {got!r}")
         elif r["kind"] == "insecure":
@@ -551,15 +552,16 @@ def service_version(r, pkts, c):
     return ""
 
 
-def identity(r, nt, pkts, server):
+def identity(r, nt, pkts, c):
     """The value tshark places in each cited frame, when every one is the
-    server end's and all agree; else what was read instead."""
+    server end's and all agree; else what was read instead. A repeated
+    segment (Conv.dup: a retransmission or a PRP copy, which tshark does not
+    dissect again) carries its first copy's value."""
     got = set()
     for n in nums(r):
-        p = pkts[n - 1]
-        if ends(p)[1:3] != server:
+        if ends(pkts[n - 1])[1:3] != c.server:
             return f"frame {n}, which is not the server end's"
-        got.add(identity_in(p, nt["attribute"]))
+        got.add(identity_in(pkts[c.dup.get(n, n) - 1], nt["attribute"]))
     return got.pop() if len(got) == 1 else f"values {sorted(got)}"
 
 
@@ -719,6 +721,10 @@ CONTROLS = [
     ("snmp", "snmp-v3-authpriv", "identity", "\t2\t", "\t1\t"),
     ("snmp", "snmp-v3-noauthnopriv", "encrypted", "boots=7;time=123456", "boots=0;time=0"),
     ("modbus", "modbus-tls", "encrypted", "version=0x0303", "version=0x0303;sni="),
+    # A repeated segment is read through its first copy (the PRP banner's
+    # LAN B copy); a server frame that is no copy and holds no value, the
+    # server's bare ACK, is still refused.
+    ("secret", "secret-telnet-prp", "identity", "\t7,8\t", "\t7,13\t"),
 ]
 
 
