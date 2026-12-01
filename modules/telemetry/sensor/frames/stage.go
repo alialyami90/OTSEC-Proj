@@ -102,14 +102,17 @@ type input struct {
 	started bool
 	read    uint64 // octets read from the pipe so far
 	// The watermark (doc.go): the stream offset at which the pipe was last
-	// seen empty, and the time taken before that read.
-	emptyOff uint64
-	emptyAt  time.Time
-	emptySet bool
-	counters *pipe1.Record // the holder's last counters record
-	mark     int64         // every frame stamped at or before this was read, Unix ns; 0 none
-	packets  uint64
-	bytes    uint64
+	// seen empty, and the time taken before that read; and the time of the
+	// last empty read before the holder's last counters record began.
+	emptyOff  uint64
+	emptyAt   time.Time
+	emptySet  bool
+	before    time.Time
+	beforeSet bool
+	counters  *pipe1.Record // the holder's last counters record
+	mark      int64         // every frame stamped at or before this was read, Unix ns; 0 none
+	packets   uint64
+	bytes     uint64
 }
 
 // Stage is the frame stage's work between its pipes (SL-3 item 2): the
@@ -258,21 +261,23 @@ func (s *Stage) End(slot uint8) error {
 // holderCounters takes a socket holder's counters record, which began at
 // stream offset at. Its counts never fall within a stream. With the
 // counters record before it, it can move the interface's watermark
-// (doc.go).
+// (doc.go): to the time of an empty read taken before that earlier record
+// began, less StampMargin.
 func (s *Stage) holderCounters(in *input, r pipe1.Record, at uint64) error {
 	if p := in.counters; p != nil {
 		if r.Received < p.Received || r.DropsHolder < p.DropsHolder || r.FramesOverlong < p.FramesOverlong ||
 			r.FramesOutgoing < p.FramesOutgoing || r.DropsDriver < p.DropsDriver {
 			return refused(in.cfg.Slot, "a holder count fell")
 		}
-		if r.Received == p.Received && in.emptySet && at >= in.emptyOff {
-			if m := in.emptyAt.UnixNano() - StampMargin.Nanoseconds(); m > in.mark {
+		if r.Received == p.Received && in.beforeSet {
+			if m := in.before.UnixNano() - StampMargin.Nanoseconds(); m > in.mark {
 				in.mark = m
 			}
 		}
 	}
 	c := r
 	in.counters = &c
+	in.before, in.beforeSet = in.emptyAt, in.emptySet && at >= in.emptyOff
 	return nil
 }
 
@@ -281,11 +286,14 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	if r.TimeNS/1e9 > math.MaxUint32 {
 		return refused(in.cfg.Slot, "a receive time a pcap record cannot hold")
 	}
+	wl := wireLen(r)
+	if wl > math.MaxUint32 {
+		return refused(in.cfg.Slot, "a wire length of %d octets a pcap record cannot hold", wl)
+	}
 	f, ok := putTag(s.tagbuf, r, r.Data)
 	if !ok {
 		return refused(in.cfg.Slot, "a tagged frame of %d octets", len(r.Data))
 	}
-	wl := wireLen(r)
 	in.packets++
 	in.bytes += wl
 	s.packets++
@@ -293,9 +301,6 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	s.lastFrameNS = max(s.lastFrameNS, r.TimeNS)
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
-	}
-	if r.TimeNS < s.lastClockTS {
-		s.behindClock++
 	}
 	ok, err := s.write(r.TimeNS, wl, f)
 	if err != nil {
@@ -305,16 +310,22 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 		s.dropsDecoder++
 		return nil
 	}
+	if r.TimeNS < s.lastClockTS {
+		s.behindClock++ // a frame written behind a clock frame
+	}
 	s.lastTS = max(s.lastTS, r.TimeNS)
 	s.nextClock = s.now().Add(s.cfg.ClockTick)
 	return nil
 }
 
-// write writes one record to the engine.
+// write writes one record to the engine. frame refuses a time or a length
+// a pcap record cannot hold before it counts the frame, and a clock frame's
+// stamp is a time this stage took, so pcapRecord's refusal is not a
+// refusal of pipe 1: it would be this stage's fault, and ends the stage.
 func (s *Stage) write(ns, orig uint64, data []byte) (bool, error) {
 	n, ok := pcapRecord(s.recbuf, ns, orig, data)
 	if !ok {
-		return false, fmt.Errorf("%w: a time or length a pcap record cannot hold", ErrRefused)
+		return false, errors.New("frames: a pcap record the stage cannot write")
 	}
 	return s.engine.Write(s.recbuf[:n])
 }

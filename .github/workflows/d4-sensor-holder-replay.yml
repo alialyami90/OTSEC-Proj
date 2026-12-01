@@ -37,6 +37,13 @@ on:
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
+      # What the guard and q16 read (D6's N5 on #884): a new GT-PCAP set,
+      # or a change to the engine's harness, runs them before it merges.
+      - 'tests/integration/gt_pcap/**'
+      - 'tests/fixtures/network/gt-pcap/**'
+      - 'modules/telemetry/experiments/engine-linux/**'
+      - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
   push:
     branches: [main]
     paths:
@@ -47,6 +54,13 @@ on:
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
+      # What the guard and q16 read (D6's N5 on #884): a new GT-PCAP set,
+      # or a change to the engine's harness, runs them before it merges.
+      - 'tests/integration/gt_pcap/**'
+      - 'tests/fixtures/network/gt-pcap/**'
+      - 'modules/telemetry/experiments/engine-linux/**'
+      - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
 permissions:
   contents: read
 jobs:
@@ -223,12 +237,12 @@ jobs:
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
           sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$RUNNER_TEMP/otsec-sensor-frames" \
             OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
+            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
       - name: Controls, the frame stage's mutants that its unit tests must kill (S3a)
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
-          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestConfig)$'
+          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig)$'
           go test ./$d -run "$tests" -count=1
           # NAME<TAB>FILE<TAB>perl substitution. Each must change the file,
           # and the tests must then fail.
@@ -253,9 +267,13 @@ jobs:
           wrong LAN not counted	prp.go	s/\t\tp\.WrongLAN\+\+/\t\t_ = 0/
           tag differs not counted	prp.go	s/\t\t\tp\.TagDiffers\+\+/\t\t\t_ = 0/
           RCT size one off	prp.go	s/size == end-hdr/size == end-hdr+1/
-          no stamp margin	stage.go	s/in\.emptyAt\.UnixNano\(\) - StampMargin\.Nanoseconds\(\)/in.emptyAt.UnixNano()/
-          watermark at the counters record	stage.go	s/m := in\.emptyAt\.UnixNano\(\) - StampMargin/m := s.now().UnixNano() - StampMargin/
-          watermark with Received moved	stage.go	s/r\.Received == p\.Received && in\.emptySet/in.emptySet/
+          no stamp margin	stage.go	s/in\.before\.UnixNano\(\) - StampMargin\.Nanoseconds\(\)/in.before.UnixNano()/
+          watermark at the counters record	stage.go	s/m := in\.before\.UnixNano\(\) - StampMargin/m := s.now().UnixNano() - StampMargin/
+          watermark with Received moved	stage.go	s/r\.Received == p\.Received && in\.beforeSet/in.beforeSet/
+          watermark from the empty read before C2	stage.go	s/r\.Received == p\.Received && in\.beforeSet/r.Received == p.Received \&\& in.emptySet \&\& at >= in.emptyOff/; s/in\.before\.UnixNano\(\)/in.emptyAt.UnixNano()/
+          wire length unchecked	stage.go	s/\tif wl > math\.MaxUint32 \{/\tif false {/
+          wire length bound > for >=	stage.go	s/if wl > math\.MaxUint32 \{/if wl >= math.MaxUint32 {/
+          BehindClock counted before the write	stage.go	s/(\tok, err := s\.write\(r\.TimeNS, wl, f\)\n)/\tif r.TimeNS < s.lastClockTS {\n\t\ts.behindClock++\n\t}\n$1/; s/\tif r\.TimeNS < s\.lastClockTS \{\n\t\ts\.behindClock\+\+ \/\/ a frame written behind a clock frame\n\t\}\n//
           clock frame stamped with the clock now	stage.go	s/if t <= 0 \|\| uint64\(t\) <= s\.lastTS \{/if t = s.now().UnixNano(); uint64(t) <= s.lastTS {/
           clock frame at the last time	stage.go	s/uint64\(t\) <= s\.lastTS \{/uint64(t) < s.lastTS {/
           clock due read as After	stage.go	s/s\.cfg\.ClockTick > 0 && !now\.Before\(s\.nextClock\)/s.cfg.ClockTick > 0 \&\& now.After(s.nextClock)/
@@ -293,43 +311,83 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-bare" TestRigFramesInOrder "differs from what was replayed"
           mutant "$st" frames-read-clock 's/s\.prp\.judge\(f, int64\(r\.TimeNS\), in\.cfg\.LAN\)/s.prp.judge(f, s.now().UnixNano(), in.cfg.LAN)/; s/ok, err := s\.write\(r\.TimeNS, wl, f\)/ok, err := s.write(uint64(s.now().UnixNano()), wl, f)/'
           expect_fail "$RUNNER_TEMP/frames-read-clock" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
-          mutant "$rl" frames-waits 's/if unix\.SetNonblock\(efd, true\) != nil \{/if unix.SetNonblock(efd, false) != nil {/; s/\tif pagesOf\(len\(rec\)\)\+pagesOf\(used\)\+1 > e\.pages \{\n\t\treturn false, nil\n\t\}\n/\t_ = used\n/'
+          mutant "$rl" frames-waits 's/if unix\.SetNonblock\(efd, true\) != nil \{/if unix.SetNonblock(efd, false) != nil {/'
           expect_fail "$RUNNER_TEMP/frames-waits" TestRigDropsDecoder "within"
+          # D6's B4 on #884: a record over PIPE_BUF let through by the
+          # reckoning from FIONREAD's octets, as at 4fceb4c6.
+          mutant "$rl" frames-pipe-octets 's/if used != 0 \|\| pagesOf\(len\(rec\)\) > e\.pages \{/if pagesOf(len(rec))+pagesOf(used)+1 > e.pages {/'
+          expect_fail "$RUNNER_TEMP/frames-pipe-octets" TestRigDropsDecoderJumbo "the 9,000-octet frame into a pipe holding 15 records"
+          # D6's N3 on #884: a clock frame stamped with the clock now.
+          mutant "$st" frames-clock-now 's/if t <= 0 \|\| uint64\(t\) <= s\.lastTS \{/if t = s.now().UnixNano(); uint64(t) <= s.lastTS {/'
+          expect_fail "$RUNNER_TEMP/frames-clock-now" TestRigClockFrames "before the engine read it"
+          # D6's N4 on #884: the rig's PRP legs fail on a release-form
+          # stage that compares the tag, judges by the interface, or
+          # discards when the table is full.
+          pr=modules/telemetry/sensor/frames/prp.go
+          mutant "$pr" frames-prp-tag 's/h\.Write\(f\[12\+r\.tags : r\.end-4\]\)/h.Write(f[12 : r.end-4])/'
+          expect_fail "$RUNNER_TEMP/frames-prp-tag" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
+          mutant "$pr" frames-prp-iface 's/\tp\.expire\(ns\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(ns)\n/'
+          expect_fail "$RUNNER_TEMP/frames-prp-iface" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
+          mutant "$pr" frames-prp-full 's/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/'
+          expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
           expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
       - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a)
         run: |
           set -eu
           cov=modules/telemetry/sensor/frames/fuzz/cover.py
-          # fuzz DIR TARGET SRC REGEX: TARGET fuzzed for 3 minutes; its
-          # corpus (seeds and finds) replayed with coverage; every line of SRC
-          # matching REGEX, a refusal site, must be reached.
-          fuzz() {
+          # campaign DIR TARGET: TARGET fuzzed for 3 minutes, and its corpus
+          # (seeds and finds) put where go test replays it.
+          campaign() {
             go test -run '^$' -fuzz "^$2\$" -fuzztime 3m "./$1"
             mkdir -p "$1/testdata/fuzz/$2"
             c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$1/$2"
             if [ -d "$c" ]; then cp "$c"/* "$1/testdata/fuzz/$2/"; fi
             echo "$2: $(ls "$1/testdata/fuzz/$2" | wc -l) inputs in the corpus"
-            go test -count=1 -run "^$2\$" -coverprofile="$RUNNER_TEMP/$2.cov" "./$1"
-            python3 -I "$cov" "$RUNNER_TEMP/$2.cov" "$3" "$4"
           }
-          fuzz modules/telemetry/sensor/frames FuzzStageRead modules/telemetry/sensor/frames/stage.go 'return refused\('
-          fuzz modules/telemetry/sensor/internal/pipe3 FuzzDecode modules/telemetry/sensor/internal/pipe3/pipe3.go 'return .*Err(Short|Magic|Version|Kind|Reserved|Field|Falls)'
+          f=modules/telemetry/sensor/frames
+          p1=modules/telemetry/sensor/internal/pipe1
+          p3=modules/telemetry/sensor/internal/pipe3
+          # pipe1.go's refusal sites; the four that no decoded record can
+          # reach say "not from Decode" and are left out.
+          p1rx='^\s*return .*Err(Magic|Version|Kind|Reserved|Field)\b(?!.*not from Decode)'
+          # The pipe 1 reader is Stage.Read with pipe1's Decode and
+          # Assembler (D3's B2 and D6's B3 on #884): the stage's target is
+          # measured over both packages, and pipe1's own targets, which
+          # carry the round-trip oracle, run as campaigns of their own.
+          campaign $f FuzzStageRead
+          go test -count=1 -run '^FuzzStageRead$' -coverpkg="./$f,./$p1" -coverprofile="$RUNNER_TEMP/stage.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/stage.cov" "$f/stage.go" 'return refused\(' "$p1/pipe1.go" "$p1rx"
+          campaign $p1 FuzzDecode
+          campaign $p1 FuzzStream
+          go test -count=1 -run '^(FuzzDecode|FuzzStream)$' -coverprofile="$RUNNER_TEMP/pipe1.cov" "./$p1"
+          python3 -I "$cov" "$RUNNER_TEMP/pipe1.cov" "$p1/pipe1.go" "$p1rx"
+          # Its control: without the exclusion, the sites only Encode's
+          # check reaches must be reported as not reached.
+          if python3 -I "$cov" "$RUNNER_TEMP/pipe1.cov" "$p1/pipe1.go" '^\s*return .*Err(Magic|Version|Kind|Reserved|Field)\b'; then
+            echo "control: pipe1.go's sites that Decode cannot reach passed the coverage condition"; exit 1
+          fi
+          echo "control: pipe1.go's sites that Decode cannot reach fail the coverage condition"
+          campaign $p3 FuzzDecode
+          go test -count=1 -run '^FuzzDecode$' -coverprofile="$RUNNER_TEMP/pipe3.cov" "./$p3"
+          python3 -I "$cov" "$RUNNER_TEMP/pipe3.cov" "$p3/pipe3.go" 'return .*Err(Short|Magic|Version|Kind|Reserved|Field|Falls|Start)'
           # The condition's control: a refusal site no input can reach,
           # added to the reader, must be reported as not reached.
           st=modules/telemetry/sensor/frames/stage.go
           perl -0pi -e 's/\tin\.read \+= uint64\(len\(b\)\)\n/\tif len(b) < 0 {\n\t\treturn refused(slot, "never")\n\t}\n\tin.read += uint64(len(b))\n/' "$st"
           if git diff --quiet -- "$st"; then echo "the coverage control did not apply"; exit 1; fi
-          go test -count=1 -run '^FuzzStageRead$' -coverprofile="$RUNNER_TEMP/ctl.cov" ./modules/telemetry/sensor/frames
+          go test -count=1 -run '^FuzzStageRead$' -coverpkg="./$f,./$p1" -coverprofile="$RUNNER_TEMP/ctl.cov" "./$f"
           if python3 -I "$cov" "$RUNNER_TEMP/ctl.cov" "$st" 'return refused\('; then
             echo "control: an unreachable refusal site passed the coverage condition"; exit 1
           fi
           echo "control: an unreachable refusal site fails the coverage condition"
           git checkout -- "$st"
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
-  # frame stage change only timer rows. The engine is the pinned stock
-  # image, each run in a container with no network over files only
-  # (modules/telemetry/sensor/frames/q16/q16.sh). Only its table is
+  # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
+  # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
+  # set; G1's kinds sets and HR-24's sets are not in it. The engine is the
+  # pinned stock image, each run in a container with no network over files
+  # only (modules/telemetry/sensor/frames/q16/q16.sh). Only its table is
   # printed; no capture or engine log leaves the runner.
   q16:
     runs-on: ubuntu-24.04

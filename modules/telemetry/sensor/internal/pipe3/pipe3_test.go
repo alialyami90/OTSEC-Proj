@@ -150,7 +150,7 @@ func TestStream(t *testing.T) {
 		if i == SLANsSeen {
 			continue
 		}
-		var s Stream
+		s := started()
 		s.Add(st)
 		r := st
 		r.W[i]--
@@ -163,7 +163,7 @@ func TestStream(t *testing.T) {
 		}
 	}
 	for i := range interfaceWords {
-		var s Stream
+		s := started()
 		s.Add(in)
 		r := in
 		r.W[i]--
@@ -176,7 +176,7 @@ func TestStream(t *testing.T) {
 			t.Errorf("control, another slot is its own run: %v", err)
 		}
 	}
-	var s Stream
+	s := started()
 	s.Add(st)
 	r := st
 	r.W[SLANsSeen] = LANB
@@ -193,6 +193,37 @@ func TestStream(t *testing.T) {
 	r.W = [Words]uint64{6, 6}
 	if err := s.Add(r); err != ErrFalls {
 		t.Errorf("FlagHolder lost: %v", err)
+	}
+}
+
+// started is a Stream after its start record.
+func started() *Stream {
+	var s Stream
+	b := make([]byte, StartLen)
+	EncodeStart(b)
+	if s.Start(b) != nil {
+		panic("start record")
+	}
+	return &s
+}
+
+// TestStreamStart: D3's N6 and D6's N9 on #884. Stream refuses a record
+// before its start record with ErrStart, and a start record that
+// DecodeStart refuses; control: the same record after Start is taken.
+func TestStreamStart(t *testing.T) {
+	r := Record{Kind: KindStage}
+	var s Stream
+	if err := s.Add(r); err != ErrStart {
+		t.Errorf("a record before the start record: %v, want ErrStart", err)
+	}
+	if err := s.Start(make([]byte, StartLen)); err != ErrMagic {
+		t.Errorf("a start record of zeros: %v, want ErrMagic", err)
+	}
+	if err := s.Add(r); err != ErrStart {
+		t.Errorf("a record after a refused start record: %v, want ErrStart", err)
+	}
+	if err := started().Add(r); err != nil {
+		t.Errorf("control, the record after Start: %v", err)
 	}
 }
 
@@ -239,10 +270,10 @@ func FuzzDecode(f *testing.F) {
 	f.Add(enc(Record{Kind: KindInterface, Flags: FlagHolder}, Record{Kind: KindInterface}))
 	f.Add(enc(Record{Kind: KindStage, W: [Words]uint64{SPackets: 5}}, Record{Kind: KindStage, W: [Words]uint64{SPackets: 4}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if DecodeStart(b) == nil {
+		var s Stream
+		if s.Start(b) == nil {
 			b = b[StartLen:]
 		}
-		var s Stream
 		for len(b) > 0 {
 			r, err := Decode(b)
 			if err != nil {

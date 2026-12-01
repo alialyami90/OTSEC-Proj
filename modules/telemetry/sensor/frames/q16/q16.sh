@@ -5,9 +5,11 @@
 # contacts a device. Evidence class: simulated, CI-Linux.
 #
 # Usage: q16.sh WORK IMAGE
-#   WORK/pcaps holds GT-PCAP and both case sets, rebuilt and checked by
-#   modules/telemetry/experiments/engine-stream/bytes.sh cases. IMAGE is the
-#   pinned stock image (pins.env's ZEEK_IMAGE).
+#   WORK/pcaps holds GT-PCAP's dnp3, prp-derived, prp-pairs, modbus, fp,
+#   hr23 and resync sets, rebuilt and checked by
+#   modules/telemetry/experiments/engine-stream/bytes.sh cases. G1's kinds
+#   sets and HR-24's sets are not among them (D6's N6 on #884). IMAGE is
+#   the pinned stock image (pins.env's ZEEK_IMAGE).
 #
 # 1. q16_cases.py adds the q16 set: W-7's cases 2 and 3, and D2's frame.
 # 2. TestQ16Write runs every capture through the frame stage on a test

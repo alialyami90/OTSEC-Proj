@@ -11,7 +11,8 @@ REGEX is a site. A site is reached when a block of the profile that spans
 its line has a count above 0. Prints one line per SRC with the count of
 sites reached, and each site not reached by file and line. Exits 0 only
 when every site of every SRC is reached and each SRC has at least one
-site.
+site. A site is a line: Go's line coverage cannot tell which clause of a
+compound condition on that line was taken.
 """
 
 import os
@@ -38,15 +39,16 @@ def main(argv):
         name = src.replace(os.sep, "/")
         key = next((k for k in prof if name.endswith(k.split("/", 1)[-1]) or k.endswith("/" + name)), None)
         if key is None:
-            print(f"coverage condition, {src}: not in the profile")
+            print(f"coverage condition [{src}] not in the profile")
             ok = False
             continue
         with open(src, encoding="utf-8") as f:
             sites = [i for i, line in enumerate(f, 1) if re.search(rx, line)]
         missed = [i for i in sites if not any(a <= i <= b and n > 0 for a, b, n in prof[key])]
-        # Not "path:line"-shaped: setup-go's problem matcher would read it as
-        # a Go error and annotate the run (run 46657106200).
-        print(f"coverage condition, {src}: {len(sites) - len(missed)} of {len(sites)} refusal sites reached"
+        # No ".go:" anywhere: setup-go's problem matcher reads "<file>.go: <text>"
+        # as a Go error and annotates the run (runs 46657106200 and
+        # 46660651288; D6's N1 on #884).
+        print(f"coverage condition [{src}] {len(sites) - len(missed)} of {len(sites)} refusal sites reached"
               + (f"; not reached: {', '.join(f'line {i}' for i in missed)}" if missed else ""))
         ok = ok and sites and not missed
     return 0 if ok else 1

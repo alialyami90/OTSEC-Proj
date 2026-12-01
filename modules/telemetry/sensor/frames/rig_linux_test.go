@@ -212,7 +212,7 @@ func readEngine(fifo string, hold bool) *engineReader {
 			}
 			r.mu.Lock()
 			r.recs = append(r.recs, pcapRec{ns: uint64(le.Uint32(rh))*1e9 + uint64(le.Uint32(rh[4:]))*1e3,
-				orig: le.Uint32(rh[12:]), data: data})
+				orig: le.Uint32(rh[12:]), data: data, read: time.Now().UnixNano()})
 			r.mu.Unlock()
 		}
 	}()
@@ -269,11 +269,11 @@ func readAgent(fifo string) *agentReader {
 			r.err = fmt.Errorf("start: %w", err)
 			return
 		}
-		if err := pipe3.DecodeStart(b); err != nil {
+		var s pipe3.Stream
+		if err := s.Start(b); err != nil {
 			r.err = err
 			return
 		}
-		var s pipe3.Stream
 		for {
 			if _, err := io.ReadFull(f, b); err != nil {
 				if err != io.EOF {
@@ -596,9 +596,14 @@ func TestRigFramesInOrder(t *testing.T) {
 
 // TestRigPRPPairs: P-2 on two monitoring interfaces. GT-PCAP's prp-pairs,
 // each copy sent on the interface of its LAN as prp-pairs.json names it,
-// and then one LAN B copy sent again on the LAN A interface after the
-// window. The counts in pipe 3 equal the sums of the json's claims, and
-// prp_wrong_lan is 1. Controls: TestPRPPairs' mutants.
+// and then a fresh pair with both copies sent on the LAN A interface
+// within the window (GT-PCAP plan section 2C; D2's N1 on #884): its LAN B
+// copy is judged by its RCT, not by its interface, so it is discarded
+// and counted in prp_wrong_lan. The counts in pipe 3 equal the sums of the
+// json's claims plus that pair's discard, and prp_wrong_lan is 1.
+// Controls: TestPRPPairs' mutants, and two release-form mutants in
+// d4-sensor-holder-replay.yml ("compares the tag", "judges by the
+// interface") that must fail this leg.
 func TestRigPRPPairs(t *testing.T) {
 	rigBins(t)
 	dir := os.Getenv(rigPcapsEnv)
@@ -638,21 +643,23 @@ func TestRigPRPPairs(t *testing.T) {
 	}
 	sent := uint64(2 * len(meta.Pairs))
 	c.agt.waitStage(t, "the pairs", 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool { return st.W[pipe3.SPackets] >= sent })
-	time.Sleep(time.Second)                               // past prp_window_ms (400 ms)
-	send(t, c.taps[0], frames[meta.Pairs[0].Frames[1]-1]) // the LAN B copy of pair 1, on the LAN A interface
-	c.agt.waitStage(t, "the wrong-LAN frame", 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool { return st.W[pipe3.SPackets] >= sent+1 })
+	// A fresh pair, both copies on the LAN A interface, within the window.
+	send(t, c.taps[0], prpFrame(7000, lanA))
+	send(t, c.taps[0], prpFrame(7000, lanB))
+	c.agt.waitStage(t, "the wrong-LAN pair", 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool { return st.W[pipe3.SPackets] >= sent+2 })
 	c.stop(t)
 	st, _ := c.agt.snapshot()
 	w := st.W
 	got := []uint64{w[pipe3.SPRPDiscards], w[pipe3.SPRPTagDiffers], w[pipe3.SPRPMismatched], w[pipe3.SPRPWrongLAN], w[pipe3.SPRPTableFull], w[pipe3.SLANsSeen]}
-	want := []uint64{discards, tagDiffers, mismatched, 1, 0, pipe3.LANA | pipe3.LANB}
+	want := []uint64{discards + 1, tagDiffers, mismatched, 1, 0, pipe3.LANA | pipe3.LANB}
 	if !equal(got, want) {
 		t.Fatalf("discards, tag_differs, mismatched, wrong_lan, table_full, lans_seen = %v, want %v", got, want)
 	}
-	if n := uint64(len(c.frames(t))); n != sent+1-discards {
-		t.Fatalf("%d frames reached the engine, want %d", n, sent+1-discards)
+	if n := uint64(len(c.frames(t))); n != sent+2-(discards+1) {
+		t.Fatalf("%d frames reached the engine, want %d", n, sent+2-(discards+1))
 	}
-	t.Logf("%d pairs: discards %d, tag_differs %d, mismatched %d, wrong_lan 1", len(meta.Pairs), discards, tagDiffers, mismatched)
+	t.Logf("%d pairs: discards %d, tag_differs %d, mismatched %d; the wrong-LAN pair discarded, wrong_lan 1",
+		len(meta.Pairs), discards, tagDiffers, mismatched)
 }
 
 // prpFrame is a PRP frame of the local experimental type, numbered i.
@@ -739,6 +746,51 @@ func TestRigDropsDecoder(t *testing.T) {
 	t.Logf("%d frames, drops_decoder %d, drops_holder 0", n, st.W[pipe3.SDropsDecoder])
 }
 
+// TestRigDropsDecoderJumbo: W-1's case for a record longer than PIPE_BUF
+// (D6's B4 on #884). With the engine not reading and pipe 2 at 16 pages,
+// 15 frames of 2,100 octets take 15 pages (each record of 2,116 octets
+// takes a page of its own). A frame of 9,000 octets then has no room: it
+// is dropped and counted in drops_decoder, and the stage keeps running.
+// Once the engine reads, it reads the 15 frames whole, and the stage ends
+// cleanly. Control: the reckoning by FIONREAD's octets lets the 9,016
+// octets through, the kernel cuts the write short, and the stage ends
+// with ExitEngine (the mutant in d4-sensor-holder-replay.yml).
+func TestRigDropsDecoderJumbo(t *testing.T) {
+	r := newFrig(t)
+	c := r.startChain(t, chainOpts{holdEngine: true, args: []string{"-engine-pipe-size", "65536"}})
+	const n = 15
+	for i := range n + 1 {
+		size := 2100
+		if i == n {
+			size = 9000
+		}
+		f := make([]byte, size)
+		copy(f, ether(0x20, 0x14, 0x88b5, nil))
+		binary.BigEndian.PutUint32(f[14:], uint32(i))
+		send(t, c.taps[0], f)
+		c.agt.waitStage(t, fmt.Sprintf("frame %d", i+1), 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool {
+			return st.W[pipe3.SPackets] >= uint64(i+1)
+		})
+	}
+	time.Sleep(2 * HolderTick) // the stage's counters after the write
+	st, _ := c.agt.snapshot()
+	if st.W[pipe3.SDropsDecoder] != 1 || !strings.Contains(c.state(), "the frame stage running") {
+		t.Fatalf("the 9,000-octet frame into a pipe holding %d records: drops_decoder %d (want 1); %s", n, st.W[pipe3.SDropsDecoder], c.state())
+	}
+	close(c.eng.release)
+	c.stop(t)
+	recs := c.frames(t)
+	if len(recs) != n {
+		t.Fatalf("the engine read %d frames, want %d", len(recs), n)
+	}
+	for i, f := range recs {
+		if len(f) != 2100 || binary.BigEndian.Uint32(f[14:]) != uint32(i) {
+			t.Fatalf("frame %d: %d octets, numbered %d", i, len(f), binary.BigEndian.Uint32(f[14:]))
+		}
+	}
+	t.Logf("%d frames of 2,100 octets whole; the 9,000-octet frame counted in drops_decoder", n)
+}
+
 // TestRigPause: P-4's frame-stage half (owed by S2's brief). During a
 // timed replay the frame stage is stopped for 2 s, between the two copies
 // of a PRP pair sent 5 ms apart. Each frame's time in the engine's stream
@@ -805,9 +857,11 @@ func TestRigPause(t *testing.T) {
 
 // TestRigClockFrames: clock frames live, from the real holders' idle
 // cadence (C13 0.4 section 2.4). One frame, then 25 s with none: the engine
-// reads clock frames, each later than the last time before it and earlier
-// than the clock when it was read, none ahead of the frame after them, and
-// pipe 3 counts them apart from every frame count.
+// reads clock frames, each later than the last time before it and more than
+// StampMargin earlier than the clock when the engine read it (D6's N3 on
+// #884), none ahead of the frame after them, and pipe 3 counts them apart
+// from every frame count. Control: a clock frame stamped with the clock
+// now (the release-form mutant in d4-sensor-holder-replay.yml) fails it.
 func TestRigClockFrames(t *testing.T) {
 	r := newFrig(t)
 	c := r.startChain(t, chainOpts{})
@@ -827,6 +881,9 @@ func TestRigClockFrames(t *testing.T) {
 		}
 		if bytes.Equal(rec.data, clockFrame) {
 			clocks++
+			if int64(rec.ns) >= rec.read-StampMargin.Nanoseconds() {
+				t.Fatalf("clock frame %d at %d is not more than %v before the engine read it at %d", clocks, rec.ns, StampMargin, rec.read)
+			}
 		}
 	}
 	if clocks < 1 || uint64(clocks) != st.W[pipe3.SClockFrames] || st.W[pipe3.SPackets] != 2 ||
@@ -857,8 +914,29 @@ func socketsHeld(pid int) ([]string, error) {
 }
 
 // interfaces lists the interfaces in pid's network namespace other than
-// loopback, and whether it has any route.
+// loopback, and whether it has any route, IPv4's main table or any IPv6
+// route (D6's N2 on #884: the stage's namespace keeps IPv6 on).
 func interfaces(pid int) ([]string, bool, error) {
+	v4, v6, ifs, err := routes(pid)
+	return ifs, v4 || v6, err
+}
+
+// routes reads pid's /proc/net/route (IPv4's main table, after its header
+// line) and /proc/net/ipv6_route (every table, no header), and its
+// interfaces other than loopback.
+func routes(pid int) (v4, v6 bool, ifs []string, err error) {
+	ifs, v4, err = interfacesV4(pid)
+	if err != nil {
+		return false, false, nil, err
+	}
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/ipv6_route", pid))
+	if err != nil {
+		return false, false, nil, err
+	}
+	return v4, len(strings.TrimSpace(string(b))) > 0, ifs, nil
+}
+
+func interfacesV4(pid int) ([]string, bool, error) {
 	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/dev", pid))
 	if err != nil {
 		return nil, false, err
@@ -882,8 +960,9 @@ func stagePID(c *chain) int { return c.stage.cmd.Process.Pid }
 
 // TestRigSLT2: SL-T2's descriptor and namespace check for the frame stage.
 // It holds no socket of any kind, and its namespace has no interface but
-// loopback and no route. Controls, each must be found: a frame stage
-// started with a socket among its descriptors, and one started in the
+// loopback and no route, IPv4 or IPv6. Controls, each must be found: a
+// frame stage started with a socket among its descriptors, one started in
+// a namespace with an IPv4 and an IPv6 route, and one started in the
 // sensor's namespace, whose interfaces the check lists.
 func TestRigSLT2(t *testing.T) {
 	r := newFrig(t)
@@ -907,6 +986,19 @@ func TestRigSLT2(t *testing.T) {
 		c := r.startChain(t, chainOpts{extra: []*os.File{f}})
 		if s, _ := socketsHeld(stagePID(c)); len(s) == 0 {
 			t.Fatal("the check did not find the socket")
+		}
+		c.stop(t)
+	})
+	t.Run("control: a namespace with an IPv4 and an IPv6 route", func(t *testing.T) {
+		ns := r.stageNS + "-rt"
+		run(t, "ip", "netns", "add", ns)
+		t.Cleanup(func() { exec.Command("ip", "netns", "del", ns).Run() })
+		run(t, "ip", "-n", ns, "link", "set", "lo", "up")
+		run(t, "ip", "-n", ns, "route", "add", "192.0.2.0/24", "dev", "lo")
+		run(t, "ip", "-n", ns, "-6", "route", "add", "2001:db8::/32", "dev", "lo")
+		c := r.startChain(t, chainOpts{stageNS: ns})
+		if v4, v6, _, err := routes(stagePID(c)); err != nil || !v4 || !v6 {
+			t.Fatalf("the check found IPv4 route %v, IPv6 route %v (%v)", v4, v6, err)
 		}
 		c.stop(t)
 	})

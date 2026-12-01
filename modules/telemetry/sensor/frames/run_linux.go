@@ -62,26 +62,37 @@ func openFIFO(path string, mode int) (int, error) {
 	return fd, nil
 }
 
-// fifoEngine writes pipe 2. A record goes in whole or not at all: before
-// each write it reckons the pipe's free room in pages, as the kernel holds
-// it (one record can need one page more than its length, and the reader
-// may hold one page part-read), and writes only a record that fits.
-// O_NONBLOCK keeps a write from ever waiting; a write that the reckoning
-// let through and the kernel cut short would tear the stream, and ends the
+// fifoEngine writes pipe 2. A record goes in whole or not at all, and
+// O_NONBLOCK keeps a write from ever waiting:
+//   - A record of at most PIPE_BUF octets is written whole or not at all
+//     by the kernel: EAGAIN, with nothing written, when the pipe has no
+//     room for it (pipe(7)).
+//   - A longer record is written only into an empty pipe that has the pages
+//     for it. Into a pipe that holds anything, the kernel's page use is not
+//     known from FIONREAD's octets, and a write can be cut short (D6's B4
+//     and D3's N4 on #884). Such a record is dropped while the engine has
+//     anything unread, and counted in drops_decoder like any other.
+//
+// A write the kernel cut short anyway would tear the stream, and ends the
 // stage.
 type fifoEngine struct {
 	fd, pages int
 }
 
+// pipeBuf is Linux's PIPE_BUF.
+const pipeBuf = 4096
+
 func pagesOf(n int) int { return (n + 4095) / 4096 }
 
 func (e *fifoEngine) Write(rec []byte) (bool, error) {
-	used, err := unix.IoctlGetInt(e.fd, unix.TIOCINQ) // FIONREAD
-	if err != nil {
-		return false, fmt.Errorf("%w: FIONREAD: %v", errEngine, err)
-	}
-	if pagesOf(len(rec))+pagesOf(used)+1 > e.pages {
-		return false, nil
+	if len(rec) > pipeBuf {
+		used, err := unix.IoctlGetInt(e.fd, unix.TIOCINQ) // FIONREAD
+		if err != nil {
+			return false, fmt.Errorf("%w: FIONREAD: %v", errEngine, err)
+		}
+		if used != 0 || pagesOf(len(rec)) > e.pages {
+			return false, nil
+		}
 	}
 	for {
 		n, err := unix.Write(e.fd, rec)

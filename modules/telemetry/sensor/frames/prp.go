@@ -11,7 +11,10 @@ import (
 // (16). LSDUsize counts the octets after the EtherType (after the last
 // tag's inner EtherType), the RCT included. The standard is not held by
 // the project; that LanId is 0xA or 0xB and the sequence number 16 bits is
-// C13 0.2's assumption A4.
+// C13 0.2's assumption A4. The key, source MAC and sequence number, is
+// PRP-1's rule of one counter per source; a PRP-0 sender numbers per
+// destination, and which edition SEL devices send is unknown (D2's N4 on
+// #884).
 const (
 	rctLen    = 6
 	rctSuffix = 0x88FB

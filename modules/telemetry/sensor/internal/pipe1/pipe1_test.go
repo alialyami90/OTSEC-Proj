@@ -293,6 +293,9 @@ func FuzzDecode(f *testing.F) {
 	r := Record{Kind: KindFrame, CapLen: 9000, OrigLen: 9000, Data: bytes.Repeat([]byte{1}, MaxFirstChunk)}
 	n, _ := r.Encode(big)
 	f.Add(big[:n])
+	// A continuation whose length passes MaxRecord, which a 30 s run did
+	// not reach (the coverage condition on pipe1.go; D3's B2 on #884).
+	f.Add([]byte{byte(KindCont), 0, 0, 0, 0xe4, 0x0f, 0, 0, 0xff, 0xff, 0, 0})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if r, err := DecodeStart(b); err == nil {
 			out := make([]byte, StartLen)

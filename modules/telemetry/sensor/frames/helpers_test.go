@@ -33,6 +33,7 @@ type pcapRec struct {
 	ns   uint64 // in microseconds, as written, times 1000
 	orig uint32
 	data []byte
+	read int64 // the rig's engine: the clock, Unix ns, when it read the record
 }
 
 func (e *engineLog) records(t *testing.T) []pcapRec {
@@ -62,10 +63,10 @@ func (a *agentLog) Write(b []byte) error { a.b = append(a.b, b...); return nil }
 // record.
 func (a *agentLog) last(t *testing.T) (pipe3.Record, map[uint8]pipe3.Record) {
 	t.Helper()
-	if err := pipe3.DecodeStart(a.b); err != nil {
+	var s pipe3.Stream
+	if err := s.Start(a.b); err != nil {
 		t.Fatalf("pipe 3: %v", err)
 	}
-	var s pipe3.Stream
 	var st pipe3.Record
 	in := map[uint8]pipe3.Record{}
 	for b := a.b[pipe3.StartLen:]; len(b) > 0; b = b[pipe3.RecordLen:] {

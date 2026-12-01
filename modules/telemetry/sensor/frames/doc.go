@@ -39,7 +39,10 @@
 //     record, with its kernel time in microseconds, rounded down, and its
 //     wire length. A record goes in whole or not at all, and the write
 //     never waits: a frame the pipe has no room for is dropped and counted
-//     in drops_decoder (CH-26), and pipe 1 keeps being read.
+//     in drops_decoder (CH-26), and pipe 1 keeps being read. A record
+//     longer than PIPE_BUF (a frame above 4,080 octets) is written only
+//     into an empty pipe, so a jumbo frame is dropped while the engine has
+//     anything unread (run_linux.go, fifoEngine).
 //
 // # Clock frames (C13 0.4 section 2.4, D4-142 item 4.4)
 //
@@ -64,21 +67,35 @@
 //   - The socket holder reads its socket without pause and writes a
 //     counters record at least every second (holder.Tick), counting in
 //     Received every frame it takes from the socket before it writes the
-//     frame. So if two counters records C1 and C2 of one pipe 1 carry the
-//     same Received, the holder took nothing from its socket between
-//     writing them: its queue was empty after C1 was written, and no frame
-//     was queued until C2 was written.
+//     frame. It writes a counters record only before a receive
+//     (holder.Run), so every frame queued to the socket before a counters
+//     record C1 was written is either in pipe 1 ahead of C1, or is taken
+//     by the receive after C1 and moves Received. So if C1 and the next
+//     counters record C2 carry the same Received, every frame queued
+//     before C1 was written is in pipe 1 ahead of C1.
 //   - The stage reads each pipe 1 without blocking. When a read finds the
 //     pipe empty, every record read after it was written after the time
 //     taken just before that read (Empty).
-//   - So when C2 begins after such a read, taken at time e, and carries
-//     C1's Received, every frame the kernel queued to the socket before C2
-//     was written, so every frame queued before e, has already been read
-//     from pipe 1, or was dropped and counted by the holder. The
-//     interface's watermark becomes e - StampMargin (100 ms). The margin
-//     is the assumption: that the kernel queues a frame to the socket
-//     within 100 ms of its receive timestamp (both are taken in its
-//     receive path).
+//   - So when C1 begins after such a read, taken at time e, and C2 carries
+//     C1's Received, every frame queued before e has already been read
+//     from pipe 1 when C2 is read, or was dropped and counted by the
+//     holder. The interface's watermark becomes e - StampMargin (100 ms).
+//     It is taken from the empty read before C1, not before C2 (D6's B1
+//     on #884): a frame queued after the holder's last empty receive and
+//     before it writes C2 is in neither count, so the gap between that
+//     receive and C2, which is the holder's scheduling, is not assumed.
+//     The cost is about one HolderTick more lag.
+//   - The margin is the assumption: that the kernel queues a frame to the
+//     socket within 100 ms of its receive timestamp (both are taken in its
+//     receive path). The timestamp is SO_TIMESTAMPNS, a software stamp on
+//     CLOCK_REALTIME, and e is Go's wall clock, the same clock. Three
+//     things break the assumption as surely as a slow kernel path: a
+//     backward step of the sensor host's realtime clock by more than
+//     100 ms (an NTP or PTP step, or a step at start), which shows in
+//     BehindClock while the watermarks, which only rise, hold clock frames
+//     back until the clock passes them again; hardware receive timestamps
+//     (a NIC's clock) adopted later, unless that clock is the realtime
+//     clock's source; and a kernel path slower than the margin.
 //   - A clock frame is stamped with the lowest watermark over every
 //     interface, and is written only if that stamp is later than the last
 //     time written to the engine. With no watermark yet, or one that has
@@ -94,6 +111,23 @@
 // breach shows; the Q-16 tests hold it at 0. A clock frame does not wait
 // for pipe 2's room: one that does not fit is not written, and is not a
 // frame dropped.
+//
+// The limits of the stamp:
+//   - Anyone on a monitored segment can withhold clock frames: a frame
+//     longer than the holder's MaxCap is counted in Received and never
+//     passed (frames_overlong), so one such frame a second keeps that
+//     interface's watermark still (D3's N2 on #884). The engine's timers
+//     then run late, never early, and frames_overlong rising shows it;
+//     W-7's bound does not hold while it lasts.
+//   - Frames from two interfaces are written in the order they are read,
+//     not in capture-time order. A frame can therefore be written with a
+//     time earlier than the last frame written from another interface, by
+//     up to one pass's backlog (D2's N3 on #884). BehindClock counts only a
+//     frame behind a clock frame. For two interfaces that are not a PRP
+//     pair (two SPAN ports that each see one side of an exchange), a reply
+//     read after the other interface's later frames can find the engine's
+//     timer already fired. What Zeek 9.0.1 does with a frame time that
+//     goes back has not been checked.
 //
 // # The counters (pipe 3)
 //

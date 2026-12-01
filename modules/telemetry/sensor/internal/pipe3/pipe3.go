@@ -61,8 +61,9 @@
 //	word 7 to 14 reserved, 0
 //
 // The stream's rules, which Stream keeps:
-//   - The first record is a start record of this Version, and no other
-//     record is: a start record later begins with 'O', which is no kind.
+//   - The first record is a start record of this Version (Stream.Start),
+//     and no other record is: Add refuses every record before it, and a
+//     start record later begins with 'O', which is no kind.
 //   - Every count is a run total that never falls: each word of a record
 //     but the reserved ones is at least the same word of the last record
 //     of its kind and slot. LANsSeen never loses a bit, and FlagHolder,
@@ -264,14 +265,27 @@ func (r *Record) check() error {
 // Stream keeps the rules across records: each word is a run total that
 // never falls, for each kind and slot.
 type Stream struct {
-	stage Record
-	seen  bool
-	iface [256]*Record
+	started bool
+	stage   Record
+	seen    bool
+	iface   [256]*Record
 }
 
-// Add takes the next record. An error ends the
-// stream.
+// Start takes the stream's start record at the start of b. An error ends
+// the stream.
+func (s *Stream) Start(b []byte) error {
+	if err := DecodeStart(b); err != nil {
+		return err
+	}
+	s.started = true
+	return nil
+}
+
+// Add takes the next record, after Start. An error ends the stream.
 func (s *Stream) Add(r Record) error {
+	if !s.started {
+		return ErrStart
+	}
 	if err := r.check(); err != nil {
 		return err
 	}

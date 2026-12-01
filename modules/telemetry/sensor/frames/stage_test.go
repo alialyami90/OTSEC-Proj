@@ -45,14 +45,21 @@ func TestStrictReader(t *testing.T) {
 		{"control: a tagged frame of 12 octets", func() []byte { p := newP1(1); p.frame(ns, f[:12], 10); return p.b }, true, false},
 		{"a time after 2106", func() []byte { p := newP1(1); p.frame(int64(1<<32)*1e9, f); return p.b }, false, true},
 		{"control: a time in 2106", func() []byte { p := newP1(1); p.frame(int64(1<<32-1)*1e9, f); return p.b }, true, false},
+		// D3's B1 on #884: a tagged frame whose wire length, OrigLen and the
+		// tag, is more than a pcap record holds is refused before it counts.
+		{"a tagged frame whose wire length is 2^32", func() []byte { p := newP1(1); hugeOrig(p, ns, f, 1<<32-TagLen); return p.b }, false, true},
+		{"control: a tagged frame whose wire length is 2^32 - 1", func() []byte { p := newP1(1); hugeOrig(p, ns, f, 1<<32-1-TagLen); return p.b }, true, false},
 		{"a continuation with no frame", func() []byte {
 			p := newP1(1)
 			p.rec(pipe1.Record{Kind: pipe1.KindCont, Offset: pipe1.MaxFirstChunk, Data: []byte{1}})
 			return p.b
 		}, false, true},
 	}
+	// The refusals of a stream's only frame, which must leave every count 0.
+	alone := map[string]bool{"a tagged frame of 11 octets": true, "a time after 2106": true,
+		"a tagged frame whose wire length is 2^32": true}
 	for _, c := range cases {
-		s, _, _, _ := newTestStage(t, Config{})
+		s, _, a, _ := newTestStage(t, Config{})
 		b := c.b()
 		// Fed in two parts, so a record split across reads is read whole.
 		err := s.Read(1, b[:len(b)/2])
@@ -65,7 +72,21 @@ func TestStrictReader(t *testing.T) {
 		if got := errors.Is(err, ErrRefused); got != c.want {
 			t.Errorf("%s: refused %v (%v), want %v", c.name, got, err, c.want)
 		}
+		if c.want && alone[c.name] {
+			// A refused frame is in no count (D3's B1 on #884).
+			s.Finish()
+			if st, _ := a.last(t); st.W[pipe3.SPackets] != 0 || st.W[pipe3.SBytes] != 0 {
+				t.Errorf("%s: refused, but packets %d and bytes %d", c.name, st.W[pipe3.SPackets], st.W[pipe3.SBytes])
+			}
+		}
 	}
+}
+
+// hugeOrig appends a tagged frame of f's octets whose OrigLen is orig.
+func hugeOrig(p *p1, ns int64, f []byte, orig uint32) {
+	p.recv++
+	p.rec(pipe1.Record{Kind: pipe1.KindFrame, Slot: p.slot, Flags: pipe1.FlagVLAN, VLANTCI: 10, OrigLen: orig,
+		CapLen: uint32(len(f)), TimeNS: uint64(ns), Data: f})
 }
 
 // TestCounts: packets and bytes before the PRP discard, the stage's and
@@ -144,9 +165,9 @@ func quiet(t *testing.T, s *Stage, clk *clock, p *p1, d time.Duration) {
 
 // TestClockFrames: C13 0.4 section 2.4 and Q-16's legs (ii) and (iii) in unit
 // form. After SensorTickInterval with no frame written, a clock frame is
-// written, stamped with the watermark: the time before the last empty read
-// that a counters record with an unchanged Received followed, less
-// StampMargin. It never steps back, and is in no frame count.
+// written, stamped with the watermark: for two counters records C1 and C2
+// with the same Received, the time before the last empty read before C1,
+// less StampMargin (D6's B1 on #884). It never steps back, and is in no frame count.
 func TestClockFrames(t *testing.T) {
 	s, e, a, clk := newTestStage(t, Config{ClockTick: SensorTickInterval})
 	p := newP1(1)
@@ -172,12 +193,13 @@ func TestClockFrames(t *testing.T) {
 		}
 		prev = c.ns
 	}
-	// The first: due 10 s after the frame was written, stamped with the
-	// empty read 1 s before the counters record that followed it, less the
-	// margin. The tick falls exactly at the due time. Boundary mutants:
-	// StampMargin dropped; the watermark taken at the counters record's time,
-	// 1 s later; and the due time read as After, a tick later.
-	want := uint64(t0.Add(9*time.Second - StampMargin).UnixNano())
+	// The first: due 10 s after the frame was written, with C2 the counters
+	// record at 10 s and C1 the one at 9 s, stamped with the empty read 1 s
+	// before C1, less the margin. The tick falls exactly at the due time.
+	// Boundary mutants: StampMargin dropped; the watermark taken at the
+	// counters record's time; the empty read before C2 (1 s later); and the
+	// due time read as After, a tick later.
+	want := uint64(t0.Add(8*time.Second - StampMargin).UnixNano())
 	if clocks[0].ns != want {
 		t.Errorf("first clock frame at %d, want %d", clocks[0].ns, want)
 	}
@@ -309,6 +331,60 @@ func TestClockFrameD2(t *testing.T) {
 	if st, _ := a.last(t); st.W[pipe3.SBehindClock] != 0 {
 		t.Errorf("BehindClock %d", st.W[pipe3.SBehindClock])
 	}
+	t.Run("P1: a frame queued between the holder's empty receive and C2", d6P1)
+}
+
+// d6P1 is D6's probe P1 on #884 (B1). The holder writes its counters
+// records 145 ms into each second, each after an empty read 5 ms before it.
+// Its receive after C1 (at 8.855 s) times out at T2 = 9.855 s; a frame F
+// is queued 1 ms later; the holder is then descheduled, and C2, with
+// Received unchanged, is written at T2 + 150 ms, after the stage found pipe
+// 1 empty at T2 + 140 ms. F is written after C2. A watermark taken from the
+// empty read before C2 would stamp a clock frame at T2 + 40 ms, after F;
+// the one taken before C1 stamps it at 8.85 s - StampMargin, and F follows
+// it in order with BehindClock 0.
+func d6P1(t *testing.T) {
+	s, e, a, clk := newTestStage(t, Config{ClockTick: SensorTickInterval})
+	p := newP1(1)
+	p.frame(t0.UnixNano(), ether(1, 2, 0x0800, payload(46, 1)))
+	mustRead(t, s, 1, p.take())
+	for k := 1; k <= 9; k++ {
+		clk.t = t0.Add(time.Duration(k)*time.Second - 150*time.Millisecond)
+		s.Empty(1, clk.t)
+		clk.add(5 * time.Millisecond)
+		p.counters()
+		mustRead(t, s, 1, p.take())
+		if _, err := s.Tick(clk.t); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t2 := t0.Add(9*time.Second + 855*time.Millisecond)
+	fns := t2.Add(time.Millisecond).UnixNano()
+	clk.t = t2.Add(140 * time.Millisecond)
+	s.Empty(1, clk.t)
+	clk.t = t2.Add(150 * time.Millisecond)
+	p.counters() // C2: F is queued and not yet taken
+	mustRead(t, s, 1, p.take())
+	if _, err := s.Tick(clk.t); err != nil {
+		t.Fatal(err)
+	}
+	p.frame(fns, ether(1, 2, 0x0800, payload(46, 2)))
+	p.counters()
+	mustRead(t, s, 1, p.take())
+	recs := e.records(t)
+	if len(recs) != 3 || !bytes.Equal(recs[1].data, clockFrame) {
+		t.Fatalf("%d records; want the frame, a clock frame and F", len(recs))
+	}
+	if want := uint64(t0.Add(8*time.Second + 850*time.Millisecond - StampMargin).UnixNano()); recs[1].ns != want {
+		t.Errorf("the clock frame at %d, want %d", recs[1].ns, want)
+	}
+	if recs[2].ns < recs[1].ns {
+		t.Errorf("F at %d is earlier than the clock frame at %d", recs[2].ns, recs[1].ns)
+	}
+	s.Finish()
+	if st, _ := a.last(t); st.W[pipe3.SBehindClock] != 0 {
+		t.Errorf("BehindClock %d", st.W[pipe3.SBehindClock])
+	}
 }
 
 // TestLinkFrameLikeAClockFrame: Q-16 leg (ii). A link frame of the clock
@@ -398,6 +474,24 @@ func FuzzStageRead(f *testing.F) {
 	q = newP1(1)
 	q.frame(int64(1<<32)*1e9, ether(1, 2, 0x0800, payload(46, 1)))
 	f.Add(q.b, 0)
+	// D3's B1 on #884: a tagged frame whose wire length overflows a pcap
+	// record's.
+	q = newP1(1)
+	hugeOrig(q, ns, ether(1, 2, 0x0800, payload(46, 1)), 1<<32-1)
+	f.Add(q.b, 0)
+	// Seeds for pipe1.go's continuation refusals, now under the condition
+	// too (-coverpkg; D3's B2 and D6's B3 on #884): an offset below
+	// MaxFirstChunk, a length past MaxRecord, and an offset the frame in
+	// progress does not expect.
+	cont := func(off uint32, n uint16, data ...byte) []byte {
+		b := []byte{byte(pipe1.KindCont), 0, 0, 0, byte(off), byte(off >> 8), byte(off >> 16), byte(off >> 24), byte(n), byte(n >> 8), 0, 0}
+		return append(b, data...)
+	}
+	f.Add(append(newP1(1).b, cont(0, 1, 1)...), 0)
+	f.Add(append(newP1(1).b, cont(pipe1.MaxFirstChunk, 0xffff)...), 0)
+	q = newP1(1)
+	q.rec(pipe1.Record{Kind: pipe1.KindFrame, Slot: 1, OrigLen: 5000, CapLen: 5000, TimeNS: uint64(ns), Data: payload(pipe1.MaxFirstChunk, 1)})
+	f.Add(append(q.b, cont(pipe1.MaxFirstChunk+1, 1, 1)...), 0)
 	f.Fuzz(func(t *testing.T, b []byte, cut int) {
 		s, e, a, _ := newTestStage(t, Config{ClockTick: SensorTickInterval})
 		if cut < 0 || cut > len(b) {
@@ -439,9 +533,9 @@ func TestClockFrameNotAtLastTime(t *testing.T) {
 		s, e, _, clk := newTestStage(t, Config{ClockTick: SensorTickInterval})
 		p := newP1(1)
 		p.frame(t0.UnixNano(), ether(1, 2, 0x0800, payload(46, 1)))
-		p.counters()
 		mustRead(t, s, 1, p.take())
-		s.Empty(1, t0.Add(StampMargin+c.extra))
+		s.Empty(1, t0.Add(StampMargin+c.extra)) // before C1
+		p.counters()
 		p.counters()
 		mustRead(t, s, 1, p.take())
 		clk.add(SensorTickInterval)
@@ -450,6 +544,42 @@ func TestClockFrameNotAtLastTime(t *testing.T) {
 		}
 		if n := len(e.records(t)); n != c.want {
 			t.Errorf("%s: %d records, want %d", c.name, n, c.want)
+		}
+	}
+}
+
+// TestBehindClockCountsWrittenFrames: D6's N8 on #884. BehindClock counts
+// frames written behind a clock frame, as pipe 3 says: a frame behind the
+// clock frame that the engine's pipe has no room for is a drop, counted in
+// drops_decoder only. Control: the same frame with room counts once.
+func TestBehindClockCountsWrittenFrames(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		full         bool
+		behind, drop uint64
+	}{{"no room", true, 0, 1}, {"control: room", false, 1, 0}} {
+		s, e, a, clk := newTestStage(t, Config{ClockTick: SensorTickInterval})
+		p := newP1(1)
+		p.frame(t0.UnixNano(), ether(1, 2, 0x0800, payload(46, 1)))
+		mustRead(t, s, 1, p.take())
+		s.Empty(1, t0.Add(time.Second))
+		p.counters()
+		p.counters()
+		mustRead(t, s, 1, p.take())
+		clk.add(SensorTickInterval)
+		if _, err := s.Tick(clk.t); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(e.records(t)); n != 2 {
+			t.Fatalf("%s: %d records, want the frame and a clock frame", c.name, n)
+		}
+		e.full = c.full
+		p.frame(t0.Add(time.Second-StampMargin-1).UnixNano(), ether(1, 2, 0x0800, payload(46, 2)))
+		mustRead(t, s, 1, p.take())
+		s.Finish()
+		if st, _ := a.last(t); st.W[pipe3.SBehindClock] != c.behind || st.W[pipe3.SDropsDecoder] != c.drop {
+			t.Errorf("%s: BehindClock %d (want %d), drops_decoder %d (want %d)", c.name,
+				st.W[pipe3.SBehindClock], c.behind, st.W[pipe3.SDropsDecoder], c.drop)
 		}
 	}
 }

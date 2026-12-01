@@ -255,15 +255,15 @@ func (r *Record) check() error {
 		own = 1 << 11
 	case KindCounters:
 		if len(r.Data) != 0 {
-			return ErrField
+			return ErrField // not from Decode: Encode's check
 		}
 		own = 1<<12 | 1<<13 | 1<<14 | 1<<15 | 1<<16
 	default:
-		return ErrKind
+		return ErrKind // not from Decode: Encode's check
 	}
 	for i, v := range r.scalars() {
 		if i > 1 && own&(1<<i) == 0 && v != 0 {
-			return ErrField // a field of another kind is set
+			return ErrField // a field of another kind is set; not from Decode: Encode's check
 		}
 	}
 	return nil
@@ -401,7 +401,7 @@ func (a *Assembler) Add(r Record) (out Record, done bool, err error) {
 		}
 		return r, true, nil
 	}
-	return Record{}, false, ErrKind
+	return Record{}, false, ErrKind // not from Decode: a start record passed to Add
 }
 
 func (a *Assembler) drop() {
