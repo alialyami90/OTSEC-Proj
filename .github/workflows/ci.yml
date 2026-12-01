@@ -123,6 +123,19 @@ jobs:
         env:
           OTSEC_RSYSLOG_REQUIRED: "1"
         run: go test -count=1 -run 'TestRsyslog' -v ./modules/telemetry/forward
+      # sensorconfine's TestConfine/privileged, as root (D1's ruling on #845,
+      # item 4). The go test step above runs as the runner's user, which
+      # lacks CAP_SETPCAP, so the branch skips there; this is the only check
+      # before S2's rig that sees a capability left on one thread. The
+      # variable makes the branch fail, never skip, if sudo did not give it
+      # CAP_SETPCAP. -v logs each thread's capability sets, Seccomp and
+      # NoNewPrivs. GOCACHE is a scratch folder, so root writes nothing into
+      # the runner's cache.
+      - name: sensorconfine as root (TestConfine/privileged)
+        if: runner.os == 'Linux' && !cancelled()
+        env:
+          OTSEC_SENSORCONFINE_REQUIRE_SETPCAP: "1"
+        run: sudo -E env "PATH=$PATH" GOCACHE="$RUNNER_TEMP/gocache-root" GOMODCACHE="$(go env GOMODCACHE)" go test -count=1 -run '^TestConfine$/^privileged$' -v ./modules/security/sensorconfine
       # On Windows, platform/node runs in the go-node-windows job below, in
       # two shards on runners of their own, so that the other packages' disk
       # use does not fall on its tests' time bounds (D1's ruling on #711,

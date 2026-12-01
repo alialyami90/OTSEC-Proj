@@ -354,9 +354,11 @@ func TestSensorReplaceTailFails(t *testing.T) {
 // with no value (sensorsFileFault, rawConnSeam; D3's N6 on #837), takes its
 // address, or sets the manager's slinks or sdials (P4-4-DE PR 6b), so each
 // test seam is false or nil, and slinks and sdials empty, in a node built
-// without tests. Control: the same check over a product file that sets one,
-// one that fills slinks, one that fills sdials and one that sets a func
-// seam, each of which it finds.
+// without tests. sensorlink's exported seams (exportedSeams) are checked
+// the same way where platform/node names them (D1's 7292801040 item 3 on
+// #843). Control: the same check over a product file that sets one, one
+// that fills slinks, one that fills sdials, one that sets a func seam and
+// one that sets an exported sensorlink seam, each of which it finds.
 func TestSensorSeamsUnsetInProduct(t *testing.T) {
 	var found []string
 	for _, dir := range []string{".", filepath.Join("..", "sensorlink")} {
@@ -395,6 +397,8 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.slinks[\"x\"] = nil }\n",
 			"package node\nvar enrolKill bool\nfunc f(m *sensorManager) { m.sdials[\"x\"] = nil }\n",
 			"package node\nvar enrolKill bool\nvar fault func() error\nfunc f() { fault = nil }\n",
+			"package node\nvar enrolKill bool\nfunc f() { sensorlink.StartHoldForked = true }\n",
+			"package node\nvar enrolKill bool\nfunc f() { p := &sensorlink.StartHoldForked; *p = true }\n",
 		} {
 			if got, _, err := seamWrites([]seamSrc{{"product.go", src}}); err != nil || len(got) == 0 {
 				t.Fatalf("the check found nothing in %q (%v)", src, err)
@@ -404,6 +408,11 @@ func TestSensorSeamsUnsetInProduct(t *testing.T) {
 }
 
 type seamSrc struct{ name, src string }
+
+// exportedSeams are sensorlink's test seams that platform/node's tests set,
+// so exported: each is a package-level bool of sensorlink, checked there as
+// any seam, and here where a node file names it as sensorlink.Name.
+var exportedSeams = map[string]bool{"StartHoldForked": true}
 
 // seamWrites finds, in srcs, each package-level bool declared with a value,
 // and each assignment to one, or to a package-level func declared with no
@@ -446,6 +455,10 @@ func seamWrites(srcs []seamSrc) (found []string, n int, err error) {
 		}
 	}
 	isSeam := func(e ast.Expr) bool {
+		if sel, ok := e.(*ast.SelectorExpr); ok {
+			x, ok := sel.X.(*ast.Ident)
+			return ok && x.Name == "sensorlink" && exportedSeams[sel.Sel.Name]
+		}
 		id, ok := e.(*ast.Ident)
 		return ok && seams[id.Name]
 	}

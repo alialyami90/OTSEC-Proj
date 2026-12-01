@@ -10,6 +10,9 @@ from this module. Nothing captures a real network and nothing scans.
     replayer -> tap0 ================= mon0 -> the sensor (or a stand-in)
     capture  <- tap0  (every frame mon0 transmits arrives here)
 
+With two LANs (P4-4-SB-R1 item 1), a second pair `tap1` and `mon1` is LAN B,
+made and set the same way: two monitoring interfaces, as PRP and O-12 need.
+
 C-11 asks for zero frames sourced from the monitoring interface. A packet
 socket on `tap0` receives each frame with its packet type: a frame the rig
 itself sent on `tap0` is PACKET_OUTGOING, and anything else arrived from
@@ -35,9 +38,15 @@ ETH_P_ALL = 0x0003
 SOL_PACKET = 263
 PACKET_QDISC_BYPASS = 20
 PACKET_STATISTICS = 6
+PACKET_AUXDATA = 8
 PACKET_OUTGOING = 4
+TP_STATUS_VLAN_VALID, TP_STATUS_VLAN_TPID_VALID = 0x10, 0x40
+AUXDATA = struct.Struct("IIIHHHH")  # struct tpacket_auxdata
 TAP, MON = "tap0", "mon0"
+TAP_B, MON_B = "tap1", "mon1"  # LAN B
 MON_TEST_ADDR = "192.0.2.99/24"  # TEST-NET-1; only the misconfigured control gets an address
+MON_B_TEST_ADDR = "203.0.113.99/24"  # TEST-NET-3, for mon1 in the same control
+OFFLOADS = ("generic-receive-offload", "large-receive-offload", "rx-vlan-offload", "rx-vlan-filter")
 
 
 def why_not():
@@ -110,10 +119,18 @@ def packet_socket(ns, ifname, bypass=False):
 class Capture:
     """Everything a packet socket on one interface sees, from start() to
     stop(): (monotonic ns at receipt, wall ns at receipt, packet type,
-    frame bytes)."""
+    frame bytes).
+
+    The kernel takes a received frame's 802.1Q or 802.1ad tag out of the
+    frame before a packet socket sees it, and gives it beside the frame in
+    PACKET_AUXDATA (measured on the rig: item 1's first run, where every
+    tagged PRP copy arrived without its tag). The capture puts the tag back
+    where it was, as libpcap does, so that a frame is compared with what
+    was sent byte for byte, tag included."""
 
     def __init__(self, ns, ifname):
         self.sock = packet_socket(ns, ifname)
+        self.sock.setsockopt(SOL_PACKET, PACKET_AUXDATA, 1)
         self.sock.settimeout(0.05)
         self.frames, self._stop, self.error = [], threading.Event(), None
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -121,7 +138,7 @@ class Capture:
     def _loop(self):
         while not self._stop.is_set():
             try:
-                data, addr = self.sock.recvfrom(65535)
+                data, anc, _, addr = self.sock.recvmsg(65535, socket.CMSG_SPACE(AUXDATA.size))
             except socket.timeout:
                 continue
             except OSError as e:
@@ -131,7 +148,7 @@ class Capture:
                     continue
                 self.error = e  # raised by stop(): a dead capture must not read as zero frames
                 return
-            self.frames.append((time.monotonic_ns(), time.time_ns(), addr[2], data))
+            self.frames.append((time.monotonic_ns(), time.time_ns(), addr[2], with_tag(data, anc)))
 
     def start(self):
         self._thread.start()
@@ -168,11 +185,25 @@ class Rig:
 
     Both ends are made down. Open the capture, then call up(), so the frames
     an interface sends as it comes up are in the capture.
+
+    lans=2 adds LAN B, `tap1` and `mon1`. `misconfigured` is True for every
+    monitoring interface, or the names of the ones to misconfigure.
+
+    mtu sets both ends of every pair (D4's N1 on #846). At the default,
+    1500, the largest frame a pair carries is 1514 octets, or 1518 with a
+    VLAN tag: a larger send is refused on the tap with EMSGSIZE, and veth
+    drops a larger frame at the monitoring interface. A jumbo mirror
+    port's frames, or a frame longer than the sensor's snap length, need a
+    larger MTU.
     """
 
-    def __init__(self, misconfigured=False):
+    def __init__(self, misconfigured=False, lans=1, mtu=None):
         tag = f"{os.getpid()}-{time.monotonic_ns() % 100000}"
         self.rig_ns, self.sensor_ns, self.misconfigured = f"otsec-rig-{tag}", f"otsec-sen-{tag}", misconfigured
+        self.pairs = [(TAP, MON), (TAP_B, MON_B)][:lans]
+        self.mtu = mtu
+        mons = {m for _, m in self.pairs}
+        self.noisy = mons if misconfigured is True else set(misconfigured or ())
 
     def __enter__(self):
         try:
@@ -185,30 +216,54 @@ class Rig:
         sh("ip", "netns", "add", self.rig_ns)
         sh("ip", "netns", "add", self.sensor_ns)
         # Set before the pair exists, so each end starts with the setting.
-        for ns, off in ((self.rig_ns, 1), (self.sensor_ns, 0 if self.misconfigured else 1)):
+        every = self.noisy == {m for _, m in self.pairs}
+        for ns, off in ((self.rig_ns, 1), (self.sensor_ns, 0 if every else 1)):
             for scope in ("all", "default"):
                 sysctl(ns, f"net.ipv6.conf.{scope}.disable_ipv6", off)
-        sh("ip", "-n", self.rig_ns, "link", "add", TAP, "type", "veth", "peer", "name", MON, "netns", self.sensor_ns)
-        sh("ip", "-n", self.rig_ns, "link", "set", TAP, "arp", "off", "promisc", "on")
-        if self.misconfigured:
-            sysctl(self.sensor_ns, f"net.ipv4.conf.{MON}.arp_notify", 1)
-            sh("ip", "-n", self.sensor_ns, "addr", "add", MON_TEST_ADDR, "dev", MON)
-        else:
-            sh("ip", "-n", self.sensor_ns, "link", "set", MON, "arp", "off", "promisc", "on")
+        for tap, mon in self.pairs:
+            sh("ip", "-n", self.rig_ns, "link", "add", tap, "type", "veth", "peer", "name", mon, "netns", self.sensor_ns)
+            sh("ip", "-n", self.rig_ns, "link", "set", tap, "arp", "off", "promisc", "on")
+            if self.mtu:
+                sh("ip", "-n", self.rig_ns, "link", "set", tap, "mtu", str(self.mtu))
+                sh("ip", "-n", self.sensor_ns, "link", "set", mon, "mtu", str(self.mtu))
+            if mon in self.noisy:
+                if not every:
+                    sysctl(self.sensor_ns, f"net.ipv6.conf.{mon}.disable_ipv6", 0)
+                sysctl(self.sensor_ns, f"net.ipv4.conf.{mon}.arp_notify", 1)
+                sh("ip", "-n", self.sensor_ns, "addr", "add", MON_TEST_ADDR if mon == MON else MON_B_TEST_ADDR, "dev", mon)
+            else:
+                sh("ip", "-n", self.sensor_ns, "link", "set", mon, "arp", "off", "promisc", "on")
         return self
 
     def up(self):
-        sh("ip", "-n", self.rig_ns, "link", "set", TAP, "up")
-        sh("ip", "-n", self.sensor_ns, "link", "set", MON, "up")
+        for tap, mon in self.pairs:
+            sh("ip", "-n", self.rig_ns, "link", "set", tap, "up")
+            sh("ip", "-n", self.sensor_ns, "link", "set", mon, "up")
         deadline = time.monotonic() + 5
-        while "LOWER_UP" not in sh("ip", "-n", self.sensor_ns, "link", "show", MON):
-            if time.monotonic() > deadline:
-                raise RuntimeError("mon0 never came up")
-            time.sleep(0.02)
+        for _, mon in self.pairs:
+            while "LOWER_UP" not in sh("ip", "-n", self.sensor_ns, "link", "show", mon):
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"{mon} never came up")
+                time.sleep(0.02)
 
     def __exit__(self, *exc):
         for ns in (self.rig_ns, self.sensor_ns):
             subprocess.run(["ip", "netns", "del", ns], capture_output=True)
+
+    def offloads(self):
+        """Each monitoring interface's receive offloads as `ethtool -k`
+        reports them, for the job's log beside the package versions (D4's
+        N1 on #846): {interface: {feature: state}}, or why none could be
+        read. A NIC's GRO or LRO merges segments before a packet socket
+        sees them, which a veth pair does not show (H-30, S6)."""
+        if not shutil.which("ethtool"):
+            return "ethtool is not installed"
+        out = {}
+        for _, mon in self.pairs:
+            text = sh("ip", "netns", "exec", self.sensor_ns, "ethtool", "-k", mon)
+            out[mon] = dict(ln.strip().split(": ", 1) for ln in text.splitlines()
+                            if ln.strip().split(": ", 1)[0] in OFFLOADS)
+        return out
 
     def tc_egress_drop(self):
         """A clsact queueing discipline on mon0 with one egress filter that
@@ -239,6 +294,16 @@ class Rig:
         sh("ip", "-n", ns, "addr", "add", MON_TEST_ADDR, "dev", name)
         sh("ip", "-n", ns, "link", "set", name, "arp", "on", "up")
 
+    def bridge_lans(self, name="brlans"):
+        """The broken rig of item 1's control: both monitoring interfaces
+        made ports of one bridge, with no address, which carries a frame
+        from one LAN into the other. Call after up()."""
+        ns = self.sensor_ns
+        need("ip", "-n", ns, "link", "add", name, "type", "bridge")
+        for _, mon in self.pairs:
+            sh("ip", "-n", ns, "link", "set", mon, "master", name)
+        sh("ip", "-n", ns, "link", "set", name, "up")
+
     def mon0_own_settings(self):
         """mon0's own settings, the ones C-11's quiet arrangement sets: no
         IPv4 address, IPv6 off, ARP off. A master or an upper device leaves
@@ -264,6 +329,18 @@ class Rig:
                            capture_output=True, text=True)
         if p.returncode:
             raise RuntimeError(f"nft: exit {p.returncode}: {p.stderr.strip()}")
+
+
+def with_tag(data, anc):
+    """The frame with the VLAN tag the kernel gave in PACKET_AUXDATA put
+    back after the source MAC."""
+    for level, kind, value in anc:
+        if level == SOL_PACKET and kind == PACKET_AUXDATA and len(value) >= AUXDATA.size:
+            status, _, _, _, _, tci, tpid = AUXDATA.unpack(value[:AUXDATA.size])
+            if status & TP_STATUS_VLAN_VALID:
+                tpid = tpid if status & TP_STATUS_VLAN_TPID_VALID else 0x8100
+                return data[:12] + struct.pack("!HH", tpid, tci) + data[12:]
+    return data
 
 
 def marker_frame(tag):
@@ -298,7 +375,10 @@ def reach_neighbour(ns, addr="192.0.2.1"):
 
 
 def classify(frame):
-    """A name for a frame the monitoring interface sent, for the report."""
+    """A name for a frame the monitoring interface sent, for the report,
+    read after any VLAN tags."""
+    while struct.unpack("!H", frame[12:14])[0] in (0x8100, 0x88A8):
+        frame = frame[:12] + frame[16:]
     ethertype = struct.unpack("!H", frame[12:14])[0]
     if ethertype == 0x0806:
         return "arp"
@@ -317,7 +397,7 @@ def _icmp6_type(frame):
     return frame[off] if nxt == 58 and len(frame) > off else -1
 
 
-def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=1.0):
+def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=1.0, frames_b=()):
     """One C-11 run (plan section 6): capture on tap0, bring both ends up,
     start the sensor, replay `frames` onto tap0, stop the sensor, and only
     then stop the capture. Returns what mon0 sent and what the replay sent.
@@ -328,26 +408,97 @@ def c11(rig, frames, start_sensor=None, stop_sensor=None, replay=None, settle_s=
     `end_marker_seen` says whether the capture saw it: a zero count means
     something only if the same capture, in the same run, could see a frame
     from mon0 (D3 on #626).
+
+    On a rig with two LANs the same holds for each port (item 1): tap1 is
+    captured too, `frames_b` is replayed onto it after `frames`, mon1 sends
+    its own marker, `from_mon1` is what mon1 sent, and `end_marker_seen`
+    needs each marker, once, on its own LAN's tap.
     """
-    cap = Capture(rig.rig_ns, TAP).start()
+    caps = {tap: Capture(rig.rig_ns, tap).start() for tap, _ in rig.pairs}
     rig.up()
     handle = start_sensor() if start_sensor else None
     time.sleep(settle_s)  # what an interface sends on coming up, and a sensor on starting
-    out = packet_socket(rig.rig_ns, TAP)
-    log = replay(out, frames) if replay else [out.send(f.data) for f in frames]
-    out.close()
+    log = []
+    for (tap, _), fr in zip(rig.pairs, (frames, frames_b)):
+        out = packet_socket(rig.rig_ns, tap)
+        log += replay(out, fr) if replay else [out.send(f.data) for f in fr]
+        out.close()
     if stop_sensor:
         stop_sensor(handle)
     time.sleep(settle_s)
-    marker = marker_frame("c11-end")
-    end = packet_socket(rig.sensor_ns, MON)
-    end.send(marker)
-    end.close()
-    cap.stop()
-    arrived = [f[3] for f in cap.arrived()]
-    from_mon0 = [d for d in arrived if d != marker]
-    return {"from_mon0": from_mon0, "replayed": [f[3] for f in cap.sent()], "log": log,
-            "kinds": sorted({classify(d) for d in from_mon0}), "end_marker_seen": arrived.count(marker) == 1}
+    markers = {mon: marker_frame("c11-end" if mon == MON else f"c11-end-{mon}") for _, mon in rig.pairs}
+    for _, mon in rig.pairs:
+        end = packet_socket(rig.sensor_ns, mon)
+        end.send(markers[mon])
+        end.close()
+    for cap in caps.values():
+        cap.stop()
+    got = {"replayed": [f[3] for tap, _ in rig.pairs for f in caps[tap].sent()], "log": log, "kinds": set(),
+           "end_marker_seen": True}
+    for tap, mon in rig.pairs:
+        arrived = [f[3] for f in caps[tap].arrived()]
+        got[f"from_{mon}"] = [d for d in arrived if d != markers[mon]]
+        got["kinds"] |= {classify(d) for d in got[f"from_{mon}"]}
+        got["end_marker_seen"] &= arrived.count(markers[mon]) == 1
+    got["kinds"] = sorted(got["kinds"])
+    return got
+
+
+def lan_problems(sent, seen):
+    """Item 1's check on a rig with two LANs. `sent` is [(tap, frame bytes)]
+    in send order; `seen` is {interface: [frame bytes that arrived there]},
+    for both monitoring interfaces and both taps. Each monitoring interface
+    must receive exactly what its own LAN's tap sent, in order and
+    unchanged, and no tap may receive anything: a frame at a tap left a
+    monitoring interface, whether it was sent there or crossed from the
+    other LAN. Returns the problems; [] passes."""
+    out = []
+    for tap, mon in ((TAP, MON), (TAP_B, MON_B)):
+        want = [d for t, d in sent if t == tap]
+        got = seen.get(mon, [])
+        if got != want:
+            extra = [d for d in got if d not in want]
+            missing = [d for d in want if d not in got]
+            out.append(f"{mon} received {len(got)} frames for the {len(want)} {tap} sent: {len(missing)} missing, "
+                       f"{len(extra)} not sent on its LAN" + ("" if extra or missing else ", out of order"))
+        if seen.get(tap):
+            out.append(f"{tap} received {len(seen[tap])} frames: a monitoring interface sent them, "
+                       f"or they crossed from the other LAN")
+    return out
+
+
+def send_by_lan(rig, sent, settle_s=0.5):
+    """Send each (tap, frame) of `sent` on its tap, in order, with a capture
+    on every monitoring interface and every tap. Returns `seen` for
+    lan_problems(), with `seen["refused"]` [(tap, octets, errno name)] for
+    each send the kernel refused: lan_problems() then finds the frame
+    missing. Call after up()."""
+    caps = {mon: Capture(rig.sensor_ns, mon).start() for _, mon in rig.pairs}
+    caps.update({tap: Capture(rig.rig_ns, tap).start() for tap, _ in rig.pairs})
+    time.sleep(settle_s)
+    socks = {tap: packet_socket(rig.rig_ns, tap) for tap, _ in rig.pairs}
+    refused = []
+    for tap, data in sent:
+        try:
+            socks[tap].send(data)
+        except OSError as e:
+            refused.append((tap, len(data), errno.errorcode.get(e.errno, str(e.errno))))
+    for s in socks.values():
+        s.close()
+    for cap in caps.values():
+        cap.stop(settle_s)
+    seen = {name: [f[3] for f in cap.arrived()] for name, cap in caps.items()}
+    seen["refused"] = refused
+    return seen
+
+
+def largest_frames(mtu, fill=b"A"):
+    """The two largest frames a pair at this MTU carries: untagged, the MTU
+    and the 14-octet header; and 802.1Q-tagged, 4 octets more. A local
+    experimental EtherType, as marker_frame()."""
+    head = bytes.fromhex("ffffffffffff" "020000000c11")
+    return [head + struct.pack("!H", 0x88B5) + fill * mtu,
+            head + struct.pack("!HHH", 0x8100, 10, 0x88B5) + fill * mtu]
 
 
 def sha(data):
