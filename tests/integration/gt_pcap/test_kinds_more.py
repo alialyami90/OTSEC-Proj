@@ -25,11 +25,18 @@ def test_the_builder_gives_the_committed_hashes_and_labels(tmp_path):
                 assert (tmp_path / k / label).read_bytes() == f.read(), label
 
 
+MULTICAST = {bytes.fromhex("010ccd010001"), bytes.fromhex("0180c200000e")}  # GOOSE's and LLDP's
+
+
 def test_every_ip_frame_has_good_checksums_and_test_addresses():
-    for cap in kinds.build(kinds.MORE):
+    """AP-30's frames are exempt: their defects are the point, and
+    test_ap30_twins_and_defects checks them."""
+    for cap in kinds.build(tuple(k for k in kinds.MORE if k != "ap30")):
         for i, fr in enumerate(cap.frames, 1):
             d = fr.data
-            assert d[0] & 0x02 and d[6] & 0x02, f"{cap.name} {i}: MACs are locally administered"
+            assert (d[0] & 0x02 or d[:6] in MULTICAST) and d[6] & 0x02, f"{cap.name} {i}: MACs"
+            if d[12:14] != b"\x08\x00":
+                continue
             ihl = (d[14] & 0x0F) * 4
             total = struct.unpack("!H", d[16:18])[0]
             assert kinds.synth.checksum(d[14:14 + ihl]) == 0, f"{cap.name} {i}: IPv4 checksum"
@@ -141,3 +148,76 @@ def test_the_committed_files_are_pcap_free_and_every_label_has_a_source_row():
             source = f.read()
         for line in open(os.path.join(FIX, k, k + ".sha256"), encoding="ascii"):
             assert f"`{line.split()[1]}`" in source, line
+
+
+def test_ap30_twins_and_defects():
+    """Each malformed capture's defect differs from its twin, every twin is a
+    well-formed frame from test addresses, and each oversized frame is the
+    size its name gives, its stored length and MTU following from it."""
+    for cap in kinds.build(("ap30",)):
+        rs = rows_of(cap)
+        twins = [cap.frames[int(r["frames"]) - 1].data for r in rs if note(r)["frame"] == "twin"]
+        defects = [cap.frames[int(r["frames"]) - 1].data for r in rs if note(r)["frame"] == "defect"]
+        for d in twins + defects:
+            assert d[6] & 0x02, f"{cap.name}: source MAC"
+        for t in twins:
+            assert t not in defects, cap.name
+            if t[12:14] == b"\x08\x00":
+                assert kinds.synth.checksum(t[14:34]) == 0 and ipaddress.ip_address(t[26:30]) in NET, cap.name
+        if cap.name.startswith("ap30-oversize-"):
+            (r,) = rs
+            n = int(cap.name.rsplit("-", 1)[1])
+            assert len(cap.frames[int(r["frames"]) - 1].data) == n
+            assert note(r)["stored_len"] == str(min(n, 2048)) and note(r)["mtu"] == str(n - 14)
+            # The SYN and SYN-ACK each carry an MSS of the MTU less 40, so the
+            # reply's segment is lawful (RFC 9293 section 3.7.1).
+            for syn in cap.frames[:2]:
+                assert syn.data[46] >> 4 == 6 and syn.data[54:58] == struct.pack("!BBH", 2, 4, n - 54), cap.name
+        else:
+            assert len(twins) >= 1 and len(defects) == 1, cap.name
+
+
+def test_ap30_rows_give_tshark_protocol_and_rule():
+    """D4's B1 on #861: `tshark` is none or a finding, never clean; `protocol`
+    is valid on every twin, part and oversized frame, and on a defect
+    invalid, valid for the PRP trailer alone, or ambiguous for the overlap
+    alone; every defect, and nothing else, has a `rule`."""
+    seen = {}
+    for cap in kinds.build(("ap30",)):
+        for r in rows_of(cap):
+            nt = note(r)
+            assert nt["tshark"] != "clean", cap.name
+            if nt["frame"] != "defect":
+                assert nt["protocol"] == "valid" and "rule" not in nt, cap.name
+                continue
+            seen[cap.name] = (nt["tshark"], nt["protocol"], nt["rule"])
+            want = {"ap30-ipv4-frag-overlap": "ambiguous", "ap30-prp-lsdu-wrong": "valid"}.get(cap.name, "invalid")
+            assert nt["protocol"] == want and nt["rule"], cap.name
+    assert seen["ap30-prp-lsdu-wrong"][1:] == ("valid", "prp-lsdu-mismatch")
+    assert seen["ap30-modbus-length-zero"] == ("none", "invalid", "mbap-length-below-2")
+    assert seen["ap30-snmp-ber-length"] == ("none", "invalid", "ber-length-past-datagram")
+    assert seen["ap30-ipv4-option-length"] == ("warning", "invalid", "ipv4-option-length-below-4")
+    assert seen["ap30-eth-runt"][2] == seen["ap30-vlan-runt"][2] == "eth-below-minimum"
+    assert len(seen) == 18
+
+
+def test_the_undecoded_rows_name_their_keys():
+    """IP keys have basis none and the flow's ends; layer-2 keys basis
+    ethertype, the source MAC and every frame of it."""
+    for cap in kinds.build(("undecoded",)):
+        for r in rows_of(cap):
+            if r["kind"] != "seen-not-decoded":
+                continue
+            if r["l4"]:
+                assert note(r) == {"basis": "none"} and r["dport"] in ("2404", "102"), cap.name
+            else:
+                et = int(note(r)["ethertype"], 16)
+                want = [i for i, fr in enumerate(cap.frames, 1) if fr.data[12:14] == struct.pack("!H", et)]
+                assert note(r)["basis"] == "ethertype" and [int(n) for n in r["frames"].split(",")] == want
+    # GOOSE's t is the time of the last state change: it moves with stNum.
+    goose = next(c for c in kinds.build(("undecoded",)) if c.name == "undecoded-goose")
+    t_of = {}
+    for fr in goose.frames:
+        at = fr.data.index(bytes([0x84, 8]))
+        t_of.setdefault(fr.data[fr.data.index(bytes([0x85, 1])) + 2], set()).add(fr.data[at + 2:at + 10])
+    assert len(t_of[1]) == len(t_of[2]) == 1 and t_of[1] != t_of[2]

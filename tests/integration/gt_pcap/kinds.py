@@ -39,7 +39,7 @@ KINDS = ("telnet", "ftp", "http", "tls", "snmp", "modbus")
 # The kinds of G1's later parts, each built by its own module, kinds_<kind>.py
 # (a hyphen in the kind is an underscore in the module's name), from its
 # cases() function.
-MORE = ("secret",)
+MORE = ("secret", "undecoded", "ap30")
 ALL = KINDS + MORE
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEL751_DOC = os.path.join(HERE, "..", "..", "safety", "recording_simulator", "documented", "sel-751")
@@ -82,6 +82,7 @@ class Capture:
         self.kind, self.name, self.about, self.decode = kind, f"{kind}-{case}", about, list(decode)
         self.enable, self.prp = list(enable), False
         self.frames, self.rows, self.notes = [], [], []
+        self.assets, self.names = ASSETS, NAMES  # a later part's capture may hold other hosts
         self.clock = synth.Clock()
 
     def add(self, frames):
@@ -95,7 +96,7 @@ class Capture:
     def row(self, kind, flow, nums, **kw):
         r = dict.fromkeys(COLUMNS, "")
         r.update(kind=kind, l4=flow.l4, protocol=flow.protocol, direction=flow.direction(),
-                 asset=ASSETS.get(flow.server.ip, "asset-unresolved"),
+                 asset=self.assets.get(flow.server.ip, "asset-unresolved"),
                  frames=",".join(map(str, nums)), frame_sha256=self.hashes(nums))
         r.update(kw)
         self.rows.append([str(r[c]) for c in COLUMNS])
@@ -637,7 +638,7 @@ def tshark_options(cap):
 
 
 def header(cap):
-    assets = ", ".join(f"{ip} {NAMES[ip]} {a}" for ip, a in ASSETS.items())
+    assets = ", ".join(f"{ip} {cap.names[ip]} {a}" for ip, a in cap.assets.items())
     return [
         f"# GT-PCAP labels for {cap.name}.pcap (D6, brief P4-4-SB-G1; plan sections 1, 2B and 2D). desk until D4 "
         "accepts it and D2 reviews it.",
