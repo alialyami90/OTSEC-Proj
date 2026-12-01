@@ -306,6 +306,12 @@ type Node struct {
 	Backlog bool   `json:"backlog,omitempty"`
 	Skewed  bool   `json:"skewed,omitempty"`
 	Lost    []Span `json:"lost,omitempty"`
+	// WouldTie, new in 0.4 (CH-60), is the node's decision at commit that
+	// this untied flow would have tied but for the cause it names,
+	// AggregateRecordsLate or AggregateClockSkew. The detector keys the
+	// flow's own-session-outside-record alert by it; absent means not
+	// decided, and the flow keeps its own key.
+	WouldTie string `json:"would_tie,omitempty"`
 }
 
 // PlatformSession ties an observation to one of the node's own sessions.
@@ -1021,6 +1027,36 @@ func (o *Observation) checkNode(c *checker) {
 	c.new02("node.skewed", n.Skewed)
 	c.new02("node.lost", n.Lost != nil)
 	c.spans("node.lost", n.Lost)
+	// would_tie is refused below 0.4 by its key's presence, whatever its
+	// value (C13 0.4 §1.2), and judged by CH-60's rules from 0.4 (§4.2).
+	if c.newAt(4, "node.would_tie", n.WouldTie != "") {
+		o.checkWouldTie(c)
+	}
+}
+
+// checkWouldTie applies C13 0.4 §4.2: would_tie only on an untied flow
+// start, clock-skew only with node.skewed and without node.backlog,
+// sensor-records-late only with node.backlog, and no other value.
+func (o *Observation) checkWouldTie(c *checker) {
+	n := o.Node
+	switch n.WouldTie {
+	case AggregateClockSkew:
+		if !n.Skewed || n.Backlog {
+			c.fail(CodeConflict, "node.would_tie", "clock-skew only with node.skewed and without node.backlog")
+		}
+	case AggregateRecordsLate:
+		if !n.Backlog {
+			c.fail(CodeConflict, "node.would_tie", "sensor-records-late only with node.backlog")
+		}
+	default:
+		c.fail(CodeForm, "node.would_tie", "%q is not %s or %s", n.WouldTie, AggregateClockSkew, AggregateRecordsLate)
+	}
+	if o.Kind != KindFlow || o.Flow == nil || o.Flow.Phase != "start" {
+		c.fail(CodeConflict, "node.would_tie", "only on a flow start")
+	}
+	if n.PlatformSession != nil {
+		c.fail(CodeConflict, "node.would_tie", "only on an untied flow, with no platform_session")
+	}
 }
 
 // DecodeStored reads a stored observation, a C4 event's netobs, and
