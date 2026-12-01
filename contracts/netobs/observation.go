@@ -652,6 +652,11 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 			if o.IP != nil {
 				c.fail(CodeConflict, "insecure", "%s is layer 2, never with ip", o.Insecure.Reason)
 			}
+			// Its placement is its ethertype, the type after every tag
+			// (section 5), as a transport is the other eight's.
+			if o.L2.EtherType != "0x88b8" {
+				c.fail(CodeConflict, "l2.ethertype", "%q: %s is ethertype 0x88b8", o.L2.EtherType, o.Insecure.Reason)
+			}
 		case ok:
 			needsIP("insecure", l4s...)
 		default:
@@ -798,6 +803,9 @@ func (o *Observation) checkResync(c *checker) {
 	}
 	if !contains(ResyncCauses, r.Cause) {
 		c.fail(CodeForm, p+"cause", "%q is not a resync cause", r.Cause)
+	} else if r.Counts != nil && r.Counts[r.Cause] < 1 {
+		// The row's cause is the end's last, counted when it was raised.
+		c.fail(CodeConflict, p+"cause", "%q is not among the counts", r.Cause)
 	}
 	if r.Counts == nil && c.keys != nil && !c.keys[p+"counts"] {
 		c.fail(CodeMissing, p+"counts", "required, {} when no cause is counted")

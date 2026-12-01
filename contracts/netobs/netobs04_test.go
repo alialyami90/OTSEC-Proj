@@ -38,7 +38,7 @@ func fxResync() *Observation {
 // rest on TCP.
 func fxInsecure04(reason string) *Observation {
 	o := nullOther(Identifier04, KindInsecure, "insecure", func(o *Observation) { o.Insecure = &Insecure{Reason: reason} })
-	switch l4s := InsecureReasons04[reason]; {
+	switch l4s := ch61[reason]; {
 	case l4s == nil:
 		o.IP, o.Direction, o.L2.EtherType, o.Protocol = nil, DirectionNone, "0x88b8", "goose"
 	case l4s[0] == "udp":
@@ -47,8 +47,49 @@ func fxInsecure04(reason string) *Observation {
 	return o
 }
 
-// reasons04 lists CH-61's nine reasons in a fixed order.
-func reasons04() []string { return slices.Sorted(maps.Keys(InsecureReasons04)) }
+// The 0.4 closed sets as C13 0.4 writes them, copied by hand from
+// docs/phase4/D4-c13-0.4-proposal.md, never from the code: section 5's
+// table, each reason with the transports its "Where" column names (goose
+// on layer 2, none), and section 6.1's why values and fourteen causes, in
+// its order. Q-1, Q-2, Q-7 and Q-8 run from these, and TestQ7Q8Literals
+// holds the code's lists to them (D3's and D6's B1 on #882).
+var (
+	ch61 = map[string][]string{
+		"iec104":           {"tcp"},
+		"mms":              {"tcp"},
+		"goose":            nil,
+		"c37.118":          {"tcp", "udp"},
+		"enip":             {"tcp", "udp"},
+		"sel-fast-operate": {"tcp"},
+		"snmp-v3-noauth":   {"udp"},
+		"amt-redirection":  {"tcp"},
+		"serial-tunnel":    {"tcp"},
+	}
+	ch62Whys   = []string{"first", "interval", "end", "budget"}
+	ch62Causes = []string{"magic", "header_crc", "link_length", "chunk_crc", "embedded_header", "first_chunk_missing",
+		"fir_restart", "transport_seq", "fragment_limit", "app_parse", "gap", "truncated", "budget", "invariant"}
+)
+
+// reasons04 lists CH-61's nine reasons, from the literal, in a fixed order.
+func reasons04() []string { return slices.Sorted(maps.Keys(ch61)) }
+
+// TestQ7Q8Literals: the code's closed sets of 0.4 equal the text's. A
+// value missing, added, misspelt or placed on another transport fails it.
+// Controls: the mutants of #882's B1 (the PR's fix-round comment).
+func TestQ7Q8Literals(t *testing.T) {
+	if len(ch61) != 9 || len(ch62Whys) != 4 || len(ch62Causes) != 14 {
+		t.Fatalf("the literals hold %d, %d and %d values, want 9, 4 and 14", len(ch61), len(ch62Whys), len(ch62Causes))
+	}
+	if !reflect.DeepEqual(InsecureReasons04, ch61) {
+		t.Errorf("InsecureReasons04 %v, want section 5's %v", InsecureReasons04, ch61)
+	}
+	if !slices.Equal(ResyncWhys, ch62Whys) {
+		t.Errorf("ResyncWhys %v, want section 6.1's %v", ResyncWhys, ch62Whys)
+	}
+	if !slices.Equal(ResyncCauses, ch62Causes) {
+		t.Errorf("ResyncCauses %v, want section 6.1's %v", ResyncCauses, ch62Causes)
+	}
+}
 
 // Q-1 (C13 0.4 §1.2). Each key new in 0.4 is refused as decode in a record
 // stamped 0.3, by its presence, with a real value, its zero value and
@@ -184,7 +225,7 @@ func TestQ7Reasons04(t *testing.T) {
 			continue
 		}
 		off := fxInsecure04(r)
-		switch l4s := InsecureReasons04[r]; {
+		switch l4s := ch61[r]; {
 		case l4s == nil:
 			ip := fxInsecure04("iec104")
 			off.IP, off.Direction, off.L2.EtherType = ip.IP, ip.Direction, "0x0800"
@@ -238,14 +279,21 @@ func TestQ8Resync(t *testing.T) {
 	zero := fxResync()
 	zero.Flow.DNP3Resync.ScannedOctets = 0
 	all := fxResync()
-	for i, c := range ResyncCauses {
+	for i, c := range ch62Causes {
 		all.Flow.DNP3Resync.Counts[c] = int64(i + 1)
 	}
-	for _, w := range ResyncWhys {
+	for _, w := range ch62Whys {
 		o := fxResync()
 		o.Flow.DNP3Resync.Why = w
 		if _, err := DecodeFromSensorIn(mustJSON(t, o), Identifier04); err != nil {
 			t.Errorf("why %s: %v", w, err)
+		}
+	}
+	for _, c := range ch62Causes {
+		o := fxResync()
+		o.Flow.DNP3Resync.Cause, o.Flow.DNP3Resync.Counts = c, map[string]int64{c: 1}
+		if _, err := DecodeFromSensorIn(mustJSON(t, o), Identifier04); err != nil {
+			t.Errorf("cause %s: %v", c, err)
 		}
 	}
 	for name, o := range map[string]*Observation{"udp": udp, "scanned_octets 2^63 - 1": max, "scanned_octets 0": zero, "every cause counted": all} {
@@ -273,6 +321,9 @@ func TestQ8Resync(t *testing.T) {
 		{"protocol modbus", "protocol", CodeConflict, func(o *Observation) { o.Protocol = "modbus" }, nil},
 		{"why", "flow.dnp3_resync.why", CodeForm, func(o *Observation) { rs(o).Why = "later" }, nil},
 		{"cause", "flow.dnp3_resync.cause", CodeForm, func(o *Observation) { rs(o).Cause = "crc" }, nil},
+		// D2's N4 on #882: the cause is the end's last, so it is counted.
+		{"a cause not counted", "flow.dnp3_resync.cause", CodeConflict, func(o *Observation) { rs(o).Cause = "magic" }, nil},
+		{"counts empty", "flow.dnp3_resync.cause", CodeConflict, func(o *Observation) { rs(o).Counts = map[string]int64{} }, nil},
 		{"a count's key", "flow.dnp3_resync.counts", CodeDecode, func(o *Observation) { rs(o).Counts["crc"] = 1 }, nil},
 		{"a count of 0", "flow.dnp3_resync.counts.header_crc", CodeRange, func(o *Observation) { rs(o).Counts["header_crc"] = 0 }, nil},
 		{"a negative count", "flow.dnp3_resync.counts.header_crc", CodeRange, func(o *Observation) { rs(o).Counts["header_crc"] = -1 }, nil},
@@ -359,5 +410,37 @@ func TestQ11Agent04(t *testing.T) {
 		if slices.Contains(got, name) || strings.Contains(strings.Join(event.SensorCounters04, " "), name) {
 			t.Errorf("%s is in counters or sensor.counters", name)
 		}
+	}
+}
+
+// Q-8's stored rows for the two keys the channel's key sweep also refuses
+// (D3's N2 and D6's N1 on #882): a stored resync record with counts or
+// scanned_octets absent is refused as missing by checkResync alone.
+// Controls: either missing check removed.
+func TestQ8ResyncStoredMissing(t *testing.T) {
+	for _, k := range []string{"counts", "scanned_octets"} {
+		s := sweepStored(fxResync())
+		b := encodeWith(t, s, func(m map[string]any) {
+			delete(m["flow"].(map[string]any)["dnp3_resync"].(map[string]any), k)
+		})
+		if _, err := DecodeStored(b); !refusedAt(err, CodeMissing, "flow.dnp3_resync."+k) {
+			t.Errorf("stored with no %s: %v, want missing", k, err)
+		}
+	}
+}
+
+// Q-7's goose placement (D3's N1 and D2's N3 on #882): goose is ethertype
+// 0x88b8, the type after every tag, and on any other it is refused as
+// conflict. Control: the ethertype check removed.
+func TestQ7GooseEtherType(t *testing.T) {
+	for _, et := range []string{"0x0806", "0x88ba"} {
+		o := fxInsecure04("goose")
+		o.L2.EtherType = et
+		if _, err := DecodeFromSensorIn(mustJSON(t, o), Identifier04); !refusedAt(err, CodeConflict, "l2.ethertype") {
+			t.Errorf("goose on %s: %v, want conflict", et, err)
+		}
+	}
+	if _, err := DecodeFromSensorIn(mustJSON(t, fxInsecure04("goose")), Identifier04); err != nil {
+		t.Errorf("control, goose on 0x88b8: %v", err)
 	}
 }
