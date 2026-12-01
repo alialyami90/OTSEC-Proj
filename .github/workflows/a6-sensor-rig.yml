@@ -222,13 +222,18 @@ jobs:
     timeout-minutes: 75
     strategy:
       fail-fast: false
-      # (1) ceiling-off and (4) obs-quota-off on (a); (3) refusal-cap-off
-      # on (h); no-backoff is (h)'s own control, standing in for control
-      # (5), which is owed at PR 8's head with control (2) (D1 on #879).
+      # (4) obs-quota-off on (a); (3) refusal-cap-off on (h); no-backoff
+      # is (h)'s own control, standing in for control (5), which is owed
+      # at PR 8's head with control (2) (D1 on #879). Control (1),
+      # ceiling-off, is not run here: on (a) and (b) health_held stays 0,
+      # since the pool bounds the sensor's events (CH-45), so removing the
+      # ceiling changes nothing a leg of minutes sees (it survived on (a),
+      # job 142551268701). In process, TestRedialGrantedUnderCeiling and
+      # TestGapFlapping's control 1 kill it; on the rig it is owed at PR
+      # 8's head, in a leg that binds the ceiling (D4-144 item 5.3).
       matrix:
         include:
           - {ctl: undo-noop, leg: "", want: ""}
-          - {ctl: ceiling-off, leg: 8a, want: "scheduled runs|collection alarm"}
           - {ctl: obs-quota-off, leg: 8a, want: "scheduled runs|collection alarm|Syslog received|at most its quota"}
           - {ctl: refusal-cap-off, leg: 8h, want: "within the cap"}
           - {ctl: no-backoff, leg: 8h, want: "10 a minute"}

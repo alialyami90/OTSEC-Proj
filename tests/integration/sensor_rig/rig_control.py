@@ -22,9 +22,11 @@ import sys
 import rig_counts
 
 # What each control is (D1's rulings on #879, 7305809109): (2) and (5) are
-# owed at PR 8's head, and (h)'s own control stands in for (5) here.
+# owed at PR 8's head, and (h)'s own control stands in for (5) here. (1),
+# ceiling-off, is owed at PR 8's head in a leg that binds the ceiling
+# (D4-144 item 5.3), and no job here runs it.
 WHAT = {
-    "ceiling-off": "control (1), the platform class's ceiling removed, on (a)",
+    "ceiling-off": "control (1), the platform class's ceiling removed",
     "obs-quota-off": "control (4), the observation class's quota check removed, on (a)",
     "refusal-cap-off": "control (3), sensor.link_refused's time cap removed, on (h)",
     "no-backoff": "(h)'s own control, no back-off between dials, standing in for control (5) "

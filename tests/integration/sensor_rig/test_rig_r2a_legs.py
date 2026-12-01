@@ -49,10 +49,10 @@ own:
       inside the blocked write's own 30 s, and dials nothing after. It crosses the act hand-off, so G2 marks it
       not-counted on the test-built node.
 
-The controls (long-r2a-controls, rig_control.py): (1) the ceiling removed
-and (4) the observation class's quota check removed, on (a); (3) the time
-cap removed, on (h); and (h)'s own, no back-off between dials, which
-stands in for control (5) here (D1 on #879, 7305809109).
+The controls (long-r2a-controls, rig_control.py): (4) the observation
+class's quota check removed, on (a); (3) the time cap removed, on (h); and
+(h)'s own, no back-off between dials, which stands in for control (5)
+here (D1 on #879, 7305809109).
 
 Owed at PR 8's head, not run here (D1's rulings on #879, 7305809109):
 (a)'s F4 half and control (2), since on the test-built node the
@@ -63,7 +63,10 @@ true by construction; (g), since main's node runs one sensor
 conditional leg; and control (5), the redial floor removed, since no
 serve function on main returns a sensorlink.ConnEnd, so the dialer never
 reaches the floor (nor resets its back-off). The rig's half of (g), the
-second sensor's namespace and link, is test_rig_r2a_selftest.py's.
+second sensor's namespace and link, is test_rig_r2a_selftest.py's. And
+control (1), the ceiling removed, in a leg that binds the ceiling (D4-144
+item 5.3): on (a) and (b) health_held stays 0, since the pool bounds the
+sensor's events, so removing the ceiling changes nothing these legs see.
 
 Linux and root; OTSEC_RIG_REQUIRED=1 turns a leg that can't run into a
 failure. Evidence class: CI-Linux, simulated, under G1's label.
@@ -276,7 +279,8 @@ def test_8a_flood(tmp_path, request):
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
     conds["(a) the observation class filled, so the flood ran twice its fill time"] = (
-        full, f"filled at {fill:.0f} s, the case at {middle:.0f} s of a {2 * middle:.0f} s flood")
+        full, f"filled at {fill:.0f} s, the case at {middle:.0f} s of a {2 * middle:.0f} s flood" if full
+        else f"not filled in {fill:.0f} s, so no case was sent")
     conds["(a) the observation class held at most its quota"] = (
         most is not None and most <= OBS_QUOTA, f"at most {most} of {OBS_QUOTA} bytes in {len(sampler.samples)} samples")
     conds["(a) the labelled case's sa-failed alert stored and forwarded"] = (bool(alerts), f"latency {latency} s")
