@@ -14,6 +14,9 @@ python job and by nothing that needs root. Each check has its control.
     a status write whose admin request carries the tagged file's text, and
     sensorrig.go still holds the text it watches for.
   - the forwarding check names every value off its pin, and nothing at it.
+  - D4-136 item 3.4's held write (D5's B1 on #879): ss's lines of a node
+    whose write waits are read as held; the node waiting in its read
+    behind the 4096-octet end, and a node still reading, are not.
   - rig_control.py calls a kill only on the leg's own failure on the
     condition the control breaks, after an unmutated pass.
 """
@@ -146,6 +149,39 @@ def test_the_forwarding_check_names_each_value_off_its_pin():
     assert rig_netns.forwarding_problems(at) == []
     off = dict(at, **{"net.ipv4.ip_forward": 1, "net.ipv4.conf.all.rp_filter": 2})
     assert rig_netns.forwarding_problems(off) == ["net.ipv4.conf.all.rp_filter is 2, not 1", "net.ipv4.ip_forward is 1, not 0"]
+
+
+# ss -tanmiH lines of the node's connection on the rig (CI-Linux, simulated,
+# the rig's TEST-NET-2 link), trimmed to the fields parse_ss reads.
+SS_HELD = ("ESTAB 521295 8642 198.51.100.1:51446 198.51.100.2:4790\n"
+           "\t skmem:(r546224,rb560836,t0,tb8192,f4366,w10562,o0,bl0,d7) cubic lastsnd:20651 lastrcv:54 lastack:54\n")
+SS_READ_IDLE = ("ESTAB 0 148 198.51.100.1:50108 198.51.100.2:4790\n"
+                "\t skmem:(r0,rb560836,t0,tb87040,f2988,w1108,o0,bl0,d7) cubic lastsnd:1689 lastrcv:5406 lastack:1689\n")
+
+
+def ss(recv_q, send_q, w, tb=8192, local="198.51.100.1:51446"):
+    return (f"ESTAB {recv_q} {send_q} {local} 198.51.100.2:4790\n"
+            f"\t skmem:(r0,rb560836,t0,tb{tb},f0,w{w},o0,bl0,d0) cubic lastrcv:10\n")
+
+
+def test_the_held_write_is_read_from_ss_and_the_node_in_its_read_is_not():
+    [held] = rig_r2a.parse_ss(SS_HELD)
+    assert held == {"state": "ESTAB", "recv_q": 521295, "send_q": 8642, "local": "198.51.100.1:51446", "r": 546224,
+                    "rb": 560836, "t": 0, "tb": 8192, "f": 4366, "w": 10562, "o": 0, "bl": 0, "d": 7, "lastsnd": 20651,
+                    "lastrcv": 54, "lastack": 54}
+    assert rig_r2a.write_held([held] * 5)
+    # Controls. The old leg's state: the node in its read behind the
+    # 4096-octet end, Recv-Q 0 and its queued bytes far below its buffer.
+    [idle] = rig_r2a.parse_ss(SS_READ_IDLE)
+    assert not rig_r2a.write_waits(idle) and not rig_r2a.write_held([idle] * 5)
+    # A node still reading and writing: at its buffer, but Recv-Q falls
+    # and Send-Q grows.
+    reading = [rig_r2a.parse_ss(ss(q, sq, 8774 + i))[0] for i, (q, sq) in
+               enumerate([(506873, 6854), (518109, 8195), (387138, 8195), (345934, 8195), (395444, 8344)])]
+    assert all(rig_r2a.write_waits(x) for x in reading) and not rig_r2a.write_held(reading)
+    # Fewer than five samples, or one under its buffer, is no hold.
+    assert not rig_r2a.write_held([held] * 4)
+    assert not rig_r2a.write_held([held] * 4 + [rig_r2a.parse_ss(ss(521295, 8642, 8000))[0]])
 
 
 def test_a_control_is_killed_only_by_the_legs_own_failure_after_an_unmutated_pass():

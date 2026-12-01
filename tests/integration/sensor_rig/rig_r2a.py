@@ -233,9 +233,15 @@ class Rehearsal:
     extra flags; setup: slicehelper's extra setup flags (small quotas);
     obs_quota and alert_quota: the network classes' quotas; tmpfs_mib: when
     set, the slice's folder, the node's store in it, is a tmpfs of that
-    many MiB, a volume a flood can fill (control (4))."""
+    many MiB, a volume a flood can fill (control (4)); sysctls: (namespace,
+    key, value), namespace "node" or "sensor", each set once the slice is
+    up and before the source starts, so the node's connection to the
+    source, made after the enrolment, takes it, and the slice's own do
+    not."""
 
-    def __init__(self, tmp, runs=None, peer=(), setup=(), obs_quota=64 << 20, alert_quota=16 << 20, tmpfs_mib=None):
+    def __init__(self, tmp, runs=None, peer=(), setup=(), obs_quota=64 << 20, alert_quota=16 << 20, tmpfs_mib=None,
+                 sysctls=()):
+        self.sysctls = tuple(sysctls)
         self.d = str(tmp)
         self.runs = runs if runs is not None else committed_runs()
         self.peer_args, self.setup_args = tuple(peer), tuple(setup)
@@ -275,6 +281,8 @@ class Rehearsal:
         self.stack.callback(watcher.join)
         self.stack.callback(stop.set)
         print(f"REHEARSAL {self.label}")
+        for ns, key, value in self.sysctls:
+            rig_netns.sysctl({"node": self.node.name, "sensor": self.rig.sensor_ns}[ns], key, value)
         self.source = Source(self.d, "sensor-a", self.rig.sensor_ns, f"{rig_node.SENSOR_ADDR}:{SENSOR_PORT}", self.runs,
                              self.link_pin, self.key, self.peer_args).start()
         self.stack.callback(self.source.stop)
@@ -414,6 +422,14 @@ class Rehearsal:
                                  capture_output=True, text=True).stdout
         return [ln.split()[0] for ln in out.splitlines() if ln.strip()]
 
+    def node_socks(self):
+        """The node's connections toward the source, read in its namespace
+        with their memory and timers (ss -tanmi): parse_ss's sockets."""
+        with self.node.inside():
+            out = subprocess.run(["ss", "-tanmiH", "dst", f"{rig_node.SENSOR_ADDR}:{SENSOR_PORT}"],
+                                 capture_output=True, text=True).stdout
+        return parse_ss(out)
+
     def node_log(self, tail=4000):
         return self.slice.text("node")[-tail:]
 
@@ -496,6 +512,49 @@ class Rehearsal:
             "sensor.link_refused within the cap": (all(v <= 1 for v in refused.values()),
                                                    f"records by generation:reason {refused}"),
         }
+
+
+def parse_ss(text):
+    """ss -tanmiH's sockets, in order: [{"state", "recv_q", "send_q",
+    "local"}, with each skmem field (w, the queued bytes' memory; tb, the
+    send buffer; ...) and lastrcv, lastsnd and lastack (ms) as ints]. A
+    line that starts with a state begins a socket; the indented line after
+    it holds its skmem and -i fields."""
+    socks = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        rest = line
+        if not line[0].isspace():
+            f = line.split()
+            socks.append({"state": f[0], "recv_q": int(f[1]), "send_q": int(f[2]), "local": f[3]})
+            rest = " ".join(f[5:])
+        if socks:
+            m = re.search(r"skmem:\(([^)]*)\)", rest)
+            if m:
+                socks[-1].update({k: int(v) for k, v in re.findall(r"([a-z]+)(\d+)", m.group(1))})
+            socks[-1].update({k: int(v) for k, v in re.findall(r"\b(lastrcv|lastsnd|lastack):(\d+)", rest)})
+    return socks
+
+
+def write_waits(s):
+    """Whether socket s (parse_ss) is open with a write of the node's
+    waiting for room: its queued bytes' memory at or above its send buffer
+    (skmem w >= tb, the kernel's own condition for a write to wait), bytes
+    the end has not taken (Send-Q), and bytes received that the node has
+    not read (Recv-Q)."""
+    return s["state"] == "ESTAB" and "w" in s and "tb" in s and s["w"] >= s["tb"] and s["send_q"] > 0 and s["recv_q"] > 0
+
+
+def write_held(samples, n=5):
+    """Whether the node's write is held, over the last n samples of one
+    connection (parse_ss sockets, taken 0.5 s apart): each write_waits,
+    Send-Q unchanged (the node wrote nothing more) and Recv-Q never falling
+    (the node read nothing). A node waiting in its read has Recv-Q 0, and
+    one that reads lets it fall."""
+    last = samples[-n:]
+    return (len(last) == n and all(write_waits(s) for s in last) and len({s["send_q"] for s in last}) == 1
+            and all(a["recv_q"] <= b["recv_q"] for a, b in zip(last, last[1:])))
 
 
 def _param(text, name):

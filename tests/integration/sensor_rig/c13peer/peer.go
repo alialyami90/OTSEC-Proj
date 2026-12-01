@@ -106,6 +106,14 @@ type Faults struct {
 	// only when the node closes it or stdin closes (D3's N1 on #851): a leg
 	// whose node never closes cannot pass on the source's 30 s.
 	StopReading bool `json:"stop_reading,omitempty"`
+	// KeepReadBuffer, with StopReading, leaves the receive buffer at the
+	// kernel's, from the namespace's net.ipv4.tcp_rmem: the source's TCP
+	// still takes the node's acknowledgements while its window is shut,
+	// so the records go on and the node's writes back up until they block
+	// (R2a's D4-136 item 3.4 leg). With the 4096-octet buffer the source
+	// drops the node's segments, and the node's flow stops before its
+	// writes block (measured on the rig, #879).
+	KeepReadBuffer bool `json:"keep_read_buffer,omitempty"`
 	// CloseAfterHello closes cleanly after the hello and its tick (§1.9
 	// item 8 (h)).
 	CloseAfterHello bool `json:"close_after_hello,omitempty"`
@@ -343,7 +351,7 @@ func (p *Peer) count(reason string) {
 }
 
 func (p *Peer) handle(ctx context.Context, raw net.Conn) {
-	if p.cfg.Faults.StopReading {
+	if p.cfg.Faults.StopReading && !p.cfg.Faults.KeepReadBuffer {
 		if tc, ok := raw.(*net.TCPConn); ok {
 			_ = tc.SetReadBuffer(4096)
 		}

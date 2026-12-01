@@ -43,7 +43,8 @@ LEGS = {
     "8c-blind": "section 1.9 item 8 (c): the blind sensor, on one interface and on all",
     "8f-skew": "section 1.9 item 8 (f): a sensor_utc offset of 10 s across scheduled runs",
     "8h-close-loop": "section 1.9 item 8 (h): a source that closes cleanly after every hello",
-    "sl-t10/revoke-close-unread": "D4-136 item 3.4: a revocation's close over the real link, the end not reading",
+    "sl-t10/revoke-close-unread": "D4-136 item 3.4: a revocation's close over the real link, the end not reading "
+                                  "and the node's write held",
     "selftest/forwarding-pins": "R2a's self-test: every namespace the rig makes at the forwarding pins",
     "selftest/second-link": "R2a's self-test: the node reaches each sensor over its own link",
     "selftest/g2-marking": "R2a's self-test: G2's marking, on the test-built node and the product binary",
