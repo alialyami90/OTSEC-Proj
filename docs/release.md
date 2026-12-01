@@ -16,6 +16,8 @@ The release build is the one ADR-0003 names: `CGO_ENABLED=0 go build -trimpath`,
 
 The sensor's socket holder, `cmd/otsec-sensor-holder` (P4-4-SB-S2, #865), is a third binary with one target, `linux/amd64`. It is built the same way: `CGO_ENABLED=0 go build -trimpath`, with no build tags. On any other OS its `main` only prints "Linux only" and exits 1, so no Windows build of it is a release binary. No `linux/arm64` build of it is a release binary either, until D1 counts `linux/arm64` as a sensor target.
 
+The sensor's frame stage, `cmd/otsec-sensor-frames` (P4-4-SB-S3a, #884), is a fourth binary, with the same one target and the same build: `linux/amd64`, `CGO_ENABLED=0 go build -trimpath`, with no build tags. On any other OS its `main` only prints "Linux only" and exits 1 (`cmd/otsec-sensor-frames/main_other.go`), so only its `linux/amd64` build is a release binary. It has no test build tag: its rig legs run the release form. It is not wired: nothing starts it yet.
+
 The test build tag `otsec_sensortest` adds the holder's test flags and the send paths that D6's legs use (`cmd/otsec-sensor-holder/testbuild_linux.go`). **It is never set in a release build**, just as `otsec_testclock` is never set for the node. §6's `-tags` rule refuses a binary built with it.
 
 **The release build sets `GOENV=off`** (D4-143 item 3.5, which supersedes D4-141 item 4.1.3's "the release build sets `GOFLAGS` to empty"; D3's N1 on #869, 7300523720). An empty `GOFLAGS` does not override a `GOFLAGS` saved in the `go env` file, so a saved `-tags=otsec_rig` would still reach the build. D3 showed this on the owner's PC with a scratch `GOENV` file: `GOFLAGS= go build` produced a binary whose `go version -m` shows `build -tags=otsec_rig`. With `GOENV=off` the `go` command reads no user `go env` file. **It still reads the toolchain's own `$GOROOT/go.env`** (`initEnvCache`, `cmd/go/internal/cfg/cfg.go` in Go 1.27.3; D3's N1 and D6's N4 on #886, which correct N1 on #869's "reads nothing"). That file can set any variable that the line below does not export, `GOPROXY` or `GOEXPERIMENT` for example. Only the toolchain archive's hash would cover it, and §6 lists that hash as not covered. What stops a tag from either file is the non-empty `GOFLAGS=-mod=readonly` below, which overrides both files' `GOFLAGS`, and §6's `-tags` rule on `go version -m`. The results recorded below were read without `GOENV=off`. Because a non-empty `GOFLAGS` overrides the file's `GOFLAGS`, a saved tag could not reach those builds that way. Whether a `go env` file on the machine that read them set any other variable was not checked. Every command below runs with `GOENV=off` from this change.
@@ -26,9 +28,9 @@ export GOENV=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly CGO_ENABLED=0
 
 # the inventory block in §1.2, one line per linked module
 for t in windows/amd64 linux/amd64 linux/arm64; do
-  for b in otsec otsec-collector otsec-sensor-holder; do
-    # the holder has one target, linux/amd64
-    [ "$b" = otsec-sensor-holder ] && [ "$t" != linux/amd64 ] && continue
+  for b in otsec otsec-collector otsec-sensor-holder otsec-sensor-frames; do
+    # the holder and the frame stage have one target, linux/amd64
+    case $b in otsec-sensor-*) [ "$t" != linux/amd64 ] && continue;; esac
     GOOS=${t%/*} GOARCH=${t#*/} go list -deps \
       -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Sum}}{{with .Replace}} => {{.Path}} {{.Version}}{{end}}{{end}}{{end}}' \
       ./cmd/$b | sort -u | sed "s#^#$t $b #"
@@ -54,6 +56,7 @@ Results on 2026-11-11 at `b383a242`:
 | `cmd/otsec` | 9 | 8 | 8 |
 | `cmd/otsec-collector` | 1 | 1 | 1 |
 | `cmd/otsec-sensor-holder` (read 2026-12-01, below) | not built | 1 | not built |
+| `cmd/otsec-sensor-frames` (read 2026-12-01, below) | not built | 1 | not built |
 
 - **Standard library packages linked:** `cmd/otsec` 187 on `windows/amd64` and 184 on `linux/amd64`; `cmd/otsec-collector` 149 and 147.
 - Only `platform/store` imports `modernc.org/sqlite`. Every module in `cmd/otsec`'s list other than `golang.org/x/sys` comes in through it.
@@ -66,19 +69,26 @@ Results on 2026-12-01 for the holder, at #865's head `7c92d288` (`desk`; Go 1.27
 - The test form (`-tags otsec_sensortest`) links the same module and prints `build -tags=otsec_sensortest`.
 - **Standard library packages linked:** 68 on `linux/amd64`.
 
+Results on 2026-12-01 for the frame stage, at #884's head `4fceb4c6` (`desk`; Go 1.27.3 on a `windows/amd64` host, cross-built; `GOWORK=off`):
+
+- `go list -deps` gives one third-party module for `linux/amd64`: `golang.org/x/sys v0.49.0`, with the same `h1:` value as the other binaries' lines. **The frame stage adds no module.** `go.mod` and `go.sum` are unchanged against `main`, and `go mod verify` prints "all modules verified".
+- The packages it links outside the standard library are `golang.org/x/sys/unix` and three of OTSEC's own: `modules/telemetry/sensor/frames`, `modules/telemetry/sensor/internal/pipe1` and `modules/telemetry/sensor/internal/pipe3`. It does not link `modules/security/sensorconfine` or `modules/telemetry/sensor/holder`.
+- The release form, built as above, gives a `go version -m` output that agrees with `go list`. It shows one `dep` line, `golang.org/x/sys v0.49.0`, with `-trimpath=true`, `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=amd64`, `vcs.revision=4fceb4c6872976508926abd14f74f4eeec022b7c` and `vcs.modified=false`, and no `-tags` line.
+- **Standard library packages linked:** 97 on `linux/amd64`.
+
 ### 1.1 The Go toolchain and standard library
 
 | Component | Version | What is linked |
 | --- | --- | --- |
-| Go runtime and standard library | `go1.27.3` (`$GOROOT/VERSION`: "time 2026-10-19T22:20:36Z") | All three binaries, each on its targets |
+| Go runtime and standard library | `go1.27.3` (`$GOROOT/VERSION`: "time 2026-10-19T22:20:36Z") | All four binaries, each on its targets |
 | `golang.org/x/crypto`, vendored in the standard library | `v0.52.1-0.20260526024921-9beb694f9766` (`$GOROOT/src/vendor/modules.txt`) | `cmd/otsec` only: `chacha20`, `chacha20poly1305`, `cryptobyte`, `cryptobyte/asn1`, `internal/alias`, `internal/poly1305` |
-| `golang.org/x/net`, vendored | `v0.55.1-0.20260731170536-c1d18010be90` | `cmd/otsec` and `cmd/otsec-collector`: `dns/dnsmessage`. Not `cmd/otsec-sensor-holder` |
+| `golang.org/x/net`, vendored | `v0.55.1-0.20260731170536-c1d18010be90` | `cmd/otsec` and `cmd/otsec-collector`: `dns/dnsmessage`. Not `cmd/otsec-sensor-holder` or `cmd/otsec-sensor-frames` |
 | `golang.org/x/sys`, vendored | `v0.45.0` | `cmd/otsec` only: `cpu` |
 | `golang.org/x/text`, vendored | `v0.37.0` | No binary |
 
 The standard library's own copy of `golang.org/x/sys/cpu` (v0.45.0) and the module `golang.org/x/sys` v0.49.0 are both linked into `cmd/otsec`. They are separate packages, and both are listed.
 
-`cmd/otsec-sensor-holder` links none of the vendored `golang.org/x` packages on `linux/amd64` (`go list -deps` at `7c92d288` shows no `vendor/` path). It links only the standard library and the module `golang.org/x/sys` (§1.2).
+`cmd/otsec-sensor-holder` links none of the vendored `golang.org/x` packages on `linux/amd64` (`go list -deps` at `7c92d288` shows no `vendor/` path). It links only the standard library and the module `golang.org/x/sys` (§1.2). The same holds for `cmd/otsec-sensor-frames` (`go list -deps` at `4fceb4c6`).
 
 ### 1.2 Modules linked into each binary
 
@@ -106,6 +116,7 @@ linux/amd64 otsec modernc.org/memory v1.12.1 h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHG
 linux/amd64 otsec modernc.org/sqlite v1.61.0 h1:sQi63oLQ9uquAUA4CzOisH35Q3pEszkPBuHM0tFL8CY=
 linux/amd64 otsec-collector golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 linux/amd64 otsec-sensor-holder golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
+linux/amd64 otsec-sensor-frames golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 linux/arm64 otsec github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 linux/arm64 otsec github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 linux/arm64 otsec github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
@@ -123,7 +134,7 @@ What differs by target, and why (from `go list -deps` on each target):
 - `github.com/mattn/go-isatty` and `github.com/ncruces/go-strftime` are linked on `windows/amd64` only. `modernc.org/libc`'s Windows build imports them.
 - `github.com/google/uuid` is linked on Linux only. `modernc.org/libc`'s Linux build imports it through `modernc.org/libc/uuid/uuid`.
 - Of `modernc.org/sqlite`, the packages linked are `modernc.org/sqlite`, `modernc.org/sqlite/lib` and `modernc.org/sqlite/vtab`. `modernc.org/sqlite/vec` and `modernc.org/sqlite/vfs` are not linked.
-- Of `golang.org/x/sys`: `cmd/otsec-collector` links `windows`, `windows/registry`, `windows/svc` and `windows/svc/eventlog` on Windows, and `unix` on Linux. `cmd/otsec` adds `cpu` and `windows/svc/mgr` on Windows. `cmd/otsec-sensor-holder` links `unix` only, on `linux/amd64`. Its licence is §2.2's `golang.org/x/sys` row, so the holder brings no licence to read.
+- Of `golang.org/x/sys`: `cmd/otsec-collector` links `windows`, `windows/registry`, `windows/svc` and `windows/svc/eventlog` on Windows, and `unix` on Linux. `cmd/otsec` adds `cpu` and `windows/svc/mgr` on Windows. `cmd/otsec-sensor-holder` links `unix` only, on `linux/amd64`. Its licence is §2.2's `golang.org/x/sys` row, so the holder brings no licence to read. `cmd/otsec-sensor-frames` links `unix` only, on `linux/amd64`, under the same row.
 
 Every module that `go.mod` names (2 direct, 8 indirect) is linked into `cmd/otsec` on at least one target.
 
@@ -292,6 +303,7 @@ diff recorded.txt generated.txt   # empty when they agree
 
   Neither check sets `GOENV=off` (at `c23b2f1c`, `git grep GOENV` finds it in no workflow and in no file under `cmd/otsec-sensor-holder/`; D3's N2 on #886), so neither builds with §1's full environment. A hosted runner has no user `go env` file. Changing them is D4's.
 - **The holder's toolchain-bump guard** is `.github/workflows/d4-sensor-holder-replay.yml` (#865). It runs on a pull request or a push to `main` that changes `go.mod`, `go.sum`, the holder's paths, `modules/security/sensorconfine/` or the workflow itself. It uses two actions, each pinned to the same full commit as every other workflow on `main`: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` (v7.0.0). It takes Go from `go.mod` (`go-version-file`) with `cache: false`. It adds no new action, so it adds nothing to D7's monthly check of the pins (D4-127 item 5). Its other inputs are not pinned by a pin of this file. The public captures are fetched with `curl` and checked against their SHA-256s (`fetch_captures.sh`). `python3` and `ip` are the runner image's (`ubuntu-24.04`, a label, not an image version), and the job logs `ip`'s version and the image, but not `python3`'s.
+- **The frame stage** (`cmd/otsec-sensor-frames`, #884). The rules above apply to it on `linux/amd64`, its one target, with `GOOS=linux` and `GOARCH=amd64`. It has no test build tag, so any `-tags` line fails it. `d4-sensor-holder-replay.yml`'s S3a step builds the release form, as §1 does, and prints `go version -m`, but no step fails on that output. The workflow now also runs on a change to `cmd/otsec-sensor-frames/`. Its job `q16` adds no action: it uses the same two pinned actions, and pulls the engine image by the digest in `modules/telemetry/experiments/engine-linux/pins.env` (`ZEEK_IMAGE`), as `d4-engine-stream.yml` does, and runs it with `--network none` (`q16.sh`).
 - **The toolchain:** `go version` must report the version in §1.1, and that version must equal `go.mod`'s `go` line.
 - **Licences:** a licence change inside a bumped module does not show in the diff. The check recomputes the SHA-256 of every file named in §2 and compares it with the table.
 - **Not covered by the check** (D3's review):
