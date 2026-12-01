@@ -39,7 +39,7 @@ KINDS = ("telnet", "ftp", "http", "tls", "snmp", "modbus")
 # The kinds of G1's later parts, each built by its own module, kinds_<kind>.py
 # (a hyphen in the kind is an underscore in the module's name), from its
 # cases() function.
-MORE = ("secret", "undecoded", "ap30")
+MORE = ("secret", "undecoded", "ap30", "r6-benign", "r6-pairs")
 ALL = KINDS + MORE
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEL751_DOC = os.path.join(HERE, "..", "..", "safety", "recording_simulator", "documented", "sel-751")

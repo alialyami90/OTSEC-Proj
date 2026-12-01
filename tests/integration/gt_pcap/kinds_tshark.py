@@ -197,6 +197,7 @@ class Conv:
 
 
 def label_rows(path):
+    csv.field_size_limit(1 << 24)  # a long series' flow row lists thousands of frames and their hashes
     with open(path, encoding="utf-8") as f:
         lines = [ln for ln in f.read().split("\n") if ln and not ln.startswith("#")]
     return list(csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE))
@@ -584,8 +585,10 @@ def check_capture(kind, cap, d, log):
                 fail(r, f"tshark decodes {c.proto} in {want} from {c.client} to {c.server}; basis {nt.get('basis')!r}")
         elif r["kind"] == "secret-slot":
             got = f"{nt['slot']} {nt['reason']} at {nt['offset']}+{nt['length']}"
-        elif r["kind"] == "case":
+        elif r["kind"] == "case" and "markers_to_device" in nt:
             got = case(r, nt, pkts, c, rows, fail)
+        elif r["kind"] == "case":
+            got = r6_case(r, nt, pkts, c, fail)
         else:
             fail(r, "a row kind this checker does not know")
         log.append([cap.name, r["kind"], r["frames"][:60], got])
@@ -765,6 +768,49 @@ def case(r, nt, pkts, c, rows, fail):
     return f"password_lines {telnet_slots(pkts, c)[1]}"
 
 
+def epoch_ns(p):
+    sec, _, frac = p.shows("frame.time_epoch")[0].partition(".")
+    return int(sec) * 1_000_000_000 + int((frac + "000000000")[:9])
+
+
+def r6_case(r, nt, pkts, c, fail):
+    """An R6 case row (an own session's window, or an R6.3 sample): its
+    frames are its flow's; where the note says so, the flow's frames lie in
+    the window as `in_window` states (all, start or none), its first frame
+    carries `src_mac` and `vlan` (empty: untagged), a cited frame to the
+    server sends Modbus function `code`, and no frame of the capture goes to
+    `absent`'s address and port."""
+    ns = nums(r)
+    if any(n not in c.frames for n in ns):
+        fail(r, f"a cited frame is not in its flow's frames {c.frames[:6]}...")
+    first, got = pkts[c.frames[0] - 1], []
+    if "window" in nt:
+        lo, hi = (int(x) for x in nt["window"].split("-"))
+        times = [epoch_ns(pkts[n - 1]) for n in c.frames]
+        where = "all" if all(lo <= t <= hi for t in times) else "start" if lo <= times[0] <= hi else "none"
+        got.append(f"in_window {where}")
+        if where != nt["in_window"]:
+            fail(r, f"the flow's frames are {where} in the window, the label says {nt['in_window']}")
+    if "src_mac" in nt and first.shows("eth.src")[:1] != [nt["src_mac"]]:
+        fail(r, f"the flow's first frame is from {first.shows('eth.src')}")
+    if "vlan" in nt and [str(v) for v in first.ints("vlan.id")[:1]] != ([nt["vlan"]] if nt["vlan"] else []):
+        fail(r, f"the flow's first frame is on VLAN {first.ints('vlan.id')}")
+    if "code" in nt:
+        codes = [p.ints("modbus.func_code")[:1] for p in (pkts[n - 1] for n in ns) if c.from_client(p)]
+        got.append(f"codes {codes}")
+        if [int(nt["code"])] not in codes:
+            fail(r, f"tshark reads the function codes {codes} in the cited frames to the server")
+    if "absent" in nt:
+        src, _, rest = nt["absent"].partition(">")
+        dst, _, port = rest.partition(":")
+        port, l4 = port.split("/")
+        hits = [i for i, p in enumerate(pkts, 1) if ends(p) and ends(p)[0] == l4 and ends(p)[1] == src
+                and ends(p)[3] == dst and ends(p)[4] == int(port)]
+        if hits:
+            fail(r, f"frames {hits} go to {nt['absent']}")
+    return "; ".join(got) or "frames in the flow"
+
+
 # The controls: each mutates one committed row as a wrong label would read,
 # and the check must fail on it. (kind, capture, the row's start, old, new);
 # new None drops the row.
@@ -818,6 +864,19 @@ CONTROLS = [
     ("ap30", "ap30-prp-lsdu-wrong", "case", "tshark=prp-lsdu-wrong", "tshark=malformed"),
     ("ap30", "ap30-oversize-2049", "case", "stored_len=2048", "stored_len=2049"),
     ("ap30", "ap30-oversize-9014", "case", "wire_len=9014", "wire_len=9000"),
+    # R6.2's series and R6.3's samples (part 4): a window, a function code, a
+    # password slot, a MAC, a VLAN and an absent session as a wrong label
+    # would give them. The rules a sample expects are D4's to review, not
+    # tshark's to read.
+    ("r6-benign", "r6-benign-train", "case", "in_window=all", "in_window=none"),
+    ("r6-benign", "r6-benign-heldout", "function", "\t16\t", "\t15\t"),
+    ("r6-benign", "r6-benign-heldout", "secret-slot", None, None),
+    ("r6-pairs", "r6-pairs-modbus-reader-writes", "case", "code=16", "code=15"),
+    ("r6-pairs", "r6-pairs-node-spoofed-mac", "case", "src_mac=02:00:00:00:00:99", "src_mac=02:00:00:00:00:05"),
+    ("r6-pairs", "r6-pairs-node-beyond-router", "case", "vlan=20", "vlan="),
+    ("r6-pairs", "r6-pairs-own-unseen", "case", "absent=192.0.2.5>192.0.2.40:23/tcp",
+     "absent=192.0.2.60>192.0.2.40:80/tcp"),
+    ("r6-pairs", "r6-pairs-own-telnet-second", "case", "in_window=all", "in_window=none"),
     # The fix round on #856: an engine ID cited on the manager's request, the
     # request's zero boots and time read as the agent's, and an SNI stated
     # where the ClientHello has no server_name extension.

@@ -7,7 +7,9 @@ import ipaddress
 import os
 import struct
 
+import dnp3_cases
 import kinds
+import kinds_r6_benign
 import prp
 from test_kinds import FIX, note, rows_of
 
@@ -35,16 +37,17 @@ def test_every_ip_frame_has_good_checksums_and_test_addresses():
         for i, fr in enumerate(cap.frames, 1):
             d = fr.data
             assert (d[0] & 0x02 or d[:6] in MULTICAST) and d[6] & 0x02, f"{cap.name} {i}: MACs"
-            if d[12:14] != b"\x08\x00":
+            b = 18 if d[12:14] == b"\x81\x00" else 14
+            if d[b - 2:b] != b"\x08\x00":
                 continue
-            ihl = (d[14] & 0x0F) * 4
-            total = struct.unpack("!H", d[16:18])[0]
-            assert kinds.synth.checksum(d[14:14 + ihl]) == 0, f"{cap.name} {i}: IPv4 checksum"
-            src, dst = d[26:30], d[30:34]
+            ihl = (d[b] & 0x0F) * 4
+            total = struct.unpack("!H", d[b + 2:b + 4])[0]
+            assert kinds.synth.checksum(d[b:b + ihl]) == 0, f"{cap.name} {i}: IPv4 checksum"
+            src, dst = d[b + 12:b + 16], d[b + 16:b + 20]
             for a in (src, dst):
                 assert ipaddress.ip_address(a) in NET, f"{cap.name} {i}: {ipaddress.ip_address(a)}"
-            seg = d[14 + ihl:14 + total]
-            pseudo = src + dst + struct.pack("!BBH", 0, d[23], len(seg))
+            seg = d[b + ihl:b + total]
+            pseudo = src + dst + struct.pack("!BBH", 0, d[b + 9], len(seg))
             assert kinds.synth.checksum(pseudo + seg) == 0, f"{cap.name} {i}: L4 checksum"
 
 
@@ -56,7 +59,8 @@ def test_each_row_cites_frames_of_its_capture_and_their_hashes():
 
 
 def payload(d):
-    return kinds.payload_offset(d), 14 + struct.unpack("!H", d[16:18])[0]
+    b = 18 if d[12:14] == b"\x81\x00" else 14
+    return kinds_r6_benign.payload_at(d), b + struct.unpack("!H", d[b + 2:b + 4])[0]
 
 
 def test_every_slot_is_inside_its_payload_and_a_not_placed_one_is_the_whole_payload():
@@ -221,3 +225,112 @@ def test_the_undecoded_rows_name_their_keys():
         at = fr.data.index(bytes([0x84, 8]))
         t_of.setdefault(fr.data[fr.data.index(bytes([0x85, 1])) + 2], set()).add(fr.data[at + 2:at + 10])
     assert len(t_of[1]) == len(t_of[2]) == 1 and t_of[1] != t_of[2]
+
+
+def r6_keys(cap):
+    """The pairs, services and functions a series would teach a baseline:
+    every flow but the node's own (tied flows are not learned)."""
+    rs = rows_of(cap)
+    pairs = {(r["src"], r["dst"], r["l4"], r["dport"], r["protocol"]) for r in rs
+             if r["kind"] == "flow" and r["note"] != "platform-own"}
+    services = {(r["dst"], r["l4"], r["dport"], r["protocol"]) for r in rs if r["kind"] == "service"}
+    functions = {(r["src"], r["dst"], r["dport"], r["code"]) for r in rs if r["kind"] == "function"}
+    return pairs, services, functions
+
+
+def test_r6_benign_training_covers_the_held_out_series_in_the_dnp3_windows():
+    """Plan section 3: the training series covers every pair, service and
+    function the held-out one uses; each series lies in its DNP3 series'
+    window, and the held-out one is recorded after the training one."""
+    train, held = kinds.builder("r6-benign")()
+    assert (train.name, held.name) == ("r6-benign-train", "r6-benign-heldout")
+    for t, h in zip(r6_keys(train), r6_keys(held)):
+        assert h and h <= t
+    for cap, (seed, start, secs) in zip((train, held), dnp3_cases.SERIES.values()):
+        assert start <= cap.frames[0].ns and cap.frames[-1].ns <= start + secs * 1_000_000_000, cap.name
+    assert held.frames[0].ns > train.frames[-1].ns
+    for cap in (train, held):
+        own = [r for r in rows_of(cap) if r["kind"] == "case"]
+        assert len(own) == 4 + 12 and all(r["rules"] == "" and r["context"] == "own-session-window" for r in own)
+
+
+def test_r6_pairs_and_the_dnp3_cases_hold_a_sample_of_every_rule_but_hr24s():
+    """Each of D4's nine rules has a malicious sample here or in the DNP3
+    set; own-session-mismatch's are HR-24's (hr24/). Each R6.3 capture has a
+    near-miss row or a malicious one, and every rule named is one C13 knows."""
+    import json
+    with open(os.path.join(FIX, "dnp3", "dnp3-cases.json"), encoding="utf-8") as f:
+        dnp3 = {rule for rows in json.load(f)["cases"].values() for r in rows for rule in r["rules"]}
+    rows = [r for cap in kinds.build(("r6-pairs",)) for r in rows_of(cap) if r["kind"] == "case"]
+    here = {rule for r in rows for rule in r["rules"].split(",") if rule}
+    nine = {"unknown-pair", "new-service", "new-function", "unauthorized-write", "own-session-outside-record",
+            "node-address-spoofed", "own-session-unseen", "unresolved-address", "sa-failed"}
+    assert dnp3 | here == nine
+    assert here >= {"unauthorized-write", "new-function", "new-service", "unknown-pair", "unresolved-address",
+                    "own-session-outside-record", "node-address-spoofed", "own-session-unseen"}
+    assert any(r["rules"] == "" for r in rows) and all(r["context"] for r in rows)
+
+
+def test_r6_pairs_fix_round_on_862():
+    """D2's B1 and D4's B1 to B4 on #862: 7Dh is built to S22 Table E.30
+    with control word 0x0000; every untied flow from the node's address to
+    R1:23 lists the baseline's rules too; one session record has one local
+    address; and each own-session-unseen capture runs past the record's end
+    plus tie_grace_s, its rows keyed to R1."""
+    caps = {c.name: c for c in kinds.build(("r6-pairs",))}
+    for name in ("r6-pairs-modbus-reader-writes", "r6-pairs-modbus-writer-writes"):
+        rs = [r for r in rows_of(caps[name]) if r["kind"] == "case" and note(r)["code"] == "125"]
+        for n in rs[0]["frames"].split(","):
+            d = caps[name].frames[int(n) - 1].data
+            # The MBAP after its transaction ID: protocol 0, length 5, unit 1;
+            # then 7Dh, the control word (request) or status word (response)
+            # 0x0000, and the embedded 7Eh NOP.
+            assert d[kinds.payload_offset(d) + 2:] == struct.pack("!HHB", 0, 5, 1) + bytes([0x7D, 0, 0, 0x7E]), name
+    untied = {"own-session-outside-record", "unknown-pair", "unresolved-address", "new-service"}
+    for name, cap in caps.items():
+        for r in rows_of(cap):
+            rules = set(filter(None, r["rules"].split(",")))
+            if r["kind"] == "case" and r["src"] == "192.0.2.5" and r["dport"] == "23" and rules:
+                assert rules >= untied, (name, rules)
+    for name in ("r6-pairs-own-telnet-second", "r6-pairs-own-telnet-attacker-first"):
+        assert len({note(r)["local"] for r in rows_of(caps[name]) if r["kind"] == "case"}) == 1, name
+    for name in ("r6-pairs-own-unseen", "r6-pairs-own-unseen-never-seen"):
+        cap = caps[name]
+        rs = [r for r in rows_of(cap) if r["kind"] == "case"]
+        for r in rs:
+            nt = note(r)
+            assert nt["tie_grace_s"] == "30" and nt["alert_asset"] == kinds.ASSETS["192.0.2.40"], name
+            end = int(nt["window"].split("-")[1])
+        later = [fr.ns for fr in cap.frames if fr.ns >= end + 35_000_000_000 and fr.data[26:30] != bytes([192, 0, 2, 5])]
+        assert later and all(not (fr.data[30:34] == bytes([192, 0, 2, 40]) and fr.data[36:38] == b"\x00\x17")
+                             for fr in cap.frames), name
+
+
+def test_r6_benign_snmpv3_engine_time_advances_with_the_clock():
+    """D2's N1 on #862: S1's engine time is kinds.TIME at the clock's origin
+    and one more each second, in the request and the response; each run's
+    encrypted row gives the agent's."""
+    for cap in kinds.builder("r6-benign")():
+        times = []
+        for r in rows_of(cap):
+            if r["kind"] != "encrypted":
+                continue
+            for n in r["frames"].split(","):
+                fr = cap.frames[int(n) - 1]
+                want = kinds.TIME + (fr.ns - kinds_r6_benign.CLOCK_ORIGIN_NS) // 1_000_000_000
+                assert snmp_time(fr.data) == want, cap.name
+                if fr.data[26:30] == bytes([192, 0, 2, 42]):
+                    assert note(r)["time"] == str(want), cap.name
+            times.append(int(note(r)["time"]))
+        assert len(times) == 12 and times == sorted(times) and len(set(times)) == 12, cap.name
+
+
+def snmp_time(d):
+    """msgAuthoritativeEngineTime of an SNMPv3 message in an untagged UDP
+    frame: the third INTEGER of the USM's SEQUENCE, read after the engine ID."""
+    p = d[kinds.payload_offset(d):]
+    usm = p.index(b"\x04\x10" + kinds.ENGINE_ID) + 2 + len(kinds.ENGINE_ID)
+    boots_len = p[usm + 1]
+    t = usm + 2 + boots_len
+    assert p[t] == 0x02
+    return int.from_bytes(p[t + 2:t + 2 + p[t + 1]], "big")
