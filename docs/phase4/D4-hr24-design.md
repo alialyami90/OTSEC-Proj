@@ -233,7 +233,7 @@ Each states its full expected set: every alert it must raise, base rules include
    - M6b: an excess of 0, a one-octet segment (excluded), and a two-octet segment;
    - M1: a `syn_only` second flow and a SYN, SYN-ACK, RST flow, which M1 does not count as sessions; no handshake completed on either, so no frame-stage record joins its `end`, the agent marks it `incomplete`, and the key raises `unjudged M5:incomplete M6b:incomplete`, a designed fail-closed alert with no `comparison M1` (C13 0.3 CH-53; D1's ruling 7294448382 item 2 on #848); and a second session (alert);
    - the doubled PRP bound, at twice the bound and at twice the bound + 1;
-   - one sensor restart in a Telnet flow: an injection to the relay at the restart's slack (no alert) and one octet more (alert) (D6's F3).
+   - one sensor restart in a Telnet flow: an injection to the relay at the restart's slack and one octet more (D6's F3). The restart is a midstream join with no entry, so the agent marks the `end` `incomplete` (§3.3, §4's restart row, C13 0.3 CH-53's table, "No entry"): at the slack the key raises `unjudged M5:incomplete M6b:incomplete` with no `comparison M3`, and one octet more it raises `comparison M3` with the same unjudged part (D6's N1 on #855; D1's 7294682131).
 3. **Routes:** T1 and T3 on the run's key after `fin` (Telnet only, M1 and M3); T2 with the run's records evicted and declared lost (M3); T5, an injection above the bound into an open tied flow; T6 (SNMPv3) on a re-pointed entry (M2, M3); T1 through the late index with the run's own flow arriving later, which states the run's flow's `own-session-outside-record` **and** the spoofed flow's expected alert; a second login on a shared key and a login on the key of an ID-only run (M5, with M3 in the expected set where the added octets pass the margin). A flow on a new 5-tuple is not a case: it does not tie (D6's B2).
 4. **States an attacker can cause** (D3's B1, B2): the route cases above the bound under declared loss, under a flood that degrades coverage, with `prp_table_full` risen, and with `prp_mismatched` risen (D6's N5).
 5. **Overlaps** (D6's B1 and section 3 of 6855056071), each in process over built frames and on the rig, labelled from construction:
@@ -278,7 +278,7 @@ Each states its full expected set: every alert it must raise, base rules include
 
 ### 6.7 Pass conditions, pinned by D6 before the counted run
 
-Every spoofed case raises its full expected set; each boundary case at or below its bound raises nothing; each mutant meets §6.5's condition; every own-run cell gives its labelled outcome; the control cites no spoofed flow; every tie precondition holds on both builds; the known misses are reported with their conditions; and each judgement path meets its latency bound.
+Every spoofed case raises its full expected set; each boundary case at or below its bound raises nothing on the comparison it tests, and each one unit above it raises that comparison, each with the rest of its expected set; each mutant meets §6.5's condition; every own-run cell gives its labelled outcome; the control cites no spoofed flow; every tie precondition holds on both builds; the known misses are reported with their conditions; and each judgement path meets its latency bound.
 
 ## 7. What this needs from contracts and from other roles (for D1)
 
