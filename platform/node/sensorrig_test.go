@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -329,5 +330,82 @@ func TestRigServeStreams(t *testing.T) {
 			t.Fatalf("control %s: passed", c)
 		}
 		t.Logf("control %s fails: %v", c, err)
+	}
+}
+
+// TestRigServeRefusesASupersededPeer (D3's S2 and B3 on #869): a
+// connection whose handshake was made for generation 1, and whose serve
+// function then waits for the manager's step lock while the manager
+// decides generation 2, closes unserved: rigEnrolment's live enrolment is
+// generation 2, which is not the peer's, so no node-hello is sent and the
+// link serves nothing. The test holds the step lock from the first
+// connection's node-hello, so the redial's serve function waits in
+// rigLock, which it reads from the goroutines' stacks. Control: D3's
+// mutant, the comparison turned off, which serves the connection under
+// generation 2 (shown on CI by a control head; no seam is added).
+func TestRigServeRefusesASupersededPeer(t *testing.T) {
+	e := newEnrolNode(t, nil)
+	s := newDialEnd(t, false)
+	a := &agent{}
+	a.closeAfter.Store(true) // the first connection ends after its ack, so the dialer redials
+	second := make(chan struct{})
+	s.script = func(n int32, c *tls.Conn) {
+		a.script(n, c)
+		if n == 2 {
+			close(second)
+		}
+	}
+	d := &dialLink{t: t, e: e, s: s, cs: &memCursor{}, pins: &memPinStore{m: map[uint64]string{}},
+		path: filepath.Join(e.dir, "sensorrun.json"), sink: &linkHealth{}, refused: e.r.writeLinkRefused}
+	d.make()
+	m := e.r.smgr
+	heldManager(e.r, func() { d.sd.serve = e.r.rigServe(d.l) })
+	locked := make(chan struct{})
+	hold := func() {
+		m.run.Lock()
+		close(locked)
+	}
+	a.onHello.Store(&hold)
+	d.enrol()
+	sensorStep(t, e.r)
+	select {
+	case <-locked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first connection's node-hello was not read")
+	}
+	unlocked := false
+	unlock := func() {
+		if !unlocked {
+			unlocked = true
+			m.run.Unlock()
+		}
+	}
+	defer unlock()
+	if err := within("the redial's serve function waiting in rigLock", func() bool {
+		buf := make([]byte, 1<<20)
+		return strings.Contains(string(buf[:runtime.Stack(buf, true)]), "rigLock.func1")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Generation 2, decided while the redial waits (the step lock held).
+	dec := enrolDecision(41, "2", testPin("generation 2"), authz.SensorEnrolReplace, e.pin)
+	dec.Body.SensorAddress = s.addr().String()
+	if p := e.r.decideEnrol(bg, dec); p.state != partDone {
+		t.Fatalf("the enrolment of generation 2: %+v", p)
+	}
+	unlock()
+	select {
+	case <-second:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the redial's connection did not end")
+	}
+	a.mu.Lock()
+	hellos := len(a.nhs)
+	a.mu.Unlock()
+	if hellos != 1 || a.acked.Load() != 1 {
+		t.Fatalf("the redial under generation 1 was served: %d node-hellos and %d acks, want 1 and 1 (the first connection's)", hellos, a.acked.Load())
+	}
+	if c := d.l.ConnStats(); c.Connected != 0 {
+		t.Fatalf("the link serves a connection: %+v", c)
 	}
 }
