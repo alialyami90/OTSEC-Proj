@@ -287,7 +287,9 @@ def test_each_case_states_its_ties_and_its_expected_set(tmp_path):
             continue
         d = json.loads((tmp_path / name).read_text(encoding="utf-8"))
         assert d["ties"], name
-        assert d["expected"]["candidate"], name
+        # Only a boundary case at its bound expects nothing (6.4 item 2).
+        assert bool(d["expected"]["candidate"]) != d["expected_none"], name
+        assert d["expected"]["candidate"] or d["kind"] == "boundary", name
         assert all(c["built"] == c["stated"] for c in d["construction_checks"]), name
         if d["kind"] == "spoofed":
             assert d["expected"]["control_cites_none_of"], name

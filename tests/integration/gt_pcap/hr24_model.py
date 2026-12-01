@@ -310,13 +310,13 @@ class UDP:
         self.cmac, self.smac, self.who, self.prp_pair = cmac or client[1], smac or server[1], who, prp_pair
         self.ident = 0x2000 + (cport & 0xFFF)
 
-    def send(self, client, data, gap=MS, seen=True, who=None, smac=None, at=None):
+    def send(self, client, data, gap=MS, seen=True, who=None, smac=None, at=None, prp_pair=None):
         a, b = (self.c, self.s) if client else (self.s, self.c)
         ap, bp = (self.cport, self.sport) if client else (self.sport, self.cport)
         am, bm = (self.cmac, self.smac) if client else (self.smac, self.cmac)
         ns = self.clock.at(gap) if at is None else at
         f = Frame(ns, a[0], b[0], "udp", ap, bp, data, smac=smac or am, dmac=bm, seen=seen, who=who or self.who,
-                  ident=self.ident, prp_pair=self.prp_pair)
+                  ident=self.ident, prp_pair=self.prp_pair if prp_pair is None else prp_pair)
         self.ident += 1
         self.frames.append(f)
         return f
@@ -402,6 +402,17 @@ def _ber(tag, content):
         return bytes([tag, n]) + content
     lb = n.to_bytes((n.bit_length() + 7) // 8, "big")
     return bytes([tag, 0x80 | len(lb)]) + lb + content
+
+
+def long_form(wire, extra):
+    """The message with its outer SEQUENCE's length written in a long form
+    `extra` octets longer than the minimal one (BER allows it, RFC 3417
+    section 8; design section 3, M3's + 4)."""
+    if not extra:
+        return wire
+    _, j, n = _tlv(wire, 0)
+    m_oct = extra if n < 0x80 else extra + 1
+    return bytes([wire[0], 0x80 | m_oct]) + n.to_bytes(m_oct, "big") + wire[j:]
 
 
 def snmp_wire(stored):
