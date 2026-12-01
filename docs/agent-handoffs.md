@@ -3922,7 +3922,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Expected interfaces: C13 0.4 on `main`; C4's `SensorCounters04` if `sensor.counters` gains the key.
 - Deliverable: one records PR. It carries `counters.prp_unchecked` (with the node's status showing it while above 0), CH-53's wording, CH-51 mechanism 3's sentence, and the items of D4-145 item 4.5, each carried or ruled not needed. It also states the minor's reader and rollback rules, the checkpoint mapping, D7's §7.1 row and §9's tests, each with its writer and control.
 - Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
-- Owed: the code, briefed after approval, before S5's agent writes heartbeats and before S3b's join code merges.
+- Owed: the code, briefed after approval, before S5's agent writes heartbeats and before the agent's join code merges (S4).
 - Explicit exclusions: code; any change to approved text.
 - Uncertainty or safety risks: a key left out of 0.5 takes 0.6 later.
 - Scratch files: `d4-c1305-*`
