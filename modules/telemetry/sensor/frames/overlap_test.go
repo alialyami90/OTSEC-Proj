@@ -782,7 +782,7 @@ func FuzzOverlap(f *testing.F) {
 		ether(1, 2, 0x86DD, append(ip6(node6, relay6, 43, 4), 6, 3, 0, 0)),
 		ether(1, 2, 0x86DD, append(ip6(node6, relay6, 44, 4), 6, 0, 0, 0)),
 		ether(1, 2, 0x86DD, append(append(ip6(node6, relay6, 44, 12), 6, 0, 0, 1, 0, 0, 0, 9), 1, 2, 3, 4)),
-		ether(1, 2, 0x86DD, append(append(ip6(node6, relay6, 44, 8), 17, 0, 0, 1, 0, 0, 0, 9))),
+		ether(1, 2, 0x86DD, append(ip6(node6, relay6, 44, 8), 17, 0, 0, 1, 0, 0, 0, 9)),
 		ether(1, 2, 0x86DD, append(ip6(node6, relay6, 6, 10), make([]byte, 10)...)),
 		ether(1, 2, 0x0800, append(ip4(nodeA, relayA, 6, 10, 0), make([]byte, 10)...)),
 		ether(1, 2, 0x86DD, append(append(ip6(node6, relay6, 44, 10), 0, 0, 0, 1, 0, 0, 0, 9), 6, 4)),
