@@ -29,11 +29,16 @@ frame. What each row kind must show:
   `user` is USER's argument or the Basic value's user; `redirect_only` holds
   when every response is a 301, 302, 303, 307 or 308 to an https:// Location
   and no request carries a credential;
-- `encrypted`: TLS's version and SNI from the handshake; SNMPv3's engine ID,
-  user, boots and time from the USM header, and the level from msgFlags,
-  with snmp.encryptedPDU present exactly at authPriv;
-- `identity`: the value where tshark places it (a telnet.data line holding
-  "FID=<value>" and the like, the banner, http.server, the sysDescr varbind,
+- `encrypted`: TLS's version and SNI from the handshake, with no `sni` when
+  the ClientHello has no server_name extension; SNMPv3's engine ID and user
+  from the USM header and the level from msgFlags, the same in every frame,
+  with snmp.encryptedPDU present exactly at authPriv, and boots and time
+  from the agent's frames (the server end's: RFC 3414 section 3.1.1 step 6
+  puts zeros in a request that is not authenticated);
+- `identity`: every cited frame is the server end's (C13 0.1 section 4.3: a
+  value read in clear from the server end), and tshark places the value in
+  each (a telnet.data line holding "FID=<value>" and the like, or the SER
+  report's "FID = <value>", the banner, http.server, the sysDescr varbind,
   msgAuthoritativeEngineID);
 - `function`: modbus.func_code and mbtcp.unit_id in a frame to the server;
 - `secret-slot`: the set of slots in the capture, each (frame, offset,
@@ -549,7 +554,7 @@ def check_capture(kind, cap, d, log):
             if got != r["version"]:
                 fail(r, f"tshark reads version {got!r}")
         elif r["kind"] == "identity":
-            got = identity(r, nt, pkts)
+            got = identity(r, nt, pkts, c.server)
             if got != nt["value"]:
                 fail(r, f"tshark reads {nt['attribute']} {got!r}")
         elif r["kind"] == "insecure":
@@ -560,7 +565,7 @@ def check_capture(kind, cap, d, log):
                 fail(r, f"tshark reads {got}")
         elif r["kind"] == "encrypted":
             has_proto()
-            got = encrypted(nt, pkts, c.frames)
+            got = encrypted(nt, pkts, c.frames, c.server)
             if got != nt:
                 fail(r, f"tshark reads {got}")
         elif r["kind"] == "function":
@@ -630,13 +635,26 @@ def service_version(r, pkts, c):
     return ""
 
 
-def identity(r, nt, pkts):
-    p, a = pkts[nums(r)[0] - 1], nt["attribute"]
+def identity(r, nt, pkts, server):
+    """The value tshark places in each cited frame, when every one is the
+    server end's and all agree; else what was read instead."""
+    got = set()
+    for n in nums(r):
+        p = pkts[n - 1]
+        if ends(p)[1:3] != server:
+            return f"frame {n}, which is not the server end's"
+        got.add(identity_in(p, nt["attribute"]))
+    return got.pop() if len(got) == 1 else f"values {sorted(got)}"
+
+
+def identity_in(p, a):
     if a in ("fid", "devid", "partno"):
         key = b'"' + a.upper().encode() + b"="
         for line in p.bytes_of("telnet.data"):
             if line.startswith(key):
                 return line[len(key):line.index(b'"', len(key))].decode()
+            if a == "fid" and line.startswith(b"FID = "):  # the SER report's header (Figure 10.16)
+                return line[6:].split()[0].decode()
         return ""
     if a == "banner":
         if "ftp" in p.protos:
@@ -695,7 +713,7 @@ def insecure(nt, pkts, c):
     return {k: got[k] for k in ("reason", "login", "attempts", "user", "redirect_only") if k in got}
 
 
-def encrypted(nt, pkts, flow_frames):
+def encrypted(nt, pkts, flow_frames, server):
     ps = [pkts[n - 1] for n in flow_frames]
     if nt["scheme"] == "tls":
         got = {"scheme": "tls"}
@@ -703,22 +721,25 @@ def encrypted(nt, pkts, flow_frames):
             if 2 in p.ints("tls.handshake.type"):
                 v = p.ints("tls.handshake.extensions.supported_version") or p.ints("tls.handshake.version")
                 got["version"] = "0x%04x" % v[0]
-            if 1 in p.ints("tls.handshake.type"):
+            if 1 in p.ints("tls.handshake.type") and 0 in p.ints("tls.handshake.extension.type"):
                 got["sni"] = b"".join(p.bytes_of("tls.handshake.extensions_server_name")).decode()
         return got
     got = {"scheme": "snmpv3"}
-    seen = set()
+    seen, clock = set(), set()
     for p in ps:
         flags = b"".join(p.bytes_of("snmp.msgFlags"))
         level = {0: "noAuthNoPriv", 1: "authNoPriv", 3: "authPriv"}.get(flags[0] & 3, "?") if flags else "?"
         if ("snmp.encryptedPDU" in p.fields) != (level == "authPriv"):
             level = "encryptedPDU against msgFlags"
         seen.add((b"".join(p.bytes_of("snmp.msgAuthoritativeEngineID")).hex(),
-                  b"".join(p.bytes_of("snmp.msgUserName")).decode(), level,
-                  str(p.ints("snmp.msgAuthoritativeEngineBoots")[0]), str(p.ints("snmp.msgAuthoritativeEngineTime")[0])))
-    if len(seen) != 1:
-        return {"scheme": "snmpv3", "headers": str(sorted(seen))}
-    got.update(zip(("engine_id", "user", "level", "boots", "time"), seen.pop()))
+                  b"".join(p.bytes_of("snmp.msgUserName")).decode(), level))
+        if ends(p)[1:3] == server:
+            clock.add((str(p.ints("snmp.msgAuthoritativeEngineBoots")[0]),
+                       str(p.ints("snmp.msgAuthoritativeEngineTime")[0])))
+    if len(seen) != 1 or len(clock) != 1:
+        return {"scheme": "snmpv3", "headers": str(sorted(seen)), "agent's boots and time": str(sorted(clock))}
+    got.update(zip(("engine_id", "user", "level"), seen.pop()))
+    got.update(zip(("boots", "time"), clock.pop()))
     return got
 
 
@@ -794,6 +815,12 @@ CONTROLS = [
     ("ap30", "ap30-prp-lsdu-wrong", "case", "tshark=prp-lsdu-wrong", "tshark=malformed"),
     ("ap30", "ap30-oversize-2049", "case", "stored_len=2048", "stored_len=2049"),
     ("ap30", "ap30-oversize-9014", "case", "wire_len=9014", "wire_len=9000"),
+    # The fix round on #856: an engine ID cited on the manager's request, the
+    # request's zero boots and time read as the agent's, and an SNI stated
+    # where the ClientHello has no server_name extension.
+    ("snmp", "snmp-v3-authpriv", "identity", "\t2\t", "\t1\t"),
+    ("snmp", "snmp-v3-noauthnopriv", "encrypted", "boots=7;time=123456", "boots=0;time=0"),
+    ("modbus", "modbus-tls", "encrypted", "version=0x0303", "version=0x0303;sni="),
 ]
 
 

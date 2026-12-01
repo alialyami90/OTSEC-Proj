@@ -162,8 +162,9 @@ class Flow:
                      note=";".join(f"{k}={v}" for k, v in fields.items()))
 
     def identity_row(self, n, attribute, value):
-        self.cap.row("identity", self, [n], dst=self.server.ip, dport=self.server.port, direction="",
-                     note=f"attribute={attribute};value={value}")
+        """n: the server's frame that shows the value, or a list of every one that does."""
+        self.cap.row("identity", self, n if isinstance(n, list) else [n], dst=self.server.ip, dport=self.server.port,
+                     direction="", note=f"attribute={attribute};value={value}")
 
 
 def find(cap, n, needle):
@@ -189,6 +190,7 @@ def body_start(cap, n):
 # 10.16 of the SEL-751 manual, as transcribed in documented/sel-751/.
 TELNET_BANNER = b"TERMINAL SERVER"  # TCBAN's default (Table 4.104, documented/sel-751)
 TELNET_MARKER = b"GTMARK-T25B-7F3A9C2E"  # the relay's TID in these runs: SL-T25 (b)'s marker from the device
+TELNET_RID = b"751"  # the relay's RID in the Level 1 header
 
 
 def sel751_text(name):
@@ -196,11 +198,40 @@ def sel751_text(name):
         return f.read().replace(CRLF, b"\n").replace(b"\n", CRLF)
 
 
+def id_value(field):
+    """A field's value in the ID reply (Figure 7.38), such as FID or CID."""
+    text = sel751_text("id-fig-7-38.txt")
+    start = text.index(b'"' + field + b"=") + len(field) + 2
+    return text[start:text.index(b'"', start)]
+
+
+def sel751_ser(rid, tid):
+    """Figure 10.16's SER report as the relay of these sessions prints it: its
+    header's RID and TID are the Level 1 header's, in the figure's columns,
+    and its FID and CID are the ID reply's (Figure 7.38), since one relay
+    reports one firmware in a session (D2's B1 on #856)."""
+    lines = sel751_text("ser-fig-10-16.txt").split(CRLF)
+    lines[0] = rid.ljust(42) + lines[0][42:]
+    lines[1] = tid.ljust(43) + lines[1][43:]
+    i = next(i for i, ln in enumerate(lines) if ln.startswith(b"FID = "))
+    fid, cid = lines[i][6:].split()[0], lines[i].split(b"CID = ")[1]
+    lines[i] = lines[i].replace(fid, id_value(b"FID")).replace(b"CID = " + cid, b"CID = " + id_value(b"CID"))
+    return CRLF.join(lines)
+
+
 def telnet_own_run(case, passwords):
-    """The own session with len(passwords) password lines: every password
-    but the last is refused with a new "Password: ?", the last is accepted."""
-    cap = Capture("telnet", case, f"the platform's own Telnet session with {len(passwords)} password line(s); "
-                                  "SL-T25 (b)'s and (k)'s own run")
+    """The session with len(passwords) password lines: every password but the
+    last is refused with a new "Password: ?", the last is accepted. With one
+    line it is the platform's own run. With more it is a session on the
+    node's address that the collector cannot write: `authenticate` writes the
+    secret once (modules/ied/sel751/run.go), so it is HR-24's M5 case, never
+    a benign own run (D2's B2 and D4's B2 on #856, option (b))."""
+    own = len(passwords) == 1
+    about = ("the platform's own Telnet session with 1 password line; SL-T25 (b)'s and (k)'s own run" if own else
+             f"a Telnet session on the node's address with {len(passwords)} password lines, which the collector "
+             "cannot write; tied to an own run whose C2 result states one credential line it is HR-24's M5 "
+             "(comparison M5), untied a CH-55 count only, and never a benign own run")
+    cap = Capture("telnet", case, about)
     node, relay = host("192.0.2.5", 41100 + len(passwords)), host("192.0.2.40", 23)
     f = Flow(cap, node, relay, "telnet")
     f.open()
@@ -216,21 +247,20 @@ def telnet_own_run(case, passwords):
         lines.append(f.send(True, pw + CRLF))
         if i < len(passwords) - 1:
             f.send(False, CRLF + b"Password: ?")
-    level1 = f.send(False, CRLF + b"751".ljust(42) + b"Date: 11/07/2025 Time: 20:00:00.000" + CRLF +
+    level1 = f.send(False, CRLF + TELNET_RID.ljust(42) + b"Date: 11/07/2025 Time: 20:00:00.000" + CRLF +
                     TELNET_MARKER.ljust(42) + b"Time Source: Internal" + CRLF + CRLF + b"Level 1" + CRLF + b"=>")
     f.send(True, b"SER 8" + CRLF)
-    ser = sel751_text("ser-fig-10-16.txt").replace(b"FEEDER RELAY", TELNET_MARKER)
-    marked = f.send(False, CRLF + ser + CRLF + b"=>")
+    marked = f.send(False, CRLF + sel751_ser(TELNET_RID, TELNET_MARKER) + CRLF + b"=>")
     f.send(True, b"QUI" + CRLF)
     f.send(False, CRLF + b"=")
     f.close()
-    f.flow_row(note="platform-own")
+    f.flow_row(note="platform-own" if own else "node-address")
     f.service_row([banner], version=TELNET_BANNER.decode())
     f.identity_row(banner, "banner", TELNET_BANNER.decode())
-    id_text = sel751_text("id-fig-7-38.txt")
-    for attribute, field in (("fid", b"FID="), ("devid", b"DEVID="), ("partno", b"PARTNO=")):
-        start = id_text.index(b'"' + field) + 1 + len(field)
-        f.identity_row(ident, attribute, id_text[start:id_text.index(b'"', start)].decode())
+    # The SER report's header shows the FID too, so the fid row lists it.
+    for attribute, field, frames in (("fid", b"FID", [ident, marked]), ("devid", b"DEVID", ident),
+                                     ("partno", b"PARTNO", ident)):
+        f.identity_row(frames, attribute, id_value(field).decode())
     f.insecure_row("telnet", login="placed", attempts=len(passwords))
     for n, pw in zip(lines, passwords):
         assert f.slot(n, 0, len(pw), "telnet-password") == pw
@@ -350,11 +380,12 @@ def http_cases():
     theme = b"G1cookieTheme1L"
     get = f.send(True, http_message(b"GET / HTTP/1.1", [(b"Host", b"192.0.2.40"),
                                     (b"Cookie", b"session=" + session + b"; theme=" + theme)]))
-    f.send(False, http_message(b"HTTP/1.1 200 OK", [(b"Server", SERVER_R1), (b"Content-Type", b"text/html")], PAGE))
+    page = f.send(False, http_message(b"HTTP/1.1 200 OK", [(b"Server", SERVER_R1), (b"Content-Type", b"text/html")],
+                                      PAGE))
     f.close()
     f.flow_row()
     f.service_row([setc], version=SERVER_R1.decode())
-    f.identity_row(setc, "http-server", SERVER_R1.decode())
+    f.identity_row([setc, page], "http-server", SERVER_R1.decode())
     f.insecure_row("http-plain")
     assert f.slot(post, body_start(cap, post), len(body), "http-form-body") == body
     assert f.slot(setc, find(cap, setc, b"session=") + 8, len(session), "http-set-cookie", from_client=False) == session
@@ -387,8 +418,12 @@ def http_cases():
 # real; every encrypted record is filler (tlsrec.py).
 def tls12_session(cap, f, label, sni, mutual=False):
     t = tlsrec
+    # The client offers renegotiation_info (0xff01, empty on a first
+    # handshake; RFC 5746), so the ServerHello may answer it (RFC 5246
+    # section 7.4.1.4; D2's N1 on #856).
     ch = t.client_hello(label, sni, [0xC02F, 0xC030, 0x009C],
-                        [t.ext_groups(t.X25519, 0x0017), t.ext(11, b"\x01\x00"), t.ext_sigalgs()])
+                        [t.ext_groups(t.X25519, 0x0017), t.ext(11, b"\x01\x00"), t.ext_sigalgs(),
+                         t.ext(0xFF01, b"\x00")])
     f.send(True, t.record(t.HANDSHAKE, ch, version=0x0301))
     ske = bytes([3]) + struct.pack("!H", t.X25519) + t.u8(t.filler(label + ":server-share", 32)) + \
         struct.pack("!H", t.RSA_PKCS1_SHA256) + t.u16(t.filler(label + ":ske-signature", 256))
@@ -516,14 +551,22 @@ def snmp_cases():
             data_req = snmpber.scoped_pdu(ENGINE_ID, snmpber.pdu(snmpber.GET, 4201, [(SYSDESCR_OID, snmpber.null())]))
             data_resp = snmpber.scoped_pdu(ENGINE_ID, snmpber.pdu(snmpber.RESPONSE, 4201,
                                                                   [(SYSDESCR_OID, snmpber.octets(SYSDESCR))]))
-        req = f.send(True, snmpber.v3_message(4301, flags | 4, ENGINE_ID, BOOTS, TIME, user, data_req))
+        # RFC 3414 section 3.1.1 step 6: a request carries the agent's boots
+        # and time only when it is authenticated (a); otherwise zeros (c). The
+        # response carries the agent's own (b). (D2's B3 on #856.)
+        auth = bool(flags & 1)
+        req = f.send(True, snmpber.v3_message(4301, flags | 4, ENGINE_ID, BOOTS if auth else 0, TIME if auth else 0,
+                                              user, data_req))
         resp = f.send(False, snmpber.v3_message(4301, flags, ENGINE_ID, BOOTS, TIME, user, data_resp))
         level = "authPriv" if flags & 2 else "noAuthNoPriv"
         f.flow_row()
         f.service_row([req], version="v3")
+        # boots and time are the agent's, from its response; the row is per flow.
         f.encrypted_row(scheme="snmpv3", engine_id=ENGINE_ID.hex(), user=user.decode(), level=level,
                         boots=BOOTS, time=TIME)
-        f.identity_row(req, "engine-id", ENGINE_ID.hex())
+        # The agent asserts its engine ID in its response. The request's is the
+        # manager's cached claim, so it is no identity (D2's B4, D4's B1 on #856).
+        f.identity_row(resp, "engine-id", ENGINE_ID.hex())
         if not flags & 2:
             f.identity_row(resp, "snmp-sysdescr", SYSDESCR.decode())
         out.append(cap)
@@ -571,7 +614,7 @@ def modbus_cases():
     f.close()
     f.flow_row()
     f.service_row([hello], version="0x0303")
-    f.encrypted_row(scheme="tls", version="0x0303", sni="")
+    f.encrypted_row(scheme="tls", version="0x0303")  # no server_name extension, so no sni (C13's `sni: Text?`)
     out.append(cap)
     return out
 
