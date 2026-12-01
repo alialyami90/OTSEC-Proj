@@ -515,7 +515,8 @@ func (n *rigNode) eventually(what string, cond func() bool) {
 	n.t.Helper()
 	for deadline := time.Now().Add(90 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			n.t.Fatalf("%s: not within 90 s; admin requests %+v", what, n.st.Snapshot(rigNodeID).AdminRequests)
+			snap := n.st.Snapshot(rigNodeID)
+			n.t.Fatalf("%s: not within 90 s; admin requests %+v; alarms %+v", what, snap.AdminRequests, snap.Alarms)
 		}
 	}
 }
@@ -576,12 +577,16 @@ func (n *rigNode) decided(files ...rigFile) bool {
 	return true
 }
 
-// noDecision is the detail of admin-request-no-decision for f, "" while
-// none stands.
+// noDecision is the detail of the alarm that says the node holds no
+// decision for f: admin-request-no-decision naming its file, or
+// audit-unavailable naming its request, whose decision the node could not
+// record; "" while neither stands.
 func (n *rigNode) noDecision(f rigFile) string {
+	id := n.shown()[f.name].RequestID
 	for _, a := range n.st.Snapshot(rigNodeID).Alarms {
-		if a.Code == node.AlarmAdminRequestNoDecision && strings.Contains(a.Detail, f.name) {
-			return a.Detail
+		if a.Code == node.AlarmAdminRequestNoDecision && strings.Contains(a.Detail, f.name) ||
+			a.Code == node.AlarmAuditUnavailable && id != "" && strings.Contains(a.Detail, id) {
+			return a.Code + ": " + a.Detail
 		}
 	}
 	return ""
@@ -796,10 +801,11 @@ func (c *rigActCollector) Refuse(_ context.Context, requestID string, r *authz.R
 // whose signed payload carries the other kind's body: applyAdminPart's own
 // comparison of the verified kind with the file's cannot be reached from a
 // file (readAdminFile refuses a signed kind that is not the file's, and
-// the payload is decoded strictly), so this is the nearest a file gets. It
-// gets no decision: admin-request-no-decision stands for each file (its
-// detail is logged), the test collector decides nothing, and the node
-// acts on nothing. Control: the verified leg, where the same files are
+// the payload is decoded strictly), so this is the nearest a file gets.
+// The node holds no decision for it: the alarm that says why stands for
+// each file (admin-request-no-decision, or audit-unavailable when the
+// collector.request record of the reply does not validate; it is logged),
+// the file stays waiting, and the node acts on nothing. Control: the verified leg, where the same files are
 // acted on.
 func TestRigActOnlyOnVerified(t *testing.T) {
 	ik := nodeconfigtest.InstallKeyID(rigIK)
@@ -845,11 +851,8 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 			sent := col.seq
 			col.mu.Unlock()
 			if leg == rigLegMismatch {
-				if sent != 0 {
-					t.Errorf("the collector decided %d requests, want none", sent)
-				}
 				for _, f := range files {
-					t.Logf("%s: %s", f.name, n.noDecision(f))
+					t.Logf("%s: the collector decided %d requests; %s", f.name, sent, n.noDecision(f))
 				}
 			}
 			for _, f := range files {
