@@ -112,21 +112,34 @@ func TestLargeFrame(t *testing.T) {
 
 // TestRefusals: each rule refuses its mutation of a golden record, and
 // the golden record itself (the control) is accepted.
-func TestRefusals(t *testing.T) {
+// refusal is one refused record and the error that refuses it.
+type refusal struct {
+	name string
+	b    []byte
+	want error
+}
+
+// goldenSet returns the golden records by name, and a function that
+// copies one with octets set at an offset.
+func goldenSet() (map[string][]byte, func(string, int, ...byte) []byte) {
 	g := map[string][]byte{}
 	for _, x := range golden {
 		g[x.name] = unhex(x.hex)
 	}
-	set := func(name string, at int, v ...byte) []byte {
+	return g, func(name string, at int, v ...byte) []byte {
 		b := bytes.Clone(g[name])
 		copy(b[at:], v)
 		return b
 	}
-	cases := []struct {
-		name string
-		b    []byte
-		want error
-	}{
+}
+
+// recordRefusals are Decode's refusals; startRefusals DecodeStart's. Both
+// are TestRefusals' cases and the fuzz targets' seeds, so each refusal
+// site is reached by a seed, not by what a campaign happens to keep
+// (D6's R1 on #884).
+func recordRefusals() []refusal {
+	g, set := goldenSet()
+	cases := []refusal{
 		{"unknown kind", set("counters", 0, 4), ErrKind},
 		{"kind 0", set("counters", 0, 0), ErrKind},
 		{"start record mid-stream", g["start"], ErrKind},
@@ -157,14 +170,27 @@ func TestRefusals(t *testing.T) {
 	// Each reserved octet set in turn, one at a time.
 	for name, at := range map[string][]int{"frame": {26, 27}, "cont": {1, 2, 3, 10, 11}, "counters": {2, 3, 4, 5, 6, 7}} {
 		for _, i := range at {
-			cases = append(cases, struct {
-				name string
-				b    []byte
-				want error
-			}{fmt.Sprintf("%s reserved octet %d", name, i), set(name, i, 1), ErrReserved})
+			cases = append(cases, refusal{fmt.Sprintf("%s reserved octet %d", name, i), set(name, i, 1), ErrReserved})
 		}
 	}
-	for _, c := range cases {
+	return cases
+}
+
+func startRefusals() []refusal {
+	g, set := goldenSet()
+	return []refusal{
+		{"magic", set("start", 7, '\r'), ErrMagic},
+		{"version 2", set("start", 8, 2), ErrVersion},
+		{"reserved", set("start", 11, 1), ErrReserved},
+		{"maxcap 0", set("start", 12, 0, 0), ErrField},
+		{"maxcap over", set("start", 12, 1, 0, 1, 0), ErrField},
+		{"short", g["start"][:StartLen-1], ErrShort},
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	g, _ := goldenSet()
+	for _, c := range recordRefusals() {
 		if _, _, err := Decode(c.b); err != c.want {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
@@ -174,19 +200,7 @@ func TestRefusals(t *testing.T) {
 			t.Errorf("control %s: %v", name, err)
 		}
 	}
-	starts := []struct {
-		name string
-		b    []byte
-		want error
-	}{
-		{"magic", set("start", 7, '\r'), ErrMagic},
-		{"version 2", set("start", 8, 2), ErrVersion},
-		{"reserved", set("start", 11, 1), ErrReserved},
-		{"maxcap 0", set("start", 12, 0, 0), ErrField},
-		{"maxcap over", set("start", 12, 1, 0, 1, 0), ErrField},
-		{"short", g["start"][:StartLen-1], ErrShort},
-	}
-	for _, c := range starts {
+	for _, c := range startRefusals() {
 		if _, err := DecodeStart(c.b); err != c.want {
 			t.Errorf("start %s: %v, want %v", c.name, err, c.want)
 		}
@@ -293,6 +307,12 @@ func FuzzDecode(f *testing.F) {
 	r := Record{Kind: KindFrame, CapLen: 9000, OrigLen: 9000, Data: bytes.Repeat([]byte{1}, MaxFirstChunk)}
 	n, _ := r.Encode(big)
 	f.Add(big[:n])
+	// A continuation whose length passes MaxRecord, which a 30 s run did
+	// not reach (the coverage condition on pipe1.go; D3's B2 on #884).
+	f.Add([]byte{byte(KindCont), 0, 0, 0, 0xe4, 0x0f, 0, 0, 0xff, 0xff, 0, 0})
+	for _, c := range append(recordRefusals(), startRefusals()...) {
+		f.Add(c.b)
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if r, err := DecodeStart(b); err == nil {
 			out := make([]byte, StartLen)
@@ -420,6 +440,21 @@ func FuzzStream(f *testing.F) {
 		seed = append(seed, unhex(g.hex)...)
 	}
 	f.Add(seed)
+	// The Assembler's refusals, as seeds (D6's R1 on #884): each record
+	// refusal after a good start record; a frame and a counters record of
+	// another slot; a continuation with no frame, at the wrong offset, and
+	// past its frame.
+	g, set := goldenSet()
+	for _, c := range recordRefusals() {
+		f.Add(append(bytes.Clone(g["start"]), c.b...))
+	}
+	for _, c := range startRefusals() {
+		f.Add(c.b)
+	}
+	st := g["start"]
+	f.Add(append(bytes.Clone(st), set("frame", 3, g["start"][10]+1)...))
+	f.Add(append(bytes.Clone(st), set("counters", 1, g["start"][10]+1)...))
+	f.Add(append(bytes.Clone(st), g["cont"]...))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		start, err := DecodeStart(b)
 		if err != nil {
