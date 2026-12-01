@@ -13,18 +13,9 @@
 # - `built`: the same cases; zeek-patch/build.sh builds C2 and C2A from the
 #   one pinned tree, as the counted runs use them; the byte-equal test on C2
 #   (HR-23's counted set) and on C2A (HR-25's, with resync.zeek).
-#
-# The push trigger is for D1's ruling: GitHub refuses to dispatch a workflow
-# that is not yet on the default branch, so before its merge this file can
-# run only from a push. It runs on a push to run/d4-engine-stream alone,
-# never on the PR's branch or any other; a push there needs the same write
-# access as a dispatch. D1 keeps it or removes it at the merge.
 name: d4-engine-stream
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - run/d4-engine-stream
 permissions:
   contents: read
 jobs:
