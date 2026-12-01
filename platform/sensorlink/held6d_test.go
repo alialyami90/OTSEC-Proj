@@ -1,6 +1,7 @@
 package sensorlink
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -252,4 +253,56 @@ func TestHeldPoolEventWrittenOnce(t *testing.T) {
 		return nil
 	}
 	withControlOn(t, "heldWrittenLate", &heldWrittenLate, check)
+}
+
+// TestNodeSteppedFirstAtRoom (D3's B3 on #859): with the pool's hour spent
+// by sensor alarms and seven other alarm names kept due every minute for
+// the next hour, time.node-stepped, due with them, is the first event
+// written when room returns. Control: time.node-stepped at rank 1, as at
+// b1046469, where the alarm names, which sort before it, take every freed
+// slot of the hour.
+func TestNodeSteppedFirstAtRoom(t *testing.T) {
+	run := func(p *Pool) []string {
+		for i := range PoolPerHour {
+			p.Due(HeldEvent{Name: poolAlarms[i/PoolPerName]})
+			_ = p.Write(bg, time.Duration(i)*time.Minute, func(context.Context, *HeldEvent) error { return nil })
+		}
+		kept := poolAlarms[PoolPerHour/PoolPerName : PoolPerHour/PoolPerName+7]
+		p.Due(HeldEvent{Name: EventNodeStepped})
+		var got []string
+		for m := range 60 {
+			for _, n := range kept {
+				p.Due(HeldEvent{Name: n})
+			}
+			_ = p.Write(bg, time.Hour+time.Duration(m)*time.Minute+30*time.Second, func(_ context.Context, e *HeldEvent) error {
+				got = append(got, e.Name)
+				return nil
+			})
+		}
+		return got
+	}
+	check := func(p *Pool) error {
+		got := run(p)
+		if i := slices.Index(got, EventNodeStepped); i != 0 {
+			return fmt.Errorf("%s at write %d of the %d in the next hour (-1: not written), want the first; the first was %s", EventNodeStepped, i, len(got), got[0])
+		}
+		return nil
+	}
+	if err := check(NewPool()); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("control: time.node-stepped at rank 1", func(t *testing.T) {
+		p := NewPool()
+		p.rankOf = func(n string) int {
+			if n == EventNodeStepped {
+				return 1
+			}
+			return rank(n)
+		}
+		err := check(p)
+		if err == nil {
+			t.Fatal("the control passed")
+		}
+		t.Logf("control time.node-stepped at rank 1 fails: %v", err)
+	})
 }

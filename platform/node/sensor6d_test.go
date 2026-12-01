@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -386,6 +387,12 @@ func panicRestartLeg(t *testing.T) error {
 	if n := countAlarms(st, AlarmSensorFailed); n != 1 || seq == 0 {
 		t.Fatalf("%d sensor-failed alarms, the panic at seq %d", n, seq)
 	}
+	// sensor-failed names the seq and what became of it (D3's N1 on #859).
+	for _, a := range st.Snapshot("x").Alarms {
+		if a.Code == AlarmSensorFailed && !strings.Contains(a.Detail, fmt.Sprintf("observation seq %d ", seq)) {
+			t.Fatalf("sensor-failed does not name seq %d: %.300s", seq, a.Detail)
+		}
+	}
 	r.Close()
 	r, st = start()
 	defer r.Close()
@@ -416,4 +423,114 @@ func panicRestartLeg(t *testing.T) error {
 		t.Fatalf("the poison record %v, want %d", p, seq)
 	}
 	return nil
+}
+
+// TestRevocationOtherSensorKeepsID (D3's B2 and D6's B1 on #859): with the
+// configured sensor's Health handed to the node, an owed revocation of
+// another sensor (a lost sensor revoked after its replacement is
+// configured) is applied, and its sensor.revocation-applied names that
+// sensor and its pin, not the configured one. Control: otherSensorHeld,
+// every event through the Health, which writes the configured sensor's ID
+// over it.
+func TestRevocationOtherSensorKeepsID(t *testing.T) {
+	const other = "9a1f0c3e-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+	withControl(t, "otherSensorHeld", &otherSensorHeld, func() error {
+		nc, dir := enrolConfig(t, nil)
+		e := &enrolNode{nc: nc, dir: dir, key: testLinkKey(t, nc.NodeID)}
+		e.pin = e.key.Pin()
+		mono, now := realClocks()
+		hf := newHeldFile(t, dir, mono, now)
+		e.seams.Health = hf.make()
+		e.start(t)
+		defer e.r.Close()
+		hf.bind(e.r)
+		d := revokeDec(41, "1", testPin("z"))
+		d.Body.SensorID = other
+		e.revoke(d)
+		e.steps(t, 2)
+		evs := healthOf(t, e.r, sensorlink.EventRevocationApplied)
+		if len(evs) != 1 {
+			t.Fatalf("%d sensor.revocation-applied events, want 1", len(evs))
+		}
+		if got := evs[0].Details["sensor_id"]; got != other || evs[0].Details["sensor_spki"] != testPin("z") {
+			return fmt.Errorf("sensor.revocation-applied names sensor %s with pin %s; the revocation was of %s with pin %s",
+				got, evs[0].Details["sensor_spki"], other, testPin("z"))
+		}
+		return nil
+	})
+}
+
+// TestSensorDropCountsAfterCleanStop (D6's B2 on #859): a clean stop
+// within the run file's minute writes the final intake.drop-counted events
+// and leaves the file's older, lower counts; the next start shows the
+// stop's counts, not the file's, so no drop leaves status and the next
+// event does not count down. Control: heldDropsAnyTotal, the start taking
+// the file's counts whatever their total (D6's M3: 5 and 3 where the
+// event says 9 and 6).
+func TestSensorDropCountsAfterCleanStop(t *testing.T) {
+	withControl(t, "heldDropsAnyTotal", &heldDropsAnyTotal, func() error {
+		g := newRetentionRig(t)
+		hf := newHeldFile(t, t.TempDir(), g.monoNow, g.now)
+		start := func() (*Runtime, *Status) {
+			h := hf.make()
+			r, st := startClocked(t, g, SensorSeams{Health: h})
+			hf.bind(r)
+			return r, st
+		}
+		r, st := start()
+		seq, key := 0, string(netobs.RuleNodeAddressSpoofed)+"."+relayID
+		drop := func(n int) {
+			for range n {
+				seq++
+				if err := serveSensor(r, sensorChannel(t, sensorFlow(seq, sensorID))); err != nil {
+					t.Fatal(err)
+				}
+				r.alertDropped(sensorlink.DropClassFull, key)
+			}
+			sensorStep(t, r)
+		}
+		drop(2) // written at once
+		g.advance(time.Minute)
+		drop(3) // the file's minute: held there
+		g.advance(30 * time.Second)
+		drop(4) // inside the file's minute: in memory, and the stop's event
+		before := st.Snapshot("x").Sensor
+		if before.AlertsDropped[sensorlink.DropClassFull] != 9 {
+			t.Fatalf("alert drops %v before the stop, want 9", before.AlertsDropped)
+		}
+		r.Close()
+		r, st = start()
+		defer r.Close()
+		s := st.Snapshot("x").Sensor
+		if s.Dropped[sensorlink.DropUnresolvedBudget] != before.Dropped[sensorlink.DropUnresolvedBudget] ||
+			s.AlertsDropped[sensorlink.DropClassFull] != before.AlertsDropped[sensorlink.DropClassFull] || !s.DropsSince.Equal(before.DropsSince) {
+			return fmt.Errorf("after the clean stop: observations %v, alerts %v, since %s; the stop's event said %v, %v, since %s",
+				s.Dropped, s.AlertsDropped, s.DropsSince, before.Dropped, before.AlertsDropped, before.DropsSince)
+		}
+		return nil
+	})
+}
+
+// TestPoisonAlarmOwnKey (D3's N1 on #859): a poison skip after a detector
+// refusal in the same run still raises observation-refused with the poison
+// wording, since its once-key is its own; both are counted as
+// detector-refused. Control: poisonSharesKey, detector-refused's key, under
+// which the earlier refusal masks it.
+func TestPoisonAlarmOwnKey(t *testing.T) {
+	withControl(t, "poisonSharesKey", &poisonSharesKey, func() error {
+		st := NewStatus(filepath.Join(t.TempDir(), "status.json"), nil, nil)
+		r := &Runtime{opt: RuntimeOptions{Status: st, Now: time.Now, Mono: func() time.Duration { return time.Minute }}}
+		nd := &netDetector{obs: NetObservationStream(sensorID), rc: refusedCounts{by: map[string]refusedReason{}},
+			refusedRaised: map[string]bool{RefusedByDetector: true}} // a detector refusal raised earlier in the run
+		r.refuseObservation(nd, 7, nil, errPoisoned)
+		if c := nd.rc.by[RefusedByDetector].n; c != 1 {
+			t.Fatalf("the skip counted %d times as %s, want 1", c, RefusedByDetector)
+		}
+		for _, a := range st.Snapshot("x").Alarms {
+			if a.Code == AlarmObservationRefused && strings.Contains(a.Detail, "poison record") {
+				return nil
+			}
+		}
+		return errors.New("no observation-refused alarm names the poison record after an earlier detector refusal")
+	})
 }

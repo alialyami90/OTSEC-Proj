@@ -871,10 +871,17 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 		reason = RefusedMalformed
 	}
 	nd.rc.count(reason, uint64(seq), r.opt.Mono())
-	if nd.refusedRaised[reason] {
+	// The poison skip is counted as detector-refused, and its alarm has
+	// its own once-key, so an earlier detector refusal in the run cannot
+	// mask it (D3's N1 on #859).
+	once := reason
+	if errors.Is(decodeErr, errPoisoned) && !poisonSharesKey {
+		once = refusedOncePoison
+	}
+	if nd.refusedRaised[once] {
 		return
 	}
-	nd.refusedRaised[reason] = true
+	nd.refusedRaised[once] = true
 	var detail string
 	switch {
 	case errors.Is(decodeErr, errPoisoned):
@@ -902,6 +909,15 @@ func (r *Runtime) refuseObservation(nd *netDetector, seq c5.Seq, o *netobs.Obser
 	}
 	r.opt.Status.Alarm(NetworkDB, c5.Alarm{Code: AlarmObservationRefused, At: r.opt.Now(), Stream: nd.obs, Detail: detail})
 }
+
+// refusedOncePoison is the poison skip's once-key in refusedRaised, which
+// is not one of C4's reasons.
+const refusedOncePoison = "poison"
+
+// poisonSharesKey is a test seam, false in the node: the poison skip's
+// alarm shares detector-refused's once-key, as at b1046469
+// (TestPoisonAlarmOwnKey's control).
+var poisonSharesKey bool
 
 // refuseSession raises AlarmSessionRefused at the first collection.run
 // refused with netobs.ErrLaterMinor in this process run; the caller has

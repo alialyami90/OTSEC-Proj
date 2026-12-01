@@ -22,9 +22,11 @@ import (
 )
 
 // slt13AuditQuota is SL-T13 (d)'s small audit class: room for the node's
-// own records over the leg's four runs and the capped refusals, and not
-// for a refusal record at every refusal.
-const slt13AuditQuota = 96 << 10
+// own records over the leg's four runs and the capped refusals (about 19
+// KiB), and not for a refusal record at every refusal, which fills it in
+// the third run (D6's B3 on #859: at 96 KiB the uncapped leg ended at
+// 81,437 bytes and did not fill it).
+const slt13AuditQuota = 48 << 10
 
 // TestRefusedCapAuditLeg is SL-T13 (d)'s audit leg in process, on the test
 // clock (D3-sensor-link.md section 12, SL-T13; D5-sensor-node.md section
@@ -37,25 +39,26 @@ const slt13AuditQuota = 96 << 10
 // and sensor_id (a tick under another sensor_id, and a record under one
 // with the connection left open); the node is restarted every 45 minutes,
 // four runs. The records stay within C8-5's cap: for each generation and
-// code, no two within the hour; the audit class never fills and its
-// database stays collecting; and a scheduled run is sent and stores its SER
-// rows in the last run. run_forked holds the link for its generation, so it
+// code, no two within the hour; the audit class never fills (the store
+// raises no audit-store-full); and a scheduled run is sent and stores its
+// SER rows in the last run. run_forked holds the link for its generation, so it
 // cannot alternate; its cap is C8-5's legs' (P4-4-DE PR 6c-4). The dialer's
 // peer_key and expired come from the handshake, not the intake, and are
 // SL-T13 (d)'s leg over the real link, on PR 8's head (D3's N4 on #847).
 // Control: the cap removed, emulated in the test by a writer that writes
-// each refusal as it happens (144 records of about 700 bytes, past the
-// class), under which two records of one key fall within the hour.
+// each refusal as it happens, over all four runs with the cap's hour not
+// checked: the audit class fills in the third run (audit-store-full), and
+// the last run's scheduled SER run is refused (collection-audit-unavailable).
 func TestRefusedCapAuditLeg(t *testing.T) {
 	if err := refusedCapLeg(t, false, false); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("control: the cap removed", func(t *testing.T) {
-		if err := refusedCapLeg(t, true, false); err == nil {
-			t.Fatal("the control passed")
-		} else {
-			t.Logf("control the cap removed fails: %v", err)
+		err := refusedCapLeg(t, true, false)
+		if !errors.Is(err, errAuditFull) || !errors.Is(err, errSERStopped) {
+			t.Fatalf("the control did not fill the audit class and stop SER collection: %v", err)
 		}
+		t.Logf("control the cap removed fails: %v", err)
 	})
 	// Section 1.9 item 8's control (3), its second form: the time cap
 	// started afresh at each start, emulated by removing the run file's
@@ -135,6 +138,7 @@ func refusedCapLeg(t *testing.T, uncapped, afresh bool) error {
 		return x
 	}
 	other := "9a1f0c3e-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+	var errs []error
 	for life := range lives {
 		start()
 		if life == 0 {
@@ -185,12 +189,24 @@ func refusedCapLeg(t *testing.T, uncapped, afresh bool) error {
 			refuse(audit.RefusedSensorID)
 			off.Add(int64(5 * time.Minute))
 		}
-		if m := e.r.Mode(AuditDB); m != c5.ModeCollecting {
-			e.r.Close()
-			return fmt.Errorf("node run %d: the audit database is %s", life+1, m)
+		// Under the cap removed, every check runs in every node run, and
+		// the leg's failures are joined: the control shows the fill and
+		// the SER run failing, and the cap's hour is not checked, so it
+		// cannot be what fails it (D3's B1, D6's B3). The fill is the
+		// store's audit-store-full alarm: the store refuses the append
+		// that would pass the quota, so the class's bytes never reach it,
+		// and the database stays collecting, so neither is checked.
+		full := false
+		for _, a := range e.st.Snapshot("n").Alarms {
+			full = full || a.Code == string(c5.AlarmAuditFull)
+		}
+		if full {
+			errs = append(errs, fmt.Errorf("%w: node run %d raised %s", errAuditFull, life+1, c5.AlarmAuditFull))
 		}
 		if life == lives-1 {
-			runSent(t, e.r)
+			if err := runSentErr(t, e.r); err != nil {
+				errs = append(errs, fmt.Errorf("%w: node run %d: %v", errSERStopped, life+1, err))
+			}
 		}
 		used, err := e.r.Store(AuditStream).ClassBytes(bg, c5.ClassAudit)
 		if err != nil {
@@ -198,11 +214,14 @@ func refusedCapLeg(t *testing.T, uncapped, afresh bool) error {
 		}
 		recs := e.recordsOf(t, audit.ActionSensorLinkRefused)
 		e.r.Close()
-		if used >= slt13AuditQuota {
-			return fmt.Errorf("node run %d: the audit class holds %d bytes of %d", life+1, used, slt13AuditQuota)
+		t.Logf("node run %d: %d sensor.link_refused records, the audit class at %d of %d bytes", life+1, len(recs), used, slt13AuditQuota)
+		if !uncapped {
+			if err := withinCap(recs); err != nil {
+				return fmt.Errorf("node run %d: %w", life+1, err)
+			}
 		}
-		if err := withinCap(recs); err != nil {
-			return fmt.Errorf("node run %d: %w", life+1, err)
+		if len(errs) > 0 && !uncapped {
+			return errors.Join(errs...)
 		}
 		if life == lives-1 {
 			t.Logf("%d refusals over %s of test clock and %d node runs: %d sensor.link_refused records, the audit class at %d of %d bytes",
@@ -214,13 +233,20 @@ func refusedCapLeg(t *testing.T, uncapped, afresh bool) error {
 			}
 			for _, code := range []string{audit.RefusedBinding, audit.RefusedRunRegressed, audit.RefusedSensorID} {
 				if n[code] < 3 {
-					return fmt.Errorf("%d %s records over three hours, want at least 3", n[code], code)
+					errs = append(errs, fmt.Errorf("%d %s records over three hours, want at least 3", n[code], code))
 				}
 			}
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
+
+// SL-T13 (d)'s failures that the cap-removed control must show: the
+// audit class filled, and the scheduled SER run was not sent and stored.
+var (
+	errAuditFull  = errors.New("the audit class filled")
+	errSERStopped = errors.New("SER collection stopped")
+)
 
 // forgetRefusedTimes removes every sensor's C8-5 last record times from
 // the run file at path, if it exists, leaving the rest as it is.

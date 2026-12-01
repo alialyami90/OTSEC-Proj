@@ -463,7 +463,7 @@ func (r *Runtime) askDrive(more bool) {
 // close. The manager's goroutine calls it.
 func (r *Runtime) failSensor(p any) {
 	r.sensorFailed.Store(true)
-	r.keepPoison()
+	kept := r.keepPoison()
 	if m := r.smgr; m != nil && !failKeepsDials {
 		for id := range m.sdials {
 			r.stopDial(id)
@@ -479,8 +479,8 @@ func (r *Runtime) failSensor(p any) {
 	if len(detail) > SensorFailedDetailBytes {
 		detail = detail[:SensorFailedDetailBytes] + "..."
 	}
-	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on: %s",
-		r.sensorID(), detail))
+	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on; %s: %s",
+		r.sensorID(), kept, detail))
 }
 
 // keepPoison writes the seq of the observation whose detector step
@@ -488,14 +488,21 @@ func (r *Runtime) failSensor(p any) {
 // refused and its step cannot fail the sensor's work at every start
 // (section 1.9 item 9). A panic outside a detector step keeps nothing. A
 // write that fails raises sensor-state-not-durable (sensorlink's persist);
-// the panic then recurs once at the next start and is contained again.
-func (r *Runtime) keepPoison() {
+// the panic then recurs once at the next start and is contained again. It
+// returns what it kept, for sensor-failed's detail (D3's N1 on #859).
+func (r *Runtime) keepPoison() string {
 	seq := r.smgr.observing.Swap(0)
 	h := r.opt.SensorSeams.Health
-	if seq == 0 || h == nil || poisonNotKept {
-		return
+	switch {
+	case seq == 0:
+		return "no observation kept in the poison record: the panic was outside a detector step"
+	case h == nil || poisonNotKept:
+		return fmt.Sprintf("observation seq %d not kept in the poison record: the node has no sensor run file; the next start takes it again", seq)
 	}
-	_ = h.KeepPoison(context.Background(), seq)
+	if err := h.KeepPoison(context.Background(), seq); err != nil {
+		return fmt.Sprintf("observation seq %d not kept in the poison record: its write failed (%v); the next start takes it again", seq, err)
+	}
+	return fmt.Sprintf("observation seq %d kept in the poison record; the next start passes it unjudged", seq)
 }
 
 // poisonNotKept is a test seam, false in the node: a panic in a detector

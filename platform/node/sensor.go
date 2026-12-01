@@ -749,7 +749,7 @@ func heldDrops(h *sensorlink.Health, class c5.StreamClass, d dropCounts, since t
 	if hd.asset == nil {
 		hd.asset = map[string]uint64{}
 	}
-	if err != nil || d.total() > 0 && !at.Equal(since) || hd.total() <= d.total() {
+	if err != nil || d.total() > 0 && !at.Equal(since) || hd.total() <= d.total() && !heldDropsAnyTotal {
 		return d, since
 	}
 	return hd, at
@@ -759,6 +759,12 @@ func heldDrops(h *sensorlink.Health, class c5.StreamClass, d dropCounts, since t
 // counts of the last event only, as main did before P4-4-DE PR 6d, so a
 // crash loses what changed since it.
 var heldDropsIgnored bool
+
+// heldDropsAnyTotal is a test seam, false in the node: a start takes the
+// run file's counts even when they are not above the last event's, so a
+// clean stop's event, written after the file's last write, is undercut
+// (D6's B2 and M3 on #859; TestSensorDropCountsAfterCleanStop).
+var heldDropsAnyTotal bool
 
 // lastDropCounts reads platform/health newest first, at most
 // sensorDropScanRecords back, for the stream's last intake.drop-counted

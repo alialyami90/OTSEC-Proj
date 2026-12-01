@@ -367,7 +367,7 @@ func (r *Runtime) stepAppliedAtStep(ctx context.Context, st *sensorState) {
 }
 
 // eventNodeStepped is C4's time.node-stepped.
-const eventNodeStepped = "time.node-stepped"
+const eventNodeStepped = sensorlink.EventNodeStepped
 
 // The fast path (section 1.3, ruling 3).
 

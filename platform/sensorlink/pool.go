@@ -30,6 +30,9 @@ const (
 	EventPastBlind         = "sensor.past-blind"
 	EventRedialGranted     = "sensor.redial-granted"
 	EventRevocationApplied = "sensor.revocation-applied"
+	// EventNodeStepped is C4's time.node-stepped, the node's own clock
+	// step, held in the pool past the platform ceiling (P4-4-DE PR 6d).
+	EventNodeStepped = "time.node-stepped"
 	// EventCoverageGap is never in the pool: its two budgets are its own.
 	EventCoverageGap = "sensor.coverage-gap"
 )
@@ -43,11 +46,13 @@ var poolAlarms = []string{"sensor-clock-skew", "sensor-blind", "sensor-no-heartb
 
 // rank orders the pool's waiting events when it is spent: sensor.counters
 // waits first, then sensor.run-loss, then the alarms' events, and
-// sensor.redial-granted and sensor.revocation-applied last (CH-45). The
-// lowest rank is written first.
+// sensor.redial-granted, sensor.revocation-applied and time.node-stepped
+// last (CH-45). The lowest rank is written first. time.node-stepped is the
+// node's own event: at rank 0, no sensor alarm kept due takes the room
+// before it (D3's B3 on #859).
 func rank(name string) int {
 	switch name {
-	case EventRedialGranted, EventRevocationApplied:
+	case EventRedialGranted, EventRevocationApplied, EventNodeStepped:
 		return 0
 	case EventRunLoss:
 		return 2
