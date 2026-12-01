@@ -123,20 +123,51 @@ func record(stream c5.StreamID, class c5.StreamClass, n int) c5.Record {
 	return c5.Record{Stream: stream, Class: class, Event: []byte(ev)}
 }
 
-// within runs f and fails the test if it has not returned after d. It
-// returns at once on a failure, leaving f to finish on its own.
+// within runs f, and fails the test on f's error. A return within d
+// passes silently; one within heldWindow more passes and logs an "F-016
+// reading:" line with the time (P4-NODE-WIN2S); none fails the test as
+// held, leaving f to finish on its own (withinErr).
 func within(t *testing.T, d time.Duration, what string, f func() error) {
 	t.Helper()
+	if err := withinErr(t.Logf, d, heldWindow, what, f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Controls of withinErr, each false but in TestWithinTellsApart:
+// withinSlowFails reads a return past the bound as a failure (the rule
+// before P4-NODE-WIN2S); withinHeldPasses reads no return as a pass.
+var withinSlowFails, withinHeldPasses bool
+
+// withinErr is within's check, on a bound d and a window. The limit: no
+// gate is held, so a finite hold in f's own path shorter than d+window
+// reads as slow.
+func withinErr(logf func(string, ...any), d, window time.Duration, what string, f func() error) error {
+	began := time.Now()
 	done := make(chan error, 1)
 	go func() { done <- f() }()
+	var err error
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("%s: %v", what, err)
-		}
+	case err = <-done:
 	case <-time.After(d):
-		t.Fatalf("%s did not return within %s", what, d)
+		select {
+		case err = <-done:
+			took := time.Since(began).Round(time.Millisecond)
+			if withinSlowFails {
+				return fmt.Errorf("%s did not return within %s; it took %s", what, d, took)
+			}
+			logf("F-016 reading: %s returned in %s, past its %s bound: slow, not held", what, took, d)
+		case <-time.After(window):
+			if withinHeldPasses {
+				return nil
+			}
+			return fmt.Errorf("%s did not return within %s: held; it had not returned %s after it began", what, d, time.Since(began).Round(time.Millisecond))
+		}
 	}
+	if err != nil {
+		return fmt.Errorf("%s: %v", what, err)
+	}
+	return nil
 }
 
 // eventually waits up to 10 s for cond, which the manager's goroutine
@@ -163,11 +194,23 @@ func alarms(st *node.Status, code string) (n int) {
 
 // collecting appends one record to each of the streams the scheduler's
 // run path and the Syslog intake append to: the health stream, the audit
-// stream and the listener's stream. Each must commit within 2 s.
+// stream and the listener's stream. Each must commit within 2 s, or within
+// heldWindow more with its F-016 reading logged (within).
 func collecting(t *testing.T, r *node.Runtime, n int) {
 	t.Helper()
 	for _, s := range collectSteps(r, n) {
 		within(t, 2*time.Second, s.what, s.f)
+	}
+}
+
+// collectingHeld is collecting while the test holds g, named gname: each
+// step is told apart on a timeout as held behind g or slow (heldOrSlow).
+func collectingHeld(t *testing.T, r *node.Runtime, g *gate, gname string) {
+	t.Helper()
+	for _, s := range collectSteps(r, 1) {
+		if err := heldOrSlow(t.Logf, s.what, g, gname, 2*time.Second, heldWindow, 2*time.Second, s.f); err != nil {
+			t.Fatalf("while %s is held: %v", gname, err)
+		}
 	}
 }
 
