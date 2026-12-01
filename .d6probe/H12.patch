@@ -1,0 +1,14 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..86cab2b5 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -261,6 +261,9 @@ const codeFull = -1
+ func (h *Holder) frame(n int) int {
+ 	c := &h.counts
+ 	c.Received++
++	if c.Received%1000 == 0 {
++		return 0
++	}
+ 	if h.sa.Pkttype == unix.PACKET_OUTGOING {
+ 		c.FramesOutgoing++
+ 	}

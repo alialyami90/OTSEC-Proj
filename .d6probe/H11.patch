@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/internal/pipe1/pipe1.go b/modules/telemetry/sensor/internal/pipe1/pipe1.go
+index d6336931..aadfba5e 100644
+--- a/modules/telemetry/sensor/internal/pipe1/pipe1.go
++++ b/modules/telemetry/sensor/internal/pipe1/pipe1.go
+@@ -207,7 +207,7 @@ func (r *Record) Encode(dst []byte) (int, error) {
+ 		b[26], b[27] = 0, 0
+ 	case KindCont:
+ 		copy(b[ContHeaderLen:], r.Data)
+-		b[0], b[1], b[2], b[3] = byte(KindCont), 0, 0, 0
++		b[0] = byte(KindCont)
+ 		le.PutUint32(b[4:], r.Offset)
+ 		le.PutUint16(b[8:], uint16(len(r.Data)))
+ 		b[10], b[11] = 0, 0

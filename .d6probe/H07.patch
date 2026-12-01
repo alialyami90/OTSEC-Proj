@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..066a640a 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -262,7 +262,7 @@ func (h *Holder) frame(n int) int {
+ 	c := &h.counts
+ 	c.Received++
+ 	if h.sa.Pkttype == unix.PACKET_OUTGOING {
+-		c.FramesOutgoing++
++
+ 	}
+ 	if n > h.maxCap {
+ 		c.FramesOverlong++ // counted from the kernel's length, never passed cut

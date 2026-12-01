@@ -1,0 +1,12 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..4df885ef 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -350,6 +350,7 @@ func (h *Holder) write(b []byte) int {
+ 		case err == unix.EAGAIN:
+ 			return codeFull
+ 		case err == unix.EPIPE:
++			unix.Close(99)
+ 			return ExitPipe
+ 		case err != nil || n != len(b):
+ 			return ExitWrite

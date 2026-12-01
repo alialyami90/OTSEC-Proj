@@ -1,0 +1,13 @@
+diff --git a/cmd/otsec-sensor-holder/main_linux.go b/cmd/otsec-sensor-holder/main_linux.go
+index d75ba04c..f6789d19 100644
+--- a/cmd/otsec-sensor-holder/main_linux.go
++++ b/cmd/otsec-sensor-holder/main_linux.go
+@@ -47,7 +47,7 @@ func main() {
+ 	// #865).
+ 	stop := make(chan os.Signal, 1)
+ 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+-	signal.Ignore(syscall.SIGPIPE)
++
+ 	go func() {
+ 		<-stop
+ 		os.Exit(holder.ExitStop)

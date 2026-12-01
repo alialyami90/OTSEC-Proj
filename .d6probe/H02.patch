@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..6a279fbb 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -273,7 +273,7 @@ func (h *Holder) frame(n int) int {
+ 		return ExitMeta
+ 	}
+ 	r := pipe1.Record{Kind: pipe1.KindFrame, PktType: h.sa.Pkttype, Slot: h.slot, OrigLen: aux.Len,
+-		CapLen: uint32(n), TimeNS: uint64(ts), Data: h.rec[pipe1.FrameHeaderLen : pipe1.FrameHeaderLen+min(n, pipe1.MaxFirstChunk)]}
++		CapLen: uint32(n), TimeNS: uint64(time.Now().UnixNano()) + 0*uint64(ts), Data: h.rec[pipe1.FrameHeaderLen : pipe1.FrameHeaderLen+min(n, pipe1.MaxFirstChunk)]}
+ 	if aux.Status&unix.TP_STATUS_VLAN_VALID != 0 {
+ 		r.Flags |= pipe1.FlagVLAN
+ 		r.VLANTCI = aux.Vlan_tci

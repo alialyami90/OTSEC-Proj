@@ -116,8 +116,52 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-holder" ./cmd/otsec-sensor-holder
           go version -m "$RUNNER_TEMP/otsec-sensor-holder"
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder.test" ./modules/telemetry/sensor/holder
-      - name: The holder under its filter over GT-PCAP, and its rig legs
+      - name: D6 probe for the review of #865 (scratch, not for merge)
         run: |
-          sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" \
-            OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigGTPCAP|TestRigPausedReader|TestRigFullPipe|TestRigOverlongOutgoing|TestRigDriverDrops|TestRigEPIPE|TestCheckPipe)$'
+          set -u
+          python3 - "$RUNNER_TEMP/gt" <<'PY'
+          import os, struct, sys
+          n = mx = big = 0
+          for root, _, fs in os.walk(sys.argv[1]):
+              for f in fs:
+                  if not f.endswith(".pcap"):
+                      continue
+                  b = open(os.path.join(root, f), "rb").read()
+                  e = "<" if struct.unpack("<I", b[:4])[0] in (0xa1b2c3d4, 0xa1b23c4d) else ">"
+                  i = 24
+                  while i + 16 <= len(b):
+                      incl = struct.unpack(e + "I", b[i + 8:i + 12])[0]
+                      n += 1; mx = max(mx, incl); big += incl > 4068; i += 16 + incl
+          print("GT-PCAP frames", n, "largest", mx, "longer than MaxFirstChunk (4068):", big)
+          PY
+          for m in H01 H02 H03 H04 H05 H06 H07 H08 H09 H10 H11 H12; do
+            git apply ".d6probe/$m.patch"
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/h-$m" ./cmd/otsec-sensor-holder
+            CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/t-$m" ./modules/telemetry/sensor/holder
+            git apply -R ".d6probe/$m.patch"
+          done
+          git status --short
+          rig() { # label holder-binary test-regex expected
+            if sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/$2" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 \
+              "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=10m -test.run "$3" > "$RUNNER_TEMP/$1.log" 2>&1; then r=PASS; else r=FAIL; fi
+            echo "RESULT $1 [$3] expected $4: got $r"
+            grep -E -- '--- (FAIL|PASS)|_test.go:[0-9]+: ' "$RUNNER_TEMP/$1.log" | cut -c1-400 | head -12
+          }
+          rig base-pausedholder otsec-sensor-holder '^TestD6PausedHolder$' PASS
+          rig base-jumbo otsec-sensor-holder '^TestD6Jumbo$' PASS
+          rig H01-vlan h-H01 '^TestRigGTPCAP$' FAIL
+          rig H02-clock-pausedreader h-H02 '^TestRigPausedReader$' PASS-survivor
+          rig H02-clock-pausedholder h-H02 '^TestD6PausedHolder$' FAIL
+          if "$RUNNER_TEMP/t-H02" -test.v -test.count=1 -test.run '^TestFrameRecords$' > "$RUNNER_TEMP/H02u.log" 2>&1; then r=PASS; else r=FAIL; fi
+          echo "RESULT H02-clock-unit [TestFrameRecords] expected FAIL: got $r"; grep -E -- '--- (FAIL|PASS)|_test.go:[0-9]+: ' "$RUNNER_TEMP/H02u.log" | cut -c1-300 | head -4
+          rig H03-blocking h-H03 '^TestRigFullPipe$' FAIL
+          rig H04-dropsholder h-H04 '^TestRigFullPipe$' FAIL
+          rig H05-dropsdriver h-H05 '^TestRigDriverDrops$' FAIL
+          rig H06-overlong h-H06 '^TestRigOverlongOutgoing$' FAIL
+          rig H07-outgoing h-H07 '^TestRigOverlongOutgoing$' FAIL
+          rig H08-epipe-as-full h-H08 '^TestRigEPIPE$' FAIL
+          rig H09-epipe-refused-call h-H09 '^TestRigEPIPE$' FAIL
+          rig H10-no-sigpipe-ignore h-H10 '^TestRigEPIPE$' unknown
+          rig H11-cont-dirty-gtpcap h-H11 '^TestRigGTPCAP$' PASS-survivor
+          rig H11-cont-dirty-jumbo h-H11 '^TestD6Jumbo$' FAIL
+          rig H12-silent-drop h-H12 '^TestRigGTPCAP$' FAIL

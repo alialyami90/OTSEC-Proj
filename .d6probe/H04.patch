@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..8d46aef2 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -313,7 +313,7 @@ func (h *Holder) emit(r *pipe1.Record, frame []byte) int {
+ 
+ func (h *Holder) dropped(code int) int {
+ 	if code == codeFull {
+-		h.counts.DropsHolder++
++
+ 		return 0
+ 	}
+ 	return code

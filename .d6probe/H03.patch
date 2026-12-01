@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..d9b5dde8 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -103,7 +103,7 @@ func Open(cfg Config) (*Holder, error) {
+ 	if got, err := unix.FcntlInt(uintptr(p), unix.F_SETPIPE_SZ, size); err != nil || got < size {
+ 		return nil, fmt.Errorf("holder: pipe 1's size %d: got %d, %v", size, got, err)
+ 	}
+-	if err := unix.SetNonblock(p, true); err != nil {
++	if err := error(nil); err != nil {
+ 		return nil, fmt.Errorf("holder: pipe 1 O_NONBLOCK: %w", err)
+ 	}
+ 

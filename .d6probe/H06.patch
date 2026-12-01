@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..9f70b0ef 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -265,7 +265,7 @@ func (h *Holder) frame(n int) int {
+ 		c.FramesOutgoing++
+ 	}
+ 	if n > h.maxCap {
+-		c.FramesOverlong++ // counted from the kernel's length, never passed cut
++		// counted from the kernel's length, never passed cut
+ 		return 0
+ 	}
+ 	ts, aux, ok := meta(h.oob[:h.msg.Controllen])

@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/holder/holder_linux.go b/modules/telemetry/sensor/holder/holder_linux.go
+index 68ca3d0b..27147c90 100644
+--- a/modules/telemetry/sensor/holder/holder_linux.go
++++ b/modules/telemetry/sensor/holder/holder_linux.go
+@@ -326,7 +326,7 @@ func (h *Holder) counters() int {
+ 	if err != nil {
+ 		return ExitStats
+ 	}
+-	h.counts.DropsDriver += uint64(st.Drops) // a read resets the kernel's count (C13 0.2, A1)
++	h.counts.DropsDriver = uint64(st.Drops) // a read resets the kernel's count (C13 0.2, A1)
+ 	h.lastOut = time.Now()
+ 	n, err := h.counts.Encode(h.out)
+ 	if err != nil {
