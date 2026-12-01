@@ -71,9 +71,12 @@ def ext_sigalgs():
 
 
 def client_hello(label, sni, suites, extensions, session_id=b""):
+    """A ClientHello. With sni empty it carries no server_name extension:
+    RFC 6066 section 3's HostName is opaque<1..2^16-1>, so an empty name is
+    no SNI on the wire, not an SNI of length 0."""
     body = (struct.pack("!H", TLS12) + filler(label + ":client-random", 32) + u8(session_id) +
             u16(b"".join(struct.pack("!H", s) for s in suites)) + u8(b"\x00") +
-            u16(ext_sni(sni) + b"".join(extensions)))
+            u16((ext_sni(sni) if sni else b"") + b"".join(extensions)))
     return handshake(CLIENT_HELLO, body)
 
 
