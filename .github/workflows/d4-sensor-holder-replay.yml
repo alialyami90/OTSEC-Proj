@@ -98,13 +98,18 @@ jobs:
           chk "$g/fp" fp/fp.sha256
           python3 "$gt/hr24_cases.py" "$g/hr24"
           chk "$g/hr24" hr24/hr24.sha256
+          # HR-24's own runs (#881): the pinned hashes are its generator's
+          # files, and the first run of every cell is replayed.
+          (cd "$GITHUB_WORKSPACE" && sha256sum -c --quiet "$pins/hr24/hr24-ownrun.sha256")
+          echo hr24/hr24-ownrun.sha256 >> "$RUNNER_TEMP/checked"
+          python3 "$gt/hr24_ownrun.py" sample "$g/hr24-own"
           # P4-4-SB-G1's sets, as a6-gt-pcap.yml's kinds job writes them
           # (its KINDS list).
           python3 "$gt/kinds.py" "$g/kinds"
           for k in telnet ftp http tls snmp modbus secret undecoded ap30 r6-benign r6-pairs; do
             chk "$g/kinds/$k" "$k/$k.sha256"
           done
-          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus kinds/secret kinds/undecoded kinds/ap30 kinds/r6-benign kinds/r6-pairs; do
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 hr24-own kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus kinds/secret kinds/undecoded kinds/ap30 kinds/r6-benign kinds/r6-pairs; do
             echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
           done
       - name: Guard, every committed GT-PCAP set is checked and replayed
