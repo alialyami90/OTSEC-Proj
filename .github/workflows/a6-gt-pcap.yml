@@ -155,7 +155,8 @@ jobs:
           if-no-files-found: warn
   # GT-PCAP's missing kinds for V-M6 (brief P4-4-SB-G1; plan sections 2B and
   # 2D): kinds.py writes the Telnet, FTP, plain HTTP, TLS, SNMP and Modbus
-  # sets, and its later parts' modules the secret-slot set, frame by frame.
+  # sets, and its later parts' modules the secret-slot, seen-not-decoded and
+  # AP-30 sets, frame by frame.
   # KINDS must name every set kinds.py builds, so none is built unchecked.
   # Each set's hashes pin its bytes and its count, and
   # the builder's labels must equal the committed ones. The labels are the
@@ -167,7 +168,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      KINDS: telnet ftp http tls snmp modbus secret
+      KINDS: telnet ftp http tls snmp modbus secret undecoded ap30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tshark

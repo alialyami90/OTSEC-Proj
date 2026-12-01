@@ -68,12 +68,15 @@ import pcapfile
 import prp_check
 from gtlabel import TSHARK
 
-PROTO = {"telnet": "telnet", "ftp": "ftp", "http": "http", "tls": "tls", "snmp": "snmp", "modbus": "mbtcp"}
+PROTO = {"telnet": "telnet", "ftp": "ftp", "http": "http", "tls": "tls", "snmp": "snmp", "modbus": "mbtcp",
+         "iec104": "104apci", "mms": "mms", "goose": "goose", "lldp": "lldp"}
+PI_ERROR, PI_WARN = 0x00800000, 0x00600000  # tshark's expert severities, as _ws.expert.severity shows them
 SNMP_VERSIONS = {0: "v1", 1: "v2c", 3: "v3"}
 REDIRECTS = {301, 302, 303, 307, 308}
 LINE_ENDS = (b"\r\n", b"\r\x00", b"\n", b"\r", b"")
 PROMPT = b"Password: ?"
 MAX_REDACTIONS = 16  # C13 0.1 section 14: a frame with more slots fails closed as one slot-not-placed
+MAX_FRAME_BYTES = 2048  # C13 0.1 section 3.2: the most of a frame the sensor stores
 CREDENTIAL_HEADERS = (b"cookie:", b"set-cookie:", b"authorization:")
 
 
@@ -411,7 +414,75 @@ def slots_seen(pkts, c):
     return sorted(out), bad
 
 
+def findings(p):
+    """What tshark reports wrong with a frame: a Bad IPv4, TCP or UDP
+    checksum, _ws.malformed, an expert item at error or warning severity, and
+    a PRP trailer whose LSDU size it reads as wrong."""
+    out = set()
+    for name in ("ip.checksum.status", "tcp.checksum.status", "udp.checksum.status"):
+        if any(s in ("0", "Bad") for s in p.shows(name)):
+            out.add("checksum")
+    if "_ws.malformed" in p.protos:
+        out.add("malformed")
+    for s in p.shows("_ws.expert.severity"):
+        v = int(s, 0) if s[:1].isdigit() else {"Error": PI_ERROR, "Warning": PI_WARN}.get(s, 0)
+        out |= {"error"} if v == PI_ERROR else {"warning"} if v == PI_WARN else set()
+    if any(n.startswith("prp.trailer.") and "WRONG" in f.get("showname", "") for n, fs in p.fields.items()
+           for f in fs):
+        out.add("prp-lsdu-wrong")
+    return out
+
+
+def check_ap30(cap, d, log):
+    """AP-30's case rows: a twin, a part or an oversized frame reports no
+    finding; a defect reports the finding its label names (or, for
+    field:<name>, carries that field); every row's wire_len is tshark's
+    frame.len; an oversized frame's stored_len and mtu follow from it."""
+    pkts = read(os.path.join(d, "ap30", cap.name + ".pcap"), cap.decode, cap.enable)
+    bad = []
+    for r in label_rows(os.path.join(d, "ap30", cap.name + ".tsv")):
+        nt, n = note(r), nums(r)[0]
+        p = pkts[n - 1]
+        found, want = findings(p), nt["tshark"]
+        wire = int(p.shows("frame.len")[0])
+        if r["kind"] != "case":
+            ok = False
+        elif nt["frame"] in ("twin", "part", "oversize"):
+            ok = want == "clean" and not found
+        elif want.startswith("field:"):
+            ok = want[6:] in p.fields
+        else:
+            ok = want in found
+        if not ok:
+            bad.append(f"{cap.name}: frame {n}: labelled {nt['frame']} {want}, tshark reports {sorted(found) or 'nothing'}")
+        if str(wire) != nt["wire_len"] or len(p.data) != wire:
+            bad.append(f"{cap.name}: frame {n}: wire_len {nt['wire_len']}, tshark's frame.len {wire}")
+        if nt["frame"] == "oversize" and (nt["stored_len"] != str(min(wire, MAX_FRAME_BYTES)) or nt["mtu"] != str(wire - 14)):
+            bad.append(f"{cap.name}: frame {n}: stored_len {nt['stored_len']} and mtu {nt['mtu']} for {wire} octets")
+        log.append([cap.name, r["kind"], r["frames"], f"{sorted(found) or 'clean'}; frame.len {wire}; " +
+                    "; ".join(sorted({f.get('showname', '') for f in p.fields.get('_ws.expert.message', [])}))[:300]])
+    return bad
+
+
+def check_l2(r, nt, pkts, ip_frames, fail):
+    """A layer-2 seen-not-decoded row: every frame of its source MAC and
+    EtherType that tshark decodes as its protocol, and no other."""
+    want = [i for i, p in enumerate(pkts, 1) if i not in ip_frames and p.shows("eth.src")[:1] == [r["src"]]
+            and p.ints("eth.type")[:1] == [int(nt["ethertype"], 16)]]
+    if want != nums(r):
+        fail(r, f"tshark reads the frames {want} from {r['src']} with EtherType {nt['ethertype']}")
+    for n in nums(r):
+        p = pkts[n - 1]
+        if PROTO[r["protocol"]] not in p.protos or p.shows("eth.dst")[:1] != [r["dst"]]:
+            fail(r, f"frame {n}: tshark decodes {sorted(p.protos)} to {p.shows('eth.dst')}")
+    if nt.get("basis") != "ethertype":
+        fail(r, f"basis {nt.get('basis')!r} for a layer-2 key")
+    return f"frames {len(want)}"
+
+
 def check_capture(kind, cap, d, log):
+    if kind == "ap30":
+        return check_ap30(cap, d, log)
     path = os.path.join(d, kind, cap.name + ".pcap")
     pkts = read(path, cap.decode, cap.enable)
     rows = label_rows(os.path.join(d, kind, cap.name + ".tsv"))
@@ -444,6 +515,9 @@ def check_capture(kind, cap, d, log):
 
     for r in rows:
         nt, ns, got = note(r), nums(r), ""
+        if r["kind"] == "seen-not-decoded" and not r["l4"]:
+            log.append([cap.name, r["kind"], r["frames"][:60], check_l2(r, nt, pkts, conv_of, fail)])
+            continue
         c = convs.get(conv_of.get(ns[0])) if ns else None
         if c is None:
             fail(r, "its first frame is in no conversation a flow row holds")
@@ -495,6 +569,12 @@ def check_capture(kind, cap, d, log):
             if p.ints("modbus.func_code")[:1] != [int(r["code"])] or p.ints("mbtcp.unit_id")[:1] != [int(nt["unit"])] \
                     or (ends(p)[3], ends(p)[4]) != c.server:
                 fail(r, f"tshark reads {got}")
+        elif r["kind"] == "seen-not-decoded":
+            want = [n for n in c.frames if c.proto in pkts[n - 1].protos]
+            got = f"{c.proto} in frames {want}"
+            if ns != want or (r["src"], int(r["sport"])) != c.client or (r["dst"], int(r["dport"])) != c.server \
+                    or nt.get("basis") != "none":
+                fail(r, f"tshark decodes {c.proto} in {want} from {c.client} to {c.server}; basis {nt.get('basis')!r}")
         elif r["kind"] == "secret-slot":
             got = f"{nt['slot']} {nt['reason']} at {nt['offset']}+{nt['length']}"
         elif r["kind"] == "case":
@@ -502,6 +582,10 @@ def check_capture(kind, cap, d, log):
         else:
             fail(r, "a row kind this checker does not know")
         log.append([cap.name, r["kind"], r["frames"][:60], got])
+    l2 = {n for r in rows if r["kind"] == "seen-not-decoded" and not r["l4"] for n in nums(r)}
+    stray = [i for i in range(1, len(pkts) + 1) if i not in conv_of and i not in l2]
+    if stray:
+        bad.append(f"{cap.name}: frames {stray} are in no conversation and in no layer-2 row")
     labelled = sorted((n, int(note(r)["offset"]), int(note(r)["length"]), note(r)["slot"], note(r)["reason"])
                       for r in rows if r["kind"] == "secret-slot" for n in nums(r))
     seen = []
@@ -692,6 +776,24 @@ CONTROLS = [
     ("secret", "secret-http-cookies-17", "secret-slot", "reason=slot-not-placed", "reason=credential"),
     ("secret", "secret-http-set-cookies-17", "secret-slot", None, None),
     ("secret", "secret-http-set-cookie-lost", "secret-slot", "slot=http-set-cookie", "slot=http-cookie"),
+    # The seen-not-decoded labels (part 3): a key's frames, its EtherType,
+    # its MAC and its basis, and a layer-2 key left unlabelled.
+    ("undecoded", "undecoded-mms", "seen-not-decoded", "\t8,10,12,14\t", "\t10,12,14\t"),
+    ("undecoded", "undecoded-iec104", "seen-not-decoded", "basis=none", "basis=port"),
+    ("undecoded", "undecoded-goose", "seen-not-decoded", "ethertype=0x88b8", "ethertype=0x88ba"),
+    ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", "\t02:00:00:00:00:46\t", "\t02:00:00:00:00:47\t"),
+    ("undecoded", "undecoded-otsdn-discovery", "seen-not-decoded", None, None),
+    # AP-30 (part 3): a twin given a finding, a defect called clean or given
+    # another finding, and an oversized frame's lengths.
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "frame=twin;defect=ipv4-bad-checksum;tshark=clean",
+     "frame=twin;defect=ipv4-bad-checksum;tshark=checksum"),
+    ("ap30", "ap30-ipv4-bad-checksum", "case", "tshark=checksum", "tshark=clean"),
+    ("ap30", "ap30-eth-runt", "case", "tshark=malformed", "tshark=checksum"),
+    ("ap30", "ap30-ipv4-frag-overlap", "case", "frame=twin;defect=ipv4-frag-overlap;tshark=clean",
+     "frame=defect;defect=ipv4-frag-overlap;tshark=field:ip.fragment.overlap.conflict"),
+    ("ap30", "ap30-prp-lsdu-wrong", "case", "tshark=prp-lsdu-wrong", "tshark=malformed"),
+    ("ap30", "ap30-oversize-2049", "case", "stored_len=2048", "stored_len=2049"),
+    ("ap30", "ap30-oversize-9014", "case", "wire_len=9014", "wire_len=9000"),
 ]
 
 

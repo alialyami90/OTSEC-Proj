@@ -1,0 +1,28 @@
+# GT-PCAP: the `seen-not-decoded` labels (D6, brief P4-4-SB-G1, part 3)
+
+| Output | Origin | Nature | Terms |
+| --- | --- | --- | --- |
+| The 4 captures in `undecoded.sha256` | Written by D6, 2026-12-01, with `tests/integration/gt_pcap/kinds_undecoded.py` on `kinds.py` (stdlib only: `synth.py`, `snmpber.py`, `pcapfile.py`) | Synthesized frame by frame, never recorded through a kernel and never sent. Documentation addresses only (RFC 5737, TEST-NET-1) and locally administered source MACs. No public capture is used (D1 on #856, recorded in D4-141): the public IEC 104, MMS and GOOSE captures would bring their own addresses into the labels | This project's own. Not committed: `kinds.py undecoded` rebuilds them byte for byte |
+| `<capture>.tsv` for each | The builder's labels, written from its construction. The pinned tshark 4.2.2 reads every row in `a6-gt-pcap.yml`'s `kinds` job (`kinds_tshark.py`) | `flow` and `seen-not-decoded` rows | `desk` until D4 accepts each label file and D2 reviews it. Every result on them is `simulated` |
+
+These are the traffic the first sensor is not expected to decode, so that R6.1's statement of what it decodes is checked against traffic (plan §2A and §2C; C13 0.1's kind `undecoded`; C13 0.2's CH-48 and its test U-1). They become `service` rows only once the owner confirms the protocols and a decoder is briefed (plan §2A), so they hold none.
+
+## What each holds
+
+| Capture | What it is | Rows |
+| --- | --- | --- |
+| `undecoded-iec104.pcap` | IEC 60870-5-104 on TCP 2404 from H1 (192.0.2.61) to U1 (192.0.2.44): STARTDT act and con, a general interrogation (C_IC_NA_1, QOI 20), its activation confirmation, one short floating-point measurement (M_ME_NC_1, cause interrogated by station), the activation termination, and an S-format acknowledgement | One `flow`; one `seen-not-decoded` with U1's address, `tcp` and 2404, `basis=none`, over the seven frames tshark reads as `104apci` |
+| `undecoded-mms.pcap` | MMS on TCP 102 from H1 to P1 (192.0.2.45): a COTP connection (RFC 1006 TPKT, class 0), an ISO session CONNECT carrying presentation CP and ACSE AARQ with MMS initiate-Request, the ACCEPT carrying CPA and AARE with initiate-Response, then an Identify request and its response in session data transfer | One `flow`; one `seen-not-decoded` with P1's address, `tcp` and 102, `basis=none`, over the four frames tshark reads as `mms` (not the COTP connection request and confirm) |
+| `undecoded-goose.pcap` | GOOSE from P1's MAC to `01:0C:CD:01:00:01`, untagged: a state change (stNum 1), its two repetitions 2 ms and 4 ms later, and a second change (stNum 2) | One `seen-not-decoded` with P1's source MAC and EtherType 0x88B8, `basis=ethertype`, over all four frames |
+| `undecoded-otsdn-discovery.pcap` | The discovery frame an uncommissioned OT SDN switch, X1, publishes: LLDP to `01:80:C2:00:00:0E`, three frames 3 s apart | One `seen-not-decoded` with X1's source MAC and EtherType 0x88CC, `basis=ethertype`, over all three frames |
+
+**The keys.** A row is one key of C13 0.1 §4.1's `undecoded`: for IP, the server's address, `l4` and port, with `basis=none`, since the agent infers no protocol from a port (CH-48; U-1: no `undecoded` record carries `basis: port`); for layer 2, the source MAC and the EtherType, with `basis=ethertype`. A layer-2 row's `asset` is its source MAC's owner in the capture's table; C1 holds no MAC, so whether a product resolves one is G2's condition, not a label.
+
+**How the pinned tshark reads them.** For an IP row, tshark must decode the protocol (`104apci`, `mms`) in exactly the row's frames, between the flow's client and server. For a layer-2 row, the row's frames must be every frame tshark reads with that source MAC and EtherType, each decoded as `goose` or `lldp` to the row's destination MAC. Every frame outside an IP conversation must be in a layer-2 row. Every frame must be read with good checksums and nothing malformed. The controls: the MMS row missing a frame; the IEC 104 row with `basis=port`; the GOOSE row with another EtherType; the OT SDN row with another MAC; and the OT SDN row dropped.
+
+## `inference`, and points for D4 and D2
+
+- **None of the four protocols' standards is held** (IEC 60870-5-104, IEC 61850-8-1, ISO 8073, 8327, 8823 and 8650). Each frame follows the layout this builder states in `kinds_undecoded.py`, and tshark's dissectors are its only check: the APCI and ASDU with COT in two octets, the common address in two and the IOA in three; the MMS PDUs, the presentation contexts (ACSE `2.2.1.0.1`, MMS `1.0.9506.2.1`, BER `2.1.1`) and the AP titles; the GOOSE APDU's fields in order.
+- **The OT SDN frame's TLVs are not documented.** S30 p. 5 says only that an uncommissioned OT SDN switch publishes an OpenFlow discovery packet every few seconds, structured by LLDP, which announces the switch and gives its default IP address, in 192.168.0.0/16 on the in-band ports. So this frame holds LLDP's three mandatory TLVs (chassis ID as the MAC, a locally assigned port ID, TTL 120), a system name and one management address TLV, with 192.0.2.46 standing in for the default address. The SEL-5056 manual (S31: "Using the SEL-5056 With Virtual Machines", and its revision history at 2.10.0) adds that these OpenFlow Discovery Packets are how factory-default switches announce themselves, and that they carry digital signatures from that release; no signature TLV is here, since its form is not documented.
+- **D2:** whether an OT SDN switch's discovery frames go to LLDP's nearest-bridge address, as here, or to another.
+- **D4:** whether the first sensor's coverage statement leaves `iec104`, `mms`, `goose` and `lldp` out of `decodes`, as plan §2A assumes (#522); the labels hold whatever it decodes.
