@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -17,7 +21,10 @@ import (
 //     each a flow of its own (its own source port), every other one to
 //     ResolvedDst, or the run's own destination when it is empty (in the
 //     rig, an asset's address: it resolves), and the rest between two
-//     benchmark addresses (RFC 2544, 198.18.0.0/15), which no asset holds. Rate is how many a second; 0 is
+//     benchmark addresses (RFC 2544, 198.18.0.0/15), which no asset holds.
+//     With Frames set, each cites that many full-size frames of its own,
+//     FrameBytes octets each (C13's at most MaxCited), in place of the
+//     template's: bytes made here, hashed to their citation, not a capture. Rate is how many a second; 0 is
 //     as fast as the link takes them: a batch is made whenever the source
 //     has sent everything made (section 1.9 item 8 (a), "the link's full
 //     rate").
@@ -38,6 +45,7 @@ type Gen struct {
 	Flat           map[string]bool
 	Labelled       []json.RawMessage
 	ResolvedDst    string
+	Frames         int
 	Offset         time.Duration
 	Event          func(Event)
 
@@ -215,6 +223,9 @@ func (g *Gen) record(seq uint64) ([]byte, bool, error) {
 			ip["dst"] = fmt.Sprintf("198.19.%d.%d", k/250%256, k%250+1)
 		}
 		m["first_utc"], m["last_utc"], m["made_utc"] = t, t, t
+		if g.Frames > 0 {
+			setFrames(m, e.i, g.Frames)
+		}
 	case 'h':
 		m = clone(g.hb)
 		c := m["counters"].(map[string]any)
@@ -256,4 +267,34 @@ func num64(v any) uint64 {
 		return n
 	}
 	return 0
+}
+
+// FrameBytes is each made frame's length: a full-size Ethernet frame.
+const FrameBytes = 1514
+
+// setFrames gives observation m n frames of FrameBytes made from i, each
+// cited with its SHA-256, in place of the template's (C13 section 4.2:
+// present on a first sight, one per cited frame, in citation order).
+func setFrames(m map[string]any, i uint64, n int) {
+	ts := m["frames"].([]any)[0].(map[string]any)["ts"]
+	var frames, cited []any
+	for k := 1; k <= n; k++ {
+		b := make([]byte, FrameBytes)
+		for j := 0; j < len(b); j += sha256.Size {
+			var seed [16]byte
+			binary.BigEndian.PutUint64(seed[:8], i)
+			binary.BigEndian.PutUint64(seed[8:], uint64(k)<<32|uint64(j))
+			h := sha256.Sum256(seed[:])
+			copy(b[j:], h[:])
+		}
+		sum := sha256.Sum256(b)
+		frames = append(frames, map[string]any{"n": k, "ts": ts, "data": base64.StdEncoding.EncodeToString(b)})
+		cited = append(cited, map[string]any{"n": k, "captured_len": FrameBytes, "wire_len": FrameBytes, "sha256": hex.EncodeToString(sum[:])})
+	}
+	m["frames"] = frames
+	c := m["citation"].(map[string]any)
+	c["frames"], c["frames_total"] = cited, n
+	if fl, ok := m["flow"].(map[string]any); ok {
+		fl["packets"], fl["bytes"] = n, n*FrameBytes
+	}
 }

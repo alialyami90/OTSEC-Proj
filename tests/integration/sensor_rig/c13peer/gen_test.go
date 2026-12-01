@@ -309,3 +309,18 @@ func TestGenResolvedDst(t *testing.T) {
 		t.Fatalf("destinations %v", to)
 	}
 }
+
+// With Frames set, each made flow start cites that many full-size frames,
+// which the product's decoder hashes against their citation. Control: the
+// template's one 69-octet frame without it (TestGenFloodAtFullRate).
+func TestGenFrames(t *testing.T) {
+	j := newJudge(t)
+	p, addr, _, base := genPeer(t, j, &Gen{Observations: true, Frames: 8})
+	m := readMade(t, j, addr, p.Pin, base, 5*time.Second, func(m *made) bool { return len(m.obs) >= 50 })
+	for _, o := range m.obs {
+		if len(o.Frames) != 8 || o.Citation.FramesTotal != 8 || o.Citation.Frames[7].CapturedLen != FrameBytes {
+			t.Fatalf("a made flow start with %d frames: %+v", len(o.Frames), o.Citation)
+		}
+	}
+	t.Logf("MEASURED %d made flow starts, each citing 8 frames of %d octets, read by the decoder", len(m.obs), FrameBytes)
+}

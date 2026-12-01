@@ -10,7 +10,8 @@ the sensor, enrolled through the relay and the collector. Each checks
 section 1.9 item 8's absolute pass conditions (Rehearsal.absolute) and its
 own:
 
-  (a) 8a-flood: flow starts at the link's full rate, half to an asset's
+  (a) 8a-flood: flow starts at the link's full rate, each citing eight
+      full-size frames, half to an asset's
       address (the slice asset's Syslog sender, 127.0.0.2: a collection
       endpoint must be loopback, D2-10) and half between addresses no
       asset holds, from the first
@@ -74,11 +75,11 @@ REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 # is above the floor C + S for one 60 s schedule and outage_hours 1:
 # 491,520 + 200,704 bytes (sensorceiling.go, PlatformFloor).
 QUOTAS = ("-quota", "platform=2097152,audit=4194304")
-OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(64 << 20)))
+OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(32 << 20)))
 # (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
 # observation class's quota check is removed (control (4)), and that the
 # class's quota keeps it from otherwise.
-TMPFS_MIB = int(os.environ.get("OTSEC_R2A_TMPFS_MIB", "512"))
+TMPFS_MIB = int(os.environ.get("OTSEC_R2A_TMPFS_MIB", "192"))
 FILL_LIMIT = 600  # seconds the flood is given to fill the class
 
 
@@ -130,7 +131,8 @@ def test_8a_flood(tmp_path, request):
     lab.write_text(json.dumps(rig_r2a.labelled_case()))
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS, obs_quota=OBS_QUOTA,
                            tmpfs_mib=TMPFS_MIB,
-                           peer=("-flood", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s", "-labelled", str(lab))) as r:
+                           peer=("-flood", "-flood-frames", "8", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s",
+                                 "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
         full = r.run_until(lambda: "network-full" in r.alarm_codes(since), FILL_LIMIT)
@@ -158,10 +160,14 @@ def test_8a_flood(tmp_path, request):
         conds = r.absolute(since)
         made_total = r.source.events("flood-stopped")
         full_alarms = [a for a in r.alarms(since) if a["code"] == "network-full"]
+        elapsed = time.monotonic() - start
+        volume = subprocess.run(["df", "-B1", "--output=used,size", os.path.join(r.d, "slice")],
+                                capture_output=True, text=True).stdout.split()[-2:]
     print(f"MEASURED {r.label}: the observation class (quota {OBS_QUOTA} bytes) filled {fill:.0f} s after the first hello "
           f"(network-full {full}, raised {len(full_alarms)} times); flood stopped after {made_total[0]['made'] if made_total else '?'} "
           f"records made; highest ack seq {max((e.get('seq', 0) for e in acks), default=0)}; detector took "
-          f"{detector.get('through')}; the labelled case's function at seq {fn_seq}, its sa-failed alert's latency "
+          f"{detector.get('through')} ({elapsed:.0f} s from the first hello); the store's volume used {volume[0] if volume else '?'} of "
+          f"{volume[1] if volume else '?'} bytes; the labelled case's function at seq {fn_seq}, its sa-failed alert's latency "
           f"{latency if latency is None else round(latency, 3)} s on the runner's clock; network-detector-lag raised "
           f"{len(lag)} times, before the alert: {bool(lag_before)}")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "

@@ -78,6 +78,7 @@ func main() {
 	flat := flag.String("flat", "", "gen.go: interfaces, comma-separated, whose packets never rise in the made heartbeats")
 	labelled := flag.String("labelled", "", "gen.go: a JSON list of records made once, after a mark line on stdin")
 	resolvedDst := flag.String("resolved-dst", "", "gen.go: the destination of every other flow start; empty: the run's own")
+	frames := flag.Int("flood-frames", 0, "gen.go: full-size frames each made flow start cites, at most 8; 0: the template's")
 	flag.Parse()
 
 	var mu sync.Mutex
@@ -96,7 +97,7 @@ func main() {
 	var gen *Gen
 	if *flood || *floodRate > 0 || *hbEvery > 0 {
 		gen = &Gen{Rate: *floodRate, Observations: *flood || *floodRate > 0, HeartbeatEvery: *hbEvery, Flat: map[string]bool{},
-			ResolvedDst: *resolvedDst}
+			ResolvedDst: *resolvedDst, Frames: *frames}
 		for _, f := range strings.Split(*flat, ",") {
 			if f != "" {
 				gen.Flat[f] = true
