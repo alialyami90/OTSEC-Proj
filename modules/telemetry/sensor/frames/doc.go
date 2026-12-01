@@ -22,10 +22,11 @@
 //     wire length is the kernel's original length and that tag.
 //  3. The counts. Every frame read counts in packets and bytes, and in its
 //     interface's, before the PRP discard (CH-26, CH-31).
-//  4. The PRP discard (CH-28, CH-29), on the capture clock: the kernel's
-//     receive time, never the time this stage read the frame. A duplicate
-//     is a frame whose source MAC and RCT sequence number equal those of a
-//     frame seen within prp_window_ms, whose RCT LAN ID differs, and which
+//  4. The PRP discard (CH-28, CH-29; D4-145, option (a)), on the capture
+//     clock: the kernel's receive time, never the time this stage read the
+//     frame. A duplicate is a frame whose source MAC and RCT sequence
+//     number equal those of a frame whose own time is within prp_window_ms
+//     of its own, whose RCT LAN ID differs, and which
 //     is identical from the destination MAC through the RCT with its tags
 //     left out, the LAN ID masked and any octets after the RCT ignored. It
 //     is discarded, and counted in prp_tag_differs when its tags differed.
@@ -34,7 +35,22 @@
 //     not its interface's configured lan counts in prp_wrong_lan and is
 //     handled as any other; and a frame that finds the table full is
 //     passed unchecked and counted in prp_table_full. The comparison is
-//     held as a SHA-256 of the compared octets.
+//     held as a SHA-256 of the compared octets. An entry expires on the
+//     expiry clock: the lowest progress over the interfaces configured a or
+//     b (with none, the largest over all), where an interface's progress is
+//     the later of the last capture time read from it and its watermark
+//     (below). So a LAN read late, after a stall or behind another's
+//     backlog, still finds its pairs, and a quiet LAN's watermark keeps the
+//     table emptying. A frame below the expiry clock less the window, which
+//     only a backward clock step or a breach of the margin's assumption
+//     gives, is passed, enters nothing, and counts in prp_unchecked (pipe
+//     3's stage record; the heartbeat's field waits for C13 0.5). During a
+//     backward step the expiry clock holds still, so every PRP frame is
+//     unchecked until the clock passes the old times again. A forward step
+//     expires entries early: CH-28's silent case, for at most one window.
+//     A stalled holder holds the expiry clock, the table fills, and
+//     prp_table_full counts. The expiry order holds at most
+//     prp_table_entries live entries.
 //  5. The engine's pipe. Each frame passed is written as one classic pcap
 //     record, with its kernel time in microseconds, rounded down, and its
 //     wire length. A record goes in whole or not at all, and the write

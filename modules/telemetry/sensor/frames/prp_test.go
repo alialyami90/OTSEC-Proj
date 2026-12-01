@@ -210,7 +210,8 @@ func TestPRPWindow(t *testing.T) {
 // TestPRPTableFull: P-3's rule. With prp_table_entries 4, a burst of
 // distinct frames fills the table; a frame that finds it full is passed
 // unchecked and counted, and its copy is passed too: none is discarded
-// unchecked. After the window the table empties and discards again.
+// unchecked. Once both interfaces are past the window, the table empties
+// and discards again.
 // Control: a stage that discards when full (a mutant) loses the copies.
 func TestPRPTableFull(t *testing.T) {
 	s, e, a, _ := newTestStage(t, Config{PRPEntries: 4, Slots: []Slot{{1, "a"}, {2, "b"}}})
@@ -226,16 +227,19 @@ func TestPRPTableFull(t *testing.T) {
 	}
 	mustRead(t, s, 1, pa.take())
 	mustRead(t, s, 2, pb.take())
-	// Past the window, the table holds nothing old: a new pair is checked.
+	// Once both interfaces are past the window (slot 2 by a frame with no
+	// RCT), the table holds nothing old: a new pair is checked.
 	late := ns + 500_000_000
+	pb.frame(late, ether(0x20, 0x14, 0x0800, payload(48, 8)))
+	mustRead(t, s, 2, pb.take())
 	pa.frame(late, withRCT(ether(0x20, 0x14, 0x0800, payload(48, 9)), 9, lanA))
 	pb.frame(late+1, withRCT(ether(0x20, 0x14, 0x0800, payload(48, 9)), 9, lanB))
 	mustRead(t, s, 1, pa.take())
 	mustRead(t, s, 2, pb.take())
 	s.Finish()
 	st, _ := a.last(t)
-	if st.W[5] != 4 || st.W[3] != 5 || len(e.records(t)) != 9 {
-		t.Errorf("table_full %d (want 4: two firsts and two copies), discards %d (want 5), frames %d (want 9)",
+	if st.W[5] != 4 || st.W[3] != 5 || len(e.records(t)) != 10 {
+		t.Errorf("table_full %d (want 4: two firsts and two copies), discards %d (want 5), frames %d (want 10)",
 			st.W[5], st.W[3], len(e.records(t)))
 	}
 }

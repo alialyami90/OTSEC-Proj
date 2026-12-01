@@ -96,6 +96,7 @@ func refused(slot uint8, why string, a ...any) error {
 
 // input is one pipe 1's reader state.
 type input struct {
+	idx     int // its index in Config.Slots, the PRP discard's interface
 	cfg     Slot
 	asm     *pipe1.Assembler
 	buf     []byte // octets read and not yet decoded
@@ -146,17 +147,27 @@ func NewStage(cfg Config, now func() time.Time, engine Engine, agent Agent) (*St
 		return nil, err
 	}
 	s := &Stage{cfg: cfg, now: now, engine: engine, agent: agent, in: map[uint8]*input{},
-		prp:    newPRP(cfg.PRPWindowMS, cfg.PRPEntries),
+		prp:    newPRP(cfg.PRPWindowMS, cfg.PRPEntries, holds(cfg.Slots)),
 		tagbuf: make([]byte, pipe1.MaxCapLen+TagLen),
 		recbuf: make([]byte, pcapRecordLen+pipe1.MaxCapLen+TagLen),
 		p3:     make([]byte, pipe3.RecordLen)}
-	for _, sl := range cfg.Slots {
-		s.in[sl.Slot] = &input{cfg: sl}
+	for i, sl := range cfg.Slots {
+		s.in[sl.Slot] = &input{idx: i, cfg: sl}
 		s.slots = append(s.slots, sl.Slot)
 	}
 	t := now()
 	s.nextClock, s.nextCounters = t.Add(cfg.ClockTick), t
 	return s, nil
+}
+
+// holds says which interfaces hold the PRP discard's expiry: those
+// configured a or b.
+func holds(slots []Slot) []bool {
+	h := make([]bool, len(slots))
+	for i, s := range slots {
+		h[i] = s.LAN == "a" || s.LAN == "b"
+	}
+	return h
 }
 
 // Begin writes the engine's pcap header and the agent's start record. The
@@ -272,6 +283,7 @@ func (s *Stage) holderCounters(in *input, r pipe1.Record, at uint64) error {
 		if r.Received == p.Received && in.beforeSet {
 			if m := in.before.UnixNano() - StampMargin.Nanoseconds(); m > in.mark {
 				in.mark = m
+				s.prp.advance(in.idx, m)
 			}
 		}
 	}
@@ -299,6 +311,7 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	s.packets++
 	s.bytes += wl
 	s.lastFrameNS = max(s.lastFrameNS, r.TimeNS)
+	s.prp.advance(in.idx, int64(r.TimeNS))
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
 	}
@@ -388,7 +401,7 @@ func (s *Stage) Finish() error {
 	st.W[pipe3.SPRPDiscards], st.W[pipe3.SPRPMismatched], st.W[pipe3.SPRPTableFull] = p.Discards, p.Mismatched, p.TableFull
 	st.W[pipe3.SPRPTagDiffers], st.W[pipe3.SPRPWrongLAN] = p.TagDiffers, p.WrongLAN
 	st.W[pipe3.SClockFrames], st.W[pipe3.SBehindClock] = s.clockFrames, s.behindClock
-	st.W[pipe3.SLANsSeen], st.W[pipe3.SLastFrameNS] = p.LANsSeen, s.lastFrameNS
+	st.W[pipe3.SLANsSeen], st.W[pipe3.SLastFrameNS], st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, p.Unchecked
 	if err := s.send(&st); err != nil {
 		return err
 	}

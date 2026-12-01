@@ -242,7 +242,7 @@ jobs:
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
-          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig)$'
+          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig|TestPRPOutcomes|TestPRPReadOutOfOrder|TestPRPStepBack|TestPRPLateInput|TestPRPOrderBoundHeldHead|TestPRPFlood|TestPRPQuietLAN|TestPRPFallback|TestPRPUncheckedInPipe3|TestPRPExpiryBound)$'
           go test ./$d -run "$tests" -count=1
           # NAME<TAB>FILE<TAB>perl substitution. Each must change the file,
           # and the tests must then fail.
@@ -259,14 +259,22 @@ jobs:
           compares the octets after the RCT	prp.go	s/if len\(f\) <= 64 \{/if len(f) <= 0 {/
           padding only below 64 octets	prp.go	s/if len\(f\) <= 64 \{/if len(f) < 64 {/
           ignores the content	prp.go	s/if digest\(f, r\) != e\.digest \{/if false \&\& digest(f, r) != e.digest {/
-          judges by the interface	prp.go	s/\tp\.expire\(ns\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(ns)\n/
-          window boundary < for <=	prp.go	s/if p\.newest-s\.e\.ns <= p\.window \{/if p.newest-s.e.ns < p.window {/
+          judges by the interface	prp.go	s/\tp\.expire\(c\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(c)\n/
+          window boundary < for <=	prp.go	s/if c-s\.e\.ns <= p\.window \{/if c-s.e.ns < p.window {/
           window one ns wider	prp.go	s/window: int64\(windowMS\) \* 1e6,/window: int64(windowMS)*1e6 + 1,/
           discards when full	prp.go	s/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/
           table bound > for >=	prp.go	s/if len\(p\.table\) >= p\.max \{/if len(p.table) > p.max {/
           wrong LAN not counted	prp.go	s/\t\tp\.WrongLAN\+\+/\t\t_ = 0/
           tag differs not counted	prp.go	s/\t\t\tp\.TagDiffers\+\+/\t\t\t_ = 0/
           RCT size one off	prp.go	s/size == end-hdr/size == end-hdr+1/
+          expiry on the newest time read	prp.go	s/\treturn lo\n/\treturn hi\n/
+          no fallback with no a or b interface	prp.go	s/return hi \/\/ no interface/return lo \/\/ no interface/
+          a late frame inserted	prp.go	s/\tif ns < c-p\.window \{\n\t\tp\.Unchecked\+\+[^\n]*\n\t\treturn true\n\t\}\n//
+          a late frame not counted	prp.go	s/\t\tp\.Unchecked\+\+/\t\t_ = 0/
+          delete and reinsert	prp.go	s/(\tk\.seq = r\.seq\n)/$1\tif e := p.table[k]; e != nil \&\& c-e.ns > p.window {\n\t\tdelete(p.table, k)\n\t}\n/
+          a copy past the window taken as a duplicate	prp.go	s/ \|\| ns-e\.ns > p\.window \|\| e\.ns-ns > p\.window//
+          progress without the watermark	stage.go	s/\t\t\t\ts\.prp\.advance\(in\.idx, m\)\n//
+          prp_unchecked not in pipe 3	stage.go	s/st\.W\[pipe3\.SPRPUnchecked\] = p\.LANsSeen, s\.lastFrameNS, p\.Unchecked/st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, 0/
           no stamp margin	stage.go	s/in\.before\.UnixNano\(\) - StampMargin\.Nanoseconds\(\)/in.before.UnixNano()/
           watermark at the counters record	stage.go	s/m := in\.before\.UnixNano\(\) - StampMargin/m := s.now().UnixNano() - StampMargin/
           watermark with Received moved	stage.go	s/r\.Received == p\.Received && in\.beforeSet/in.beforeSet/
@@ -326,8 +334,12 @@ jobs:
           pr=modules/telemetry/sensor/frames/prp.go
           mutant "$pr" frames-prp-tag 's/h\.Write\(f\[12\+r\.tags : r\.end-4\]\)/h.Write(f[12 : r.end-4])/'
           expect_fail "$RUNNER_TEMP/frames-prp-tag" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
-          mutant "$pr" frames-prp-iface 's/\tp\.expire\(ns\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(ns)\n/'
+          mutant "$pr" frames-prp-iface 's/\tp\.expire\(c\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(c)\n/'
           expect_fail "$RUNNER_TEMP/frames-prp-iface" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
+          # D4-145 (D1's ruling on #884): PRP entries that expire on the
+          # newest time read, as at 4fceb4c6, lose the pause's pair.
+          mutant "$pr" frames-prp-newest 's/\treturn lo\n/\treturn hi\n/'
+          expect_fail "$RUNNER_TEMP/frames-prp-newest" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
           mutant "$pr" frames-prp-full 's/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/'
           expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'

@@ -48,7 +48,9 @@
 //	word 9  BehindClock: frames written with a time earlier than a clock frame already written; the design keeps it 0 (frames doc.go)
 //	word 10 LANsSeen: LANA and LANB, the RCT LAN IDs seen; no other bit
 //	word 11 LastFrameNS: the largest kernel receive time read on any pipe 1, Unix ns; 0 before the first frame
-//	word 12 to 14 reserved, 0
+//	word 12 PRPUnchecked: prp_unchecked (D4-145), frames passed unjudged because their time was
+//	        below the PRP expiry clock less the window; the heartbeat's field waits for C13 0.5
+//	word 13 and 14 reserved, 0
 //
 // KindInterface, one capture interface's counts (CH-26, CH-31):
 //
@@ -118,6 +120,7 @@ const (
 	SBehindClock
 	SLANsSeen
 	SLastFrameNS
+	SPRPUnchecked
 	stageWords // words from here on are reserved
 )
 

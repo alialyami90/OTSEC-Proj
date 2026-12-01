@@ -110,8 +110,7 @@ type prpKey struct {
 	seq uint16
 }
 
-// prpSlot names an entry in the expiry order; the entry pointer tells a
-// key re-used after an early expiry from the entry that held it before.
+// prpSlot names an entry in the expiry order.
 type prpSlot struct {
 	k prpKey
 	e *prpEntry
@@ -127,33 +126,74 @@ type prpEntry struct {
 }
 
 // prpCounts are the discard step's counters (CH-29), and its discards.
+// Unchecked is prp_unchecked (D4-145): frames passed unjudged because their
+// time is below the expiry clock less the window. It is in pipe 3's stage
+// record; the heartbeat's field waits for C13 0.5.
 type prpCounts struct {
-	Discards, Mismatched, TableFull, TagDiffers, WrongLAN uint64
-	LANsSeen                                              uint64 // pipe3.LANA, pipe3.LANB
+	Discards, Mismatched, TableFull, TagDiffers, WrongLAN, Unchecked uint64
+	LANsSeen                                                         uint64 // pipe3.LANA, pipe3.LANB
 }
 
-// prp is the discard step (CH-28, CH-29). It runs in the frame stage on the
-// capture clock, the kernel's receive time, never the time the frame
-// stage read a frame.
+// prp is the discard step (CH-28, CH-29; D1's ruling on #884, D4-145,
+// option (a)). It runs in the frame stage on the capture clock, the
+// kernel's receive time, never the time the frame stage read a frame. A
+// copy is judged on its own time against the first copy's. An entry
+// expires on the expiry clock: the lowest progress over the interfaces
+// configured a or b, or, with none, the largest progress over all (D2's
+// fallback). An interface's progress is the larger of the last capture
+// time read from it and its watermark (doc.go), so a LAN read late, or
+// quiet, holds entries until it has passed them.
 type prp struct {
 	window int64 // ns
 	max    int
 	table  map[prpKey]*prpEntry
-	order  []prpSlot // entries by insertion, for expiry
+	order  []prpSlot // entries by insertion, for expiry; at most max live
 	head   int
-	newest int64 // the largest capture time seen
+	prog   []int64 // each interface's progress, by its index in Config.Slots
+	holds  []bool  // the interface is configured a or b
 	prpCounts
+	entered, repeats uint64 // for tests: the outcomes CH-29 does not count
 }
 
-func newPRP(windowMS, entries int) *prp {
-	return &prp{window: int64(windowMS) * 1e6, max: entries, table: make(map[prpKey]*prpEntry)}
+func newPRP(windowMS, entries int, holds []bool) *prp {
+	return &prp{window: int64(windowMS) * 1e6, max: entries, table: make(map[prpKey]*prpEntry),
+		prog: make([]int64, len(holds)), holds: holds}
+}
+
+// advance moves interface i's progress to ns, if ns is later: each frame's
+// capture time, and each watermark.
+func (p *prp) advance(i int, ns int64) {
+	if ns > p.prog[i] {
+		p.prog[i] = ns
+	}
+}
+
+// clock is the expiry clock: the lowest progress over the interfaces that
+// hold expiry, or the largest over all when none does.
+func (p *prp) clock() int64 {
+	var lo, hi int64
+	held := false
+	for i, v := range p.prog {
+		if v > hi {
+			hi = v
+		}
+		if p.holds[i] && (!held || v < lo) {
+			lo, held = v, true
+		}
+	}
+	if !held {
+		return hi // no interface is a or b (D2's fallback)
+	}
+	return lo
 }
 
 // judge decides one frame (its tags put back), seen at capture time ns on
-// an interface configured as lan ("a", "b", or neither). It returns false
-// when the frame is a duplicate to discard. Only a copy identical under
-// CH-28's comparison is discarded; a frame that cannot be checked because
-// the table is full is passed and counted, never discarded unchecked.
+// an interface configured as lan ("a", "b", or neither), whose progress
+// the caller has advanced. It returns false when the frame is a duplicate
+// to discard. Only a copy identical under CH-28's comparison is
+// discarded; a frame that cannot be judged, because the table is full or
+// its time is below the expiry clock less the window, is passed and
+// counted, never discarded unchecked.
 func (p *prp) judge(f []byte, ns int64, ifLAN string) bool {
 	r, ok := findRCT(f)
 	if !ok {
@@ -167,16 +207,22 @@ func (p *prp) judge(f []byte, ns int64, ifLAN string) bool {
 	if (ifLAN == "a" && r.lan != lanA) || (ifLAN == "b" && r.lan != lanB) {
 		p.WrongLAN++ // handled as any other frame (CH-29)
 	}
-	p.expire(ns)
+	c := p.clock()
+	p.expire(c)
+	if ns < c-p.window {
+		p.Unchecked++ // its partner's entry may have expired: passed, nothing inserted (D4-145)
+		return true
+	}
 	var k prpKey
 	copy(k.mac[:], f[6:12])
 	k.seq = r.seq
-	if e := p.table[k]; e != nil && p.newest-e.ns > p.window {
-		delete(p.table, k) // older than the window, read out of order behind a newer entry
-	}
 	if e := p.table[k]; e != nil {
-		if r.lan == e.lan || e.other {
-			return true // a repeat on one LAN, passed and not counted (CH-28)
+		if r.lan == e.lan || e.other || ns-e.ns > p.window || e.ns-ns > p.window {
+			// A repeat on one LAN, a third copy, or a copy more than the
+			// window from the first in its own time: passed and not counted
+			// (CH-28). The entry is kept as it is.
+			p.repeats++
+			return true
 		}
 		e.other = true
 		if digest(f, r) != e.digest {
@@ -197,25 +243,21 @@ func (p *prp) judge(f []byte, ns int64, ifLAN string) bool {
 	copy(e.tag[:], f[12:12+r.tags])
 	p.table[k] = e
 	p.order = append(p.order, prpSlot{k, e})
+	p.entered++
 	return true
 }
 
-// expire removes the entries older than the window: an entry lives for the
-// window after its first copy, on the capture clock. The clock read is the
-// largest capture time seen, so a frame read out of time order (two
-// interfaces) never revives an entry.
-func (p *prp) expire(ns int64) {
-	if ns > p.newest {
-		p.newest = ns
-	}
+// expire removes, from the head of the order, the entries older than the
+// window on the expiry clock c. It is the only removal, and an entry is
+// added only to a table with room, so the order holds at most max live
+// slots (D4-145).
+func (p *prp) expire(c int64) {
 	for p.head < len(p.order) {
 		s := p.order[p.head]
-		if p.newest-s.e.ns <= p.window {
+		if c-s.e.ns <= p.window {
 			break
 		}
-		if p.table[s.k] == s.e {
-			delete(p.table, s.k)
-		}
+		delete(p.table, s.k)
 		p.head++
 	}
 	if p.head > 4096 && p.head*2 > len(p.order) {

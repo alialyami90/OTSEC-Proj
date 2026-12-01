@@ -795,9 +795,14 @@ func TestRigDropsDecoderJumbo(t *testing.T) {
 // timed replay the frame stage is stopped for 2 s, between the two copies
 // of a PRP pair sent 5 ms apart. Each frame's time in the engine's stream
 // is its kernel receive time, within a bound of its send time, and the
-// pause does not show in it; the pair is still discarded. Control: a stage that
-// stamped frames when it read pipe 1 moves the times by about 2 s and
-// keeps the pair (the mutant in d4-sensor-holder-replay.yml).
+// pause does not show in it; the pair is still discarded, and no frame is
+// unchecked. Every frame sent on tap0 carries a LAN A RCT, as on a PRP LAN
+// (D2's B1, D6's B2 on #884), so LAN A's backlog read after the pause
+// moves its progress past the pair before LAN B's copy is read. Controls,
+// the mutants in d4-sensor-holder-replay.yml: a stage that stamped frames
+// when it read pipe 1 moves the times by about 2 s and keeps the pair; a
+// stage whose PRP entries expire on the newest time read (4fceb4c6) keeps
+// it too.
 func TestRigPause(t *testing.T) {
 	r := newFrig(t)
 	c := r.startChain(t, chainOpts{})
@@ -828,7 +833,7 @@ func TestRigPause(t *testing.T) {
 		f := ether(0x20, 0x14, 0x88b5, make([]byte, 46))
 		binary.BigEndian.PutUint32(f[14:], uint32(i))
 		sent[i] = time.Now().UnixNano()
-		send(t, c.taps[0], f)
+		send(t, c.taps[0], withRCT(f, uint16(2000+i), lanA))
 	}
 	if paused {
 		c.stage.cmd.Process.Signal(syscall.SIGCONT)
@@ -836,8 +841,9 @@ func TestRigPause(t *testing.T) {
 	c.agt.waitStage(t, "every frame", 15*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool { return st.W[pipe3.SPackets] >= count+2 })
 	c.stop(t)
 	st, _ := c.agt.snapshot()
-	if st.W[pipe3.SPRPDiscards] != 1 {
-		t.Fatalf("the pair sent 5 ms apart during the pause: discards %d, want 1", st.W[pipe3.SPRPDiscards])
+	if st.W[pipe3.SPRPDiscards] != 1 || st.W[pipe3.SPRPUnchecked] != 0 {
+		t.Fatalf("the pair sent 5 ms apart during the pause: discards %d, want 1; unchecked %d, want 0",
+			st.W[pipe3.SPRPDiscards], st.W[pipe3.SPRPUnchecked])
 	}
 	for _, rec := range c.eng.snapshot() {
 		if bytes.Equal(rec.data, clockFrame) {
@@ -852,7 +858,7 @@ func TestRigPause(t *testing.T) {
 			t.Fatalf("frame %d: its time in the stream is %d ns from its send time, outside [0, %v]", i, d, bound)
 		}
 	}
-	t.Logf("%d frames each within %v of its send time across a 2 s pause; the pair discarded", count, bound)
+	t.Logf("%d frames with LAN A RCTs, each within %v of its send time across a 2 s pause; the pair discarded, unchecked 0", count, bound)
 }
 
 // TestRigClockFrames: clock frames live, from the real holders' idle
@@ -933,7 +939,21 @@ func routes(pid int) (v4, v6 bool, ifs []string, err error) {
 	if err != nil {
 		return false, false, nil, err
 	}
-	return v4, len(strings.TrimSpace(string(b))) > 0, ifs, nil
+	// Each line is dest, its length, src, its length, next hop, metric,
+	// refcnt, use, flags and device. The kernel's null entry, an
+	// unreachable route on lo, is in every namespace (run 46672574534): a
+	// route with RTF_REJECT (0x0200) leads nowhere and is not counted.
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		f := strings.Fields(l)
+		var flags uint64
+		if len(f) == 10 {
+			fmt.Sscanf(f[8], "%x", &flags)
+		}
+		if len(f) == 10 && flags&0x0200 == 0 {
+			v6 = true
+		}
+	}
+	return v4, v6, ifs, nil
 }
 
 func interfacesV4(pid int) ([]string, bool, error) {
