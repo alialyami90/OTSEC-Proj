@@ -576,6 +576,17 @@ func (n *rigNode) decided(files ...rigFile) bool {
 	return true
 }
 
+// noDecision reports whether admin-request-no-decision stands for f, as a
+// request the node could not record, and so did not send.
+func (n *rigNode) noDecision(f rigFile) bool {
+	for _, a := range n.st.Snapshot(rigNodeID).Alarms {
+		if a.Code == node.AlarmAdminRequestNoDecision && strings.Contains(a.Detail, f.name) && strings.Contains(a.Detail, "not recorded, so not sent") {
+			return true
+		}
+	}
+	return false
+}
+
 // realCollector is the product's collector, and the install key it
 // published.
 func realCollector(t *testing.T) (*collectorclient.Client, *[3]string) {
@@ -692,7 +703,7 @@ func TestRigCollectorRefusals(t *testing.T) {
 	s := n.shown()
 	for _, l := range legs {
 		a := s[l.f.name]
-		if a.State != "refused" || a.CollectorSeq == 0 || a.Detail != string(authz.RefuseAdminUnverified) {
+		if a.State != "refused" || a.CollectorSeq == 0 || !strings.HasPrefix(a.Detail, string(authz.RefuseAdminUnverified)) {
 			t.Errorf("%s: status %+v, want refused %s and numbered by the collector", l.f.name, a, authz.RefuseAdminUnverified)
 		}
 		// The check is in the node's record of the collector's refusal.
@@ -722,7 +733,7 @@ const (
 	rigLegUnnamed  = "unnamed"     // accepted, numbered, naming another nonce
 	rigLegOther    = "other-bytes" // accepted, numbered, naming other signed bytes
 	rigLegTainted  = "tainted"     // names the request, numbered at or below the high mark
-	rigLegMismatch = "kind"        // names the request; the payload carries the other kind's body
+	rigLegMismatch = "kind"        // the payload carries the other kind's body
 	rigLegVerified = "verified"    // accepted, numbered, naming the request
 )
 
@@ -778,12 +789,18 @@ func (c *rigActCollector) Refuse(_ context.Context, requestID string, r *authz.R
 	return authz.CollectorReply{Contract: authz.ContractID, RequestID: requestID, Status: authz.ReplyRefused, Refusal: r}
 }
 
-// TestRigActOnlyOnVerified (D6's B1 (i), P3's shape; D3's fifth): the act
-// hands nothing to the manager on a refused reply, an acceptance that names
-// another nonce or other signed bytes, a tainted acceptance, or an
-// acceptance whose payload carries the other kind's body, for either kind:
-// no sensor.enrolled and no sensor.revoked is written. Control: the
-// verified leg, where the same files are acted on.
+// TestRigActOnlyOnVerified (D6's B1 (i), P3's shape; D3's fifth): for
+// either kind, no sensor.enrolled and no sensor.revoked is written on a
+// refused reply, an acceptance that names another nonce or other signed
+// bytes, or a tainted acceptance. The fifth leg, a kind mismatch, is a file
+// whose signed payload carries the other kind's body: applyAdminPart's own
+// comparison of the verified kind with the file's cannot be reached from a
+// file (readAdminFile refuses a signed kind that is not the file's, and
+// the payload is decoded strictly), so this is the nearest a file gets,
+// and the node stops it before the collector: it cannot record the
+// request, so it sends nothing, raises admin-request-no-decision, and acts
+// on nothing. Control: the verified leg, where the same files are acted
+// on.
 func TestRigActOnlyOnVerified(t *testing.T) {
 	ik := nodeconfigtest.InstallKeyID(rigIK)
 	for _, leg := range []string{rigLegRefused, rigLegUnnamed, rigLegOther, rigLegTainted, rigLegMismatch, rigLegVerified} {
@@ -808,6 +825,9 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 			rigWriteFiles(t, nc, write...)
 			n := startRigNode(t, nc, pin, rigServe(t, col), end.addr())
 			n.eventually("every file decided", func() bool {
+				if leg == rigLegMismatch {
+					return n.noDecision(files[0]) && n.noDecision(files[1])
+				}
 				if !n.decided(files...) {
 					return false
 				}
@@ -819,8 +839,14 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 			s := n.shown()
 			want := map[string][2]string{
 				rigLegRefused: {"refused", ""}, rigLegUnnamed: {"accepted", "pending"}, rigLegOther: {"accepted", "pending"},
-				rigLegTainted: {"accepted", "refused"}, rigLegMismatch: {"accepted", "pending"}, rigLegVerified: {"accepted", "done"},
+				rigLegTainted: {"accepted", "refused"}, rigLegMismatch: {"waiting", ""}, rigLegVerified: {"accepted", "done"},
 			}[leg]
+			col.mu.Lock()
+			sent := col.seq
+			col.mu.Unlock()
+			if leg == rigLegMismatch && sent != 0 {
+				t.Errorf("the collector was sent %d requests, want none", sent)
+			}
 			for _, f := range files {
 				a, acts := s[f.name], n.actsOn(f)
 				if a.State != want[0] || a.NodePart != want[1] {

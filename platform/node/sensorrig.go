@@ -32,11 +32,12 @@ package node
 //
 // Where it differs from the design it rehearses, so that G5's comparison
 // with PRs 7 and 8 is made on these lines and not assumed:
-//   - The hand-off takes the manager's step lock with TryLock, so the
-//     scheduler never waits on the manager; a part that finds the manager
-//     in a step is pending and is tried again at the next relay. The design
-//     (section 1.3, "Enrolment") hands the decision over a buffered channel,
-//     which needs a field this file may not add.
+//   - The hand-off takes the manager's step lock between its steps, and the
+//     scheduler waits for it at most rigHandWait; past that the part is
+//     pending and is tried again at the next relay. The design (section
+//     1.3, "Enrolment") hands the decision over a buffered channel, so the
+//     scheduler never waits on the manager; that needs a field this file
+//     may not add.
 //   - The dial is wired at an act, so after a restart it is wired again
 //     only when an accepted request's file is still in admin_dir.
 //   - The dialled link is a link of its own, with the observation stream's
@@ -138,15 +139,32 @@ func (s *Scheduler) rigSensorPart(ctx context.Context, f *adminFile, e relayEntr
 	return s.notApplied(f, "the node does no part of "+string(p.Kind))
 }
 
-// rigHand runs decide with the manager held between its steps, and never
-// waits for it: a manager in a step leaves the part pending.
+// rigHandWait bounds the scheduler's wait for the manager's step lock.
+const rigHandWait = 5 * time.Second
+
+// rigHand runs decide with the manager held between its steps. It waits
+// for the manager at most rigHandWait; past that the part is pending, and
+// the lock, once taken, is let go at once.
 func (r *Runtime) rigHand(ctx context.Context, decide func() adminPart) adminPart {
 	m := r.smgr
 	if m == nil || m.kick == nil {
 		return adminPart{state: partPending, detail: "the node has no sensor manager (no network_sensor section)"}
 	}
-	if !m.run.TryLock() {
-		return adminPart{state: partPending, detail: "the sensor manager is in a step; the part is tried again at the next relay"}
+	got := make(chan struct{})
+	go func() {
+		m.run.Lock()
+		close(got)
+	}()
+	t := time.NewTimer(rigHandWait)
+	defer t.Stop()
+	select {
+	case <-got:
+	case <-t.C:
+		go func() {
+			<-got
+			m.run.Unlock()
+		}()
+		return adminPart{state: partPending, detail: "the sensor manager held its step past " + rigHandWait.String() + "; the part is tried again at the next relay"}
 	}
 	defer m.run.Unlock()
 	if r.sensorFailed.Load() {

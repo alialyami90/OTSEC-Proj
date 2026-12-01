@@ -198,7 +198,7 @@ func TestW0FileActsOnlyWhenCalled(t *testing.T) {
 	for name, mutant := range map[string]string{
 		"init":     src + "\nfunc init() { relayKinds[authz.KindNodeSensorEnrol] = true }\n",
 		"variable": src + "\nvar rigAdmitted bool\n",
-		"tls":      strings.Replace(src, "import (\n", "import (\n\t\"crypto/tls\"\n", 1),
+		"tls":      strings.Replace(src, "import (", "import (\n\t\"crypto/tls\"", 1),
 		"export":   src + "\nfunc RigDial() {}\n",
 	} {
 		if found, err := rigActsOnlyWhenCalled(mutant); err != nil || len(found) == 0 {
