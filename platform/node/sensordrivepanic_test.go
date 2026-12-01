@@ -86,6 +86,10 @@ func TestSensorPanicContained(t *testing.T) {
 	if n, a := calls.Load(), countAlarms(st, AlarmSensorFailed); n != 1 || a != 1 {
 		t.Fatalf("%d drives into the seam, %d sensor-failed alarms", n, a)
 	}
+	// The restart leg (P4-4-DE PR 6d; sensor6d_test.go).
+	t.Run("restart", func(t *testing.T) {
+		withControl(t, "poisonNotKept", &poisonNotKept, func() error { return panicRestartLeg(t) })
+	})
 }
 
 // appendWithin builds a record with rec and appends it to stream, which

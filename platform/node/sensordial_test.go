@@ -701,16 +701,39 @@ func TestSensorRearm(t *testing.T) {
 // test releases it, so the dialer cannot return before Close has had the
 // chance to: Close must not return while it is held. A writer blocked on
 // the full TCP send buffer under the TLS connection holds its writes, so
-// the dialer's close waits on close_notify's write: Close returns at least
-// CloseBound, and within the bound and a margin, after serve returns, and
-// after the dialer (D6's B1 on #833). Control: the manager ends without
-// waiting for the dialers (endDialsNoWait), under which Close returns while
-// the dialer is still held. That holds while such a Close returns within
+// the dialer's close waits on close_notify's write: the dialer returns at
+// least CloseBound, and within the bound and a margin, after serve
+// returns, and Close returns after the dialer and within SensorStopTimeout
+// (D6's B1 on #833). The two are timed apart and both logged, so a slow
+// close is named as the dialer's or the rest of the node's (D1 on #859,
+// after #862's Windows job 142288089432 took 4.0 s for the two together).
+// The writer writes stuckChunk bytes at a time; once one write has not
+// returned for 200 ms the buffer is called full, and a write counted after
+// that, read once Close has returned, fails the leg as "premise not met",
+// never as a pass, with the writer's progress (D5's 7294229891 on #851,
+// after Windows job 142224293275; D6's N1 on #859). One write far larger than the buffers, as 7294229891
+// proposed, does not hold the lock on Windows: there a send to a peer that
+// never reads returns at once whatever its size, and only the next one
+// blocks (desk, the owner's PC: 64 MiB returned in 8 to 14 ms). Controls:
+// the dialer returns 5 s late (dialEndLate), which the dialer's own time
+// names; and the manager ends without waiting for the dialers
+// (endDialsNoWait), under which Close returns while the dialer is still
+// held. That holds while such a Close returns within
 // the one second the test waits after the cancel (7.9 ms in main's ci job
 // 141589718371 at d1e8ce3e, where the old leg's control passed when the
 // dialer happened to end first).
+// stuckChunk is each write of TestSensorStopDialledBounded's writer.
+const stuckChunk = 4 << 20
+
+// writerEnd is how a write of that writer returned.
+type writerEnd struct {
+	n   int
+	err error
+	at  time.Time
+}
+
 func TestSensorStopDialledBounded(t *testing.T) {
-	withControl(t, "endDialsNoWait", &endDialsNoWait, func() error {
+	withControlsNode(t, func() error {
 		e := newEnrolNode(t, nil)
 		d := newDialLink(t, e, newDialEnd(t, false))
 		full, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -718,6 +741,11 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		releaseServe := func() { relOnce.Do(func() { close(release) }) }
 		defer releaseServe()
 		var returned atomic.Int64 // when serve returned, in Unix nanoseconds
+		// wrote counts the writer's writes that returned, atFull its count
+		// when the buffer was called full, and writer how its last write
+		// returned.
+		var wrote, atFull atomic.Int64
+		var writer atomic.Pointer[writerEnd]
 		d.sd.serve = func(ctx context.Context, _ sensorlink.Peer, conn io.ReadWriter) error {
 			// A writer on the TCP connection under the TLS one, with no
 			// deadline, fills the send buffer and stays blocked on it: the
@@ -730,11 +758,13 @@ func TestSensorStopDialledBounded(t *testing.T) {
 			// write would not do: tls.Conn.Close skips close_notify while
 			// a write is in flight.
 			raw := conn.(interface{ NetConn() net.Conn }).NetConn()
-			var wrote atomic.Int64
 			go func() {
-				buf := make([]byte, 64<<10)
+				buf := make([]byte, stuckChunk)
 				for {
-					if _, err := raw.Write(buf); err != nil {
+					n, err := raw.Write(buf)
+					w := writerEnd{n: n, err: err, at: time.Now()}
+					writer.Store(&w)
+					if err != nil {
 						return
 					}
 					wrote.Add(1)
@@ -747,6 +777,7 @@ func TestSensorStopDialledBounded(t *testing.T) {
 				}
 				last = n
 			}
+			atFull.Store(wrote.Load())
 			once.Do(func() { close(full) })
 			<-ctx.Done()
 			close(cancelled)
@@ -764,6 +795,11 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		sensorStep(t, e.r) // a step is not held by the connection
 		var done chan struct{}
 		heldManager(e.r, func() { done = d.sd.done })
+		dialerAt := make(chan time.Time, 1) // when the dialer returned
+		go func() {
+			<-done
+			dialerAt <- time.Now()
+		}()
 		closed := make(chan struct{})
 		go func() {
 			e.r.Close()
@@ -789,19 +825,41 @@ func TestSensorStopDialledBounded(t *testing.T) {
 		case <-time.After(sensorlink.CloseBound + 30*time.Second):
 			t.Fatal("Close did not return after the dialer's release")
 		}
-		took := time.Since(time.Unix(0, returned.Load()))
-		if bound := sensorlink.CloseBound + 2*time.Second; took > bound {
-			t.Fatalf("Close took %s after serve returned, with a dialled connection held, past %s", took, bound)
+		closedAt := time.Now()
+		// Read after Close: a write counted after the buffer was called
+		// full means close_notify could have found room (D6's N1 on #859).
+		// Once the bound closes the connection, the writer's write returns
+		// an error and is not counted.
+		if a, b := atFull.Load(), wrote.Load(); a != b {
+			w := writer.Load()
+			t.Fatalf("premise not met: the writer progressed: %d writes of %d bytes returned when the buffer was called full, %d after Close; the last returned %d, %v, %s after serve returned",
+				a, stuckChunk, b, w.n, w.err, w.at.Sub(time.Unix(0, returned.Load())))
 		}
-		if took < sensorlink.CloseBound {
-			t.Fatalf("Close took %s after serve returned, under %s: the dialer's close did not reach close_notify's wait", took, sensorlink.CloseBound)
+		ret := time.Unix(0, returned.Load())
+		if w := writer.Load(); w != nil {
+			t.Logf("the writer: %d writes of %d bytes returned before the buffer was full; its last returned %d, %v, %s after serve returned", atFull.Load(), stuckChunk, w.n, w.err, w.at.Sub(ret))
 		}
-		t.Logf("Close took %s after serve returned", took)
+		// The dialer's own close, from serve's return to the dialer's, and
+		// the rest of the node's Close after it, timed apart (D1 on #862's
+		// Windows job 142288089432: 4.0 s for the two together).
 		select {
 		case <-done:
 		default:
 			return errors.New("Close returned before the dialer")
 		}
+		at := <-dialerAt
+		dialTook, rest := at.Sub(ret), closedAt.Sub(at)
+		t.Logf("the dialer returned %s after serve returned, and Close %s after the dialer", dialTook, rest)
+		if bound := sensorlink.CloseBound + 2*time.Second; dialTook > bound {
+			return fmt.Errorf("the dialer returned %s after serve returned, with a dialled connection held, past %s", dialTook, bound)
+		}
+		if dialTook < sensorlink.CloseBound {
+			t.Fatalf("the dialer returned %s after serve returned, under %s: its close did not reach close_notify's wait", dialTook, sensorlink.CloseBound)
+		}
+		if took := closedAt.Sub(ret); took > SensorStopTimeout {
+			t.Fatalf("Close took %s after serve returned, past the stop's bound %s", took, SensorStopTimeout)
+		}
+		t.Logf("Close took %s after serve returned", closedAt.Sub(ret))
 		return nil
-	})
+	}, map[string]*bool{"endDialsNoWait": &endDialsNoWait, "dialEndLate": &dialEndLate})
 }

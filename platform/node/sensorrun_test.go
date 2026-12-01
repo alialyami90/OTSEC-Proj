@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -209,6 +210,15 @@ func heldResume() (SensorSeams, chan struct{}, func()) {
 // has no deadline.
 func runSent(t *testing.T, r *Runtime) {
 	t.Helper()
+	if err := runSentErr(t, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runSentErr is runSent's check, returned as an error rather than failing
+// the test, for a leg whose control must fail on it (SL-T13 (d)).
+func runSentErr(t *testing.T, r *Runtime) error {
+	t.Helper()
 	var seq uint64
 	s := newScheduler(t, r, wireCollector(t, func(*authz.CollectorRequest) {}, &seq))
 	done := make(chan Report, 1)
@@ -220,18 +230,19 @@ func runSent(t *testing.T, r *Runtime) {
 	case <-time.After(2 * time.Second):
 		select {
 		case <-done:
-			t.Fatalf("the run did not return within 2 s: it was slow, or held for less than 32 s; it took %s", time.Since(from))
+			return fmt.Errorf("the run did not return within 2 s: it was slow, or held for less than 32 s; it took %s", time.Since(from))
 		case <-time.After(30 * time.Second):
-			t.Fatalf("the run did not return within 2 s: it was held; it had not returned %s after it began", time.Since(from))
+			return fmt.Errorf("the run did not return within 2 s: it was held; it had not returned %s after it began", time.Since(from))
 		}
 	}
 	if !rep.Sent || rep.Outcome != "ok" || rep.Events == 0 {
-		t.Fatalf("run: %+v", rep)
+		return fmt.Errorf("the scheduled SER run was not sent: %+v", rep)
 	}
 	ser, err := r.Store(SERStream(relayID)).Read(bg, SERStream(relayID), 0, 1000)
 	if err != nil || len(ser) != rep.Events {
-		t.Fatalf("SER: %d, %v; the run says %d", len(ser), err, rep.Events)
+		return fmt.Errorf("SER: %d, %v; the run says %d", len(ser), err, rep.Events)
 	}
+	return nil
 }
 
 // F5's scheduled-run leg (D6 on #663): while the network database's Resume

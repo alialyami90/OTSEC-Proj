@@ -20,7 +20,7 @@ import (
 // counts up to, and the copy of W and R (2e-1; 2e-3 adds the held gap). SL-30's
 // dial counts and proofs and the re-arm's spent set are dialcount.go's
 // (P4-4-DE PR 6b); the run's second copy is P4-4-DE PR 6c-1's (Run, below,
-// SL-31); the poison record is a later P4-4-DE PR's.
+// SL-31); the drop counts and the poison record are P4-4-DE PR 6d's.
 //
 // The write number (section 1.1): each write carries write_no, one above
 // the last, and after the rename the node saves it in the cursor of every
@@ -30,8 +30,16 @@ import (
 // compared (no cursor, or unread) reads as lost for its values. Each reads
 // sensor-state-unread, cause run-file, and raises sensor-transmitted.
 
-// RunFileSchema is the file's schema, the node's own.
-const RunFileSchema = "otsec.node-sensorrun/0.1"
+// RunFileSchema is the file's schema, the node's own. 0.2 adds the drop
+// counts and the poison record (P4-4-DE PR 6d). A file of 0.1 reads as one
+// of 0.2 that holds neither, and is written back as 0.2; a build of 0.1
+// reads a file of 0.2 as unreadable, so a rollback loses what the file
+// held, as a lost file does, and names it (sensor-state-unread, cause
+// run-file).
+const RunFileSchema = "otsec.node-sensorrun/0.2"
+
+// runFileSchema01 is the form before 0.2, which this build reads.
+const runFileSchema01 = "otsec.node-sensorrun/0.1"
 
 type runFileDoc struct {
 	Schema  string                    `json:"schema"`
@@ -63,6 +71,23 @@ type runFileSensor struct {
 	// new run accepted and not at a resume: the run the lost-database
 	// hello names (Link.NodeHello).
 	Run *runCopy `json:"run,omitempty"`
+	// Drops are the node's intake.drop-counted counts of each class,
+	// keyed by class, as the node last kept them (Health.KeepDrops; 0.2).
+	Drops map[string]*HeldDrops `json:"drops,omitempty"`
+	// Poison are the observation seqs at which a detector step panicked,
+	// oldest first, at most MaxPoison (Health.KeepPoison; section 1.9 item
+	// 9; 0.2).
+	Poison []uint64 `json:"poison,omitempty"`
+}
+
+// HeldDrops is one class's intake.drop-counted counts since Since (an
+// RFC 3339 time), by reason and by asset, the assets as the event names
+// them: SensorDropDetailAssets of them and the rest summed in "other", so
+// the entry is bounded (D5-c5-0.9.md section 4).
+type HeldDrops struct {
+	Since  string            `json:"since"`
+	Reason map[string]uint64 `json:"reason,omitempty"`
+	Asset  map[string]uint64 `json:"asset,omitempty"`
 }
 
 // runCopy is a run accepted as new: its generation, counter and run_id.
@@ -84,6 +109,10 @@ type captureState struct {
 	Key    string            `json:"key,omitempty"`
 	Totals map[string]uint64 `json:"totals"`
 }
+
+// runFile01Refused is a test seam, false in the node: a file of 0.1 reads
+// as unreadable, as a reader without the migration would take it.
+var runFile01Refused bool
 
 // runFileFault is a test seam, nil in the node: it fails a write before its
 // rename, as a kill or a full disk would.
@@ -119,9 +148,10 @@ func OpenRunFile(path string) *RunFile {
 		f.readErr = err
 	default:
 		var d runFileDoc
-		if err := json.Unmarshal(b, &d); err != nil || d.Schema != RunFileSchema || d.Sensors == nil {
+		if err := json.Unmarshal(b, &d); err != nil || d.Schema != RunFileSchema && (d.Schema != runFileSchema01 || runFile01Refused) || d.Sensors == nil {
 			f.readErr = fmt.Errorf("sensorlink: sensorrun.json is not %s: %v", RunFileSchema, err)
 		} else {
+			d.Schema = RunFileSchema // 0.1 holds nothing 0.2 reads otherwise
 			f.doc = d
 		}
 	}
