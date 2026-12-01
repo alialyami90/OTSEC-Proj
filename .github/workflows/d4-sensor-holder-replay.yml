@@ -9,8 +9,9 @@
 # job fails. The replay runs no garbage collection under the filter: each
 # leg ends inside the runtime's two-minute forced collection, so the calls
 # a collection makes on a Go bump are covered by sensorconfine's
-# TestConfine/privileged in ci.yml, which calls runtime.GC and
-# debug.FreeOSMemory under the filter (D6's N7 on #865). Every go.mod
+# TestRuntimeLivesUnderFilter in ci.yml's Linux go job, which calls
+# runtime.GC and debug.FreeOSMemory under the filter (D6's N7 and D3's N1
+# on #865). Every go.mod
 # change runs it before it merges (D3's answer 1 on #841; brief
 # P4-4-SB-S2).
 #
@@ -92,12 +93,13 @@ jobs:
           chk "$g/fp" fp/fp.sha256
           python3 "$gt/hr24_cases.py" "$g/hr24"
           chk "$g/hr24" hr24/hr24.sha256
-          # P4-4-SB-G1's sets (#856), as a6-gt-pcap.yml's kinds job writes them.
+          # P4-4-SB-G1's sets, as a6-gt-pcap.yml's kinds job writes them
+          # (its KINDS list).
           python3 "$gt/kinds.py" "$g/kinds"
-          for k in telnet ftp http tls snmp modbus; do
+          for k in telnet ftp http tls snmp modbus secret undecoded ap30 r6-benign r6-pairs; do
             chk "$g/kinds/$k" "$k/$k.sha256"
           done
-          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus; do
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus kinds/secret kinds/undecoded kinds/ap30 kinds/r6-benign kinds/r6-pairs; do
             echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
           done
       - name: Guard, every committed GT-PCAP set is checked and replayed
@@ -191,3 +193,15 @@ jobs:
           expect_fail "$RUNNER_TEMP/holder-own-clock" "$RUNNER_TEMP/gt" TestRigStoppedHolder "from its send time"
           # N5: the holder as built, over a set with no tagged frame.
           expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt/dnp3" TestRigGTPCAP "no VLAN-tagged frame"
+          # D1's ruling 7301564247 on #872: the leg with no frame named as
+          # dropped by the kernel. The VLAN runt is then a dropped frame
+          # like any other, and the leg must fail naming its hash (D6's N2).
+          rt=modules/telemetry/sensor/holder/rig_linux_test.go
+          perl -0pi -e 's/const kernelDropped = "[0-9a-f]{64}"/const kernelDropped = ""/' "$rt"
+          if git diff --quiet -- "$rt"; then echo "kernelDropped: the mutation did not apply"; exit 1; fi
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder-none-named.test" ./modules/telemetry/sensor/holder
+          git checkout -- "$rt"
+          cp "$RUNNER_TEMP/holder.test" "$RUNNER_TEMP/holder.test.orig"
+          cp "$RUNNER_TEMP/holder-none-named.test" "$RUNNER_TEMP/holder.test"
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "ap30-vlan-runt.pcap frame 2, 7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
+          mv "$RUNNER_TEMP/holder.test.orig" "$RUNNER_TEMP/holder.test"

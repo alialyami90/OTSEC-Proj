@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -408,6 +409,14 @@ func readPcap(path string) ([][]byte, error) {
 // lost the tag fails the hash on every tagged frame, so the leg fails when
 // the captures hold no tagged frame (D6's N5 on #865); the workflow's
 // control runs it over a set with none.
+//
+// One frame is dropped by the kernel before any packet socket sees it, and
+// the leg names it by hash (kernelDropped): it must be ap30-vlan-runt.pcap's
+// frame 2, it must never arrive, and every other frame must arrive once and
+// in order (D1's ruling 7301564247 on #872). Any other frame dropped fails
+// the leg, and a failed leg names the first frame not read in order, by
+// file, frame and hash; the workflow's control names no frame, so the leg
+// fails naming the runt (D6's N2 on #872).
 func TestRigGTPCAP(t *testing.T) {
 	bin := rigBin(t)
 	dir := os.Getenv(rigPcapsEnv)
@@ -429,7 +438,19 @@ func TestRigGTPCAP(t *testing.T) {
 	h, rd := startHolder(t, bin, r, nil)
 	tap := packetSocket(t, r.rigNS, "tap0")
 	var want [][32]byte
-	tagged := 0
+	var where, dropped []string
+	defer func() {
+		if t.Failed() {
+			g, _ := rd.snapshot()
+			for i := range want {
+				if i >= len(g) || sha256.Sum256(g[i].frame) != want[i] {
+					t.Logf("the first frame not read in order: %s, %x", where[i], want[i])
+					break
+				}
+			}
+		}
+	}()
+	tagged, replayed := 0, 0
 	// A batch waits for the reader, so the socket's default buffer never
 	// overflows: 32 frames of at most the pair's MTU fit in it.
 	const batch = 32
@@ -446,7 +467,14 @@ func TestRigGTPCAP(t *testing.T) {
 				tagged++
 			}
 			send(t, tap, f)
-			want = append(want, sha256.Sum256(f))
+			replayed++
+			sum := sha256.Sum256(f)
+			if hex.EncodeToString(sum[:]) == kernelDropped {
+				dropped = append(dropped, fmt.Sprintf("%s frame %d", filepath.Base(p), i+1))
+				continue
+			}
+			want = append(want, sum)
+			where = append(where, fmt.Sprintf("%s frame %d", filepath.Base(p), i+1))
 			if len(want)%batch == 0 {
 				n := len(want)
 				rd.waitFor(t, fmt.Sprintf("frame %d", n), 10*time.Second, func(g []got, _ []pipe1.Record) bool { return len(g) >= n })
@@ -457,6 +485,9 @@ func TestRigGTPCAP(t *testing.T) {
 	if tagged == 0 {
 		t.Fatalf("no VLAN-tagged frame in the captures under %s: the tag would go unchecked", dir)
 	}
+	if kernelDropped != "" && (len(dropped) != 1 || dropped[0] != "ap30-vlan-runt.pcap frame 2") {
+		t.Fatalf("the frame named as dropped by the kernel (%s) was replayed as %v, want once, as ap30-vlan-runt.pcap frame 2", kernelDropped, dropped)
+	}
 	n := uint64(len(want))
 	rd.waitFor(t, "the counters of every frame", 15*time.Second, func(g []got, c []pipe1.Record) bool {
 		return len(g) >= len(want) && last(c).Received >= n
@@ -466,6 +497,9 @@ func TestRigGTPCAP(t *testing.T) {
 		t.Fatalf("%d frames read for %d replayed", len(frames), len(want))
 	}
 	for i, g := range frames {
+		if sum := sha256.Sum256(g.frame); hex.EncodeToString(sum[:]) == kernelDropped {
+			t.Fatalf("frame %d is the one named as dropped by the kernel (%s): it arrived", i+1, kernelDropped)
+		}
 		if sha256.Sum256(g.frame) != want[i] {
 			t.Fatalf("frame %d differs from what was replayed (tag flags %#x)", i+1, g.rec.Flags)
 		}
@@ -481,8 +515,17 @@ func TestRigGTPCAP(t *testing.T) {
 	if rd.err != nil {
 		t.Fatalf("pipe 1 after the stop: %v", rd.err)
 	}
-	t.Logf("%d captures, %d frames (%d tagged), all read in order by hash; counters %+v", len(files), n, tagged, c)
+	t.Logf("%d captures, %d frames replayed (%d tagged); %d read in order by hash; dropped by the kernel before the socket, not read: %s (%v); counters %+v", len(files), replayed, tagged, n, kernelDropped, dropped, c)
 }
+
+// kernelDropped is the SHA-256 of ap30-vlan-runt.pcap's frame 2, a 16-octet
+// 802.1Q frame with no inner EtherType (GT-PCAP's ap30 labels, case 2). The
+// kernel drops it before any packet socket sees it (measured here, on the
+// runner's kernel). By D4's reading of the kernel source (desk),
+// skb_vlan_untag in __netif_receive_skb_core frees any 802.1Q or 802.1ad
+// frame under 20 octets before the packet taps. None of the holder's
+// counters counts it (doc.go, "What the holder cannot see").
+const kernelDropped = "7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
 
 // timed replays count frames of size octets, one every gap, and returns
 // each frame's send time (wall clock, read just before the send).
