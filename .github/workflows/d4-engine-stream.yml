@@ -1,0 +1,83 @@
+# D4's P4-4-SB-S1 (D4-140 item 1.5): the engine's live form. Started by
+# hand only (workflow_dispatch); not a project CI pipeline. Offline files
+# only: each engine runs in a container with --network none; the runner
+# keeps its network, which fetches the stock image by digest, the public
+# captures at their pinned SHA-256s and, for the build, Zeek's signed
+# tarball. Nothing captures a network or contacts a device. Only the tables
+# and the build record are uploaded: no capture, no engine log, no image.
+# Evidence class: simulated, CI-Linux.
+#
+# - `stock`: GT-PCAP and both case sets rebuilt and checked (bytes.sh
+#   cases); live.py's measurement of C13 0.2 section 14's [S2] clauses on the
+#   pinned stock image only; then the byte-equal test on the stock image.
+# - `built`: the same cases; zeek-patch/build.sh builds C2 and C2A from the
+#   one pinned tree, as the counted runs use them; the byte-equal test on C2
+#   (HR-23's counted set) and on C2A (HR-25's, with resync.zeek).
+name: d4-engine-stream
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the public captures (pinned SHA-256s)
+        run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps"
+      - name: GT-PCAP and both case sets, rebuilt and checked
+        run: sh modules/telemetry/experiments/engine-stream/bytes.sh cases "$RUNNER_TEMP/s1" "$RUNNER_TEMP/caps"
+      - name: The live form on the stock image (live.py)
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          python3 -I modules/telemetry/experiments/engine-stream/live.py "$RUNNER_TEMP/s1" "$ZEEK_IMAGE" "$RUNNER_TEMP/s1/pcaps"
+          cat "$RUNNER_TEMP/s1/live.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: The byte-equal test on the stock image
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          rc=0
+          sh modules/telemetry/experiments/engine-stream/bytes.sh run "$RUNNER_TEMP/s1" "$ZEEK_IMAGE" stock /exp/probe.zeek /exp/zeek-patch/viol.zeek || rc=$?
+          cat "$RUNNER_TEMP/s1/bytes.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-engine-stream-stock
+          path: |
+            ${{ runner.temp }}/s1/live.md
+            ${{ runner.temp }}/s1/bytes.md
+          if-no-files-found: warn
+  built:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk for the Zeek build (the runner's preinstalled SDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Fetch the public captures (pinned SHA-256s)
+        run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps"
+      - name: GT-PCAP and both case sets, rebuilt and checked
+        run: sh modules/telemetry/experiments/engine-stream/bytes.sh cases "$RUNNER_TEMP/s1" "$RUNNER_TEMP/caps"
+      - name: Build C1p, C2, C2A and the controls from one pinned tree (zeek-patch/build.sh)
+        run: |
+          sh modules/telemetry/experiments/engine-linux/zeek-patch/build.sh build "$RUNNER_TEMP/zb"
+          cat "$RUNNER_TEMP/zb/images.env" >> "$GITHUB_ENV"
+      - name: The byte-equal test on C2 and on C2A
+        run: |
+          rc=0
+          sh modules/telemetry/experiments/engine-stream/bytes.sh run "$RUNNER_TEMP/s1" "$HR23_C2_IMAGE" c2 /exp/probe.zeek /exp/zeek-patch/viol.zeek || rc=1
+          sh modules/telemetry/experiments/engine-stream/bytes.sh run "$RUNNER_TEMP/s1" "$HR25_C2A_IMAGE" c2a /exp/probe.zeek /exp/zeek-patch/viol.zeek /exp/zeek-patch/resync.zeek || rc=1
+          cat "$RUNNER_TEMP/s1/bytes.md" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-engine-stream-built
+          path: |
+            ${{ runner.temp }}/s1/bytes.md
+            ${{ runner.temp }}/zb/zeek-build.txt
+          if-no-files-found: warn
