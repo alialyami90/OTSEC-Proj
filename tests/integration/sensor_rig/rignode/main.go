@@ -34,7 +34,6 @@ import (
 	"time"
 
 	"otsec.local/otsec/contracts/authz"
-	"otsec.local/otsec/modules/security/linkkey"
 	"otsec.local/otsec/modules/security/nodekey"
 	"otsec.local/otsec/platform/node"
 )
@@ -164,6 +163,29 @@ func setup(l layout, sensorID, nodeAddr string, obsQuota, alertQuota int64, outa
 	return nil
 }
 
+// linkKeyFile and linkKeyEntry are the link key file's form, written here
+// from the file's text as an administrator's tool would: only
+// platform/sensorlink may import modules/security/linkkey (its
+// TestOnlySensorlinkImports), and the node's reader judges what this
+// writes.
+type linkKeyFile struct {
+	Format  string         `json:"format"`
+	NodeID  string         `json:"node_id"`
+	Entries []linkKeyEntry `json:"entries"`
+}
+
+type linkKeyEntry struct {
+	Ref         string           `json:"ref"`
+	Kind        nodekey.Kind     `json:"kind"`
+	Version     uint32           `json:"version"`
+	State       nodekey.State    `json:"state"`
+	Provider    nodekey.Provider `json:"provider"`
+	PublicKey   []byte           `json:"public_key"`
+	Fingerprint string           `json:"fingerprint"`
+	InstalledBy string           `json:"installed_by"`
+	InstalledAt string           `json:"installed_at"`
+}
+
 // writeLinkKey makes the link key in tls_dir, as an administrator does with
 // the lab provider (W0's rigConfig), and its link key file, and locks the
 // folder again. It returns the key's pin.
@@ -181,10 +203,9 @@ func writeLinkKey(tlsDir, nodeID string) (string, error) {
 	}
 	h := sha256.Sum256(pub)
 	fp := hex.EncodeToString(h[:])
-	f := linkkey.File{Format: linkkey.Format, NodeID: nodeID, Entries: []linkkey.Entry{{Ref: LinkKeyRef, Kind: linkkey.KindLinkKey,
-		Version: 1, State: nodekey.StateActive, Provider: nodekey.ProviderLabFiles, PublicKey: pub, Fingerprint: fp,
-		InstalledBy: "admin:rig-r2a", InstalledAt: time.Now().UTC().Format(time.RFC3339)}}}
-	b, err := f.Marshal()
+	b, err := json.MarshalIndent(linkKeyFile{Format: "otsec.linkkey/0.1", NodeID: nodeID, Entries: []linkKeyEntry{{Ref: LinkKeyRef,
+		Kind: "link-key", Version: 1, State: nodekey.StateActive, Provider: nodekey.ProviderLabFiles, PublicKey: pub,
+		Fingerprint: fp, InstalledBy: "admin:rig-r2a", InstalledAt: time.Now().UTC().Format(time.RFC3339)}}}, "", "  ")
 	if err != nil {
 		return "", err
 	}

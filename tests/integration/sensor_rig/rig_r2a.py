@@ -49,6 +49,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -354,6 +355,29 @@ class Rehearsal:
     def alarm_codes(self, since=None):
         return sorted({a["code"] for a in self.alarms(since)})
 
+    def audit(self):
+        """The node's audit records, read from its audit database read-only
+        while it runs (as test_slice_admin_relay_e2e.py reads it): the
+        slice's forward target carries no audit (audit: false)."""
+        path = os.path.join(self.slice.layout["store_dir"], "audit.db")
+        try:
+            db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                return [json.loads(ev) for (ev,) in db.execute("SELECT event FROM events WHERE stream = 'audit' ORDER BY seq")]
+            finally:
+                db.close()
+        except sqlite3.Error as e:
+            print(f"rig: the audit database was not read: {e}")
+            return []
+
+    def node_link(self):
+        """The node's TCP states toward the source's address and port, read
+        in the node's namespace (ss): [] once it holds no connection."""
+        with self.node.inside():
+            out = subprocess.run(["ss", "-tanH", "dst", f"{rig_node.SENSOR_ADDR}:{SENSOR_PORT}"],
+                                 capture_output=True, text=True).stdout
+        return [ln.split()[0] for ln in out.splitlines() if ln.strip()]
+
     def node_log(self, tail=4000):
         return self.slice.text("node")[-tail:]
 
@@ -421,9 +445,8 @@ class Rehearsal:
         received = self.slice.received()
         lost = [m for m in sent if not any(m in r for r in received)]
         refused = {}
-        for m in msgs:
-            a = m["audit"]
-            if a and a.get("action") == "sensor.link_refused":
+        for a in self.audit():
+            if a.get("action") == "sensor.link_refused" and parse_utc(a["time"]["utc"]) >= since:
                 k = f"{(a.get('sensor') or {}).get('generation', '')}:{a.get('reason_code', '')}"
                 refused[k] = refused.get(k, 0) + 1
         sensor = self.status().get("sensor") or {}

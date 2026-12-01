@@ -282,7 +282,7 @@ def test_8h_close_loop(tmp_path, request):
         r.stack.callback(other.stop)
         r.run_for(300)
         other_dials = len(other.events("accept"))
-        refused = [m["audit"] for m in r.forwarded() if m["audit"] and m["audit"].get("action") == "sensor.link_refused"]
+        refused = [a for a in r.audit() if a.get("action") == "sensor.link_refused"]
         conds = r.absolute(since)
     gaps = [round(b - a, 1) for a, b in zip(ts, ts[1:])]
     print(f"MEASURED {r.label}: {len(ts)} connections in about 300 s, at most {busiest} in a minute; the gaps between "
@@ -295,8 +295,8 @@ def test_8h_close_loop(tmp_path, request):
 
 
 def node_send_q(r):
-    """The node's unsent bytes on its connection to the source (ss), or
-    None while it has none."""
+    """The node's bytes not yet taken by the source on its connection (ss
+    Send-Q), or None while it has none."""
     with r.node.inside():
         out = subprocess.run(["ss", "-tnH", "state", "established", "dst", f"{rig_node.SENSOR_ADDR}:{rig_r2a.SENSOR_PORT}"],
                              capture_output=True, text=True).stdout.split()
@@ -309,52 +309,58 @@ def test_sl_t10_revoke_close_unread(tmp_path, request):
                            peer=("-flood", "-idle", "10m", "-faults", faults(tmp_path, stop_reading=True))) as r:
         since = rig_r2a.now_utc()
         # The node's acks back up behind the end that does not read: its
-        # unsent bytes stop changing, its write blocked. The node gives a
-        # blocked ack write 30 s (sensorlink.IdleTimeout); the revocation is
-        # written at once, so that it lands while the write is blocked.
+        # bytes the source has not taken stop moving. The node gives a
+        # blocked ack write 30 s (sensorlink.IdleTimeout), so the revocation
+        # is written at once. The close is read from the node's own socket
+        # table: the source, not reading, cannot see it until it writes.
         seen = []
 
-        def blocked():
+        def backed_up():
             seen.append(node_send_q(r))
-            return len(seen) >= 3 and seen[-1] and seen[-1] == seen[-2] == seen[-3]
-        stuck = r.run_until(blocked, 120)
-        blocked_at = rig_r2a.now_utc()
+            return len(seen) >= 3 and bool(seen[-1]) and seen[-1] == seen[-2] == seen[-3]
+        stuck = r.run_until(backed_up, 120)
+        backed_at = rig_r2a.now_utc()
         before = [e["at"] for e in r.source.events("close")]
+        open_then = r.node_link()
         f = r.request("revoke", "rig-revoke-1", "compromised")["file"]
         acted = r.run_until(lambda: r.node_part(f) == ("accepted", "done"), 60)
         acted_at = rig_r2a.now_utc()
-        later = lambda: [rig_r2a.parse_utc(e["at"]) for e in r.source.events("close")
-                         if rig_r2a.parse_utc(e["at"]) >= blocked_at]
-        closed = r.run_until(lambda: bool(later()), 40)
-        close_at = min(later(), default=None)
+        states = []
+
+        def gone():
+            states.append(r.node_link())
+            return "ESTAB" not in states[-1]
+        closed = r.run_until(gone, 40)
+        close_at = rig_r2a.now_utc() if closed else None
         accepts_before = len(r.source.events("accept"))
         r.run_for(90)
         accepts_after = len(r.source.events("accept"))
-        audits = [m["audit"] for m in r.forwarded() if m["audit"]]
+        audits = r.audit()
         revoked = [a for a in audits if a.get("action") == "sensor.revoked"]
         timeline = [(e.get("event"), e.get("reason"), e["at"][11:23]) for e in r.source.events()
                     if e.get("event") in ("accept", "hello", "close")]
         conds = r.absolute(since)
     held = r.held()
     after = (close_at - acted_at).total_seconds() if close_at and not held else None
-    since_blocked = (close_at - blocked_at).total_seconds() if close_at else None
-    print(f"MEASURED {r.label}: the node's unsent bytes, sampled each second, {seen[-6:]} (blocked: {stuck}); closes "
-          f"before the revocation was written {before}; the revocation acted on {acted}; the connection closed "
-          f"{after} s after status showed it done (negative: before status was read, at most 1 s apart), "
-          f"{since_blocked} s after the write was seen blocked; connections after the close: {accepts_after - accepts_before}; "
-          f"sensor.revoked forwarded: {[(a.get('outcome'), (a.get('sensor') or {}).get('generation')) for a in revoked]}; "
-          f"audit actions forwarded {sorted({a.get('action') for a in audits})}; the source's timeline {timeline}")
-    conds["(sl-t10) the node's write blocked behind the end that does not read"] = (stuck and before == [], f"{seen[-6:]}")
+    since_backed = (close_at - backed_at).total_seconds() if close_at else None
+    print(f"MEASURED {r.label}: the node's bytes not taken, sampled each second, {seen[-6:]} (backed up: {stuck}); the "
+          f"node's socket then {open_then}; closes the source saw before the revocation {before}; the revocation acted on "
+          f"{acted}; the node's socket gone {after} s after status showed the act (read each second), {since_backed} s after "
+          f"the backup was seen; its states after the act {states[:3]}...{states[-3:]}; connections after: "
+          f"{accepts_after - accepts_before}; sensor.revoked {[(a.get('outcome'), (a.get('sensor') or {}).get('generation')) for a in revoked]}; "
+          f"the source's timeline {timeline}")
+    conds["(sl-t10) the node's acks backed up behind the end that does not read"] = (
+        stuck and before == [] and "ESTAB" in open_then, f"{seen[-6:]}, {open_then}")
     conds["(sl-t10) the revocation acted on through the relay"] = (acted, f"{acted}")
     if held:
         # The hand-off waited past its bound in this run: its revocation
         # latency is the test-built node's, so none is taken (D1).
         print(f"NOT MEASURED the revocation's close latency: the hand-off held its step past 5 s in {held} status writes")
-        conds["(sl-t10) the connection closed, the end not reading"] = (closed, f"{close_at}")
+        conds["(sl-t10) the node's connection closed, the end not reading"] = (closed, f"{states[-3:]}")
     else:
         # Within 10 s of the act, and before the blocked write's own 30 s.
-        conds["(sl-t10) the connection closed within 10 s, the end not reading"] = (
-            closed and after is not None and -2 <= after <= 10 and since_blocked < 30, f"{after} s after the act")
+        conds["(sl-t10) the node's connection closed within 10 s, the end not reading"] = (
+            closed and after is not None and after <= 10 and since_backed < 30, f"{after} s after the act")
     conds["(sl-t10) no dial after the close"] = (accepts_after == accepts_before, f"{accepts_after - accepts_before}")
-    conds["(sl-t10) sensor.revoked written and forwarded"] = (bool(revoked), f"{len(revoked)}")
+    conds["(sl-t10) sensor.revoked written"] = (bool(revoked), f"{len(revoked)}")
     finish("sl-t10/revoke-close-unread", conds, r)
