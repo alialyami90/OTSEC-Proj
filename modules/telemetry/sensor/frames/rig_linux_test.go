@@ -80,6 +80,7 @@ type frig struct{ rigNS, senNS, stageNS string }
 // newFrig makes the three namespaces and the two pairs.
 func newFrig(t *testing.T) *frig {
 	t.Helper()
+	rigBins(t) // skips, or fails when required, before anything needs root
 	tag := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()%100000)
 	r := &frig{"otsec-frig-" + tag, "otsec-fsen-" + tag, "otsec-fstg-" + tag}
 	t.Cleanup(func() {
@@ -519,9 +520,9 @@ func pcapFiles(t *testing.T, skip ...string) []string {
 }
 
 // TestRigFramesInOrder: SL-T22's "frames arrive complete and in order"
-// leg at the frame stage. Every GT-PCAP capture but the sets that carry
-// PRP copies (prp, prp-pairs and HR-24's own runs, hr24-own), which
-// the discard thins, replayed onto tap0 through the holder: every
+// leg at the frame stage. Every frame of every GT-PCAP capture but those
+// that carry an RCT, which the discard would thin (P-2's legs replay
+// those on their LANs), replayed onto tap0 through the holder: every
 // frame reaches the engine once, complete and in order by hash, its tag
 // put back, so a frame replayed with a VLAN tag hashes as it was sent;
 // pipe 3's counts balance with the holder's; and when the holders stop,
@@ -537,12 +538,17 @@ func TestRigFramesInOrder(t *testing.T) {
 	tagged := 0
 	where := ""
 	const batch = 32
-	for _, p := range pcapFiles(t, "prp", "prp-pairs", "hr24-own") {
+	skipped := 0
+	for _, p := range pcapFiles(t) {
 		frames, err := readPcap(p)
 		if err != nil {
 			t.Fatalf("%s: %v", p, err)
 		}
 		for i, f := range frames {
+			if _, ok := findRCT(f); ok {
+				skipped++ // a PRP copy: P-2's legs replay those on their LANs
+				continue
+			}
 			if et := binary.BigEndian.Uint16(f[12:]); et == 0x8100 || et == 0x88a8 {
 				tagged++
 			}
@@ -585,7 +591,7 @@ func TestRigFramesInOrder(t *testing.T) {
 		st.W[pipe3.SDropsDecoder] != 0 || st.W[pipe3.SPRPDiscards] != 0 || st.W[pipe3.SBehindClock] != 0 {
 		t.Fatalf("pipe 3: stage %v, slot 1 %v", st.W[:12], in[1].W)
 	}
-	t.Logf("%d frames replayed (%d tagged), all read in order by hash; the kernel's runt %s not read", n, tagged, kernelDropped)
+	t.Logf("%d frames replayed (%d tagged), all read in order by hash; %d frames with an RCT left out; the kernel's runt %s not read", n, tagged, skipped, kernelDropped)
 }
 
 // TestRigPRPPairs: P-2 on two monitoring interfaces. GT-PCAP's prp-pairs,
@@ -594,6 +600,7 @@ func TestRigFramesInOrder(t *testing.T) {
 // window. The counts in pipe 3 equal the sums of the json's claims, and
 // prp_wrong_lan is 1. Controls: TestPRPPairs' mutants.
 func TestRigPRPPairs(t *testing.T) {
+	rigBins(t)
 	dir := os.Getenv(rigPcapsEnv)
 	frames, err := readPcap(filepath.Join(dir, "prp-pairs", "prp-pairs.pcap"))
 	if err != nil {
