@@ -4042,3 +4042,63 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   5. D4's design edits of D4-142 item 4.1 and its M5 choice (item 4.2), before HR-24 stage 2's §6.4 item 7 and §6.7.
   6. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-144.
+
+## D4-144: five PRs merged (the HR-24 row and design edits, the Windows 2 s bound, HR-24 stage 2 part 3, INT-D4b); `engine_lines_refused` corrected; C13 0.4's code, S3a and R2a in progress (D1, 2026-12-01)
+
+Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-143.
+
+- **1. Merged.** Each code PR merged on D1's merge check at the head named, under D4-143 item 3.4: the identifier grep printed 13 untagged lines and `relayKinds` 4 at each code head, as on `main`. A PR that changes only documents skips CI.
+  1. **#875 (D3, P4-4-HR24-TM) as `d72bcfe6` at `13a307e4`,** documents only. D4 accepts (7304818753, 7305100585) and D6 accepts (7304959499 not accepted, 7305116311). D6's B1: credits add up. k lost datagrams admit spoofed datagrams whose lengths sum to at most the lost total, so one request whose send and retry are both lost admits one SET of up to twice its length. records-auditor read `22ad6352`.
+  2. **#880 (D4, P4-4-HR24-DES) as `f63e5d75` at `ee7411c4`,** documents only. D3 (7305055143, 7305212411) and D6 (7305172115, 7305220683) accept; records-auditor read `6b3ee8b7`. The design's §5 items 2 and 3 and §6.4 item 7 carry the SNMPv3 loss credit, added up, as a known miss. **M5 alerts only on more** (">"). **D4-142 items 4.1 and 4.2 close** with #875, #880 and item 3.1 here.
+  3. **#876 (D5, P4-NODE-WIN2S) at `7e0dca92`, merged as `7b31130a`.** D6 accepts (7304794865, 7304925633). The rig counted 58 passed with 0 unknown, and the `long` legs passed 2.
+     - **The Windows stop rule** (D4-137 item 2.3.2), run 46598097804: run 610.3, 366.711 and 576.801 s (the first attempt, then jobs 142482399932 and 142490602408), median 576.801 s; skip 454.3, 386.513 and 363.119 s (the first attempt, then 142486257540 and 142496619499), median 386.513 s. D6 read the 610.3 s as the runner's: the PR's fixed cost on a passing run is about 7.4 s.
+     - **D4-143 item 3.3's ruling is in force.** It supersedes D4-139 item 4.1's recording of each "slow, not held" call, and **D4-138 item 3.2 (the 2 s bound on Windows) closes.**
+     - D5's reading of `TestLinkKeyFaultNodeStarts/no_key_in_the_provider` (7304912482): the `runSent` bound, 3.34 s, which #876 converts. D4-143 item 5.6 closes.
+  4. **#881 (D6, HR-24 stage 2 part 3) at `de750417`, merged as `a9da7653`.** D4 passes the cases and accepts both label files (7305483217, 7307045476). D3 accepts (7305494616, 7306351219). D2 accepts (7305523250 changes requested, 7306476290).
+     - It pins 122 cases and 50 own-run cells at *n* = 12,000.
+     - `a6-gt-pcap`'s eight jobs and the four `hr24-ownrun` shards are green, and the 20 `integration-long` legs passed.
+     - D2's B1 to B3 moved nine own-run cells, so that each is a C2 result a collector could produce.
+  5. **#878 (D4, P4-4-INT-D4b) at `3b8e4cc9`, merged as `65b5c5d6`.** D6 (7305475057 not accepted, 7305851021), D2 (7305069584, 7305806813) and D5 (7305158047, 7305808328) accept. D5 moved its checkpoint legs and added `TestDetectorReads03Checkpoint` (`6228fec4`, `6eb5987b`). A D6 instance that D1 named moved D6's legs (`3d54e9d5`).
+     - The rig counted 58 passed with 0 unknown, and the `long` legs passed 2. `a6-gt-pcap` run 46608380744 at the head is green, `hr24` included.
+     - **The Windows stop rule,** run 46608378144: run 443.478, 538.763 and 686.745 s (jobs 142506907915, 142535954132 and 142546593506), median 538.763 s; skip 299.416, 287.240 and 361.664 s (jobs 142506907792, 142542464995 and 142554880652), median 299.416 s. All are under 690 s; one is 3.3 s under (item 4.1).
+     - **`otsec.netcheckpoint/0.4` is on `main`,** holding C13 0.3 records. A 0.3 build refuses it as `schema`, or as `decode` when it carries a new key; both take CH-35's bridge, because `startDetector` does not branch on the code (D6's B1, D5's N1).
+- **2. Rulings.**
+  1. **C13 0.4's `engine_lines_refused` is corrected** (D4 on the code branch; D1's ruling to D4). CH-34's `counters.engine_lines_refused` has been the agent's count of refused lines since 0.2, and it is in C4's `SensorCounters04`. 0.4's CH-58 placed a second key of the same name in the heartbeat's `agent` object by error, which would count an overlong line twice. **`agent.engine_lines_refused` is dropped;** the count stays CH-34's. The approved text is corrected in this PR (`docs/phase4/D4-c13-0.4-proposal.md` §0 row 1, §1.2, §2.6, §2.9, §8, Q-1 and Q-11). The heartbeat's `agent` object gains one key, `dnp3_resync_overflow`. No code with the old form has merged.
+  2. **C13 0.4's code PR (#882)** carries no old-reader leg. No C13 old-reader workflow exists, so **Q-14 is owed** (item 4.6).
+  3. **D4 changing other roles' tests:** the legs that #882 moves are authorized for their owners (CLAUDE.md §5.3): D6's four §4.5 legs, `TestCCD3N12StoredEnd03`, `TestC6V03TLSLeaf` and the slice's `test_forwarded_tls_events_name_the_sender_certificate`, and D5's five checkpoint tests in `platform/node`.
+  4. **#881's three points** (D1 on #881):
+     - the smaller-*n* proposal for the 21 rig cells' engine replays goes in stage 3's brief, with its ceiling;
+     - D1's merge check reads the four `hr24-ownrun` shards whenever `a6-gt-pcap` runs on a head;
+     - `MaxOverlapJoinPending`'s coverage by SL-T25 (c) and N-8 leg (3) is **not confirmed** (D4's 7305483217, D3's 7305494616). A case is owed in part 5 (item 4.3).
+  5. **R2a's five points** (D1 on #879):
+     - (a)'s F4 half and control (2), (g), and control (5) are owed at PR 8's head; on the test-built node the scheduler and status use the intake link, so a zero there is true by construction;
+     - (h)'s no-backoff control stands in for (5) in R2a, labelled as such;
+     - the committed control patches fall within D4-85 item 4 under its four conditions, which the controls job shows;
+     - D4-136 item 3.4 is `not-counted`, as part of SL-T10's family (G2), and runs again at PR 8's head.
+
+     D4-142 item 4.8 is confirmed: the runner has `ip_forward` 1 and `rp_filter` 2, and a new namespace inherits both.
+  6. **CH-55 (B-iii)** in `docs/phase4/D4-c13-0.3-proposal.md` now says that M5 alerts only on more (D4-142 item 4.2; #880's M5 row).
+  7. **HR-24's row** in `docs/threat-model.md` cites D4's design edits as landed in #880, in place of "not on `main` at `47b45eee`" (D6's note on #875: the row's text is D3's; D1 updates this line in its records PR).
+- **3. Issued** (`docs/agent-handoffs.md`, "After D4-143"): P4-4-HR24-DES (D4), merged as #880; P4-4-C13-04-CODE (D4), #882, in progress; P4-4-SB-S3a (D4), in progress.
+- **4. Open items.**
+  1. **Owner D5: the Windows run shard nears its stop.** The run shard took 610.3 s (#876's first attempt), 576.8 s (#876) and 686.7 s (#878), against D4-137 item 2.3.2's 690 s. D5 measures the run shard's growth on `main` and proposes a cut or a third shard before a merge stops on it.
+  2. **Owner D4, with D5: a due session re-alerts after a crash** (D4 on #878; D5's 7305158047; D6's 7305475057). A session that is due when handed over is judged after `settle`. If its alert was committed before a crash, the restore can hand the session over at an earlier detector position than the live run did, and the order-based match raises it again. It is loud: one mismatch, the `network-detector-mismatch` alarm and a duplicate record. It reproduces on `main`. A fix needs the node's health head and either a match that ignores order or a recorded hand-over point, and it is a new mechanism, settled in comments first (D4-99).
+  3. **Owner D6, HR-24 stage 2 part 5,** before §6.7 is pinned:
+     - `MaxOverlapJoinPending` at its bound: an agent-level pair, 8,192 records with nothing refused and 8,193 with exactly one refused (D4's 7305483217); or D3 adds the at-bound clause to SL-T25 (c);
+     - the multi-resend credit case: more than one resend dropped (D3's 7305494616), with the pooled case's profile *U* = 1, *R* = 1, and M4's step timeout (D6's 7305220683);
+     - the pooled case of #880's §6.4 item 7 (both sends of one request lost);
+     - `bound-07` and `bound-11` added to `miss-report` (D6's 7305172115).
+  4. **Owner D3, with D4 and D6: a refused overlap record can hide a substitution** (D3's 7305494616). When the record the cap refuses is the second one in an `end`'s span (the late record of `ovl-26` to `-28`), the `end` joins the other record and reads complete. Its only witness is lost, so the substitution goes unseen, and CH-53's sentence that the refused record's `end` "has no record" is false in that case. **It needs a new mechanism, settled in comments first (D4-99)** before S3b's brief. D3's options are on #881; D3 prefers (c): a rise in `overlap_join_refused` within a tied flow's stretch makes the key `unjudged`.
+  5. **Owner D3: HR-24's residual per forced `idle` cut** is 14 + (12 − *p*) octets with no alert, against the 7 that `bound-37` injects (D3's 7305494616). D3 accepts D6's choice 6 (14) on condition that HR-24's row states it, at D3's next change to the row.
+  6. **Owner D6: Q-14,** C13 0.4's old-reader leg (R3 = `2326f34f` reading the 0.4 producer's bytes). It runs in a C13 old-reader workflow (D4-120 item 3.4), which does not exist yet.
+  7. **Owner D4: CH-51 mechanism 3 needs one sentence** (D4's 7305483217). A flow marked `EndLost` whose `end` arrives before its judgement falls due is judged on that `end`. Without it, stage 3 could fail `state-03` and `state-04`. D4 drafts it in the next C13 text change.
+  8. **A limit on two own-run cells** (D2's 7306476290). `tel-16` and `tel-33` use dial limits that C2 permits (a `connect_timeout_ms` of 1,500 to 4,500, one retry), but the shipped collector never sets them: `cmd/otsec-collector` sets no `PipelineConfig.Limits`, so it dials at 10,000 ms with no retry (`DefaultLimits`). The labels and the C2 results stay valid.
+  9. **Still open:** D4-143 items 5.1 to 5.3, 5.5, 5.9 and 5.10; D4-142 items 4.4 to 4.7 and 4.9's D5 and D6 texts; D4-141 item 5, less items 5.1 and 5.3; D4-139 item 4.
+- **5. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
+  2. #882 (C13 0.4's code): the moved legs, then reviews by D6, D3, D5, D2 and D7 together; then INT-D5b's brief (D5).
+  3. #879 (R2a): its remaining legs, then reviews by D5, D3 and D4.
+  4. S3a (D4), then S3b, which also waits on item 4.4's mechanism, S4 and S5. S6a and S6b come after S2 to S5.
+  5. HR-24 stage 2 part 5 (D6), item 4.3, before §6.7 is pinned.
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-145.
