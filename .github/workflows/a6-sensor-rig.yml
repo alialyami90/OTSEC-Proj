@@ -25,6 +25,15 @@
 #          "test-built node (<tags>) at <commit>", simulated (G1), and
 #          rig_counts.py leaves G2's not-counted legs out of COUNTED.
 #          Under the `full-ci` label, as the long job.
+#   long-r2a-controls  each leg's control on D4-85's four conditions: the
+#          unmutated leg passes first in the same job; the patch in
+#          tests/integration/sensor_rig/controls/ is applied to this job's
+#          checkout only (a patch that fails to apply or to build stops
+#          the step: an error, never a kill); the mutant node is built
+#          into the job's temporary folder; and rig_control.py calls a
+#          kill only on the leg's own failure on the condition the control
+#          breaks. ci.yml never applies a patch. undo-noop is W0's owed
+#          P2/P3 control (tf_undo_noop), on the tagged Go test.
 #
 # The terms (the brief; D7's finding 6 on #841): every job runs on
 # ubuntu-24.04 with its own timeout, every action is pinned to a full
@@ -203,3 +212,78 @@ jobs:
           esac
           sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" OTSEC_RIG_NODE_BIN="$bin/node-rig.test"             OTSEC_RIG_LEGS="$RUNNER_TEMP/legs.jsonl" GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" PYTHONDONTWRITEBYTECODE=1             python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/r2a.xml" ${k:+-k "$k"} "$sel" || true
           python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/r2a.xml" --legs "$RUNNER_TEMP/legs.jsonl"
+  long-r2a-controls:
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'full-ci') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-ci'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {ctl: undo-noop, leg: "", want: ""}
+          - {ctl: ceiling-off, leg: 8a, want: "scheduled runs|collection alarm"}
+          - {ctl: obs-quota-off, leg: 8a, want: "scheduled runs|collection alarm|Syslog received"}
+          - {ctl: refusal-cap-off, leg: 8h, want: "within the cap"}
+          - {ctl: no-backoff, leg: 8h, want: "10 a minute"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: The workflow's terms, and what this leg runs on
+        run: python3 tests/integration/sensor_rig/rig_terms.py .github/workflows/a6-sensor-rig.yml iproute2
+      - run: python -m pip install pytest==9.1.1 asyncssh==2.24.1
+      - name: The binaries, the test-built node among them
+        run: |
+          bin="$RUNNER_TEMP/rig-bin"
+          go build -o "$bin/otsec" ./cmd/otsec
+          go build -o "$bin/otsec-collector" ./cmd/otsec-collector
+          go build -o "$bin/slicehelper" ./tests/integration/slice/slicehelper
+          go build -o "$bin/rignode" ./tests/integration/sensor_rig/rignode
+          go build -o "$bin/c13peer" ./tests/integration/sensor_rig/c13peer
+          go test -c -tags otsec_rig -o "$bin/node-rig.test" ./cmd/otsec
+      - name: The control, on D4-85's four conditions
+        env:
+          CTL: ${{ matrix.ctl }}
+          LEG: ${{ matrix.leg }}
+          WANT: ${{ matrix.want }}
+        run: |
+          set -e
+          bin="$RUNNER_TEMP/rig-bin"
+          patch="tests/integration/sensor_rig/controls/$CTL.patch"
+          if [ "$CTL" = undo-noop ]; then
+            go test -count=1 -tags otsec_rig -run TestRigRelayProbeP3ThenP2 -v ./tests/security > "$RUNNER_TEMP/u.txt" 2>&1 || { tail -50 "$RUNNER_TEMP/u.txt"; echo "::error::the unmutated test did not pass first"; exit 1; }
+            grep -E -- '--- (PASS|FAIL)' "$RUNNER_TEMP/u.txt"
+            git apply "$patch"
+            go vet -tags otsec_rig ./platform/node ./tests/security
+            rc=0
+            go test -count=1 -tags otsec_rig -run TestRigRelayProbeP3ThenP2 -v ./tests/security > "$RUNNER_TEMP/m.txt" 2>&1 || rc=$?
+            git apply -R "$patch"
+            grep -E -- '--- (PASS|FAIL)|relayed' "$RUNNER_TEMP/m.txt" | head -40
+            if [ "$rc" -ne 0 ] && grep -q -- '--- FAIL: TestRigRelayProbeP3ThenP2/P2/not-relayed' "$RUNNER_TEMP/m.txt"; then
+              echo "CONTROL undo-noop KILLED: P2, run after P3 in the same binary, fails when the undo removes nothing"
+              exit 0
+            fi
+            echo "::error::control undo-noop not killed by P2 (exit $rc)"
+            exit 1
+          fi
+          leg() {
+            sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" OTSEC_RIG_NODE_BIN="$2" \
+              OTSEC_RIG_LEGS="$RUNNER_TEMP/legs.jsonl" GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" PYTHONDONTWRITEBYTECODE=1 \
+              python -m pytest -q -rA -p no:cacheprovider --junitxml="$1" -k "test_$LEG" tests/integration/sensor_rig/test_rig_r2a_legs.py || true
+          }
+          : > "$RUNNER_TEMP/legs.jsonl"
+          leg "$RUNNER_TEMP/u.xml" "$bin/node-rig.test"
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/u.xml" --legs "$RUNNER_TEMP/legs.jsonl"
+          git apply "$patch"
+          go test -c -tags otsec_rig -o "$bin/node-ctl.test" ./cmd/otsec
+          git apply -R "$patch"
+          leg "$RUNNER_TEMP/m.xml" "$bin/node-ctl.test"
+          cd tests/integration/sensor_rig && python3 rig_control.py "$CTL" "$RUNNER_TEMP/u.xml" "$RUNNER_TEMP/m.xml" "$WANT"

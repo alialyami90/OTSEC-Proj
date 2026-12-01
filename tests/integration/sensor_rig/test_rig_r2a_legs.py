@@ -19,7 +19,8 @@ own:
       fill, the middle. Its sa-failed alert is stored and forwarded, its
       latency is the alert's rcv less the case's send, on the runner's one
       clock, and when that latency is above 60 s, network-detector-lag
-      stood (F3, section 1.9 item 3).
+      stood (F3, section 1.9 item 3). The node's store is a tmpfs, a volume
+      the flood would take without the class's quota (control (4)).
   (b) 8b-cut-stall: the connection killed every 5 s for 10 minutes; the
       link stalled; every packet dropped (D4-136 item 3.2); then a peer at
       the enrolled address that accepts TCP and never completes TLS. The
@@ -30,18 +31,27 @@ own:
   (f) 8f-skew: the source's sensor_utc and its records' times 10 s ahead,
       across 20 scheduled runs.
   (h) 8h-close-loop: a source that closes cleanly after every hello: the
-      node's dials stay within 10 a minute.
+      node's dials stay within 10 a minute. Then a source with another key
+      at the enrolled address, whose every dial the dialer refuses as
+      peer_key, so the sensor.link_refused cap is exercised (control (3)).
   sl-t10/revoke-close-unread (D4-136 item 3.4): an end that stops reading
-      while the node writes to it, then the enrolment revoked through the
+      while the node writes to it; once the node's write is seen blocked
+      (its unsent bytes stop changing), the enrolment revoked through the
       relay: the node closes the connection within 10 s of acting on it,
-      and dials nothing after. It crosses the act hand-off, so G2 marks it
+      inside the blocked write's own 30 s, and dials nothing after. It crosses the act hand-off, so G2 marks it
       not-counted on the test-built node.
+
+The controls (long-r2a-controls, rig_control.py): (1) the ceiling removed
+and (4) the observation class's quota check removed, on (a); (3) the time
+cap removed, on (h); and (h)'s own, no back-off between dials.
 
 Not here, and why (each a "For D1" on the PR): (a)'s F4 half and control
 (2), since on the test-built node the scheduler's calls take the intake
 link's lock, which no record crosses (sensorrig.go: the dialled link is a
-link of its own); and (g), since main's node runs one sensor
-(D5-sensor-node.md section 1.2). The rig's half of (g), the second sensor's
+link of its own); (g), since main's node runs one sensor
+(D5-sensor-node.md section 1.2); and control (5), the redial floor
+removed, since no serve function on main returns a sensorlink.ConnEnd, so
+the dialer never reaches the floor (nor resets its back-off). The rig's half of (g), the second sensor's
 namespace and link, is test_rig_r2a_selftest.py's.
 
 Linux and root; OTSEC_RIG_REQUIRED=1 turns a leg that can't run into a
@@ -65,6 +75,11 @@ REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 # 491,520 + 200,704 bytes (sensorceiling.go, PlatformFloor).
 QUOTAS = ("-quota", "platform=2097152,audit=4194304")
 OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(64 << 20)))
+# (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
+# observation class's quota check is removed (control (4)), and that the
+# class's quota keeps it from otherwise.
+TMPFS_MIB = int(os.environ.get("OTSEC_R2A_TMPFS_MIB", "512"))
+FILL_LIMIT = 600  # seconds the flood is given to fill the class
 
 
 @pytest.fixture(autouse=True)
@@ -114,19 +129,24 @@ def test_8a_flood(tmp_path, request):
     lab = tmp_path / "labelled.json"
     lab.write_text(json.dumps(rig_r2a.labelled_case()))
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS, obs_quota=OBS_QUOTA,
+                           tmpfs_mib=TMPFS_MIB,
                            peer=("-flood", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s", "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
         start = r.enrolled  # the flood begins at the first hello on the current run
-        full = r.run_until(lambda: "network-full" in r.alarm_codes(since), 900)
+        full = r.run_until(lambda: "network-full" in r.alarm_codes(since), FILL_LIMIT)
         fill = time.monotonic() - start
-        r.source.send("mark")
-        r.run_for(fill)
+        if full:
+            r.source.send("mark")
+            r.run_for(fill)
+        # A class that never filled has no middle: no case is sent, and the
+        # leg fails on its fill condition below.
         r.source.send("stop")
         made = r.source.events("labelled-made")
         fn_seq = made[0]["first_seq"] + next(i for i, rec in enumerate(rig_r2a.labelled_case()) if rec.get("kind") == "function") \
             if made else None
         alert = lambda: [m for m in r.forwarded() if m["htype"] == "netobs.alert" and m["hd"].get("rule") == "sa-failed"]
-        r.run_until(lambda: alert(), 1200)
+        if full:
+            r.run_until(lambda: alert(), 1200)
         sent = [e for e in r.source.events("labelled-sent") if e.get("seq") == fn_seq]
         alerts = alert()
         latency = (rig_r2a.parse_utc(alerts[0]["rcv"]) - rig_r2a.parse_utc(sent[0]["at"])).total_seconds() \
@@ -253,12 +273,34 @@ def test_8h_close_loop(tmp_path, request):
         r.run_for(300)
         busiest = accepts_per_minute(r.source)
         ts = [rig_r2a.parse_utc(e["at"]).timestamp() for e in r.source.events("accept")]
+        # Then a source with another key at the enrolled address: each dial's
+        # handshake ends in the dialer's peer_key refusal, so the
+        # sensor.link_refused cap is exercised (control (3), the cap removed).
+        r.source.stop()
+        other = rig_r2a.Source(r.d, "other-key", r.rig.sensor_ns, f"{rig_node.SENSOR_ADDR}:{rig_r2a.SENSOR_PORT}",
+                               r.runs, r.link_pin, os.path.join(r.d, "other.key")).start()
+        r.stack.callback(other.stop)
+        r.run_for(300)
+        other_dials = len(other.events("accept"))
+        refused = [m["audit"] for m in r.forwarded() if m["audit"] and m["audit"].get("action") == "sensor.link_refused"]
         conds = r.absolute(since)
     gaps = [round(b - a, 1) for a, b in zip(ts, ts[1:])]
     print(f"MEASURED {r.label}: {len(ts)} connections in about 300 s, at most {busiest} in a minute; the gaps between "
-          f"them {gaps} s")
+          f"them {gaps} s; then {other_dials} dials to a source with another key, and sensor.link_refused records "
+          f"{[(a.get('reason_code'), (a.get('sensor') or {}).get('count')) for a in refused]}")
     conds["(h) the dials stay within 10 a minute"] = (0 < busiest <= 10, f"{busiest} in the busiest minute")
+    conds["(h) another key's dials refused as peer_key, more than once"] = (
+        other_dials >= 2 and any(a.get("reason_code") == "peer_key" for a in refused), f"{other_dials} dials")
     finish("8h-close-loop", conds, r)
+
+
+def node_send_q(r):
+    """The node's unsent bytes on its connection to the source (ss), or
+    None while it has none."""
+    with r.node.inside():
+        out = subprocess.run(["ss", "-tnH", "state", "established", "dst", f"{rig_node.SENSOR_ADDR}:{rig_r2a.SENSOR_PORT}"],
+                             capture_output=True, text=True).stdout.split()
+    return int(out[1]) if len(out) >= 2 else None
 
 
 def test_sl_t10_revoke_close_unread(tmp_path, request):
@@ -266,35 +308,53 @@ def test_sl_t10_revoke_close_unread(tmp_path, request):
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS,
                            peer=("-flood", "-idle", "10m", "-faults", faults(tmp_path, stop_reading=True))) as r:
         since = rig_r2a.now_utc()
-        r.run_for(60)  # the node's writes back up behind the end that does not read
+        # The node's acks back up behind the end that does not read: its
+        # unsent bytes stop changing, its write blocked. The node gives a
+        # blocked ack write 30 s (sensorlink.IdleTimeout); the revocation is
+        # written at once, so that it lands while the write is blocked.
+        seen = []
+
+        def blocked():
+            seen.append(node_send_q(r))
+            return len(seen) >= 3 and seen[-1] and seen[-1] == seen[-2] == seen[-3]
+        stuck = r.run_until(blocked, 120)
+        blocked_at = rig_r2a.now_utc()
         before = [e["at"] for e in r.source.events("close")]
-        written = rig_r2a.now_utc()
         f = r.request("revoke", "rig-revoke-1", "compromised")["file"]
-        acted = r.run_until(lambda: r.node_part(f) == ("accepted", "done"), 120)
+        acted = r.run_until(lambda: r.node_part(f) == ("accepted", "done"), 60)
         acted_at = rig_r2a.now_utc()
-        later = lambda: [rig_r2a.parse_utc(e["at"]) for e in r.source.events("close") if rig_r2a.parse_utc(e["at"]) >= written]
-        closed = r.run_until(lambda: bool(later()), 30)
+        later = lambda: [rig_r2a.parse_utc(e["at"]) for e in r.source.events("close")
+                         if rig_r2a.parse_utc(e["at"]) >= blocked_at]
+        closed = r.run_until(lambda: bool(later()), 40)
         close_at = min(later(), default=None)
         accepts_before = len(r.source.events("accept"))
         r.run_for(90)
         accepts_after = len(r.source.events("accept"))
-        revoked = [m["audit"] for m in r.forwarded() if m["audit"] and m["audit"].get("action") == "sensor.revoked"]
+        audits = [m["audit"] for m in r.forwarded() if m["audit"]]
+        revoked = [a for a in audits if a.get("action") == "sensor.revoked"]
+        timeline = [(e.get("event"), e.get("reason"), e["at"][11:23]) for e in r.source.events()
+                    if e.get("event") in ("accept", "hello", "close")]
         conds = r.absolute(since)
     held = r.held()
     after = (close_at - acted_at).total_seconds() if close_at and not held else None
-    print(f"MEASURED {r.label}: closes before the revocation was written {before}; the revocation acted on {acted}; the "
-          f"connection closed {after} s after status showed it done (negative: before status was read, at most 1 s "
-          f"apart); connections after the close: {accepts_after - accepts_before}; "
-          f"sensor.revoked forwarded: {[(a.get('outcome'), (a.get('sensor') or {}).get('generation')) for a in revoked]}")
+    since_blocked = (close_at - blocked_at).total_seconds() if close_at else None
+    print(f"MEASURED {r.label}: the node's unsent bytes, sampled each second, {seen[-6:]} (blocked: {stuck}); closes "
+          f"before the revocation was written {before}; the revocation acted on {acted}; the connection closed "
+          f"{after} s after status showed it done (negative: before status was read, at most 1 s apart), "
+          f"{since_blocked} s after the write was seen blocked; connections after the close: {accepts_after - accepts_before}; "
+          f"sensor.revoked forwarded: {[(a.get('outcome'), (a.get('sensor') or {}).get('generation')) for a in revoked]}; "
+          f"audit actions forwarded {sorted({a.get('action') for a in audits})}; the source's timeline {timeline}")
+    conds["(sl-t10) the node's write blocked behind the end that does not read"] = (stuck and before == [], f"{seen[-6:]}")
     conds["(sl-t10) the revocation acted on through the relay"] = (acted, f"{acted}")
     if held:
         # The hand-off waited past its bound in this run: its revocation
         # latency is the test-built node's, so none is taken (D1).
         print(f"NOT MEASURED the revocation's close latency: the hand-off held its step past 5 s in {held} status writes")
-        conds["(sl-t10) the connection closed, the end not reading"] = (closed and before == [], f"closes before {before}")
+        conds["(sl-t10) the connection closed, the end not reading"] = (closed, f"{close_at}")
     else:
+        # Within 10 s of the act, and before the blocked write's own 30 s.
         conds["(sl-t10) the connection closed within 10 s, the end not reading"] = (
-            closed and before == [] and after is not None and -2 <= after <= 10, f"{after} s; closes before {before}")
+            closed and after is not None and -2 <= after <= 10 and since_blocked < 30, f"{after} s after the act")
     conds["(sl-t10) no dial after the close"] = (accepts_after == accepts_before, f"{accepts_after - accepts_before}")
     conds["(sl-t10) sensor.revoked written and forwarded"] = (bool(revoked), f"{len(revoked)}")
     finish("sl-t10/revoke-close-unread", conds, r)

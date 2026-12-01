@@ -230,13 +230,15 @@ class Rehearsal:
 
     runs: the source's runs (committed_runs() by default); peer: c13peer's
     extra flags; setup: slicehelper's extra setup flags (small quotas);
-    obs_quota and alert_quota: the network classes' quotas."""
+    obs_quota and alert_quota: the network classes' quotas; tmpfs_mib: when
+    set, the slice's folder, the node's store in it, is a tmpfs of that
+    many MiB, a volume a flood can fill (control (4))."""
 
-    def __init__(self, tmp, runs=None, peer=(), setup=(), obs_quota=64 << 20, alert_quota=16 << 20):
+    def __init__(self, tmp, runs=None, peer=(), setup=(), obs_quota=64 << 20, alert_quota=16 << 20, tmpfs_mib=None):
         self.d = str(tmp)
         self.runs = runs if runs is not None else committed_runs()
         self.peer_args, self.setup_args = tuple(peer), tuple(setup)
-        self.obs_quota, self.alert_quota = obs_quota, alert_quota
+        self.obs_quota, self.alert_quota, self.tmpfs_mib = obs_quota, alert_quota, tmpfs_mib
         self.revision = rig_rehearsal.head_revision(REPO)
         self.label = rig_rehearsal.label(NODE_BIN, self.revision)
         self.stack = contextlib.ExitStack()
@@ -255,7 +257,12 @@ class Rehearsal:
         self.rig = self.stack.enter_context(rig_netns.Rig())
         self.node = self.stack.enter_context(rig_node.NodeNamespace(self.rig))
         self.key, self.sensor_pin = sensor_key(self.d)
-        self.slice = RigSlice(os.path.join(self.d, "slice"), self.ready)
+        slice_dir = os.path.join(self.d, "slice")
+        if self.tmpfs_mib:
+            os.makedirs(slice_dir)
+            rig_netns.sh("mount", "-t", "tmpfs", "-o", f"size={self.tmpfs_mib}m,mode=0700", "tmpfs", slice_dir)
+            self.stack.callback(subprocess.run, ["umount", "-l", slice_dir], capture_output=True)
+        self.slice = RigSlice(slice_dir, self.ready)
         self.stack.callback(self.slice.stop)
         with self.node.inside():
             self.udp, self.tcp = harness.free_port(udp=True), harness.free_port()

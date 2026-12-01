@@ -401,6 +401,18 @@ func TestD6SensorKindsCollectorDialsNoSensor(t *testing.T) {
 // a file of a relayed kind (credential.revoke), signed by the same key in
 // the same admin_dir, reaches the collector in the same relay.
 func TestD6SensorKindsNotRelayedByNode(t *testing.T) {
+	for _, p := range d6KindsRelayProblems(d6KindsNodeRelay(t)) {
+		t.Error(p)
+	}
+}
+
+// d6KindsNodeRelay runs a node's first relay of an admin_dir holding a
+// signed file of each sensor kind and a credential.revoke, to a collector
+// that records what it sees, and returns that collector, the node's status
+// of each file, and the files' kinds by name. The tagged P3 leg
+// (rig_relay_probe_d6_test.go) reads the same run.
+func d6KindsNodeRelay(t *testing.T) (*d6SeenHandler, map[string]node.AdminRequestStatus, map[string]authz.RequestKind) {
+	t.Helper()
 	const asset = "6f1c2e8a-4b3d-4c5e-9f70-0a1b2c3d4e5f"
 	r, h, client := d6KindsCollector(t, authz.KindNodeSensorEnrol, authz.KindNodeSensorRevoke, authz.KindNodeNetworkBaselineAck)
 	ctx := context.Background()
@@ -475,19 +487,27 @@ func TestD6SensorKindsNotRelayedByNode(t *testing.T) {
 	}
 	cancel()
 	<-done
+	return h, byFile, files
+}
 
+// d6KindsRelayProblems is TestD6SensorKindsNotRelayedByNode's two checks
+// for each sensor kind, and its control.
+func d6KindsRelayProblems(h *d6SeenHandler, byFile map[string]node.AdminRequestStatus, files map[string]authz.RequestKind) []string {
+	var out []string
 	if !h.seen(authz.KindCredentialRevoke) {
-		t.Errorf("control: credential.revoke did not reach the collector")
+		out = append(out, "control: credential.revoke did not reach the collector")
 	}
-	for name, kind := range files {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		kind := files[name]
 		if kind == authz.KindCredentialRevoke {
 			continue
 		}
 		if h.seen(kind) {
-			t.Errorf("%s: the node relayed %s to the collector", name, kind)
+			out = append(out, fmt.Sprintf("%s: the node relayed %s to the collector", name, kind))
 		}
 		if a := byFile[name]; a.State != "unread" || !strings.Contains(a.Detail, "is not relayed by this node") {
-			t.Errorf("%s: status %+v, want unread as not relayed", name, a)
+			out = append(out, fmt.Sprintf("%s: status %+v, want unread as not relayed", name, a))
 		}
 	}
+	return out
 }
