@@ -33,12 +33,22 @@ var golden = []struct {
 	hex  string
 	rec  Record
 }{
-	{"stage", "01" + "00" + "00" + "0000000000" + words(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 0x0102030405060708),
-		Record{Kind: KindStage, W: [Words]uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 0x0102030405060708}}},
+	{"stage", "01" + "00" + "00" + "0000000000" + words(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 0x0102030405060708, 12, 13),
+		Record{Kind: KindStage, W: [Words]uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3, 0x0102030405060708, 12, 13}}},
 	{"interface", "02" + "07" + "01" + "0000000000" + words(11, 12, 13, 14, 15, 16, 17),
 		Record{Kind: KindInterface, Slot: 7, Flags: FlagHolder, W: [Words]uint64{11, 12, 13, 14, 15, 16, 17}}},
 	{"interface-no-holder", "02" + "00" + "00" + "0000000000" + words(5, 300),
 		Record{Kind: KindInterface, W: [Words]uint64{5, 300}}},
+	// An IPv4 flow, 192.0.2.10:49152 to 192.0.2.30:23, IPv4-mapped, with
+	// an exact password_lines; and an IPv6 flow flagged incomplete.
+	{"overlap-v4", "03" + "00" + "02" + "0000000000" + words(1_764_547_200_000_001, 7, 2, 49152<<16|23,
+		0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e),
+		Record{Kind: KindOverlap, Flags: FlagPasswordLines, W: [Words]uint64{1_764_547_200_000_001, 7, 2, 49152<<16 | 23,
+			0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e}}},
+	{"overlap-v6-incomplete", "03" + "00" + "01" + "0000000000" + words(9, 0, 0, 1<<16|65535,
+		0x20010db800000000, 0x10, 0x20010db800000000, 0x30),
+		Record{Kind: KindOverlap, Flags: FlagIncomplete, W: [Words]uint64{9, 0, 0, 1<<16 | 65535,
+			0x20010db800000000, 0x10, 0x20010db800000000, 0x30}}},
 }
 
 func unhex(s string) []byte {
@@ -53,7 +63,7 @@ func unhex(s string) []byte {
 // written into a buffer of 0xFF so a reserved octet Encode does not clear
 // shows. Control: a layout change (a word moved) changes the octets.
 func TestGolden(t *testing.T) {
-	start := unhex("4f5453454350330a" + "0100" + "000000000000")
+	start := unhex("4f5453454350330a" + "0200" + "000000000000")
 	buf := bytes.Repeat([]byte{0xff}, RecordLen)
 	if n, err := EncodeStart(buf); err != nil || !bytes.Equal(buf[:n], start) {
 		t.Errorf("EncodeStart = %x, %v; want %x", buf[:n], err, start)
@@ -89,7 +99,7 @@ type refusal struct {
 
 func set(b []byte, i int, v byte) []byte { c := bytes.Clone(b); c[i] = v; return c }
 
-var startGood = unhex("4f5453454350330a" + "0100" + "000000000000")
+var startGood = unhex("4f5453454350330a" + "0200" + "000000000000")
 
 // startRefusals are DecodeStart's refusals and recordRefusals Decode's.
 // Both are TestRefusals' cases and FuzzDecode's seeds, so each refusal
@@ -98,7 +108,8 @@ func startRefusals() []refusal {
 	return []refusal{
 		{"start short", startGood[:StartLen-1], ErrShort},
 		{"start magic", set(startGood, 6, '1'), ErrMagic},
-		{"start version 2", set(startGood, 8, 2), ErrVersion},
+		{"start version 1 (S3a's)", set(startGood, 8, 1), ErrVersion},
+		{"start version 3", set(startGood, 8, 3), ErrVersion},
 		{"start version 0", set(startGood, 8, 0), ErrVersion},
 		{"start reserved 10", set(startGood, 10, 1), ErrReserved},
 		{"start reserved 15", set(startGood, 15, 1), ErrReserved},
@@ -112,21 +123,46 @@ func recordRefusals() []refusal {
 	return []refusal{
 		{"short", good[:RecordLen-1], ErrShort},
 		{"kind 0", set(good, 0, 0), ErrKind},
-		{"kind 3", set(good, 0, 3), ErrKind},
+		{"kind 4", set(good, 0, 4), ErrKind},
 		{"kind O (a start record)", set(good, 0, 'O'), ErrKind},
 		{"reserved octet 3", set(good, 3, 1), ErrReserved},
 		{"reserved octet 7", set(good, 7, 1), ErrReserved},
 		{"stage slot", set(good, 1, 1), ErrField},
 		{"stage flags", set(good, 2, 1), ErrField},
 		{"stage LANsSeen bit 2", set(good, 8+8*SLANsSeen, 4), ErrField},
-		{"stage reserved word 13", set(good, 8+8*stageWords, 1), ErrReserved},
-		{"stage reserved word 14", set(good, RecordLen-1, 1), ErrReserved},
+		{"stage reserved word 14, its low octet", set(good, 8+8*stageWords, 1), ErrReserved},
+		{"stage reserved word 14, its high octet", set(good, RecordLen-1, 1), ErrReserved},
 		{"interface flag 2", set(iface, 2, 3), ErrField},
 		{"interface reserved word 7", set(iface, 8+8*interfaceWords, 1), ErrReserved},
 		{"interface Received without the flag", set(noHolder, 8+8*IReceived, 1), ErrField},
 		{"interface DropsDriver without the flag", set(noHolder, 8+8*IDropsDriver, 1), ErrField},
+		{"overlap slot", set(ov4, 1, 1), ErrField},
+		{"overlap flag 4", set(ov4, 2, 4), ErrField},
+		{"overlap incomplete beside password_lines", set(ov4, 2, 3), ErrField},
+		{"overlap password_lines without its flag", set(ov6, 8+8*OPasswordLines, 1), ErrField},
+		{"overlap start 0", setWord(ov6, OStartUS, 0), ErrField},
+		{"overlap count 2^63", setWord(ov6, OOverlap, 1<<63), ErrField},
+		{"overlap password_lines 2^63", setWord(ov4, OPasswordLines, 1<<63), ErrField},
+		{"overlap ports above 32 bits", setWord(ov4, OPorts, 1<<32|49152<<16|23), ErrField},
+		{"overlap node port 0", setWord(ov4, OPorts, 23), ErrField},
+		{"overlap endpoint port 0", setWord(ov4, OPorts, 49152<<16), ErrField},
+		{"overlap node address 0", setWord(ov4, ONodeLo, 0), ErrField},
+		{"overlap endpoint address 0", setWord(ov4, OEndpointLo, 0), ErrField},
+		{"overlap reserved word 8", set(ov4, 8+8*overlapWords, 1), ErrReserved},
 	}
 }
+
+// setWord sets word i of a record's octets.
+func setWord(b []byte, i int, v uint64) []byte {
+	c := bytes.Clone(b)
+	le.PutUint64(c[8+8*i:], v)
+	return c
+}
+
+var (
+	ov4 = unhex(golden[3].hex)
+	ov6 = unhex(golden[4].hex)
+)
 
 func TestRefusals(t *testing.T) {
 	for _, c := range startRefusals() {
@@ -145,10 +181,18 @@ func TestRefusals(t *testing.T) {
 	// The accepted twins: the last used word of each kind, and LANsSeen at
 	// both bits.
 	for name, b := range map[string][]byte{
-		"stage LastFrameNS":      set(good, 8+8*SLastFrameNS+7, 9),
-		"stage LANsSeen 3":       set(good, 8+8*SLANsSeen, 3),
-		"interface DropsDriver":  set(iface, 8+8*IDropsDriver+7, 9),
-		"interface packets only": set(noHolder, 8+8*IBytes, 9),
+		"stage LastFrameNS":                  set(good, 8+8*SLastFrameNS+7, 9),
+		"stage LANsSeen 3":                   set(good, 8+8*SLANsSeen, 3),
+		"interface DropsDriver":              set(iface, 8+8*IDropsDriver+7, 9),
+		"interface packets only":             set(noHolder, 8+8*IBytes, 9),
+		"stage OverlapTableFull":             set(good, 8+8*SOverlapTableFull+7, 9),
+		"overlap count 2^63 - 1":             setWord(ov6, OOverlap, MaxCount),
+		"overlap password_lines 2^63 - 1":    setWord(ov4, OPasswordLines, MaxCount),
+		"overlap password_lines 0 and exact": setWord(ov4, OPasswordLines, 0),
+		"overlap neither flag":               set(ov6, 2, 0),
+		"overlap ports 1 and 1":              setWord(ov4, OPorts, 1<<16|1),
+		"overlap start 1":                    setWord(ov6, OStartUS, 1),
+		"overlap node high word only":        setWord(setWord(ov6, ONodeLo, 0), ONodeHi, 1),
 	} {
 		if _, err := Decode(b); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -209,6 +253,23 @@ func TestStream(t *testing.T) {
 	if err := s.Add(r); err != ErrFalls {
 		t.Errorf("FlagHolder lost: %v", err)
 	}
+	// An overlap record is not a run total: one after another with every
+	// word lower, and a flag dropped, is taken. Control: a stage record
+	// after it is still held to the last stage record.
+	s = started()
+	ov := golden[3].rec
+	s.Add(ov)
+	lower := golden[4].rec
+	if err := s.Add(lower); err != nil {
+		t.Errorf("an overlap record with lower words: %v", err)
+	}
+	r = st
+	r.W[SOverlapTableFull] = 5
+	s.Add(r)
+	r.W[SOverlapTableFull]--
+	if err := s.Add(r); err != ErrFalls {
+		t.Errorf("control, OverlapTableFull fell after overlap records: %v", err)
+	}
 }
 
 // started is a Stream after its start record.
@@ -260,7 +321,7 @@ func TestImportsOnlyBinary(t *testing.T) {
 // condition (d4-sensor-holder-replay.yml) is that every refusal site of
 // pipe3.go is reached.
 func FuzzDecode(f *testing.F) {
-	start := unhex("4f5453454350330a" + "0100" + "000000000000")
+	start := unhex("4f5453454350330a" + "0200" + "000000000000")
 	f.Add(start)
 	var all []byte
 	for _, g := range golden {

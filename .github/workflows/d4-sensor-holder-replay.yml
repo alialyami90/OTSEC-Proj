@@ -2,7 +2,9 @@
 # legs that run with the holder alone. D4 (P4-4-SB-S3a): the frame stage's
 # rig legs, on two veth pairs with two holders, its mutants, and its two
 # fuzz targets with their coverage conditions (the last four steps of
-# `replay`); and job `q16`, Q-16 leg (i) over the engine.
+# `replay`); and job `q16`, Q-16 leg (i) over the engine. D4 (P4-4-SB-S3b):
+# the overlap records over GT-PCAP's HR-24 cases with leg F, their mutants
+# and leg F's control, and the overlap path's fuzz target.
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -349,7 +351,73 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
           expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
-      - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a)
+      - name: The overlap records over GT-PCAP's HR-24 cases, and leg F (S3b)
+        run: |
+          set -eu
+          # In process, each case's pcap read at its own times under its own
+          # lists. TestLegF: M before L on ovl-26 to -29 (D1's ruling
+          # 7318765646 on #888, item 2). TestHR24Records: a development
+          # check against hr24_model.py's rule 5, counting for nothing.
+          OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 \
+            go test ./modules/telemetry/sensor/frames -run '^(TestLegF|TestHR24Records)$' -count=1 -v
+      - name: Controls, the overlap records' mutants that their tests must kill (S3b)
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          tests='^(TestOverlap.*|TestReadOverlapConfig)$'
+          go test ./$d -run "$tests" -count=1
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$d/$file"
+          done <<'MUTANTS'
+          idle cut < for <=	overlap.go	s/return usTime\(last\)\+float64\(o\.idleS\) <= usTime\(t\)/return usTime(last)+float64(o.idleS) < usTime(t)/
+          idle cut only on the key's own frames	stage.go	s/\t\tif err := s\.ovl\.advance\(us\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          record after the frame it closes	stage.go	s/(\t\/\/ The overlap records due at this frame.*?\n\t\}\n)(\tok, err := s\.write\(r\.TimeNS, wl, f\)\n(?:.*\n)*?\ts\.lastTS = max\(s\.lastTS, r\.TimeNS\)\n)/$2$1/s
+          no counters before an overlap record	stage.go	s/\tif err := s\.Finish\(\); err != nil \{\n\t\treturn err\n\t\}\n\tp := r\.encode\(\)/\tp := r.encode()/
+          no cut before a clock frame	stage.go	s/\t\tif err := s\.ovl\.advance\(t \/ 1e3\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          overlap_table_full not in pipe 3	stage.go	s/st\.W\[pipe3\.SOverlapTableFull\] = s\.ovl\.TableFull/st.W[pipe3.SOverlapTableFull] = 0/
+          no keep-alive exclusion	overlap.go	s/if s\.plen == 1 && below == 1 \{/if false {/
+          keep-alive read from the clamped count	overlap.go	s/s\.plen == 1 && below == 1/s.plen == 1 \&\& ov == 1/
+          sequence numbers not unwrapped	overlap.go	s/st := e\.hi \+ int64\(int32\(seq-uint32\(e\.hi\)\)\)/st := int64(seq)/
+          the device's direction counted	overlap.go	s/\t\tif toDev && s\.plen > 0 \{\n\t\t\tseq := s\.seq/\t\tif s.plen > 0 {\n\t\t\tseq := s.seq/
+          entry freed at the close	overlap.go	s/e\.state, e\.open, e\.fin, e\.heldSyn, e\.devISNOK = kept, false, 0, false, false/delete(o.table, k)/
+          kept wait > for >=	overlap.go	s/e\.state != half && t-e\.last >= 2\*o\.idleUS/e.state != half \&\& t-e.last > 2*o.idleUS/
+          kept entry freed at the delay bound	overlap.go	s/e\.state != half && t-e\.last >= 2\*o\.idleUS/e.state != half \&\& t-e.last >= 5_000_000/
+          late record with the portion's start	overlap.go	s/if err := o\.write\(k, e, t\); err != nil \{/if err := o.write(k, e, e.start); err != nil {/
+          late record not flagged	overlap.go	s/e\.count, e\.incomplete = 0, true/e.count = 0/
+          a SYN on a kept entry makes it half-open	overlap.go	s/\t\tcase e\.state == kept && !e\.heldSyn:/\t\tcase e.state == kept:\n\t\t\to.table[k] = \&oentry{state: half, made: t, last: t, synT: t, synISN: s.seq}\n\t\t\treturn nil\n\t\tcase false:/
+          the last SYN's time kept	overlap.go	s/(\t\tcase e\.state == kept && !e\.heldSyn:)/\t\tcase e.state == half:\n\t\t\te.synT = t\n$1/
+          a SYN ends a live entry with a record	overlap.go	s/(\t\tcase e\.state == kept && !e\.heldSyn:)/\t\tcase e.state == tracked:\n\t\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\te.state = kept\n$1/
+          a SYN dropped silently at the bound	overlap.go	s/\t\t\t\to\.TableFull\+\+ \/\/ refused, never evicting \(CH-53\)\n/\t\t\t\t_ = 0\n/
+          table bound > for >=	overlap.go	s/if len\(o\.table\) >= o\.max \{/if len(o.table) > o.max {/
+          a kept entry evicted for a new one	overlap.go	s/(\t\t\tif len\(o\.table\) >= o\.max \{\n)/\t\t\tfor kk, ee := range o.table {\n\t\t\t\tif len(o.table) >= o.max \&\& ee.state == kept {\n\t\t\t\t\tdelete(o.table, kk)\n\t\t\t\t}\n\t\t\t}\n$1/
+          connect timeout > for >=	overlap.go	s/!e\.payload && t-e\.made >= MaxConnectTimeoutUS/!e.payload \&\& t-e.made > MaxConnectTimeoutUS/
+          a fragment marks only its own entry	overlap.go	s/\t\tif s\.addrs \{\n\t\t\to\.markBetween\(s\.src, s\.dst\)\n\t\t\}\n//
+          a first fragment read as the segment	overlap.go	s/\tif mf \|\| off != 0 \{/\tif off != 0 \&\& mf == mf {/
+          a malformed header not marked	overlap.go	s/\t\t\t\t\te\.incomplete = true\n\t\t\t\t\tif s\.kind == segMalformed/\t\t\t\t\tif s.kind == segMalformed/
+          data offset unchecked	overlap.go	s/if doff < 20 \|\| doff > len\(t\) \{/if doff < 20 {/
+          the next portion keeps the old start	overlap.go	s/e\.open, e\.start = true, t/e.open = true/
+          the handshake's ACK number unchecked	overlap.go	s/s\.ack == e\.devISN\+1/true/
+          a data segment completes the handshake	overlap.go	s/s\.flags&\(tcpSYN\|tcpFIN\|tcpRST\) == 0 && s\.plen == 0/s.flags\&(tcpSYN|tcpFIN|tcpRST) == 0/
+          a list line with trailing text taken	overlap.go	s/case len\(f\) == 2 && f\[0\] == "node":/case len(f) >= 2 \&\& f[0] == "node":/
+          MUTANTS
+          # Leg F's control (D1's ruling 7318765646 on #888): the close's
+          # record (M) written only after the late one (L). TestLegF must
+          # fail on the same GT-PCAP cases.
+          perl -0pi -e 's/\t\t\tif err := o\.write\(k, e, e\.start\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n\t\t\te\.state, e\.open/\t\t\te.state, e.open/; s/(\t\t\tif err := o\.write\(k, e, t\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n)/$1\t\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n/' "$d/overlap.go"
+          if git diff --quiet -- "$d/overlap.go"; then echo "L before M: the mutation did not apply"; exit 1; fi
+          if OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 go test ./$d -run '^TestLegF$' -count=1 -v > "$RUNNER_TEMP/legf.log" 2>&1; then
+            cat "$RUNNER_TEMP/legf.log"; echo "control L before M: passed"; exit 1
+          fi
+          grep -F "written before M" "$RUNNER_TEMP/legf.log" || { cat "$RUNNER_TEMP/legf.log"; echo "control L before M: failed without the order"; exit 1; }
+          echo "control L before M: fails as it must"
+          git checkout -- "$d/overlap.go"
+      - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a), and the overlap path (S3b)
         run: |
           set -eu
           cov=modules/telemetry/sensor/frames/fuzz/cover.py
@@ -399,6 +467,21 @@ jobs:
           fi
           echo "control: an unreachable refusal site fails the coverage condition"
           git checkout -- "$st"
+          # S3b: the overlap path's header reader, under its own condition:
+          # every site that reads a header as malformed or as a fragment.
+          campaign $f FuzzOverlap
+          go test -count=1 -run '^FuzzOverlap$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"
+          ovrx='s\.kind = seg(Malformed|Frag)|return bad6\('
+          python3 -I "$cov" "$RUNNER_TEMP/overlap.cov" "$f/overlap.go" "$ovrx"
+          # Its control: a site no input can reach must be reported.
+          perl -0pi -e 's/(\tcase 0x86DD:\n\t\treturn parse6\(b\)\n)/$1\tcase 0:\n\t\tif len(b) < 0 {\n\t\t\treturn bad6(seg{}, false)\n\t\t}\n/' "$f/overlap.go"
+          if git diff --quiet -- "$f/overlap.go"; then echo "the overlap coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzOverlap$' -coverprofile="$RUNNER_TEMP/ovctl.cov" "./$f"
+          if python3 -I "$cov" "$RUNNER_TEMP/ovctl.cov" "$f/overlap.go" "$ovrx"; then
+            echo "control: an unreachable site in overlap.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in overlap.go fails the coverage condition"
+          git checkout -- "$f/overlap.go"
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
   # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
