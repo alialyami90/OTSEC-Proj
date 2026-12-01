@@ -178,6 +178,55 @@ func TestLostSpanSessionNotJudged(t *testing.T) {
 			t.Errorf("restore %v: unseen %q, want session 2's alone", restore, got)
 		}
 	}
+
+	// A span that arrives while degraded coverage is open goes before the
+	// open interval, so the next degraded observation extends the open
+	// interval and not the span: a session between the span and the
+	// degraded stretch is judged and alerts (D6's B2 on #878, its probe).
+	// Control: the span appended after the open interval, which widens the
+	// span over the session and hides its alert.
+	degraded := func(s int, lost []netobs.Span) *netobs.Observation {
+		o := owQuiet(t)
+		o.Coverage.Degraded = []string{"drops-driver"}
+		return agMark(t, o, s, marks{lost: lost})
+	}
+	r := newAgRun(t, nil, 0)
+	r.quiet(0)
+	r.obs(degraded(100, nil))
+	r.obs(degraded(110, []netobs.Span{{FromUTC: at(5), ToUTC: at(10)}}))
+	r.obs(degraded(200, nil))
+	r.quiet(210)
+	r.session(owSession(1, 1, lxRelay, owRelay, true, 60, 62)) // 30 s to 92 s with g: between the span and the stretch
+	k, err := netobs.DecodeDetectorCheckpoint(must(r.d.Checkpoint(0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []netobs.Interval{{StartUTC: at(5), EndUTC: at(10)}, {StartUTC: at(100), EndUTC: at(200)}}; !slices.Equal(k.Degraded, want) {
+		t.Errorf("degraded intervals %+v, want %+v", k.Degraded, want)
+	}
+	if got := r.under(netobs.RuleOwnSessionUnseen, lxRelay); len(got) != 1 {
+		t.Errorf("the session between the span and the degraded stretch raised %d own-session-unseen, want 1", len(got))
+	}
+
+	// Past MaxDegradedIntervals spans, the first in the list is dropped and
+	// counted, and the checkpoint still encodes (D6's N1 on #878). Control:
+	// the trim removed from addLost, whose checkpoint Encode refuses.
+	r = newAgRun(t, nil, 0)
+	r.quiet(0)
+	n := 0
+	for o := 0; n <= netobs.MaxDegradedIntervals+7; o++ {
+		var spans []netobs.Span
+		for range netobs.MaxLostSpans {
+			spans = append(spans, netobs.Span{FromUTC: at(1000 + 2*n), ToUTC: at(1001 + 2*n)})
+			n++
+		}
+		r.obs(agMark(t, owQuiet(t), 2000+o, marks{lost: spans}))
+	}
+	k, err = netobs.DecodeDetectorCheckpoint(must(r.d.Checkpoint(0)))
+	if err != nil || len(k.Degraded) != netobs.MaxDegradedIntervals || r.d.DegradedDropped() != int64(n-netobs.MaxDegradedIntervals) ||
+		k.Degraded[0].StartUTC != at(1000+2*(n-netobs.MaxDegradedIntervals)) {
+		t.Errorf("%d spans: %v, %d held, %d dropped, first %+v", n, err, len(k.Degraded), r.d.DegradedDropped(), k.Degraded[0])
+	}
 }
 
 // T-6 (CH-41, CH-47): 50 sessions whose cause is clock-skew give at most
@@ -494,17 +543,20 @@ func TestHoldTimeoutFlowsOwnKey(t *testing.T) {
 // back from udp/20000 to udp/20000, judged against a baseline without
 // that writer, raises unauthorized-write whose cite.1 names the function
 // observation's capture and both frames, the request and then the 129. It
-// passes on main's cite, and this test pins it. Control: a cite that keeps
-// only the frames of the observation's own flow (the request's 5-tuple),
-// which drops the 129.
+// passes on main's cite, and this test pins it. CitedFrame carries no
+// 5-tuple, so the detector cannot tell the 129's flow from the request's:
+// what this test catches is a cite that keeps one frame, drops the 129, or
+// reorders the frames (control: a cite of the first frame alone). Whether
+// the sensor's function record cites a 129 on another 5-tuple stays with
+// the rig leg (split §2.2).
 func TestFunctionCiteSpansTwoFlows(t *testing.T) {
 	// Frames 3 and 4 of tests/fixtures/network/gt-pcap/dnp3/dnp3-udp-temp-port.tsv.
 	const req, resp = "d28b6a40d18ce05c59368118fc9d479c31fd74dfe4a9dc1429cdd0aba60291a0", "f3a95f14ca770ec74f2696e271637ec488b9dbb43f9c3bd02375990178514450"
 	o := lxObs(t, netobs.KindFunction, "192.0.2.14", "192.0.2.20", 20000)
 	o.IP.L4, o.IP.Sport, o.Direction = "udp", ptr(41017), netobs.DirectionNone
 	o.Citation = netobs.Citation{CaptureID: "ring:" + lxRun + ":9", FramesTotal: 2, Frames: []netobs.CitedFrame{
-		{N: 3, CapturedLen: 85, WireLen: 85, SHA256: req},
-		{N: 4, CapturedLen: 73, WireLen: 73, SHA256: resp},
+		{N: 3, CapturedLen: 77, WireLen: 77, SHA256: req},
+		{N: 4, CapturedLen: 79, WireLen: 79, SHA256: resp},
 	}}
 	o = dxFn(t, o, 5, []string{"g12v1"}, netobs.SANone, "")
 	d := dxDetector(t, accept(t, dxBaseline(t)))

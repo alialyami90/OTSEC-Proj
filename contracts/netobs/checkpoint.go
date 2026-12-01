@@ -87,7 +87,8 @@ const MaxAggregateAssetsHeld = 32
 // The own-session state's bounds (D1 in D4-72). Past MaxPendingSessions
 // pending sessions or MaxTiedSessions tied invocation IDs, the extra
 // session is counted as not judged and the node raises the alarm. Past
-// MaxDegradedIntervals the oldest interval is dropped, never merged. Past
+// MaxDegradedIntervals the first interval in the list is dropped, never
+// merged; the list is not in time order (DetectorCheckpoint.Degraded). Past
 // MaxDetectorEndpoints the extra endpoints are never recorded, so they show
 // as not yet seen. Past MaxTakenSessions the oldest taken ID is dropped.
 // A taken entry is a tied entry's size. Each Max*Bytes bounds one entry as encoded, with its
@@ -287,10 +288,12 @@ type DetectorCheckpoint struct {
 	// observations neither tied nor degraded, sorted by address: the
 	// coverage record before acknowledgement (D1 in D4-72).
 	Endpoints []EndpointSeen `json:"endpoints"`
-	// Degraded are the capture-time intervals of runs of observations whose
-	// coverage was degraded, oldest first. DegradedOpen says the last
-	// observation taken was degraded, so the next degraded one extends the
-	// last interval.
+	// Degraded are the capture-time intervals the own-session check does
+	// not judge: runs of observations whose coverage was degraded, and the
+	// node.lost spans (CH-40), in the order they arrived, each span placed
+	// before the open interval, so the list is not in time order.
+	// DegradedOpen says the last observation taken was degraded, so the
+	// next degraded one extends the last interval.
 	Degraded     []Interval `json:"degraded"`
 	DegradedOpen bool       `json:"degraded_open"`
 }
