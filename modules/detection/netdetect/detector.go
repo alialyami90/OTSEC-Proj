@@ -267,9 +267,30 @@ func (d *Detector) Observe(id event.EventID, o *netobs.Observation) ([]netobs.Al
 		}
 		bv, text := r.explain(d, o)
 		c := cite(o, r.rule)
-		out = d.raise(out, Key{r.rule, o.Node.DstAsset}, o.FirstUTC, bv, text, o.IP.Src, id.Seq, &c, o.Coverage)
+		k, asset := d.keyOf(r.rule, o)
+		out = d.raise(out, k, asset, o.FirstUTC, bv, text, o.IP.Src, id.Seq, &c, o.Coverage)
 	}
 	return d.hold(d.judge(out)), nil
+}
+
+// keyOf is the key an alert of rule on o goes under, and the asset the hit
+// counts in an aggregated window. Only own-session-outside-record reads
+// node.would_tie: its alert goes under the key would_tie names when
+// present, and otherwise under node.dst_asset, as every rule's does.
+// node.skewed and node.backlog alone key nothing (C13 0.4 CH-60 §4.5). The
+// counted asset is the enrolled endpoint's (the first configured for it)
+// when o's destination is one, and otherwise node.dst_asset (G4 §1.1).
+func (d *Detector) keyOf(rule netobs.Rule, o *netobs.Observation) (Key, string) {
+	k := Key{rule, o.Node.DstAsset}
+	w := o.Node.WouldTie
+	if rule != netobs.RuleOwnSessionOutsideRecord || (w != netobs.AggregateClockSkew && w != netobs.AggregateRecordsLate) {
+		return k, ""
+	}
+	k.AssetID = w
+	if dst, ok := dest(o); ok && d.own.endpoints[dst] != "" {
+		return k, d.own.endpoints[dst]
+	}
+	return k, o.Node.DstAsset
 }
 
 // close ends every window whose time has passed on the capture clock, and
@@ -298,13 +319,14 @@ func compareWindow(a, b *netobs.DetectorWindow) int {
 }
 
 // raise counts one hit on key k, at capture time at, and appends what it
-// raises to out. src, seq and c are the hit's source address, observation
+// raises to out. asset is the hit's asset, counted when k is an aggregate
+// key. src, seq and c are the hit's source address, observation
 // seq and citation; own-session-unseen has none of them ("", 0, nil). The
 // first hit of a window opens it and is raised at once; a later one is
 // counted for the summary. With MaxDetectorWindows open, the window that
 // started earliest closes first, with its summary if it had repeats (D1 in
 // D4-72), so the new key still alerts at once and the state stays bounded.
-func (d *Detector) raise(out []netobs.Alert, k Key, at, bv, text, src string, seq uint64, c *netobs.Cite, cov netobs.Coverage) []netobs.Alert {
+func (d *Detector) raise(out []netobs.Alert, k Key, asset, at, bv, text, src string, seq uint64, c *netobs.Cite, cov netobs.Coverage) []netobs.Alert {
 	w, ok := d.windows[k]
 	if !ok {
 		if len(d.windows) >= netobs.MaxDetectorWindows {
@@ -316,12 +338,14 @@ func (d *Detector) raise(out []netobs.Alert, k Key, at, bv, text, src string, se
 		if src != "" {
 			w.Sources, w.Related, w.Cites = []string{src}, []uint64{seq}, []netobs.Cite{*c}
 		}
+		d.count(w, asset)
 		d.windows[k] = w
 		return append(out, d.alert(w))
 	}
 	// A summary shows the latest hit's text and coverage, and the latest
 	// capture time among the hits, which is never before the window's start.
 	w.Hits++
+	d.count(w, asset)
 	w.BaselineValue, w.Observation, w.Coverage = bv, text, cov
 	if mustTime(at).After(mustTime(w.AtUTC)) {
 		w.AtUTC = at
@@ -339,6 +363,45 @@ func (d *Detector) raise(out []netobs.Alert, k Key, at, bv, text, src string, se
 		w.Cites = append(w.Cites, *c)
 	}
 	return out
+}
+
+// count counts the hit's asset in w when w's key is an aggregate key (G4
+// §1.1). A held asset adds nothing. One not held is inserted while fewer
+// than MaxAggregateAssetsHeld are held: an enrolled asset after the last
+// held enrolled one, any other at the end. With the list full, an enrolled
+// asset displaces the last held asset that is not enrolled, if there is
+// one. Either way assets_total rises by 1, so it is exact while at most
+// MaxAggregateAssetsHeld, may count a displaced asset again past it (an
+// over-count, never an under-count), and never exceeds hits. "Enrolled"
+// is judged against the current configuration at each insert, and the
+// insertion point is found in the held list each time, so a restore with
+// the same configuration repeats the uninterrupted run.
+func (d *Detector) count(w *netobs.DetectorWindow, asset string) {
+	if !slices.Contains(netobs.AggregateKeys, w.AssetID) || slices.Contains(w.Assets, asset) {
+		return
+	}
+	w.AssetsTotal++
+	enrolled := d.own.enrolled[asset]
+	if len(w.Assets) >= netobs.MaxAggregateAssetsHeld {
+		i := len(w.Assets) - 1
+		for i >= 0 && d.own.enrolled[w.Assets[i]] {
+			i--
+		}
+		if !enrolled || i < 0 {
+			return
+		}
+		w.Assets = slices.Delete(w.Assets, i, i+1)
+	}
+	at := len(w.Assets)
+	if enrolled {
+		at = 0
+		for j, a := range w.Assets {
+			if d.own.enrolled[a] {
+				at = j + 1
+			}
+		}
+	}
+	w.Assets = slices.Insert(w.Assets, at, asset)
 }
 
 // evict closes the open window that started earliest, ties going by rule

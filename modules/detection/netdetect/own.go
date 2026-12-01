@@ -35,7 +35,10 @@ type ownConfig struct {
 	vlans     map[int]bool
 	untagged  bool
 	excluded  map[destKey]bool
-	endpoints map[destKey]string // to the asset
+	endpoints map[destKey]string // to the asset, the first configured for the endpoint
+	// enrolled are the assets with a run endpoint in the configuration:
+	// an aggregated window names them first (G4 §1.1).
+	enrolled map[string]bool
 	// recorded are the endpoint addresses the coverage record keeps, the
 	// first MaxDetectorEndpoints by address; endpointList is every
 	// endpoint, in the configuration's order.
@@ -68,7 +71,7 @@ func parseAddr(s string) (netip.Addr, bool) {
 
 func newOwnConfig(cfg DetectorConfig) (ownConfig, error) {
 	o := ownConfig{addrs: map[netip.Addr]bool{}, macs: map[string]bool{}, vlans: map[int]bool{}, untagged: cfg.NodeUntagged,
-		excluded: map[destKey]bool{}, endpoints: map[destKey]string{}}
+		excluded: map[destKey]bool{}, endpoints: map[destKey]string{}, enrolled: map[string]bool{}}
 	switch {
 	case len(cfg.NodeAddresses) < 1 || len(cfg.NodeAddresses) > MaxNodeAddresses:
 		return o, fmt.Errorf("netdetect: %d node addresses, not 1 to %d", len(cfg.NodeAddresses), MaxNodeAddresses)
@@ -111,7 +114,12 @@ func newOwnConfig(cfg DetectorConfig) (ownConfig, error) {
 		if !netobs.ValidUUID(e.AssetID) {
 			return o, fmt.Errorf("netdetect: endpoint asset %q is not a UUID", e.AssetID)
 		}
-		o.endpoints[k] = e.AssetID
+		// Two assets on one exact endpoint: the first in the configuration's
+		// order is the endpoint's (G4 §1.1, D5's B2).
+		if _, ok := o.endpoints[k]; !ok {
+			o.endpoints[k] = e.AssetID
+		}
+		o.enrolled[e.AssetID] = true
 		o.endpointList = append(o.endpointList, configEndpoint{e, k.addr})
 	}
 	var addrs []netip.Addr
@@ -254,6 +262,12 @@ type Session struct {
 	// clock.
 	StartedUTC string
 	EndedUTC   string
+	// Cause is the aggregate key the session's own-session-unseen alert
+	// goes under, one of netobs.AggregateKeys, or "" for its asset's own
+	// key (CH-47; G4 §1.2). The node fills it from the run's own
+	// collection.run record, in the order hold-timeout, then
+	// sensor-records-late, then clock-skew (G4 §6.2).
+	Cause string
 }
 
 var (
@@ -301,6 +315,8 @@ func (d *Detector) Session(s Session, afterSeq uint64) ([]netobs.Alert, error) {
 		return nil, err
 	case err1 != nil || err2 != nil || end.Before(start):
 		return nil, fmt.Errorf("netdetect: session window %q to %q", s.StartedUTC, s.EndedUTC)
+	case s.Cause != "" && !slices.Contains(netobs.AggregateKeys, s.Cause):
+		return nil, fmt.Errorf("netdetect: session cause %q is not one of %v", s.Cause, netobs.AggregateKeys)
 	}
 	if i := slices.IndexFunc(d.tied, func(t netobs.TiedSession) bool { return t.InvocationID == s.InvocationID }); i >= 0 {
 		d.tied = slices.Delete(d.tied, i, i+1)
@@ -321,7 +337,7 @@ func (d *Detector) Session(s Session, afterSeq uint64) ([]netobs.Alert, error) {
 		return nil, ErrNotJudged
 	}
 	d.sessions = append(d.sessions, netobs.PendingSession{InvocationID: s.InvocationID, AssetID: s.AssetID,
-		IP: k.addr.String(), L4: k.l4, Port: k.port, StartedUTC: s.StartedUTC, EndedUTC: s.EndedUTC, AfterSeq: afterSeq})
+		IP: k.addr.String(), L4: k.l4, Port: k.port, StartedUTC: s.StartedUTC, EndedUTC: s.EndedUTC, AfterSeq: afterSeq, Cause: s.Cause})
 	return d.hold(d.judge(nil)), nil
 }
 
@@ -440,6 +456,7 @@ func (d *Detector) track(o *netobs.Observation) {
 		}
 	}
 	d.degradedOpen = len(o.Coverage.Degraded) > 0
+	d.addLost(o.Node.Lost)
 	ps := o.Node.PlatformSession
 	if ps == nil && !d.degradedOpen && o.IP != nil {
 		vlan := 0
@@ -472,6 +489,27 @@ func (d *Detector) track(o *netobs.Observation) {
 	if len(d.tied) > netobs.MaxTiedSessions {
 		d.tied = slices.Delete(d.tied, 0, 1)
 		d.tiedEvicted++
+	}
+}
+
+// addLost adds each span of node.lost to the degraded intervals, so that
+// covers keeps own-session-unseen from judging a session inside a declared
+// loss (CH-40, "What the detector does with it"). The open interval stays
+// last, so the next degraded observation still extends it. Past
+// MaxDegradedIntervals the oldest is dropped and counted, as for any
+// degraded interval.
+func (d *Detector) addLost(spans []netobs.Span) {
+	for _, s := range spans {
+		v := netobs.Interval{StartUTC: s.FromUTC, EndUTC: s.ToUTC}
+		at := len(d.degraded)
+		if d.degradedOpen {
+			at--
+		}
+		d.degraded = slices.Insert(d.degraded, at, v)
+		if len(d.degraded) > netobs.MaxDegradedIntervals {
+			d.degraded = slices.Delete(d.degraded, 0, 1)
+			d.degradedDropped++
+		}
 	}
 }
 
@@ -589,7 +627,13 @@ func (d *Detector) judge(out []netobs.Alert) []netobs.Alert {
 		bv := "each connected session of the node's own is seen by the sensor while its coverage covers the asset"
 		text := fmt.Sprintf("connected session %s to %s, %s to %s, not seen", p.InvocationID,
 			strings.ToUpper(p.L4)+" "+hostPort(p.IP, &p.Port), p.StartedUTC, p.EndedUTC)
-		out = d.raise(out, Key{netobs.RuleOwnSessionUnseen, p.AssetID}, d.clockUTC, bv, text, "", 0, nil, *d.cov)
+		// A session with a cause alerts under it, naming its asset among
+		// the window's assets (CH-47; G4 §1.2).
+		key := Key{netobs.RuleOwnSessionUnseen, p.AssetID}
+		if p.Cause != "" {
+			key.AssetID = p.Cause
+		}
+		out = d.raise(out, key, p.AssetID, d.clockUTC, bv, text, "", 0, nil, *d.cov)
 	}
 	return out
 }

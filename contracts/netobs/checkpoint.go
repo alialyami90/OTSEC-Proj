@@ -13,36 +13,44 @@ import (
 
 // CheckpointIdentifier is the schema of both network checkpoints, the
 // learner's and the detector's, its first field (C13 §8): what this code
-// writes. C13 0.3 moves it to 0.3, and 0.3 code always writes 0.3, never
-// 0.2, so that one identifier is never written by two binaries (C13 0.3
-// §1.2). Its form does not change.
-const CheckpointIdentifier = "otsec.netcheckpoint/0.3"
+// writes. G4's minor (#864, approved by D1 in 7300420838) moves it to 0.4,
+// which holds C13 0.3 records and adds the detector window's assets and
+// assets_total and the pending session's cause. 0.4 code always writes
+// 0.4, for both halves, so that one identifier is never written by two
+// binaries (C13 0.3 §1.2). Its form does not otherwise change.
+const CheckpointIdentifier = "otsec.netcheckpoint/0.4"
 
-// CheckpointIdentifier02 and CheckpointIdentifier01 are the schemas a 0.2
-// and a 0.1 node wrote. The decoders read each strictly, as a checkpoint
-// holding C13 records of its own minor: a 0.1 checkpoint's coverage
-// carries no field new in 0.2 (CH-35's table, "Read"), and a 0.2
-// checkpoint's windows no rule new in 0.3 (C13 0.3 §1.2).
+// CheckpointIdentifier03, CheckpointIdentifier02 and CheckpointIdentifier01
+// are the schemas a 0.3, a 0.2 and a 0.1 node wrote. The decoders read
+// each strictly, as a checkpoint holding C13 records of its own minor: a
+// 0.1 checkpoint's coverage carries no field new in 0.2 (CH-35's table,
+// "Read"), a 0.2 checkpoint's windows no rule new in 0.3 (C13 0.3 §1.2),
+// and a checkpoint below 0.4 none of G4's three keys, whatever its value.
 const (
+	CheckpointIdentifier03 = "otsec.netcheckpoint/0.3"
 	CheckpointIdentifier02 = "otsec.netcheckpoint/0.2"
 	CheckpointIdentifier01 = "otsec.netcheckpoint/0.1"
 )
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
-// three, and the checker's minor that of the C13 records the checkpoint
-// holds.
-func checkpointChecker(schema string) *checker {
-	c := &checker{minor: 3}
+// four, and the checker's minor that of the C13 records the checkpoint
+// holds. own is the checkpoint's own minor: 0.4 holds C13 0.3 records.
+func checkpointChecker(schema string) (c *checker, own int) {
+	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		own = 4
+	case CheckpointIdentifier03:
+		own = 3
 	case CheckpointIdentifier02:
-		c.minor = 2
+		c.minor, own = 2, 2
 	case CheckpointIdentifier01:
-		c.minor = 1
+		c.minor, own = 1, 1
 	default:
-		c.fail(CodeSchema, "schema", "%q is not %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier02, CheckpointIdentifier01)
+		own = 4
+		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
 	}
-	return c
+	return c, own
 }
 
 // The checkpoint halves. Each is its own C5 series (C13 §8): the learner's
@@ -69,6 +77,12 @@ const MaxDetectorWindows = 96
 // MaxDetectorWindowBytes bounds one open window as encoded, with its comma
 // (TestWorstDetectorWindowFits).
 const MaxDetectorWindowBytes = 12 << 10
+
+// MaxAggregateAssetsHeld bounds the asset IDs an aggregated window holds
+// (G4 §1.1, D4-142 item 2.1): assets_total is exact while it is at most
+// this, and above it a bound (CH-60 §4.5). It is the literal 32, not
+// MaxRelated.
+const MaxAggregateAssetsHeld = 32
 
 // The own-session state's bounds (D1 in D4-72). Past MaxPendingSessions
 // pending sessions or MaxTiedSessions tied invocation IDs, the extra
@@ -149,7 +163,7 @@ type LearnerCheckpoint struct {
 // Validate checks the checkpoint: its schema and half, its sensor, and a
 // draft that is a canonical baseline of the same sensor with no writers.
 func (k *LearnerCheckpoint) Validate() error {
-	c := checkpointChecker(k.Schema)
+	c, _ := checkpointChecker(k.Schema)
 	if k.Half != HalfLearner {
 		c.fail(CodeForm, "half", "%q is not %s", k.Half, HalfLearner)
 	}
@@ -294,6 +308,9 @@ type PendingSession struct {
 	StartedUTC   string `json:"started_utc"`
 	EndedUTC     string `json:"ended_utc"`
 	AfterSeq     uint64 `json:"after_seq"`
+	// Cause, new in 0.4, is the aggregate key its own-session-unseen
+	// alert goes under, one of AggregateKeys; absent, the asset's own.
+	Cause string `json:"cause,omitempty"`
 }
 
 // TiedSession is an invocation ID observations were tied to, and the
@@ -339,6 +356,12 @@ type DetectorWindow struct {
 	Related  []uint64 `json:"related"`
 	Cites    []Cite   `json:"cites"`
 	Coverage Coverage `json:"coverage"`
+	// Assets and AssetsTotal, new in 0.4, are present exactly under an
+	// aggregate key (G4 §1.1): the asset IDs held, enrolled first, at most
+	// MaxAggregateAssetsHeld, and the count of assets the window covers,
+	// exact while at most MaxAggregateAssetsHeld and never above Hits.
+	Assets      []string `json:"assets,omitempty"`
+	AssetsTotal int64    `json:"assets_total,omitempty"`
 }
 
 // Alert is the summary alert w would give now, without its capture, under
@@ -354,29 +377,50 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	}
 	// An alert carries its observation's coverage, so one whose coverage
 	// has a field new in 0.2 is a 0.2 alert. An own-session-mismatch alert
-	// is 0.3, the first minor with its rule (CH-51; D6's N3 on #689).
+	// is 0.3, the first minor with its rule (CH-51; D6's N3 on #689). An
+	// aggregated alert is at least 0.2, since a 0.1 alert refuses its keys
+	// (CH-47; G4 §1.1).
 	schema := Identifier
 	switch {
 	case w.Rule == RuleOwnSessionMismatch:
 		schema = Identifier03
-	case w.Coverage.ConfigDigest != "" || w.Coverage.Settings.PRPWindowMS != 0:
+	case w.Coverage.ConfigDigest != "" || w.Coverage.Settings.PRPWindowMS != 0 || contains(AggregateKeys, w.AssetID):
 		schema = Identifier02
+	}
+	var assets []string
+	if len(w.Assets) > 0 {
+		assets = slices.Clone(w.Assets[:min(len(w.Assets), MaxAggregateAssets)])
 	}
 	return Alert{Schema: schema, Rule: w.Rule, AssetID: w.AssetID, Baseline: k.Baseline, BaselineVersion: k.BaselineVersion,
 		KeyText: w.KeyText, Params: params, BaselineValue: w.BaselineValue, Observation: w.Observation, Clock: ClockCapture,
 		AtUTC: w.AtUTC, WindowStartUTC: w.WindowStartUTC, Hits: w.Hits, Sources: int64(len(w.Sources)),
-		Related: related, RelatedTotal: total, Cites: w.Cites, Coverage: w.Coverage}
+		Related: related, RelatedTotal: total, Cites: w.Cites, Coverage: w.Coverage, Assets: assets, AssetsTotal: w.AssetsTotal}
 }
 
 // Validate checks the checkpoint: its schema, half and sensor, the baseline
 // named or not, the clock, and every window as the alert it would give.
-func (k *DetectorCheckpoint) Validate() error { return k.validate(nil) }
+func (k *DetectorCheckpoint) Validate() error { return k.validate(nil, nil) }
 
-// validate is Validate; keys are the decoded document's key paths, nil for
-// a Go value.
-func (k *DetectorCheckpoint) validate(keys map[string]bool) error {
-	c := checkpointChecker(k.Schema)
+// validate is Validate; keys are the decoded document's key paths and
+// nulls the paths whose value is null, both nil for a Go value.
+func (k *DetectorCheckpoint) validate(keys, nulls map[string]bool) error {
+	c, own := checkpointChecker(k.Schema)
 	c.keys = keys
+	// new04 judges a key G4's minor adds: refused as decode below 0.4 by
+	// its presence, whatever its value, null included; refused as form
+	// when null in a 0.4 document. It reports whether the value is judged.
+	new04 := func(field string, set bool) bool {
+		present := set || keys[field]
+		switch {
+		case present && own < 4:
+			c.fail(CodeDecode, field, "new in otsec.netcheckpoint/0.4; not in a 0.%d checkpoint", own)
+			return false
+		case nulls[field]:
+			c.fail(CodeForm, field, "null is not a value")
+			return false
+		}
+		return present
+	}
 	if k.Half != HalfDetector {
 		c.fail(CodeForm, "half", "%q is not %s", k.Half, HalfDetector)
 	}
@@ -412,6 +456,9 @@ func (k *DetectorCheckpoint) validate(keys map[string]bool) error {
 			if p.Rule > w.Rule || (p.Rule == w.Rule && p.AssetID >= w.AssetID) {
 				c.fail(CodeOrder, f, "windows sorted by rule and asset, one per key")
 			}
+		}
+		if !checkWindowAssets(c, w, f, new04) {
+			continue // assets past the bound: no entry, and nothing else of the window, is judged (G4's N3)
 		}
 		// The window's coverage is judged inside its alert, from the Go
 		// value, where an empty or zero 0.2 field reads as absent. So a 0.2
@@ -460,12 +507,47 @@ func (k *DetectorCheckpoint) validate(keys map[string]bool) error {
 			c.fail(CodeRange, f+".sources", "%d, above %d", len(w.Sources), MaxRelated)
 		}
 	}
-	k.validateOwn(c)
+	k.validateOwn(c, new04)
 	return c.err()
 }
 
+// checkWindowAssets applies G4 §3's rows to w's assets and assets_total.
+// It reports false when assets is past MaxAggregateAssetsHeld: the length
+// is judged first, and then nothing else of the window.
+func checkWindowAssets(c *checker, w *DetectorWindow, f string, new04 func(string, bool) bool) bool {
+	hasAssets := new04(f+".assets", len(w.Assets) != 0)
+	hasTotal := new04(f+".assets_total", w.AssetsTotal != 0)
+	if !contains(AggregateKeys, w.AssetID) {
+		if hasAssets || hasTotal {
+			c.fail(CodeConflict, f+".assets", "only under an aggregate key %v", AggregateKeys)
+		}
+		return true
+	}
+	n := len(w.Assets)
+	switch {
+	case n > MaxAggregateAssetsHeld:
+		c.fail(CodeRange, f+".assets", "%d assets, above %d", n, MaxAggregateAssetsHeld)
+		return false
+	case n == 0:
+		c.fail(CodeConflict, f+".assets", "an aggregate window names the assets it holds")
+		return true
+	}
+	held := map[string]bool{}
+	for j, id := range w.Assets {
+		c.uuid(fmt.Sprintf("%s.assets[%d]", f, j), id)
+		if held[id] {
+			c.fail(CodeOrder, f+".assets", "%q repeated", id)
+		}
+		held[id] = true
+	}
+	if w.AssetsTotal < int64(n) || w.AssetsTotal > w.Hits || (n < MaxAggregateAssetsHeld && w.AssetsTotal != int64(n)) {
+		c.fail(CodeConflict, f+".assets_total", "%d for %d assets held and %d hits: exact below %d held, never above hits", w.AssetsTotal, n, w.Hits, MaxAggregateAssetsHeld)
+	}
+	return true
+}
+
 // validateOwn checks the own-session state.
-func (k *DetectorCheckpoint) validateOwn(c *checker) {
+func (k *DetectorCheckpoint) validateOwn(c *checker, new04 func(string, bool) bool) {
 	if k.Coverage != nil {
 		k.Coverage.check(c, "coverage")
 	}
@@ -509,6 +591,9 @@ func (k *DetectorCheckpoint) validateOwn(c *checker) {
 		}
 		if k.SessionThrough == 0 {
 			c.fail(CodeConflict, "session_through", "sessions pending, none taken")
+		}
+		if new04(f+".cause", p.Cause != "") && !contains(AggregateKeys, p.Cause) {
+			c.fail(CodeForm, f+".cause", "%q is not one of %v", p.Cause, AggregateKeys)
 		}
 	}
 	for i, t := range k.Tied {
@@ -606,5 +691,6 @@ func DecodeDetectorCheckpoint(b []byte) (*DetectorCheckpoint, error) {
 	if err := strictjson.Decode(b, &k); err != nil {
 		return nil, &Error{Code: CodeDecode, Field: "checkpoint", Detail: err.Error()}
 	}
-	return &k, k.validate(keyPaths(b))
+	keys, nulls := docPaths(b)
+	return &k, k.validate(keys, nulls)
 }

@@ -56,7 +56,7 @@ func TestLearnerRestores01Checkpoint(t *testing.T) {
 	// 0.2 too since C13 0.3 (D6's N2 on #689); its control is the round
 	// trip narrowed to 0.1 (D6's L1).
 	ordered, _ := lxRestamp(t, cp, netobs.CheckpointIdentifier01)
-	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02} {
+	for _, sch := range []string{netobs.CheckpointIdentifier01, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier03} {
 		ord, sorted := lxRestamp(t, cp, sch)
 		for name, doc := range map[string][]byte{"ordered": ord, "sorted": sorted} {
 			r, err := RestoreLearner(lxConfig(), doc)
