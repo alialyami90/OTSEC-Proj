@@ -13,7 +13,7 @@ The cases here (SOURCE.md lists them by slug):
 - `bound-31` to `-38`: the redacted-echo pairs (design 6.4 item 2), the
   sensor-restart pair, and the pair at the slack of a forced `idle` cut
   (D4-142 item 4.3; D3's N3 on #852).
-- `route-01` to `-10`: section 6.4 item 3.
+- `route-01` to `-11`: section 6.4 item 3 (route-11 from D3's B1 on #881).
 - `state-01` to `-08`: section 6.4 item 4.
 - `ovl-01` to `-39`: section 6.4 item 5.
 """
@@ -133,9 +133,10 @@ def trun(case, name, p=8, sport=None, ip=4, isn=(0x10000000, 0x50000000), rexmit
          refusals="each", prp=None, gap_tx=80, gap_rx=40, vlan=None, template=None, split=None):
     """An own SEL-751 run (hr24_cases.telnet_run's dialogue), built from its
     C2 result's transcript as edited. `hooks` maps ("pre", i) to a function
-    of the connection run before transcript segment i, ("tx", i) to one that
-    sends segment i's wire bytes in its place, and "handshake" to one that
-    opens the connection. `refusals` is how the client's three refusals
+    of the connection run before transcript segment i, ("tx", i) or
+    ("rx", i) to one that sends segment i's wire bytes in its place and
+    returns the frame whose time is the segment's, and "handshake" to one
+    that opens the connection. `refusals` is how the client's three refusals
     reach the sensor: "each" (one segment each, as the client writes them),
     "coalesced" (the first lost downstream of the sensor and resent with the
     other two), "lost-upstream" (the first lost upstream and resent after the
@@ -168,8 +169,11 @@ def trun(case, name, p=8, sport=None, ip=4, isn=(0x10000000, 0x50000000), rexmit
             wire = b"s" * p + stored[10:] if echo and i == 9 else stored
             if first_rx:
                 wire = hc.IAC_OFFERS + wire
-            for part in (split(wire) if split else [wire]):  # the relay's reply in one segment, or as `split` cuts it
-                f = conn.send(False, part, gap=gap_rx * m.MS)
+            if ("rx", i) in hooks:
+                f = hooks[("rx", i)](conn, wire)
+            else:  # the relay's reply in one segment, or as `split` cuts it
+                for part in (split(wire) if split else [wire]):
+                    f = conn.send(False, part, gap=gap_rx * m.MS)
             if first_rx:
                 extra_rexmit += refuse(conn, refusals)
                 wire_to += 9
@@ -306,6 +310,26 @@ def inject_login(cmd, pw_len):
         pw = b"t" * pw_len + CRLF
         conn.frame(True, m.FIN | m.PSH | m.ACK, pw, seq=conn.nxt[True], gap=80 * m.MS, who="X", prp_pair=False)
         conn.nxt[True] += len(pw) + 1
+        conn.frame(False, m.FIN | m.ACK)
+        conn.nxt[False] += 1
+        conn.frame(True, m.FIN | m.ACK, seq=x)
+        conn.frame(True, m.ACK, seq=x + 1)
+    return closer
+
+
+def inject_login_ahead(cmd, pw_len):
+    """A closer as inject_login's, with the password line typed ahead: sent
+    1 ms after `cmd`, carrying the FIN, before the relay's echo and prompt
+    arrive. So its slot is not placed and password_lines is absent (model
+    rule 7, its two-segment form; CH-55)."""
+    def closer(conn):
+        x = conn.nxt[True]
+        n = len(cmd) + 2
+        conn.frame(True, m.PSH | m.ACK, cmd + CRLF, seq=x, gap=20 * m.MS, who="X", prp_pair=False)
+        conn.frame(True, m.FIN | m.PSH | m.ACK, b"t" * pw_len + CRLF, seq=x + n, gap=1 * m.MS, who="X",
+                   prp_pair=False)
+        conn.nxt[True] = x + n + pw_len + 3
+        conn.send(False, hc.relay_reply(cmd + CRLF), gap=30 * m.MS)
         conn.frame(False, m.FIN | m.ACK)
         conn.nxt[False] += 1
         conn.frame(True, m.FIN | m.ACK, seq=x)
@@ -604,6 +628,20 @@ def route_login(case, p, pw_len):
     case.expected.append(hc.alert("relay", head, ["R1.start", "R1.end"]))
 
 
+def route_login_ahead(case):
+    """route-09's second login with the password line typed ahead (D3's B1
+    on #881): `2AC`, then a one-octet password line before the relay's
+    reply, at p = 1. The 8 added octets stay within the run's margin of 11,
+    as in route-09, so M3 is silent, and the slot is not placed, so M5 is
+    not judged: `unjudged M5:incomplete` (CH-55)."""
+    run, _ = trun(case, "R1", p=1, closer=inject_login_ahead(b"2AC", 1))
+    tie(case, "R1", "R1")
+    case.expect_flow("R1", "orig_payload", run["_bound_to"] - 11 + 8)
+    case.expect_flow("R1", "incomplete", False)
+    case.expect_flow("R1", "password_lines", "absent")
+    case.expected.append(hc.alert("relay", "unjudged M5:incomplete", ["R1.start", "R1.end"]))
+
+
 def route_idonly(case):
     """A login on the key of an ID-only run (no credential sent, so M5
     expects 0 password lines): `ACC`, the relay's prompt, and an 8-octet
@@ -626,7 +664,10 @@ ROUTE = [
     ("a second login on a shared key, p = 1 (within the margin)", "telnet", "T5", lambda c: route_login(c, 1, 1),
      True),
     ("a login on the key of an ID-only run", "telnet", "T5", route_idonly, True),
+    ("a second login on a shared key, its password typed before the prompt, p = 1", "telnet", "T5",
+     route_login_ahead, True),
 ]
+ROUTES_FIRST = 10  # route-11 on came in #881's fix round: numbered after the overlaps, so no earlier case moves
 
 
 # ---------------------------------------------------------------------------
@@ -1102,11 +1143,12 @@ def build(k):
         fn(c)
         out.append(c)
         k += 1
-    for i, (title, proto, route, fn, rig) in enumerate(ROUTE, 1):
+    for i, (title, proto, route, fn, rig) in enumerate(ROUTE[:ROUTES_FIRST], 1):
         c = hc.Case(f"hr24-route-{i:02d}", k, title, "6.4 item 3", proto, route, "spoofed", rig)
         fn(c)
         out.append(c)
         k += 1
+    after_routes = len(out)
     i = 0
     for state in STATES:
         for base, route in (("telnet", "T3"), ("snmp", "T5")):
@@ -1121,6 +1163,12 @@ def build(k):
                     True)
         fn(c)
         out.append(c)
+        k += 1
+    for i, (title, proto, route, fn, rig) in enumerate(ROUTE[ROUTES_FIRST:], ROUTES_FIRST + 1):
+        c = hc.Case(f"hr24-route-{i:02d}", k, title, "6.4 item 3", proto, route, "spoofed", rig)
+        fn(c)
+        out.insert(after_routes, c)  # listed after route-10, numbered last
+        after_routes += 1
         k += 1
     for c in out:
         c.comparison = "-"

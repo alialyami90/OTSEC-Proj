@@ -52,9 +52,10 @@ def seed_of(cell_id, i):
 
 
 def upgraded(path):
-    """A committed result of an earlier minor, read as 0.10: the fields
-    0.9 and 0.10 add are set by the run (local_addr, connected_at, and for
-    Telnet session.telnet); nothing else changes."""
+    """A committed result of an earlier minor, rewritten as a 0.10 result:
+    its schema set to 0.10, and the fields 0.9 and 0.10 add set by the run
+    (local_addr, connected_at, and for Telnet session.telnet); nothing else
+    changes (D2's N4 on #881)."""
     r = m._load(path)
     r["schema"] = m.C2
     return r
@@ -104,7 +105,7 @@ def t_template(name, read_to_eof=False):
 
 
 def truncated(upto):
-    """The committed timeout result, read as 0.10, cut after transcript
+    """The committed timeout result, rewritten as 0.10, cut after transcript
     segment `upto`: the relay sends nothing more, the collector still sends
     its `QUI` (level 1 was reached, so the session ends with QUI: D18), and
     every span past the cut is dropped."""
@@ -125,14 +126,117 @@ def truncated(upto):
     return r
 
 
+def sent_at(case, line):
+    """The time of the run's last segment that carried `line` from the node."""
+    return [f for f in case.frames if f.who == "R1" and f.payload == line][-1].ns
+
+
+def t_step_timeout(case, rng):
+    """A step timeout (the committed timeout result, rewritten as 0.10): the
+    relay's SER reply stops part-way, and the adapter waits the whole step
+    for a prompt (`await`, modules/ied/sel751/run.go) before it codes
+    failed.timeout and sends QUI at once, a step_timeout_ms (10 s) after
+    SER (D2's B1 on #881). The relay answers QUI."""
+    def qui(conn, wire):
+        case.clock.ns = sent_at(case, b"SER\r\n") + 10 * m.SECOND
+        return conn.send(True, wire, gap=rng.randint(1, 5) * m.MS)
+    tel(case, rng, template=failed_template("failed.timeout.json"), hooks={("tx", p3.QUI_TX): qui})
+
+
 def t_deadline(case, rng):
-    """The deadline: the relay acknowledges `SER` and never answers; at its
-    deadline, 5 to 55 s on, the collector sends `QUI`, unanswered, and
-    closes (FIN)."""
+    """The deadline (the committed timeout result cut after SER; D2's B1 on
+    #881). step_timeout_ms and deadline_ms are both D, 12 to 15 s (C2 asks
+    deadline_ms >= step_timeout_ms), so started_at + D comes before SER's
+    step ends. The relay acknowledges `SER` and never answers. At
+    started_at + D the adapter codes failed.timeout and sends `QUI` (the
+    close may run past the deadline: D18); the relay acknowledges it and
+    sends nothing. The adapter's read of QUI's reply ends with the run's
+    context, deadline_ms + 10 s after the collector began the run
+    (modules/security/collector/pipeline.go), 5 to 50 ms before started_at;
+    then it closes (FIN). Each wait is under Go's 15 s keep-alive idle time
+    (D2's N2 on #881), so the collector's stack sends no keep-alive."""
+    d = rng.randint(12, 15) * m.SECOND
+    lead = rng.randint(5, 50) * m.MS
+
+    def started():
+        return [f for f in case.frames if f.who == "R1" and f.flags & m.SYN][0].ns
+
     def wait(conn):
         conn.frame(False, m.ACK, gap=5 * m.MS)
-        case.clock.at(rng.randint(5, 55) * m.SECOND)
-    tel(case, rng, template=truncated(p3.SER), hooks={("pre", p3.SER + 1): wait}, step_ms=60000)
+        case.check("SER is sent before the deadline", sent_at(case, b"SER\r\n") < started() + d, True)
+        case.clock.ns = started() + d
+
+    def qui(conn, wire):
+        f = conn.send(True, wire, gap=rng.randint(1, 5) * m.MS)
+        conn.frame(False, m.ACK, gap=5 * m.MS)
+        return f
+
+    def closer(conn):
+        case.clock.ns = started() - lead + d + 10 * m.SECOND
+        conn.close(gap=m.MS)
+    run, _ = tel(case, rng, template=truncated(p3.SER), step_ms=d // m.MS, closer=closer,
+                 hooks={("pre", p3.SER + 1): wait, ("tx", p3.SER + 1): qui})
+    run["invocation"]["limits"]["deadline_ms"] = d // m.MS
+
+
+CLOSE_ALLOWANCE = 4096  # closeAllowance, modules/ied/sel751/run.go: what QUI's reply may add to the budget
+MSS = 1460
+
+
+def t_budget(case, rng):
+    """The response budget (the committed budget result, rewritten as 0.10;
+    D2's B2 on #881). The relay's SER report holds 80 to 120 rows, and the
+    invocation's max_response_bytes is set so that the run reaches it `cut`
+    octets into the report: the adapter stops reading there (`await`'s
+    errTooLarge), codes failed.response_too_large and sends QUI at once.
+    Its budget grows by closeAllowance, and it reads the report's next
+    4,096 octets, already in its socket, as QUI's reply, which reaches the
+    budget again with no prompt. It then closes with octets still unread,
+    which sends an RST (RFC 1122 section 4.2.2.13), before the relay
+    answers QUI. So the transcript stops at each budget, and the report's
+    last 1 to 400 octets are on the wire only. The relay sends the report in
+    segments of at most 1,460 octets, 1 ms apart."""
+    tmp = m._load(m.C2_TEMPLATES["telnet"])
+    p3.with_rows(tmp, rng.randint(80, 120))
+    report = p3.segments(tmp)[p3.SER + 1][2]
+    tail, last = rng.randint(1, 400), rng.randint(1, 1000)
+    cut = len(report) - CLOSE_ALLOWANCE - tail
+    res = failed_template("failed.response_too_large.json")
+    t = res["transcript"]
+    sg, data = t["segments"], base64.b64decode(t["data"])
+    at = sg[p3.SER + 1]["offset"]
+    spans = t["redactions"] + [x["span"] for x in res["identity"]["items"] + (res.get("warnings") or [])]
+    assert all(s["offset"] < at for s in spans)  # the edit moves nothing a span points at
+    sg[p3.SER + 1]["length"] = cut
+    sg[p3.QUI_TX]["offset"] = at + cut
+    sg[p3.QUI_TX + 1].update(offset=at + cut + 5, length=CLOSE_ALLOWANCE)
+    p3._set_data(res, data[:at] + report[:cut] + b"QUI\r\n" + report[cut:cut + CLOSE_ALLOWANCE])
+    budget = sum(x["length"] for x in sg[:p3.QUI_TX] if x["dir"] == "rx")
+    # The report's segments: MSS-sized, with the last (`last` + tail octets) holding the 4,096th octet
+    # after the cut, so the RST follows the relay's last segment.
+    body = report[:len(report) - last - tail]
+    chunks = [body[i:i + MSS] for i in range(0, len(body), MSS)] + [report[len(body):]]
+    starts = [sum(len(c) for c in chunks[:j]) for j in range(len(chunks))]
+    first_after = next(j for j, s in enumerate(starts) if s + len(chunks[j]) >= cut) + 1
+    qui_frame = []
+
+    def report_to_cut(conn, wire):
+        f = [conn.send(False, c, gap=(rng.randint(5, 300) if j == 0 else 1) * m.MS)
+             for j, c in enumerate(chunks[:first_after])]
+        return f[0]
+
+    def qui(conn, wire):
+        qui_frame.append(conn.send(True, wire, gap=m.MS))
+        return qui_frame[0]
+
+    def report_rest(conn, wire):
+        f = [conn.send(False, c, gap=m.MS) for c in chunks[first_after:]]
+        return qui_frame[0] if starts[first_after - 1] + len(chunks[first_after - 1]) > cut else f[0]
+    run, _ = tel(case, rng, template=res, closer=lambda conn: conn.frame(True, m.RST | m.ACK, gap=m.MS),
+                 hooks={("rx", p3.SER + 1): report_to_cut, ("tx", p3.QUI_TX): qui,
+                        ("rx", p3.QUI_TX + 1): report_rest})
+    run["invocation"]["limits"]["max_response_bytes"] = budget
+    case.check("the report's last octets are on the wire only", len(report) - cut - CLOSE_ALLOWANCE, tail)
 
 
 def t_wake(case, rng):
@@ -206,17 +310,28 @@ def t_reorder_relay(case, rng):
 
 def t_keepalive(case, rng):
     """Keep-alives during a step of up to 25 s: the relay answers `SER`
-    after 10 to 25 s, sending a keep-alive (one octet at its snd.nxt - 1)
-    every 10 s meanwhile, and the collector one at its own; step timeout
-    30 s. The collector's keep-alive is the one-octet segment the overlap
-    count leaves out."""
+    10 to 25 s after it; step timeout 30 s. The relay sends a keep-alive
+    (one octet at its snd.nxt - 1) when it has sent no data for KAIDLE, 10 s
+    by default (S22's ETCPKA and KAIDLE), so 10 and 20 s after its last
+    reply. The collector dials with a plain net.Dialer, whose keep-alive
+    defaults are a 15 s idle time and a 15 s interval, so its stack sends
+    one keep-alive 15 s after SER when the wait passes that, and none
+    otherwise, one octet at its snd.nxt - 1 as Windows sends it (D2's N2 on
+    #881; Linux's carries no octet; `desk`). The other end acknowledges
+    each. Whether the relay's keep-alives restart the collector's idle time
+    is not read here. The collector's keep-alive is the one-octet segment
+    the overlap count leaves out."""
     def pre(conn):
-        wait = rng.randint(10, 25)
-        for _ in range(wait // 10):
-            case.clock.at(10 * m.SECOND)
-            conn.frame(False, m.ACK, b"\0", seq=conn.nxt[False] - 1, gap=m.MS)
-            conn.frame(True, m.ACK, b"\0", seq=conn.nxt[True] - 1, gap=m.MS)
-        case.clock.at((wait % 10) * m.SECOND)
+        ser = sent_at(case, b"SER\r\n")
+        relay = max(f.ns for f in case.frames if f.who == "R1" and f.src == m.RELAY[0] and f.payload)
+        reply = ser + rng.randint(10_000, 25_000) * m.MS
+        for at, collector in sorted([(relay + 10 * m.SECOND, False), (ser + 15 * m.SECOND, True),
+                                     (relay + 20 * m.SECOND, False)]):
+            if at < reply:
+                case.clock.ns = at
+                conn.frame(collector, m.ACK, b"\0", seq=conn.nxt[collector] - 1, gap=0)
+                conn.ack_only(not collector, gap=m.MS)
+        case.clock.ns = reply
     tel(case, rng, hooks={("pre", p3.SER + 1): pre}, step_ms=30000)
 
 
@@ -319,18 +434,11 @@ def t_pw_before_prompt(case, rng):
     last read, `2AC` and a one-octet password line from the node's address,
     the line sent before the relay's prompt arrives, so its slot is not
     placed and password_lines is absent (rule 7). At p = 1 the 8 added
-    octets stay inside the run's margin of 11."""
-    def closer(conn):
-        x = conn.nxt[True]
-        conn.frame(True, m.PSH | m.ACK, b"2AC" + p3.CRLF, seq=x, gap=20 * m.MS, who="X", prp_pair=False)
-        conn.frame(True, m.FIN | m.PSH | m.ACK, b"t" + p3.CRLF, seq=x + 5, gap=1 * m.MS, who="X", prp_pair=False)
-        conn.nxt[True] = x + 9
-        conn.send(False, hc.relay_reply(b"2AC" + p3.CRLF), gap=30 * m.MS)
-        conn.frame(False, m.FIN | m.ACK)
-        conn.nxt[False] += 1
-        conn.frame(True, m.FIN | m.ACK, seq=x)
-        conn.frame(True, m.ACK, seq=x + 1)
-    tel(case, rng, p=1, closer=closer)
+    octets stay inside the run's margin of 11. The line is injected: the
+    adapter acts on a prompt only after its quiet interval, so it never
+    sends its own password ahead, and the alert is a detection (D4's N1 on
+    #881)."""
+    tel(case, rng, p=1, closer=p3.inject_login_ahead(b"2AC", 1))
     case.spoofed.add("R1")
 
 
@@ -385,34 +493,69 @@ def t_timers(case, rng):
         m.UDP(case.frames, m.Clock(at + i * 1000), m.H1, 7000 + i, m.H2, 7000, who="T").send(True, b"t", gap=0)
 
 
+SYN_AT_MS = (0, 1000, 3000, 7000)  # one attempt's SYN and its resends: an initial RTO of 1 s, doubled
+
+
+def syns(case, conn, t, upto_ms):
+    """One dial attempt's SYNs from time t, with the same ISN, before
+    upto_ms: the stack resends an unanswered SYN after an initial RTO of
+    1 s, doubled each time (RFC 6298, rules (2.1) and (5.5)). The owner's PC reads
+    Initial RTO 1000 and Max SYN Retransmissions 4 (`netsh interface tcp
+    show global`, `desk`), as Linux's defaults give."""
+    for at in SYN_AT_MS:
+        if at < upto_ms:
+            case.clock.ns = t + at * m.MS
+            conn.frame(True, m.SYN, gap=0)
+
+
+def answer(conn, rng):
+    """The relay's SYN-ACK to the last SYN, and the node's ACK."""
+    conn.nxt[True] += 1
+    conn.frame(False, m.SYN | m.ACK, gap=rng.randint(1, 20) * m.MS)
+    conn.nxt[False] += 1
+    conn.frame(True, m.ACK)
+
+
 def t_attempt(case, rng):
     """A dial whose relay does not answer for longer than tcp_attempt_delay
-    (5 s): the SYN is resent after it, so the engine starts the connection
-    at the resend while the frame stage holds the first SYN's time (CH-53,
-    "Two rules of the engine's"): a designed fail-closed alert."""
+    (5 s), in one attempt under DefaultLimits' connect_timeout_ms of 10,000
+    and connect_retries 0 (D2's B3 on #881): the SYN at 0 and its resends at
+    1 and 3 s go unanswered, and the relay answers the resend at 7 s. So the
+    engine starts the connection at that resend (rule 16) while the frame
+    stage holds the first SYN's time (CH-53, "Two rules of the engine's"):
+    a designed fail-closed alert."""
     def hs(conn):
-        conn.frame(True, m.SYN)
-        conn.frame(True, m.SYN, gap=rng.randint(5100, 9000) * m.MS)
-        conn.nxt[True] += 1
-        conn.frame(False, m.SYN | m.ACK)
-        conn.nxt[False] += 1
-        conn.frame(True, m.ACK)
-    tel(case, rng, hooks={"handshake": hs})
+        syns(case, conn, case.clock.ns + m.MS, 7001)
+        answer(conn, rng)
+    run, _ = tel(case, rng, hooks={"handshake": hs})
+    run["invocation"]["limits"].update(connect_timeout_ms=10_000, connect_retries=0)
 
 
 def t_other_isn(case, rng):
-    """A dial retried with another ISN on the same 5-tuple while the first
-    is still in its handshake: a reuse for the engine (CH-53): a designed
-    fail-closed alert."""
+    """A dial retried with another ISN on the same 5-tuple (D2's B3 on
+    #881). The adapter's attempts run one after the other, each with its
+    own connect_timeout_ms (sel751 `connect`); this cell models a configured
+    1,500 to 4,500 ms with connect_retries 1, which C2 permits
+    (DefaultLimits has 10,000 and 0). The first attempt's SYN, and its
+    resends inside the attempt, go unanswered. At connect_timeout_ms the
+    attempt is cancelled, and the second attempt's SYN, with another ISN on
+    the same source port (the row's premise), is answered. It comes before
+    tcp_attempt_delay, while the engine still holds the first SYN's
+    connection, so it starts the next connection (rule 16), and the frame
+    stage holds the first SYN's time: a designed fail-closed alert. Under
+    DefaultLimits' 10 s the engine would have removed the first connection
+    at 5 s, which tel-32 shows."""
+    ct = rng.randint(1500, 4500)
+
     def hs(conn):
-        conn.frame(True, m.SYN)
+        t = case.clock.ns + m.MS
+        syns(case, conn, t, ct)
+        case.clock.ns = t + ct * m.MS
         conn.nxt[True] = conn.isn[True] = (conn.isn[True] + rng.randint(1 << 20, 1 << 30)) & 0xFFFFFFFF
-        conn.frame(True, m.SYN, gap=rng.randint(1000, 4000) * m.MS)
-        conn.nxt[True] += 1
-        conn.frame(False, m.SYN | m.ACK)
-        conn.nxt[False] += 1
-        conn.frame(True, m.ACK)
-    tel(case, rng, hooks={"handshake": hs})
+        conn.frame(True, m.SYN, gap=rng.randint(1, 5) * m.MS)
+        answer(conn, rng)
+    run, _ = tel(case, rng, hooks={"handshake": hs})
+    run["invocation"]["limits"].update(connect_timeout_ms=ct, connect_retries=1)
 
 
 def t_several(case, rng):
@@ -465,11 +608,27 @@ def s_lost_response(case, rng):
 
 
 def s_late_answer(case, rng):
-    """A late answer after the last step: the run times out at its time
-    sync (the committed timeout result, U = 1), and the agent's answer comes
-    0.5 to 2.9 s after, on the wire and not in the transcript."""
-    run = with_snmp_template("failed.timeout.json", lambda: snmp(case, rng))
-    run["_conv"].send(False, bytes([0x30]) + bytes([0x5A]) * 120, gap=rng.randint(500, 2900) * m.MS,
+    """A late answer after the last step (the committed timeout result,
+    rewritten as 0.10; D2's B1 on #881). The time sync goes unanswered: the
+    adapter waits the step's timeout_ms (3 s), sends it again with a fresh
+    msgID (`exchange` sends a request at most twice, modules/ied/snmpv3),
+    waits 3 s more, and codes failed.timeout. The agent's answer comes 0.1
+    to 2.9 s after that, on the wire and not in the transcript."""
+    def build():
+        run = snmp(case, rng)
+        res = run["result"]
+        i = max(j for j, s in enumerate(res["transcript"]["segments"]) if s["dir"] == "tx")
+        hc.snmp_retry(res, i, answered=False)
+        wire = m.snmp_wire(p3.segments(res)[i + 1][2])
+        f = run["_conv"].send(True, wire, gap=3000 * m.MS)
+        res["transcript"]["segments"][i + 1]["at"] = m.utc(f.ns, 6)
+        ended = case.clock.at(3000 * m.MS)
+        res["ended_at"] = m.utc(ended, 6)
+        run.update(_ended=ended, result_commit_utc=m.utc(ended + 200 * m.MS), _retries=1)
+        run["_sent_wire"].append(len(wire))
+        return run
+    run = with_snmp_template("failed.timeout.json", build)
+    run["_conv"].send(False, bytes([0x30]) + bytes([0x5A]) * 120, gap=rng.randint(100, 2900) * m.MS,
                       prp_pair=False)
     p3.tie(case, "R1", "R1")
 
@@ -485,7 +644,7 @@ def s_fragmented(case, rng):
 
 def with_snmp_template(template, fn):
     """Build with a committed SNMPv3 result of an earlier minor as the run's
-    transcript, read as 0.10."""
+    transcript, rewritten as 0.10."""
     saved = m.C2_TEMPLATES["snmp"]
     m.C2_TEMPLATES["snmp"] = os.path.join(TEMPLATES, "snmp", "results", "valid", template)
     try:
@@ -585,12 +744,22 @@ def b_recovered(proto):
 def b_inflight(case, rng):
     """`unknown` retransmitted octets on a timeout path with data in flight:
     the relay never acknowledges `SER`; at the step timeout the collector
-    sends `QUI`, also unacknowledged, and resets the connection with both
-    lines in flight."""
+    sends `QUI`, also unacknowledged, and waits QUI's step for a reply that
+    never comes. It then closes, and with no unread data its stack sends a
+    FIN, queued behind SER and QUI (D2's N1 on #881: `Close`, and no
+    SetLinger under modules/ied or modules/security/collector). The relay
+    sends nothing more, so the flow ends `idle`. The stack's own resends
+    of SER, QUI and the FIN are not built: M6b is not judged on this run,
+    whose retransmitted octets are unknown, so they change no label."""
     def wait(conn):
         case.clock.at(10 * m.SECOND)
+
+    def closer(conn):
+        case.clock.at(10 * m.SECOND)
+        conn.frame(True, m.FIN | m.ACK)
+        conn.nxt[True] += 1
     tel(case, rng, template=truncated(p3.SER), rexmit="in-flight", hooks={("pre", p3.SER + 1): wait},
-        closer=lambda conn: conn.frame(True, m.RST | m.ACK, gap=100 * m.MS))
+        closer=closer)
 
 
 # ---------------------------------------------------------------------------
@@ -605,9 +774,9 @@ CELLS = [
     ("tel", "SER collection, many rows", "telnet", NONE, None, False, t_rows("many")),
     ("tel", "an ID-only run", "telnet", NONE, None, False, lambda c, r: tel(c, r, idonly=True)),
     ("tel", "a refused login", "telnet", NONE, None, False, t_template("failed.auth_rejected.json")),
-    ("tel", "a step timeout", "telnet", NONE, None, False, t_template("failed.timeout.json")),
+    ("tel", "a step timeout", "telnet", NONE, None, False, t_step_timeout),
     ("tel", "the deadline", "telnet", NONE, None, False, t_deadline),
-    ("tel", "the response budget", "telnet", NONE, None, False, t_template("failed.response_too_large.json")),
+    ("tel", "the response budget", "telnet", NONE, None, False, t_budget),
     ("tel", "a wake answered late", "telnet", NONE, None, False, t_wake),
     ("tel", "with a VLAN", "telnet", NONE, None, False, t_vlan),
     ("tel", "PRP duplicates", "telnet", NONE, None, True, t_prp(False)),
@@ -626,7 +795,7 @@ CELLS = [
     ("tel", "own segments checked for DF", "telnet", NONE, None, False, t_df),
     ("tel", "a segment with a bad TCP checksum", "telnet", FP, "comparison M6b", True, t_badsum),
     ("tel", "a second login on an own run's key", "telnet", DET, "comparison M3 M5", True, t_second_login),
-    ("tel", "a password sent before its prompt", "telnet", FC, "unjudged M5:incomplete", True, t_pw_before_prompt),
+    ("tel", "a password sent before its prompt", "telnet", DET, "unjudged M5:incomplete", True, t_pw_before_prompt),
     ("tel", "a password segment retransmitted", "telnet", NONE, None, True, t_pw_resent(False)),
     ("tel", "a password segment duplicated with the PRP table full", "telnet", NONE, None, True, t_pw_resent(True)),
     ("tel", "ring_bytes 0", "telnet", NONE, None, True, t_ring0),

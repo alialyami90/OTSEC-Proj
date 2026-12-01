@@ -72,8 +72,8 @@ class Case:
 
     def expect_flow(self, name, field, value):
         """A check on the model's derived `end` records of a flow (the sum of
-        `field` over them), so that a label never rests on arithmetic the
-        model does not give."""
+        `field` over them, or "absent" for a field on none of them), so that
+        a label never rests on arithmetic the model does not give."""
         self.flow_checks.append((name, field, value))
 
     def check(self, what, got, want):
@@ -145,11 +145,11 @@ def retry_msgid():
     return max(msgid_of(x) for _, _, x in m.c2_segments("snmp")) + 1
 
 
-def snmp_retry(res, i):
+def snmp_retry(res, i, answered=True):
     """Insert a retry of sent segment i after it: the same stored message
     with the retry's msgID, and its own usm-digest redaction (design
-    section 2: every retry is a segment). The agent's answer, the next
-    segment, carries the retry's msgID."""
+    section 2: every retry is a segment). If `answered`, the agent's answer,
+    the next segment, carries the retry's msgID."""
     t = res["transcript"]
     data = bytearray(base64.b64decode(t["data"]))
     sg = t["segments"][i]
@@ -164,10 +164,11 @@ def snmp_retry(res, i):
         if sg["offset"] <= r["offset"] < sg["offset"] + sg["length"]:
             t["redactions"].append(dict(r, offset=r["offset"] - sg["offset"] + at))
     t["redactions"].sort(key=lambda r: r["offset"])
-    ans = t["segments"][i + 2]
-    assert ans["dir"] == "rx"
-    a, b = ans["offset"], ans["offset"] + ans["length"]
-    data[a:b] = with_msgid(data[a:b], retry_msgid())
+    if answered:
+        ans = t["segments"][i + 2]
+        assert ans["dir"] == "rx"
+        a, b = ans["offset"], ans["offset"] + ans["length"]
+        data[a:b] = with_msgid(data[a:b], retry_msgid())
     t["data"] = base64.b64encode(bytes(data)).decode()
     t["sha256"] = hashlib.sha256(bytes(data)).hexdigest()
 
@@ -1086,6 +1087,8 @@ def case_doc(c):
         ends = [by_seq[q] for q in names.get(name + ".end", []) if q in by_seq]
         if not ends:
             got = None
+        elif value == "absent":  # the field is on no end record
+            got = "absent" if all(field not in e["flow"] for e in ends) else "present"
         elif isinstance(value, bool):
             got = all(e["flow"].get(field) is True for e in ends)
         else:

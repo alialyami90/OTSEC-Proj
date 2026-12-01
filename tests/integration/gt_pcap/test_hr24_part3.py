@@ -7,6 +7,7 @@ pass means the rule was read. The own runs are checked for determinism and
 for distinct seeds; their pins are checked by a6-gt-pcap's own-run job.
 """
 
+import datetime
 import json
 import os
 import random
@@ -261,6 +262,68 @@ def test_every_cell_labels_its_runs_before_they_are_built():
     for cid, slug, row, proto, cls, head, rig, fn in own.cells():
         assert cls in (own.NONE, own.FC, own.FP, own.DET), cid
         assert (head is None) == (cls == own.NONE), cid
+
+
+def utc_ns(s):
+    day, frac = s.rstrip("Z").split(".") if "." in s else (s.rstrip("Z"), "")
+    t = datetime.datetime.strptime(day, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    return int(t.timestamp()) * m.SECOND + int((frac + "000000000")[:9])
+
+
+def over_limits(c):
+    """What the adapter could not produce under a run's limits (D2's B1 to
+    B3 on #881; C2 0.10, modules/ied/sel751/run.go and snmpv3): a timeout
+    coded before its step or its deadline ends; a budget code at fewer
+    received octets than the budget; a dial attempt that starts within
+    connect_timeout_ms of the one before, or a SYN past its attempt's; an
+    SNMPv3 timeout without the request's second send, or under its step."""
+    out = []
+    for run in c.runs:
+        lim, res = run["invocation"]["limits"], run["result"]
+        segs, code = res["transcript"]["segments"], (res.get("error") or {}).get("code")
+        st, en = utc_ns(res["started_at"]), utc_ns(res["ended_at"])
+        tx = [s for s in segs if s["dir"] == "tx"]
+        if run["protocol"] == "snmp":
+            if code == "failed.timeout" and (len(tx) < 2 or tx[-1]["length"] != tx[-2]["length"]
+                                             or en - utc_ns(tx[-1]["at"]) < lim["step_timeout_ms"] * m.MS):
+                out.append("an SNMPv3 timeout without its second send, or under its step")
+            continue
+        attempts = []
+        for f in c.frames:
+            if f.who == run["name"] and f.flags == m.SYN:
+                if not attempts or attempts[-1][0] != f.seq:
+                    attempts.append((f.seq, f.cap))
+                elif f.cap - attempts[-1][1] >= lim["connect_timeout_ms"] * m.MS:
+                    out.append("a SYN past its attempt's connect_timeout_ms")
+        if any(b - a < lim["connect_timeout_ms"] * m.MS for (_, a), (_, b) in zip(attempts, attempts[1:])):
+            out.append("a dial attempt within connect_timeout_ms of the one before")
+        if code == "failed.timeout":
+            op, close = [s for s in tx if s["phase"] != "close"][-1], [s for s in tx if s["phase"] == "close"]
+            due = min(utc_ns(op["at"]) + lim["step_timeout_ms"] * m.MS, st + lim["deadline_ms"] * m.MS)
+            if (utc_ns(close[0]["at"]) if close else en) < due:
+                out.append("a timeout coded before its step or deadline ends")
+        got = sum(s["length"] for s in segs if s["dir"] == "rx" and s["phase"] != "close")
+        if (code == "failed.response_too_large") != (got >= lim["max_response_bytes"]):
+            out.append("a budget code that does not match the received octets")
+    return out
+
+
+def own_case(cell, i):
+    cid, slug, row, proto, cls, head, rig, fn = cell
+    seed = own.seed_of(cid, i)
+    rng = random.Random(seed)
+    c = hc.Case(f"{cid}-{seed}", int(seed[:6], 16) % 50_000, row, "6.6", proto, "own", "own", rig)
+    c.ports = iter(rng.sample(range(49152, 65536), 16))
+    fn(c, rng)
+    return c
+
+
+def test_every_own_run_cell_keeps_within_its_limits():
+    bad = {cell[0]: over_limits(own_case(cell, i)) for cell in own.cells() for i in range(3)}
+    assert not {k: v for k, v in bad.items() if v}
+    # control: the committed timeout result at its own short timing, part 3's first tel-06
+    cell = next(c for c in own.cells() if c[0] == "hr24-ownrun-tel-06")
+    assert over_limits(own_case(cell[:7] + (own.t_template("failed.timeout.json"),), 0))
 
 
 def test_a_run_check_fails_when_the_built_contradicts_the_label():
