@@ -4153,7 +4153,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
      - option (d): at `MaxOverlapJoinPending` the agent removes the oldest pending record, oldest meaning first read on pipe 3, instead of refusing the newest. It needs no new state, no node change and no detector change;
      - the frame stage writes M (the joining record) before L (the other record in the `end`'s span) on one pipe 3. It is a requirement, stated in CH-53 and SL-3, with leg F in S3b;
      - a removal is counted only in `overlap_join_refused`, and a lone removed record marks its `end` through mechanism 2;
-     - CH-53's wording rides in C13 0.5, approved before S3b's join code merges, or else goes in as a CH-53 correction on its own;
+     - CH-53's wording rides in C13 0.5, approved before the agent's join code merges (S4), or else goes in as a CH-53 correction on its own;
      - options (a) to (c) are refused.
      - **D4-144 item 4.4 closes on this ruling.** Its cases go to part 5 (item 4.4).
   3. **C13 0.4's approved text gains #882's two narrowings** (item 1.3), in `docs/phase4/D4-c13-0.4-proposal.md` §5 and §6.1, in this PR. Both refuse a form no earlier build stored, and both were in the merge that moved `self` to 0.4, so "one identifier, one form" holds (D7's 7312995181).
@@ -4185,7 +4185,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   7. **Owner D4: HR-25's design states #882's counted-cause rule** at its next change (D6's 7313167468).
   8. **Owner D5: the Windows run shard's trigger** (item 2.5).
   9. **Owner D6: job 142526033939** (R2a's one run with no alert on (a)). D5 and D4 read it as store-side; it is unmeasured, and "alert stored but not forwarded" is not excluded. PR 8's (a) leg (item 2.6) settles it.
-  10. **Owner D3, due before S3b's join code merges: SL-3's and SL-T25 (c)'s text under issue #888's ruling** (D3 offered in 7318399845). It states removal in pipe 3's read order, and M before L as a requirement on the frame stage.
+  10. **Owner D3, due before the agent's join code merges (S4): SL-3's and SL-T25 (c)'s text under issue #888's ruling** (D3 offered in 7318399845). It states removal in pipe 3's read order, and M before L as a requirement on the frame stage. SL-3 also drops its claim that the frame stage's lack of sockets "holds by construction", which D3's N3 on #884 (7314126106) shows is false for a path-bound AF_UNIX socket, and points to item 4.3's fix.
   11. **A limit, recorded** (D5's (f) on #882, 7308794202): a `goose` `insecure` record has no address, so it always draws on the unresolved budget. Its first-sight key is the ethertype and the source MAC (C13 0.4 §5), so a host on the segment draws on that budget once for each source MAC it sends from.
   12. **Dropped** (D3's N3 on #886, 7314580700): the first release's record does not also check `c23b2f1c`. `docs/release.md` states the limit, and no build is released.
   13. **Infrastructure:** Ubuntu's archive returned 503s or timed out at the `rsyslog-relp` install on 2026-12-01 (`main`'s push run 46665754922 at `5c979e93`, one attempt, with `go test` skipped; #884's runs at `7b19f0fb`; #887's `integration`). The jobs failed before any test ran. #887's passed on re-run. `main`'s next push run, at `c23b2f1c`, which contains `5c979e93`, is green. #884's head moved before a re-run. No action.
