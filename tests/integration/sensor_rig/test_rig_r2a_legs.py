@@ -329,7 +329,7 @@ def test_8a_flood(tmp_path, request):
                       "from the mark" if near else ""))
     else:
         verdict = "no case was made"
-    print(f"MEASURED {r.label}: the case ({CASE}): the class at the mark {near[0] if near else None} bytes, within 16 KiB of "
+    case_line = (f"MEASURED {r.label}: the case ({CASE}): the class at the mark {near[0] if near else None} bytes, within 16 KiB of "
           f"its quota in {full_near} of {len(near)} samples in the 30 s from it; the case's function record in the network "
           f"database: {sampler.case and {k: v for k, v in sampler.case.items() if k != 'at'}}, {stored} s after the mark "
           f"({sampler.rows} rows read after the mark, {sampler.unparsed} unparsed; the first observation read: "
@@ -339,8 +339,12 @@ def test_8a_flood(tmp_path, request):
           f"{detector.get('observations_refused_by')}, not judged {detector.get('not_judged')}, lag {detector.get('lag_s')} s; "
           f"the dialled link's class-full count: not read, since on the test-built node its drop counts reach no status "
           f"or health event (tickSensor reports the intake link's); verdict: {verdict}")
+    print(case_line)
     if CASE == "fill":
-        pytest.skip(f"UNKNOWN: D1's B2 (i) on #879, the case at the old timing: a measurement, never a pass: {verdict}")
+        # The skip's reason is what pytest shows of a skipped test, so the
+        # measurement goes in it.
+        pytest.skip(f"UNKNOWN: D1's B2 (i) on #879, the case at the old timing: a measurement, never a pass: {verdict}. "
+                    f"{case_line}")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")
