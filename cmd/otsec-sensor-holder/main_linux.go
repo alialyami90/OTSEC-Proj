@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"otsec.local/otsec/modules/security/sensorconfine"
 	"otsec.local/otsec/modules/telemetry/sensor/holder"
 )
 
@@ -59,11 +58,4 @@ func main() {
 	}
 	afterConfine()
 	os.Exit(h.Run())
-}
-
-// testFlags is the release build's: no test flag, sensorconfine.Confine,
-// and nothing after it. A build with the otsec_sensortest tag replaces it
-// (testbuild_linux.go).
-var testFlags = func(*flag.FlagSet) (func(int, int) error, func()) {
-	return sensorconfine.Confine, func() {}
 }

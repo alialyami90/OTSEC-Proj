@@ -73,6 +73,15 @@ type SensorSeams struct {
 	// retention consumer (retentionStep): a test's network database that
 	// stalls on the retention calls.
 	Retention func(ctx context.Context)
+	// Health, when set, is the configured sensor's health over its
+	// sensorrun.json, started (RunFile.Start) before the node starts: the
+	// node keeps its drop counts and its poison record in it, and holds
+	// there the network database's store alarms and mode changes,
+	// sensor.revocation-applied and time.node-stepped past the platform
+	// ceiling (P4-4-DE PR 6d). Not wired (F-027's gate): PR 8 hands the
+	// node its own; until then only a test sets it, and without it those
+	// events are counted in health_held and not kept.
+	Health *sensorlink.Health
 }
 
 // SensorDriveEvery is how often the manager drives the detector between
@@ -174,6 +183,10 @@ type sensorManager struct {
 	// parse. Nothing in the product sets it until the wiring (F-027's
 	// gate, PR 8 of #809's split); only tests do.
 	slinks map[string]*sensorlink.Link
+	// observing is the seq of the observation a detector step is taking,
+	// 0 between steps: a panic there writes it to the poison record
+	// (section 1.9 item 9; keepPoison).
+	observing atomic.Uint64
 	// sdials are the sensors' dials, by sensor_id (sensordial.go): like
 	// slinks, set only by tests until the wiring. dialCtx is every
 	// dialer's context, which Close cancels before it stops the manager.
@@ -422,6 +435,11 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 		return false
 	}
 	more = r.tickSensor(ctx, false)
+	if h := r.opt.SensorSeams.Health; h != nil {
+		// What waits, written while there is room, and the run file at its
+		// minute, after the drop counts are kept.
+		_ = h.Flush(ctx)
+	}
 	r.askDrive(more)
 	return true
 }
@@ -445,6 +463,7 @@ func (r *Runtime) askDrive(more bool) {
 // close. The manager's goroutine calls it.
 func (r *Runtime) failSensor(p any) {
 	r.sensorFailed.Store(true)
+	kept := r.keepPoison()
 	if m := r.smgr; m != nil && !failKeepsDials {
 		for id := range m.sdials {
 			r.stopDial(id)
@@ -460,9 +479,36 @@ func (r *Runtime) failSensor(p any) {
 	if len(detail) > SensorFailedDetailBytes {
 		detail = detail[:SensorFailedDetailBytes] + "..."
 	}
-	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on: %s",
-		r.sensorID(), detail))
+	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on; %s: %s",
+		r.sensorID(), kept, detail))
 }
+
+// keepPoison writes the seq of the observation whose detector step
+// panicked to the sensor's poison record, so the next start passes it as
+// refused and its step cannot fail the sensor's work at every start
+// (section 1.9 item 9). A panic outside a detector step keeps nothing. A
+// write that fails raises sensor-state-not-durable (sensorlink's persist);
+// the panic then recurs once at the next start and is contained again. It
+// returns what it kept, for sensor-failed's detail (D3's N1 on #859).
+func (r *Runtime) keepPoison() string {
+	seq := r.smgr.observing.Swap(0)
+	h := r.opt.SensorSeams.Health
+	switch {
+	case seq == 0:
+		return "no observation kept in the poison record: the panic was outside a detector step"
+	case h == nil || poisonNotKept:
+		return fmt.Sprintf("observation seq %d not kept in the poison record: the node has no sensor run file; the next start takes it again", seq)
+	}
+	if err := h.KeepPoison(context.Background(), seq); err != nil {
+		return fmt.Sprintf("observation seq %d not kept in the poison record: its write failed (%v); the next start takes it again", seq, err)
+	}
+	return fmt.Sprintf("observation seq %d kept in the poison record; the next start passes it unjudged", seq)
+}
+
+// poisonNotKept is a test seam, false in the node: a panic in a detector
+// step keeps no poison record, so the next start takes the observation
+// again.
+var poisonNotKept bool
 
 // finalStep is the stop's last step, under the stop's context: the final
 // drop counts and the detector's checkpoint, which tickSensor writes at a
@@ -657,7 +703,7 @@ func (r *Runtime) recordMode(ctx context.Context, d *database, mc c5.ModeChange,
 		details["not_recorded"] = strconv.Itoa(m.held)
 	}
 	r.audit(ctx, audit.ActionStoreModeChange, audit.OutcomeInfo, modeReason(mc.To), detail)
-	r.sensorHealthEvent(ctx, c5.HealthModeChanged, details) // under the ceiling (F1)
+	r.heldSensorEvent(ctx, c5.HealthModeChanged, details) // under the ceiling (F1), held past it
 	m.at, m.ever, m.to, m.held = r.opt.Mono(), true, mc.To, 0
 }
 

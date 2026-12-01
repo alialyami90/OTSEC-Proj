@@ -16,8 +16,9 @@ sensor's output:
   with `syn_only: true`, which only a dial that carried nothing may;
 - every labelled `function` is recorded with its code, its objects (unless
   the label holds `?`), its `sa` and `sa_error_from`, and for Modbus its
-  unit. An empty `sa` in the label means the record carries none. It cites
-  the request first;
+  unit. An empty `sa` in the label means `unknown`: absent in a 0.1 record,
+  and `unknown` from 0.2 on (C13 0.3 section 15.2). It cites the request
+  first;
 - every labelled `insecure` use is flagged, with its reason (V-M6's list;
   today the derived Modbus capture's `modbus-tcp`);
 - every observation cites its packets: each cited frame's hash is one of
@@ -28,7 +29,8 @@ sensor's output:
 - nothing is recorded that no label holds: an extra service, flow,
   function or insecure record is listed, and counts against precision.
 
-A missed row is listed by kind, never left out (R6.1). check() returns the
+A record of 0.2 or later without `made_utc` is listed too. A missed row is
+listed by kind, never left out (R6.1). check() returns the
 problems and the counts; V-M6's target is recall and precision of 1 on the
 labelled set. The observations may be channel records or the node's stored
 form. Stdlib only, and it shares no code with any product package.
@@ -89,6 +91,9 @@ def check(rows, observations, moved_port=False):
     bad, used, matched, labelled = [], set(), 0, 0
     obs = [o for o in observations if o.get("type") == "observation"]
     flows = [r for r in rows if r["kind"] == "flow"]
+    for o in obs:  # made_utc is required from 0.2 on (C13 0.2 CH-21)
+        if o.get("schema", "otsec.netobs/0.1") != "otsec.netobs/0.1" and "made_utc" not in o:
+            bad.append(f"a {o['schema']} {o['kind']} record, seq {o.get('seq')}, without made_utc")
 
     for r in rows:
         if r["kind"] == "service":
@@ -157,7 +162,7 @@ def check(rows, observations, moved_port=False):
                     and str(o["function"]["code"]) == r["code"]
                     and (objects is None or sorted(o["function"]["objects"]) == objects)
                     and (unit is None or str(o["function"].get("unit")) == unit)]
-            hit = [i for i in same if i not in used and obs[i]["function"].get("sa", "") == r["sa"]
+            hit = [i for i in same if i not in used and obs[i]["function"].get("sa", "unknown") == (r["sa"] or "unknown")
                    and obs[i]["function"].get("sa_error_from", "") == r["sa_error_from"]]
             if not hit:
                 seen = sorted({obs[i]["function"].get("sa", "unknown") for i in same})

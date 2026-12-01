@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -404,9 +405,18 @@ func readPcap(path string) ([][]byte, error) {
 // frame arrives once, complete and in order by hash, its stripped VLAN tag
 // put back; the holder's counts balance (replayed = passed + drops_holder
 // + frames_overlong + drops_driver, each loss 0); and the holder lives to
-// the end and stops with ExitStop on SIGTERM, not by a kill. Control: a
-// holder that lost the tag would fail the hash on every tagged frame, which
-// the run reports by count (tagged), so a run with none would show it.
+// the end and stops with ExitStop on SIGTERM, not by a kill. A holder that
+// lost the tag fails the hash on every tagged frame, so the leg fails when
+// the captures hold no tagged frame (D6's N5 on #865); the workflow's
+// control runs it over a set with none.
+//
+// One frame is dropped by the kernel before any packet socket sees it, and
+// the leg names it by hash (kernelDropped): it must be ap30-vlan-runt.pcap's
+// frame 2, it must never arrive, and every other frame must arrive once and
+// in order (D1's ruling 7301564247 on #872). Any other frame dropped fails
+// the leg, and a failed leg names the first frame not read in order, by
+// file, frame and hash; the workflow's control names no frame, so the leg
+// fails naming the runt (D6's N2 on #872).
 func TestRigGTPCAP(t *testing.T) {
 	bin := rigBin(t)
 	dir := os.Getenv(rigPcapsEnv)
@@ -428,7 +438,19 @@ func TestRigGTPCAP(t *testing.T) {
 	h, rd := startHolder(t, bin, r, nil)
 	tap := packetSocket(t, r.rigNS, "tap0")
 	var want [][32]byte
-	tagged := 0
+	var where, dropped []string
+	defer func() {
+		if t.Failed() {
+			g, _ := rd.snapshot()
+			for i := range want {
+				if i >= len(g) || sha256.Sum256(g[i].frame) != want[i] {
+					t.Logf("the first frame not read in order: %s, %x", where[i], want[i])
+					break
+				}
+			}
+		}
+	}()
+	tagged, replayed := 0, 0
 	// A batch waits for the reader, so the socket's default buffer never
 	// overflows: 32 frames of at most the pair's MTU fit in it.
 	const batch = 32
@@ -445,13 +467,26 @@ func TestRigGTPCAP(t *testing.T) {
 				tagged++
 			}
 			send(t, tap, f)
-			want = append(want, sha256.Sum256(f))
+			replayed++
+			sum := sha256.Sum256(f)
+			if hex.EncodeToString(sum[:]) == kernelDropped {
+				dropped = append(dropped, fmt.Sprintf("%s frame %d", filepath.Base(p), i+1))
+				continue
+			}
+			want = append(want, sum)
+			where = append(where, fmt.Sprintf("%s frame %d", filepath.Base(p), i+1))
 			if len(want)%batch == 0 {
 				n := len(want)
 				rd.waitFor(t, fmt.Sprintf("frame %d", n), 10*time.Second, func(g []got, _ []pipe1.Record) bool { return len(g) >= n })
 			}
 		}
 		t.Logf("%s: %d frames", filepath.Base(p), len(frames))
+	}
+	if tagged == 0 {
+		t.Fatalf("no VLAN-tagged frame in the captures under %s: the tag would go unchecked", dir)
+	}
+	if kernelDropped != "" && (len(dropped) != 1 || dropped[0] != "ap30-vlan-runt.pcap frame 2") {
+		t.Fatalf("the frame named as dropped by the kernel (%s) was replayed as %v, want once, as ap30-vlan-runt.pcap frame 2", kernelDropped, dropped)
 	}
 	n := uint64(len(want))
 	rd.waitFor(t, "the counters of every frame", 15*time.Second, func(g []got, c []pipe1.Record) bool {
@@ -462,6 +497,9 @@ func TestRigGTPCAP(t *testing.T) {
 		t.Fatalf("%d frames read for %d replayed", len(frames), len(want))
 	}
 	for i, g := range frames {
+		if sum := sha256.Sum256(g.frame); hex.EncodeToString(sum[:]) == kernelDropped {
+			t.Fatalf("frame %d is the one named as dropped by the kernel (%s): it arrived", i+1, kernelDropped)
+		}
 		if sha256.Sum256(g.frame) != want[i] {
 			t.Fatalf("frame %d differs from what was replayed (tag flags %#x)", i+1, g.rec.Flags)
 		}
@@ -477,8 +515,17 @@ func TestRigGTPCAP(t *testing.T) {
 	if rd.err != nil {
 		t.Fatalf("pipe 1 after the stop: %v", rd.err)
 	}
-	t.Logf("%d captures, %d frames (%d tagged), all read in order by hash; counters %+v", len(files), n, tagged, c)
+	t.Logf("%d captures, %d frames replayed (%d tagged); %d read in order by hash; dropped by the kernel before the socket, not read: %s (%v); counters %+v", len(files), replayed, tagged, n, kernelDropped, dropped, c)
 }
+
+// kernelDropped is the SHA-256 of ap30-vlan-runt.pcap's frame 2, a 16-octet
+// 802.1Q frame with no inner EtherType (GT-PCAP's ap30 labels, case 2). The
+// kernel drops it before any packet socket sees it (measured here, on the
+// runner's kernel). By D4's reading of the kernel source (desk),
+// skb_vlan_untag in __netif_receive_skb_core frees any 802.1Q or 802.1ad
+// frame under 20 octets before the packet taps. None of the holder's
+// counters counts it (doc.go, "What the holder cannot see").
+const kernelDropped = "7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
 
 // timed replays count frames of size octets, one every gap, and returns
 // each frame's send time (wall clock, read just before the send).
@@ -497,8 +544,11 @@ func timed(t *testing.T, s, count, size int, gap time.Duration) []int64 {
 }
 
 // checkTimes: each frame read carries the kernel's receive time, within
-// bound after its send time; a holder or reader that stamped frames when
-// they were read from the pipe would be off by the pause.
+// bound after its send time. A holder that stamped frames with its own
+// clock when it read the socket is off by the time it was stopped
+// (TestRigStoppedHolder). The kernel sets the time before the holder
+// reads, so the times cannot show whether the holder waited on pipe 1:
+// drops_holder shows that (D6's N4 on #865).
 func checkTimes(t *testing.T, frames []got, sent []int64, bound time.Duration) {
 	t.Helper()
 	for _, g := range frames {
@@ -513,7 +563,8 @@ func checkTimes(t *testing.T, frames []got, sent []int64, bound time.Duration) {
 // reads nothing for 2.5 s while 200 frames are replayed, one every 10 ms.
 // Every frame then arrives with the kernel's receive time, within 50 ms
 // after its send time, so the pause does not show in the times, and
-// nothing is dropped (1 MiB of pipe holds them).
+// nothing is dropped (1 MiB of pipe holds them). The holder keeps reading
+// here; TestRigStoppedHolder stops the holder itself.
 func TestRigPausedReader(t *testing.T) {
 	bin := rigBin(t)
 	r := newRig(t, 1500)
@@ -536,12 +587,78 @@ func TestRigPausedReader(t *testing.T) {
 	h.stop(t)
 }
 
+// TestRigStoppedHolder is P-4's holder half for the holder's time source
+// (D6's N3 on #865): the holder itself is stopped with SIGSTOP for 2.5 s
+// while 100 frames are replayed, one every 10 ms, then continued. Every
+// frame then carries the kernel's receive time, within 50 ms after its
+// send time, and nothing is dropped. A holder that stamped frames with its
+// own clock would be off by up to the stop; the workflow's control builds
+// one and fails on it.
+func TestRigStoppedHolder(t *testing.T) {
+	bin := rigBin(t)
+	r := newRig(t, 1500)
+	h, rd := startHolder(t, bin, r, nil)
+	tap := packetSocket(t, r.rigNS, "tap0")
+	time.Sleep(300 * time.Millisecond) // the holder confined, its socket bound
+	if err := h.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	stopped := time.Now()
+	sent := timed(t, tap, 100, 200, 10*time.Millisecond)
+	time.Sleep(time.Until(stopped.Add(2500 * time.Millisecond)))
+	if err := h.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	rd.waitFor(t, "100 frames", 10*time.Second, func(g []got, c []pipe1.Record) bool {
+		return len(g) == 100 && last(c).Received == 100
+	})
+	frames, counters := rd.snapshot()
+	checkTimes(t, frames, sent, 50*time.Millisecond)
+	if c := last(counters); c.DropsHolder != 0 || c.DropsDriver != 0 {
+		t.Fatalf("counters %+v", c)
+	}
+	h.stop(t)
+}
+
+// TestRigContinuation (D6's N2 on #865): a 9,000-octet frame, sent after
+// the holder's first counters record so that the holder's shared record
+// buffer holds that record's octets, goes through the continuation path
+// and arrives whole. The workflow's control builds a holder whose Encode
+// leaves a continuation's reserved octets as the buffer holds them, and
+// the leg fails on it with ErrReserved.
+func TestRigContinuation(t *testing.T) {
+	bin := rigBin(t)
+	r := newRig(t, rigMTU)
+	h, rd := startHolder(t, bin, r, nil)
+	rd.waitFor(t, "the first counters record", 5*time.Second, func(_ []got, c []pipe1.Record) bool { return len(c) > 0 })
+	tap := packetSocket(t, r.rigNS, "tap0")
+	f := numbered(0, 9000)
+	for i := 18; i < len(f); i++ {
+		f[i] = byte(i) // so a chunk out of place shows
+	}
+	send(t, tap, f)
+	rd.waitFor(t, "the 9,000-octet frame", 5*time.Second, func(g []got, _ []pipe1.Record) bool { return len(g) == 1 })
+	frames, _ := rd.snapshot()
+	if !bytes.Equal(frames[0].frame, f) {
+		t.Fatalf("the frame arrived as %d octets, not the 9,000 sent", len(frames[0].frame))
+	}
+	if ws := h.stop(t); !ws.Exited() || ws.ExitStatus() != ExitStop {
+		t.Fatalf("the holder ended with %v; stderr %q", ws, h.stderr.String())
+	}
+	<-rd.done
+	if rd.err != nil {
+		t.Fatalf("pipe 1 after the stop: %v", rd.err)
+	}
+}
+
 // TestRigFullPipe is W-5's holder half and W-1's with drops forced in the
 // holder: pipe 1 is one page and the reader reads nothing while 300
-// frames of 1,000 octets are replayed, one every 2 ms. The holder does not
-// wait on the pipe: the frames it passed carry their receive times within
-// 50 ms of their send times, drops_holder rises, and replayed = passed +
-// drops_holder + frames_overlong + drops_driver.
+// frames of 1,000 octets are replayed, one every 2 ms. drops_holder rises,
+// and replayed = passed + drops_holder + frames_overlong + drops_driver. It
+// is drops_holder that shows the holder does not wait on the pipe: a
+// holder that waited would lose nothing and count no drop. The passed
+// frames' times, within 50 ms of their send times, are the kernel's and
+// would hold either way (D6's N4 on #865).
 func TestRigFullPipe(t *testing.T) {
 	bin := rigBin(t)
 	r := newRig(t, 1500)

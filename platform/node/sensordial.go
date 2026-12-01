@@ -248,8 +248,17 @@ func (r *Runtime) startDialer(id string, sd *sensorDial) {
 		defer close(sd.done)
 		defer cancel()
 		_ = d.Run(ctx)
+		if dialEndLate {
+			time.Sleep(5 * time.Second)
+		}
 	}()
 }
+
+// dialEndLate is a test seam, false in the node: a dialer returns 5 s
+// after its Run, as one whose close waited for close_notify's own 5 s
+// write deadline would (TestSensorStopDialledBounded's control of the
+// dialer's own time).
+var dialEndLate bool
 
 // beforeDial is the dialer's BeforeDial: the fork hold, a pin held for a
 // fork in this run refused before anything is spent or written

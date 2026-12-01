@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -25,8 +26,8 @@ var golden = []struct {
 		Record{Kind: KindFrame, Slot: 2, OrigLen: 5, CapLen: 3, TimeNS: 1, Data: unhex("010203")}},
 	{"cont", "02000000" + "e40f0000" + "0200" + "0000" + "0102",
 		Record{Kind: KindCont, Offset: 4068, Data: unhex("0102")}},
-	{"counters", "0302000000000000" + "0500000000000000" + "0100000000000000" + "0200000000000000" + "0000000000000000" + "0001000000000000",
-		Record{Kind: KindCounters, Slot: 2, Received: 5, DropsHolder: 1, FramesOverlong: 2, DropsDriver: 0x100}},
+	{"counters", "0302000000000000" + "0500000000000000" + "0100000000000000" + "0200000000000000" + "0300000000000000" + "0001000000000000",
+		Record{Kind: KindCounters, Slot: 2, Received: 5, DropsHolder: 1, FramesOverlong: 2, FramesOutgoing: 3, DropsDriver: 0x100}},
 }
 
 func unhex(s string) []byte {
@@ -43,10 +44,13 @@ func eq(a, b Record) bool {
 
 // TestGolden: each record encodes to its golden octets and decodes back.
 // Control: a layout change (a field moved or widened) changes the octets.
+// Encode writes into a buffer of 0xFF, as the holder reuses one buffer for
+// its start, counters and continuation records, so a reserved octet Encode
+// does not clear shows (D6's N1 on #865).
 func TestGolden(t *testing.T) {
 	for _, g := range golden {
 		want := unhex(g.hex)
-		buf := make([]byte, MaxRecord)
+		buf := bytes.Repeat([]byte{0xff}, MaxRecord)
 		r := g.rec
 		n, err := r.Encode(buf)
 		if err != nil || !bytes.Equal(buf[:n], want) {
@@ -133,19 +137,32 @@ func TestRefusals(t *testing.T) {
 		{"frame chunk past MaxRecord", set("frame", 24, 0xe5, 0x0f), ErrField}, // 4,069 + 28
 		{"frame pkttype 8", set("frame", 1, 8), ErrField},
 		{"frame unknown flag", set("frame", 2, 7), ErrField},
-		{"frame tpid without vlan", set("frame", 2, FlagTPID), ErrField},
+		{"frame tpid without vlan", set("frame-untagged", 2, FlagTPID), ErrField},
 		{"frame tci without vlan", set("frame-untagged", 12, 1), ErrField},
 		{"frame tpid without its flag", set("frame", 2, FlagVLAN), ErrField},
-		{"frame caplen over MaxCapLen", set("frame", 4, 1, 0, 1, 0, 1, 0, 1, 0), ErrField},
+		{"frame caplen over MaxCapLen", maxFrame(MaxCapLen + 1), ErrField},
+		{"cont chunk past MaxRecord", set("cont", 8, 0xf5, 0x0f), ErrField}, // 4,085 + 12
 		{"cont reserved", set("cont", 1, 1), ErrReserved},
 		{"cont offset below first chunk", set("cont", 4, 0xe3), ErrField},
 		{"cont empty", set("cont", 8, 0, 0)[:ContHeaderLen], ErrField},
 		{"cont past MaxCapLen", set("cont", 4, 0xff, 0xff, 0, 0), ErrField},
+		{"cont offset 0xFFFFFFFF, which wraps", set("cont", 4, 0xff, 0xff, 0xff, 0xff), ErrField},
+		{"cont offset that wraps with its chunk", set("cont", 4, 0xfe, 0xff, 0xff, 0xff), ErrField},
 		{"counters reserved", set("counters", 7, 1), ErrReserved},
 		{"short frame header", g["frame"][:FrameHeaderLen-1], ErrShort},
 		{"short frame data", g["frame"][:len(g["frame"])-1], ErrShort},
 		{"short counters", g["counters"][:CountersLen-1], ErrShort},
 		{"empty", nil, ErrShort},
+	}
+	// Each reserved octet set in turn, one at a time.
+	for name, at := range map[string][]int{"frame": {26, 27}, "cont": {1, 2, 3, 10, 11}, "counters": {2, 3, 4, 5, 6, 7}} {
+		for _, i := range at {
+			cases = append(cases, struct {
+				name string
+				b    []byte
+				want error
+			}{fmt.Sprintf("%s reserved octet %d", name, i), set(name, i, 1), ErrReserved})
+		}
 	}
 	for _, c := range cases {
 		if _, _, err := Decode(c.b); err != c.want {
@@ -176,6 +193,52 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// maxFrame is a frame record with CapLen and OrigLen capLen and a first
+// chunk of MaxFirstChunk octets, so only check's MaxCapLen rule can refuse
+// it.
+func maxFrame(capLen uint32) []byte {
+	b := make([]byte, MaxRecord)
+	b[0] = byte(KindFrame)
+	le.PutUint32(b[4:], capLen)
+	le.PutUint32(b[8:], capLen)
+	le.PutUint16(b[24:], MaxFirstChunk)
+	return b
+}
+
+// TestAcceptedEdges: each bound of check accepts its edge (D6's N1 on
+// #865); TestRefusals holds one past it.
+func TestAcceptedEdges(t *testing.T) {
+	g := map[string][]byte{}
+	for _, x := range golden {
+		g[x.name] = unhex(x.hex)
+	}
+	set := func(name string, at int, v ...byte) []byte {
+		b := bytes.Clone(g[name])
+		copy(b[at:], v)
+		return b
+	}
+	for name, b := range map[string][]byte{
+		"frame CapLen MaxCapLen":       maxFrame(MaxCapLen),
+		"frame PktType 7":              set("frame", 1, 7),
+		"cont ending at MaxCapLen":     set("cont", 4, 0xfe, 0xff, 0, 0), // 65,534 + 2
+		"cont chunk MaxContChunk":      append(set("cont", 8, 0xf4, 0x0f)[:ContHeaderLen], make([]byte, MaxContChunk)...),
+		"counters every value nonzero": g["counters"],
+	} {
+		r, n, err := Decode(b)
+		if err != nil || n != len(b) {
+			t.Errorf("%s: %d, %v", name, n, err)
+			continue
+		}
+		out := make([]byte, MaxRecord)
+		if m, err := r.Encode(out); err != nil || !bytes.Equal(out[:m], b) {
+			t.Errorf("%s: re-encodes as %x, %v", name, out[:m], err)
+		}
+	}
+	if _, err := DecodeStart(set("start", 12, 0, 0, 1, 0)); err != nil {
+		t.Errorf("start MaxCap MaxCapLen: %v", err)
+	}
+}
+
 // TestEncodeRefusesOtherKindsFields: a field of another kind set on a
 // record is refused, so no writer can encode what a reader refuses.
 func TestEncodeRefusesOtherKindsFields(t *testing.T) {
@@ -184,6 +247,8 @@ func TestEncodeRefusesOtherKindsFields(t *testing.T) {
 		{Kind: KindCounters, Slot: 1, TimeNS: 1},
 		{Kind: KindStart, Version: 1, MaxCap: 1, Received: 1},
 		{Kind: KindCont, Offset: MaxFirstChunk, Data: []byte{1}, Slot: 1},
+		{Kind: KindCont, Offset: 0xFFFFFFFF, Data: []byte{1}},
+		{Kind: KindCont, Offset: 0xFFFFFFFF - 1, Data: []byte{1, 2, 3}},
 		{Kind: KindFrame, CapLen: 1, OrigLen: 1, Data: []byte{1}, MaxCap: 1},
 		{Kind: 9},
 	} {

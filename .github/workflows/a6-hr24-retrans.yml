@@ -1,0 +1,84 @@
+# D6 (brief P4-4-HR24-S2): what Windows counts in TCP_INFO_v0's BytesRetrans
+# under loss, which the collector reads as C2 0.10's rexmit_octets
+# (docs/phase4/D4-hr24-design.md section 3.1; docs/phase4/D2-c2-0.10-proposal.md
+# section 1.4). The node subtracts that count from the sensor's overlap count,
+# so a count above what the sensor sees credits an injection (a miss).
+# tests/integration/hr24retrans drops chosen loopback packets with WinDivert
+# and compares BytesRetrans, in five cases (none, middle, tail, repacketized,
+# keepalive), with the overlap count of the same run's capture
+# (hr24-conditions.tsv, rexmit-windows).
+#
+# GitHub-hosted Windows runners only, never the owner's PC (D4-98). Every
+# connection is the test's own, on 127.0.0.1; nothing reaches the runner's
+# network and no device is contacted. WinDivert is fetched from its release at
+# a pinned SHA-256 and loaded only when the hash matches; WINDIVERT_SHA256 is
+# set by D7's pin and inventory step (D4-79, D4-140 exclusions), and until then
+# the job stops before anything is loaded. The two files' Authenticode signers
+# are printed for the record and do not gate. The test itself refuses the
+# driver off a GitHub-hosted runner (D2-13). No secrets, read-only token. It
+# runs by hand and on pull requests that change this file or the test.
+# Evidence class: CI-Windows, simulated.
+name: a6-hr24-retrans
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/a6-hr24-retrans.yml'
+      - 'tests/integration/hr24retrans/**'
+permissions:
+  contents: read
+jobs:
+  bytes-retrans:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WINDIVERT_URL: https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
+      WINDIVERT_SHA256: '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The runner image and the Windows build
+        shell: pwsh
+        run: |
+          "ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          [System.Environment]::OSVersion.VersionString
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+      - name: Fetch WinDivert 2.2.2 and check it against the pin
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'windivert.zip'
+          Invoke-WebRequest -Uri $env:WINDIVERT_URL -OutFile $zip
+          $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "WinDivert-2.2.2-A.zip SHA-256: $got"
+          if ($env:WINDIVERT_SHA256 -eq '') { throw "WINDIVERT_SHA256 is not pinned: D7's pin and inventory step is owed (D4-79); nothing is loaded" }
+          if ($got -ne $env:WINDIVERT_SHA256) { throw "WinDivert's SHA-256 is $got, not the pinned $env:WINDIVERT_SHA256" }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'windivert')
+          Get-ChildItem -Recurse (Join-Path $env:RUNNER_TEMP 'windivert\WinDivert-2.2.2-A\x64') | Format-Table Name, Length
+          # The signer, printed once for docs/release.md section 4.1 and never a
+          # gate: the pin above fixes the bytes (D3's N1 on #850).
+          foreach ($name in 'WinDivert.dll', 'WinDivert64.sys') {
+            try {
+              $sig = Get-AuthenticodeSignature (Join-Path $env:RUNNER_TEMP "windivert\WinDivert-2.2.2-A\x64\$name")
+              "$name Authenticode: Status=$($sig.Status) ($($sig.StatusMessage))"
+              "$name signer: $($sig.SignerCertificate.Subject); thumbprint $($sig.SignerCertificate.Thumbprint)"
+              "$name timestamp signer: $($sig.TimeStamperCertificate.Subject); thumbprint $($sig.TimeStamperCertificate.Thumbprint)"
+            } catch {
+              "$name Authenticode: not read: $_"
+            }
+          }
+      - name: Measure BytesRetrans under loss
+        shell: pwsh
+        env:
+          OTSEC_HR24_RETRANS_OUT: ${{ runner.temp }}\hr24-retrans.tsv
+        run: |
+          $env:OTSEC_WINDIVERT_DIR = Join-Path $env:RUNNER_TEMP 'windivert\WinDivert-2.2.2-A\x64'
+          go test ./tests/integration/hr24retrans -run 'TestHR24Retrans' -count=1 -v
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hr24-retrans
+          path: ${{ runner.temp }}\hr24-retrans.tsv
+          if-no-files-found: warn

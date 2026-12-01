@@ -14,6 +14,25 @@ namespace's own.
     tap0 ========== mon0                             lo: the slice
     tap1 ========== mon1   lnk0 198.51.100.2 ====== lnk1 198.51.100.1
 
+The link's faults (item 2) are on the link alone, at both of its ends:
+`cut()` takes the sensor's end down, so the node's end loses its carrier;
+`stall(s)` holds every packet s seconds each way with netem's delay, the
+link up and nothing lost; `drop()` drops every packet each way with
+netem's loss; `clear()` ends any of them. netem sits in the queueing layer
+at each end's egress, so a packet it drops never reaches that end's
+packet taps either. Its queue is set to hold 100,000 packets, not its
+default 1,000, so a stall under load delays traffic and drops none (D5's
+N1 on #851). `fault_counts()` reads netem's own counts at both ends while
+a fault is on, so a leg can show that its traffic met the fault (D5's
+N4).
+
+Each end holds a permanent neighbour entry for the other, as a WAN path's
+next hop is not re-resolved when the path fails. A fresh dial across a
+fault then ends at the dialer's own bound, as the node's dial would on a
+cut or a black hole, and not on the kernel's failed ARP, EHOSTUNREACH
+after about 3 s (D5's B1 on #851). `forget_neighbours()` takes the
+entries away, for the control that shows the difference.
+
 The node's namespace has no route but the link's, so nothing it sends can
 reach the runner's network. IPv6 is off on the link, so the link carries
 only what the two ends send over IPv4. Forwarding is off in every
@@ -24,14 +43,16 @@ Linux and root only. Stdlib only. Used by no product code.
 """
 
 import os
+import re
 import subprocess
 import time
 
-from rig_netns import in_ns, sh, sysctl
+from rig_netns import in_ns, need, sh, sysctl
 
 LINK_SENSOR, LINK_NODE = "lnk0", "lnk1"
 SENSOR_ADDR, NODE_ADDR = "198.51.100.2", "198.51.100.1"  # TEST-NET-2
 PREFIX = 24
+NETEM_LIMIT = 100000  # packets netem holds; its default is 1000
 
 
 class NodeNamespace:
@@ -65,11 +86,82 @@ class NodeNamespace:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"{LINK_NODE} never came up")
             time.sleep(0.02)
+        self.permanent_neighbours()
         return self
+
+    def _neighbours(self):
+        """(namespace, device, the other end's address, the other end's MAC)
+        for each end."""
+        mac = {dev: sh("ip", "-n", ns, "-o", "link", "show", "dev", dev).split("link/ether ")[1].split()[0]
+               for ns, dev in self.ends()}
+        return ((self.rig.sensor_ns, LINK_SENSOR, NODE_ADDR, mac[LINK_NODE]),
+                (self.name, LINK_NODE, SENSOR_ADDR, mac[LINK_SENSOR]))
+
+    def permanent_neighbours(self):
+        """Each end's entry for the other end, permanent: a carrier loss
+        does not flush it, and no fault makes the kernel resolve it."""
+        for ns, dev, addr, mac in self._neighbours():
+            sh("ip", "-n", ns, "neigh", "replace", addr, "lladdr", mac, "nud", "permanent", "dev", dev)
+
+    def forget_neighbours(self):
+        """The control's link: both entries taken away, so the next packet
+        each way waits for ARP."""
+        for ns, dev, addr, _ in self._neighbours():
+            subprocess.run(["ip", "-n", ns, "neigh", "del", addr, "dev", dev], capture_output=True)
 
     def __exit__(self, *exc):
         # The pair goes with the namespace, lnk0 with it.
         subprocess.run(["ip", "netns", "del", self.name], capture_output=True)
+
+    def ends(self):
+        return ((self.rig.sensor_ns, LINK_SENSOR), (self.name, LINK_NODE))
+
+    def cut(self):
+        sh("ip", "-n", self.rig.sensor_ns, "link", "set", LINK_SENSOR, "down")
+
+    def stall(self, seconds, limit=NETEM_LIMIT):
+        for ns, dev in self.ends():
+            need("tc", "-n", ns, "qdisc", "replace", "dev", dev, "root", "netem", "limit", str(limit),
+                 "delay", f"{round(seconds * 1000)}ms")
+
+    def drop(self):
+        for ns, dev in self.ends():
+            need("tc", "-n", ns, "qdisc", "replace", "dev", dev, "root", "netem", "limit", str(NETEM_LIMIT),
+                 "loss", "100%")
+
+    def fault_counts(self):
+        """netem's own counts at each end, {device: {"netem": bool, "sent":
+        packets, "dropped": packets}}, from `tc -s qdisc`: what met the
+        fault since it was put on. Read before clear(), which takes the
+        queue and its counts away. An end with no netem counts nothing."""
+        out = {}
+        for ns, dev in self.ends():
+            m = re.search(r"qdisc netem [^\n]*\n\s*Sent \d+ bytes (\d+) pkt \(dropped (\d+)",
+                          sh("tc", "-n", ns, "-s", "qdisc", "show", "dev", dev))
+            out[dev] = {"netem": bool(m), "sent": int(m.group(1)) if m else 0, "dropped": int(m.group(2)) if m else 0}
+        return out
+
+    def clear(self):
+        for ns, dev in self.ends():
+            subprocess.run(["tc", "-n", ns, "qdisc", "del", "dev", dev, "root"], capture_output=True)
+        sh("ip", "-n", self.rig.sensor_ns, "link", "set", LINK_SENSOR, "up")
+        deadline = time.monotonic() + 5
+        while "LOWER_UP" not in sh("ip", "-n", self.name, "link", "show", LINK_NODE):
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{LINK_NODE} never came back up")
+            time.sleep(0.02)
+        # Taking lnk0 down flushed its entries, the permanent one included
+        # (D5's re-review of #851, 7296160634): put both back.
+        self.permanent_neighbours()
+
+    def neighbour_states(self):
+        """{device: the state of its entry for the other end, or None when
+        it has none}, from `ip neigh show`."""
+        out = {}
+        for ns, dev, addr, _ in self._neighbours():
+            words = sh("ip", "-n", ns, "neigh", "show", addr, "dev", dev).split()
+            out[dev] = words[-1] if words else None
+        return out
 
     def inside(self):
         """A context in which this thread, and every process it starts, is

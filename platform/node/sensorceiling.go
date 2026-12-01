@@ -136,6 +136,36 @@ func (r *Runtime) sensorHealthEvent(ctx context.Context, typ string, details map
 	}
 }
 
+// heldSensorEvent is sensorHealthEvent for an event that is held past the
+// ceiling: the network database's store alarms and mode changes,
+// sensor.revocation-applied and time.node-stepped (section 1.9 item 5;
+// D3's N2 on #676). With the sensor's Health (SensorSeams.Health until PR
+// 8), it is made due in its pool and held there, and in sensorrun.json,
+// until room returns, then written once (sensorlink.Health.Event); without
+// it, sensorHealthEvent writes it or counts it in health_held. Its details
+// gain sensor_id, and merged when several wait as one. An event that names
+// another sensor in its sensor_id, as a revocation of a sensor other than
+// the configured one does, is not the Health's: it goes to
+// sensorHealthEvent with its own sensor_id, so the Health never records it
+// under the configured sensor's ID (D3's B2 and D6's B1 on #859).
+func (r *Runtime) heldSensorEvent(ctx context.Context, typ string, details map[string]string) {
+	h := r.opt.SensorSeams.Health
+	if id, ok := details["sensor_id"]; h == nil || ok && id != r.sensorID() && !otherSensorHeld {
+		r.sensorHealthEvent(ctx, typ, details)
+		return
+	}
+	// nil: written, or held in the run file. An error is the file's write,
+	// which raises sensor-state-not-durable; the event waits in memory and
+	// is written when room returns, or lost at a stop.
+	_ = h.Event(ctx, typ, details)
+}
+
+// otherSensorHeld is a test seam, false in the node: every event goes
+// through the configured sensor's Health, which writes its own sensor_id
+// over the event's, as b1046469 did (TestRevocationOtherSensorKeepsID's
+// control).
+var otherSensorHeld bool
+
 // sensorHealthSink is the forwarder's sensor session's HealthSink: its
 // forward.* reports about the sensor's streams go under the ceiling.
 type sensorHealthSink struct{ rt *Runtime }

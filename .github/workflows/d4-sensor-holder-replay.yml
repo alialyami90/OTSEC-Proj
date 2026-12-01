@@ -6,11 +6,18 @@
 # under its call filter (modules/security/sensorconfine) over a full
 # GT-PCAP replay on a veth pair between two network namespaces. A Go
 # version that makes a call the filter refuses kills the holder, and the
-# job fails. Every go.mod change runs it before it merges (D3's answer 1 on
-# #841; brief P4-4-SB-S2).
+# job fails. The replay runs no garbage collection under the filter: each
+# leg ends inside the runtime's two-minute forced collection, so the calls
+# a collection makes on a Go bump are covered by sensorconfine's
+# TestRuntimeLivesUnderFilter in ci.yml's Linux go job, which calls
+# runtime.GC and debug.FreeOSMemory under the filter (D6's N7 and D3's N1
+# on #865). Every go.mod
+# change runs it before it merges (D3's answer 1 on #841; brief
+# P4-4-SB-S2).
 #
 # GT-PCAP is rebuilt by its own builders and checked against its committed
-# hashes, as a6-gt-pcap.yml does; the PRP-derived set needs the public
+# hashes, as a6-gt-pcap.yml does, and a guard fails if any committed set
+# is not checked (D3's N2 on #865); the PRP-derived set needs the public
 # captures, fetched at their pinned SHA-256s by D4's fetch script. Nothing
 # is uploaded. No secrets, read-only token. Nothing captures a real network:
 # the holder reads mon0, one end of a veth pair the test makes, and every
@@ -61,27 +68,55 @@ jobs:
           g="$RUNNER_TEMP/gt"
           gt=tests/integration/gt_pcap
           pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap"
+          : > "$RUNNER_TEMP/checked"
+          # chk DIR HASHFILE: the set in DIR equals its committed hash file,
+          # and the hash file is recorded as checked for the guard below.
+          chk() {
+            (cd "$1" && sha256sum -c --quiet "$pins/$2")
+            echo "$2" >> "$RUNNER_TEMP/checked"
+          }
           for f in dnp3-read dnp3-write dnp3-select-operate dnp3-malformed dnp3-digitalbond-part1 dnp3-digitalbond-part2 modbus modbus-digitalbond-part1 modbus-digitalbond-part2; do
             python3 "$gt/prp.py" "$RUNNER_TEMP/caps/$f.pcap" "$g/prp"
           done
-          (cd "$g/prp" && sha256sum -c --quiet "$pins/prp-derived.sha256")
+          chk "$g/prp" prp-derived.sha256
           python3 "$gt/dnp3_cases.py" "$g/dnp3"
-          (cd "$g/dnp3" && sha256sum -c --quiet "$pins/dnp3/dnp3.sha256")
+          chk "$g/dnp3" dnp3/dnp3.sha256
           python3 "$gt/prp_pairs.py" "$g/prp-pairs"
-          (cd "$g/prp-pairs" && sha256sum -c --quiet "$pins/prp-pairs/prp-pairs.sha256")
+          chk "$g/prp-pairs" prp-pairs/prp-pairs.sha256
           python3 "$gt/movedport.py" "$RUNNER_TEMP/caps/modbus.pcap" "$g/modbus"
-          (cd "$g/modbus" && sha256sum -c --quiet "$pins/modbus/modbus-moved-port.sha256")
+          chk "$g/modbus" modbus/modbus-moved-port.sha256
           python3 "$gt/resync_cases.py" "$g/resync"
-          (cd "$g/resync" && sha256sum -c --quiet "$pins/resync/resync.sha256")
+          chk "$g/resync" resync/resync.sha256
           python3 "$gt/hr23_cases.py" "$g/hr23"
-          (cd "$g/hr23" && sha256sum -c --quiet "$pins/hr23/hr23.sha256")
+          chk "$g/hr23" hr23/hr23.sha256
           python3 "$gt/fp_set.py" "$g/fp"
-          (cd "$g/fp" && sha256sum -c --quiet "$pins/fp/fp.sha256")
+          chk "$g/fp" fp/fp.sha256
           python3 "$gt/hr24_cases.py" "$g/hr24"
-          (cd "$g/hr24" && sha256sum -c --quiet "$pins/hr24/hr24.sha256")
-          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24; do
+          chk "$g/hr24" hr24/hr24.sha256
+          # P4-4-SB-G1's sets, as a6-gt-pcap.yml's kinds job writes them
+          # (its KINDS list).
+          python3 "$gt/kinds.py" "$g/kinds"
+          for k in telnet ftp http tls snmp modbus secret undecoded ap30 r6-benign r6-pairs; do
+            chk "$g/kinds/$k" "$k/$k.sha256"
+          done
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus kinds/secret kinds/undecoded kinds/ap30 kinds/r6-benign kinds/r6-pairs; do
             echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
           done
+      - name: Guard, every committed GT-PCAP set is checked and replayed
+        run: |
+          set -eu
+          # Fails when a hash file under the fixtures was not checked above,
+          # so a new set cannot go unreplayed. Control: the same comparison
+          # with the last checked set left out must fail.
+          (cd tests/fixtures/network/gt-pcap && find . -name '*.sha256' | sed 's|^\./||' | sort) > "$RUNNER_TEMP/committed"
+          sort "$RUNNER_TEMP/checked" > "$RUNNER_TEMP/checked.sorted"
+          diff -u "$RUNNER_TEMP/committed" "$RUNNER_TEMP/checked.sorted"
+          echo "guard: $(wc -l < "$RUNNER_TEMP/committed") sets committed, all checked"
+          sed '$d' "$RUNNER_TEMP/checked" | sort > "$RUNNER_TEMP/control"
+          if diff -q "$RUNNER_TEMP/committed" "$RUNNER_TEMP/control" > /dev/null; then
+            echo "control: a set left out was not found"; exit 1
+          fi
+          echo "control: a set left out is found"
       - name: Build the holder in its release form, and the tests
         run: |
           set -eu
@@ -92,4 +127,81 @@ jobs:
         run: |
           sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" \
             OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigGTPCAP|TestRigPausedReader|TestRigFullPipe|TestRigOverlongOutgoing|TestRigDriverDrops|TestRigEPIPE|TestCheckPipe)$'
+            -test.run '^(TestRigGTPCAP|TestRigPausedReader|TestRigStoppedHolder|TestRigContinuation|TestRigFullPipe|TestRigOverlongOutgoing|TestRigDriverDrops|TestRigEPIPE|TestCheckPipe)$'
+      - name: Controls, pipe 1's mutants that its unit tests must kill (D6's N1 on #865)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe1/pipe1.go
+          tests='^(TestGolden|TestRefusals|TestAcceptedEdges)$'
+          go test ./modules/telemetry/sensor/internal/pipe1 -run "$tests" -count=1
+          # NAME<TAB>perl substitution on pipe1.go. Each must change the
+          # file, and the tests must then fail.
+          while IFS='	' read -r name expr; do
+            perl -0pi -e "$expr" "$p"
+            if git diff --quiet -- "$p"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./modules/telemetry/sensor/internal/pipe1 -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$p"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E 'pipe1_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$p"
+          done <<'MUTANTS'
+          Encode leaves start octet 11	s/b\[10\], b\[11\] = r\.Slot, 0/b[10] = r.Slot/
+          Encode leaves frame octets 26 and 27	s/b\[26\], b\[27\] = 0, 0/_ = 0/
+          Encode leaves continuation octets 1 to 3	s/byte\(KindCont\), 0, 0, 0/byte(KindCont), b[1], b[2], b[3]/
+          Encode leaves continuation octets 10 and 11	s/b\[10\], b\[11\] = 0, 0/_ = 0/
+          Encode leaves counters octets 2 to 7	s/for i := 2; i < 8; i\+\+/for i := 2; i < 2; i++/
+          Encode drops FramesOutgoing	s/le\.PutUint64\(b\[32:\], r\.FramesOutgoing\)/_ = r.FramesOutgoing/
+          Decode skips frame octet 27	s/if b\[26\] != 0 \|\| b\[27\] != 0/if b[26] != 0/
+          Decode skips continuation octets 10 and 11	s/ \|\| b\[10\] != 0 \|\| b\[11\] != 0//
+          Decode skips counters octet 2	s/range b\[2:8\]/range b[3:8]/
+          check has no MaxCapLen rule on CapLen	s/r\.CapLen == 0 \|\| r\.CapLen > MaxCapLen \|\| /r.CapLen == 0 || /
+          check has no TPID-alone rule	s/ \|\| r\.Flags == FlagTPID//
+          Decode has no MaxRecord bound on a continuation	s/(le\.Uint16\(b\[8:\]\)\)\r?\n\t\tif n > )MaxRecord/${1}1<<20/
+          check refuses CapLen MaxCapLen	s/r\.CapLen > MaxCapLen/r.CapLen >= MaxCapLen/
+          check refuses a continuation ending at MaxCapLen	s/r\.Offset > MaxCapLen-d/r.Offset >= MaxCapLen-d/
+          check refuses MaxCap MaxCapLen	s/r\.MaxCap > MaxCapLen/r.MaxCap >= MaxCapLen/
+          check refuses PktType 7	s/r\.PktType > maxPktType/r.PktType >= maxPktType/
+          MUTANTS
+      - name: Controls, the new rig legs fail on the holders they must catch (D6's N2, N3 and N5 on #865)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe1/pipe1.go
+          hl=modules/telemetry/sensor/holder/holder_linux.go
+          # mutant SRC NAME EXPR: a holder built in release form from SRC
+          # changed by the perl substitution EXPR, at $RUNNER_TEMP/NAME.
+          mutant() {
+            perl -0pi -e "$3" "$1"
+            if git diff --quiet -- "$1"; then echo "$2: the mutation did not apply"; exit 1; fi
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$2" ./cmd/otsec-sensor-holder
+            git checkout -- "$1"
+          }
+          # expect_fail BIN PCAPS TEST MESSAGE: TEST fails with MESSAGE.
+          expect_fail() {
+            if sudo env OTSEC_HOLDER_RIG="$1" OTSEC_HOLDER_PCAPS="$2" OTSEC_HOLDER_RIG_REQUIRED=1 \
+              "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=5m -test.run "^$3\$" > "$RUNNER_TEMP/ctl.log" 2>&1; then
+              cat "$RUNNER_TEMP/ctl.log"; echo "control $3: passed"; exit 1
+            fi
+            grep -F -- "$4" "$RUNNER_TEMP/ctl.log" || { cat "$RUNNER_TEMP/ctl.log"; echo "control $3: failed without \"$4\""; exit 1; }
+            echo "control $3: fails as it must"
+          }
+          # N2: a continuation's reserved octets 1 to 3 left as the shared
+          # buffer holds them (the counters record's slot octet).
+          mutant "$p" holder-stale-cont 's/byte\(KindCont\), 0, 0, 0/byte(KindCont), b[1], b[2], b[3]/'
+          expect_fail "$RUNNER_TEMP/holder-stale-cont" "$RUNNER_TEMP/gt" TestRigContinuation "reserved octet not zero"
+          # N3: TimeNS from the holder's own clock when it reads the socket.
+          mutant "$hl" holder-own-clock 's/TimeNS: uint64\(ts\)/TimeNS: uint64(time.Now().UnixNano()) + 0*uint64(ts)/'
+          expect_fail "$RUNNER_TEMP/holder-own-clock" "$RUNNER_TEMP/gt" TestRigStoppedHolder "from its send time"
+          # N5: the holder as built, over a set with no tagged frame.
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt/dnp3" TestRigGTPCAP "no VLAN-tagged frame"
+          # D1's ruling 7301564247 on #872: the leg with no frame named as
+          # dropped by the kernel. The VLAN runt is then a dropped frame
+          # like any other, and the leg must fail naming its hash (D6's N2).
+          rt=modules/telemetry/sensor/holder/rig_linux_test.go
+          perl -0pi -e 's/const kernelDropped = "[0-9a-f]{64}"/const kernelDropped = ""/' "$rt"
+          if git diff --quiet -- "$rt"; then echo "kernelDropped: the mutation did not apply"; exit 1; fi
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder-none-named.test" ./modules/telemetry/sensor/holder
+          git checkout -- "$rt"
+          cp "$RUNNER_TEMP/holder.test" "$RUNNER_TEMP/holder.test.orig"
+          cp "$RUNNER_TEMP/holder-none-named.test" "$RUNNER_TEMP/holder.test"
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "ap30-vlan-runt.pcap frame 2, 7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
+          mv "$RUNNER_TEMP/holder.test.orig" "$RUNNER_TEMP/holder.test"

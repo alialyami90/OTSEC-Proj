@@ -117,6 +117,15 @@ type Health struct {
 	refusedHeldAt time.Time
 	// runCopy is the run's second copy (runFileSensor.Run; SL-31).
 	runCopy *runCopy
+	// drops are the node's drop counts by class, and poison the
+	// observation seqs whose detector step panicked (runFileSensor.Drops
+	// and Poison; P4-4-DE PR 6d).
+	drops  map[string]HeldDrops
+	poison []uint64
+	// wroteHeld: a pool event the run file holds, or held, was written,
+	// so the file is written at once, and a restart does not write it again
+	// from the file (section 1.9 item 5).
+	wroteHeld bool
 	// Status.
 	possiblyLost []string
 	runFile      string
@@ -382,6 +391,14 @@ func (h *Health) writeGaps(ctx context.Context, now time.Duration, o Owed, gaps 
 			}
 			d["merged"] = strconv.Itoa(len(batch))
 		}
+		if lostOpenFirst {
+			o := maps.Clone(d)
+			o["state"] = "open" // the control: the first text's two records
+			delete(o, "to_utc")
+			if err := h.cfg.Sink.WriteHealth(ctx, EventCoverageGap, o); err != nil {
+				return err
+			}
+		}
 		if err := h.cfg.Sink.WriteHealth(ctx, EventCoverageGap, d); err != nil {
 			return err
 		}
@@ -406,7 +423,7 @@ func (h *Health) writeGap(ctx context.Context, d map[string]string) error {
 	if gapOneBudget {
 		budget = &h.lost
 	}
-	if budget.room(now, GapOtherPerHour) == 0 {
+	if budget.room(now, GapOtherPerHour) == 0 || gapInPool && !h.pool.fits(EventCoverageGap, now) {
 		return ErrHealthHeld
 	}
 	d = maps.Clone(d)
@@ -415,8 +432,19 @@ func (h *Health) writeGap(ctx context.Context, d map[string]string) error {
 		return err
 	}
 	*budget = append(*budget, now)
+	if gapInPool {
+		h.pool.spend(EventCoverageGap, now)
+	}
 	return nil
 }
+
+// Test seams, each false in the node (section 1.9 item 5's named
+// controls): gapInPool writes a gap of a cause other than lost only while
+// the pool has room, and spends it, as one shared pool would
+// (TestCoverageGapNotBehindPool); lostOpenFirst writes a lost gap as an
+// open record and then a closed one, as the first text did
+// (TestGapLostWrittenOnce).
+var gapInPool, lostOpenFirst bool
 
 func earlierUTC(a, b string) string {
 	if parseUTC(b).Before(parseUTC(a)) {
@@ -448,8 +476,16 @@ func (h *Health) emit(ctx context.Context, e *HeldEvent) error {
 		h.note(runLossKey(e.Key))
 	}
 	h.dirty = true // the file's next write removes what the event carried
+	if (e.waited || e.fromFile) && !heldWrittenLate {
+		h.wroteHeld = true // and that write is at once
+	}
 	return nil
 }
+
+// heldWrittenLate is a test seam, false in the node: a held event written
+// leaves the run file to its minute, as before P4-4-DE PR 6d, so a restart
+// inside it writes the event again from the file.
+var heldWrittenLate bool
 
 // Event makes a pool event due: a node-only event (CH-45's list), held as
 // its facts until it is written. nil means the event is written, or waits
@@ -612,7 +648,7 @@ func (h *Health) persist(ctx context.Context, now bool) error {
 		return nil
 	}
 	at := h.cfg.Monotonic()
-	if !now && h.fileWritten && at-h.fileAt < time.Minute {
+	if !now && !h.wroteHeld && h.fileWritten && at-h.fileAt < time.Minute {
 		return nil
 	}
 	f.put(h.cfg.SensorID, h.entry())
@@ -624,9 +660,69 @@ func (h *Health) persist(ctx context.Context, now bool) error {
 		return err
 	}
 	h.fileErr = nil
-	h.fileAt, h.fileWritten, h.dirty = at, true, false
+	h.fileAt, h.fileWritten, h.dirty, h.wroteHeld = at, true, false, false
 	h.fileRun, h.fileTotals = h.run, h.totals
 	return nil
+}
+
+// KeepDrops keeps class's drop counts d for the run file, written with the
+// file's next write: Flush's, at most once a minute when they changed
+// (section 1.9 item 5; D5-c5-0.9.md section 4). The node calls it for each
+// class at each of its sensor ticks, then Flush.
+func (h *Health) KeepDrops(class string, d HeldDrops) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if old, ok := h.drops[class]; ok && old.Since == d.Since && maps.Equal(old.Reason, d.Reason) && maps.Equal(old.Asset, d.Asset) {
+		return
+	}
+	if h.drops == nil {
+		h.drops = map[string]HeldDrops{}
+	}
+	h.drops[class] = HeldDrops{Since: d.Since, Reason: maps.Clone(d.Reason), Asset: maps.Clone(d.Asset)}
+	h.dirty = true
+}
+
+// HeldDrops is class's drop counts as the start took them from the run
+// file, and whether it held any. A file that could not be used gives none.
+func (h *Health) HeldDrops(class string) (HeldDrops, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	d, ok := h.drops[class]
+	return HeldDrops{Since: d.Since, Reason: maps.Clone(d.Reason), Asset: maps.Clone(d.Asset)}, ok
+}
+
+// Test seams, each false in the node: dropsPoisonNotKept leaves the drop
+// counts and the poison record out of the run file's entry;
+// dropsLostUnnamed does not name them in status as possibly lost when the
+// file cannot be used.
+var dropsPoisonNotKept, dropsLostUnnamed bool
+
+// MaxPoison bounds the poison record: past it, the oldest seq is dropped,
+// and a panic at it recurs once and is contained again (section 1.9 item 9).
+const MaxPoison = 16
+
+// KeepPoison writes seq to the run file's poison record at once: the
+// observation whose detector step panicked, which the next start passes as
+// refused (section 1.9 item 9). It returns the write's error, which persist
+// raises.
+func (h *Health) KeepPoison(ctx context.Context, seq uint64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !slices.Contains(h.poison, seq) {
+		h.poison = append(h.poison, seq)
+		if len(h.poison) > MaxPoison {
+			h.poison = h.poison[1:]
+		}
+	}
+	h.dirty = true
+	return h.persist(ctx, true)
+}
+
+// Poisoned is the poison record the start took, and any seq kept since.
+func (h *Health) Poisoned() []uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.poison)
 }
 
 // copyBackUnclamped, false in the node, is the control of
@@ -687,6 +783,16 @@ func (h *Health) entry() runFileSensor {
 	if !h.refusedHeldAt.IsZero() {
 		e.RefusedHold = canonUTC(h.refusedHeldAt)
 	}
+	if dropsPoisonNotKept {
+		return e // the control: neither kept
+	}
+	for c, d := range h.drops {
+		if e.Drops == nil {
+			e.Drops = map[string]*HeldDrops{}
+		}
+		e.Drops[c] = &HeldDrops{Since: d.Since, Reason: maps.Clone(d.Reason), Asset: maps.Clone(d.Asset)}
+	}
+	e.Poison = slices.Clone(h.poison)
 	return e
 }
 
@@ -854,6 +960,9 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 			}
 		}
 		h.possiblyLost = append(h.possiblyLost, "held pool events")
+		if !dropsLostUnnamed {
+			h.possiblyLost = append(h.possiblyLost, "intake.drop-counted counts since the last event", "the poison record")
+		}
 		h.transmitted, h.raisedAt, h.dirty = true, now, true
 		h.raise(AlarmTransmitted, fmt.Sprintf("sensor %s: sensorrun.json is %s, so a transmit it held may be lost; standing until an administrator clears it", h.cfg.SensorID, cause))
 	} else if e != nil && e.Transmitted != nil && e.Transmitted.Standing {
@@ -864,9 +973,20 @@ func (h *Health) start(e *runFileSensor, usable, held bool, cause string, cur *C
 	baseRun, baseKey := "", ""
 	if held && e != nil {
 		for _, w := range e.Held {
+			w.fromFile = true
 			h.pool.Due(w)
 			h.dirty = true
 		}
+		for c, d := range e.Drops {
+			if d == nil {
+				continue
+			}
+			if h.drops == nil {
+				h.drops = map[string]HeldDrops{}
+			}
+			h.drops[c] = *d
+		}
+		h.poison = slices.Clone(e.Poison)
 		if e.Capture != nil {
 			baseRun, baseKey = e.Capture.RunID, e.Capture.Key
 			for i, n := range event.CaptureLossCounters {
