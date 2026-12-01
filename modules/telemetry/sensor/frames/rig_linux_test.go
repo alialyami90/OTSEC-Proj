@@ -302,6 +302,10 @@ func readAgent(fifo string) *agentReader {
 	return r
 }
 
+func (r *agentReader) stageW() [pipe3.Words]uint64 { st, _ := r.snapshot(); return st.W }
+
+func (r *agentReader) ifaceW(s uint8) [pipe3.Words]uint64 { _, in := r.snapshot(); return in[s].W }
+
 func (r *agentReader) snapshot() (pipe3.Record, map[uint8]pipe3.Record) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -548,7 +552,9 @@ func TestRigFramesInOrder(t *testing.T) {
 			}
 			want = append(want, sum)
 			if len(want)%batch == 0 {
-				c.eng.waitFor(t, len(want), 10*time.Second)
+				// Pacing only, with slack for frames the stage drops: the
+				// checks after the replay are exact.
+				c.eng.waitFor(t, len(want)-batch, 10*time.Second)
 			}
 		}
 	}
@@ -562,7 +568,7 @@ func TestRigFramesInOrder(t *testing.T) {
 	c.stop(t)
 	got := c.frames(t)
 	if len(got) != len(want) {
-		t.Fatalf("%d frames reached the engine for %d replayed", len(got), len(want))
+		t.Fatalf("%d frames reached the engine for %d replayed; pipe 3: stage %v, slot 1 %v", len(got), len(want), c.agt.stageW(), c.agt.ifaceW(1))
 	}
 	for i := range got {
 		if sha256.Sum256(got[i]) != want[i] {
