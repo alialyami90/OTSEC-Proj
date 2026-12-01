@@ -330,3 +330,30 @@ func TestPRPExpiryBound(t *testing.T) {
 		}
 	}
 }
+
+// TestPRPBehindClockNoEntry: D3's N7 on #884. LAN A's copy at T; both
+// interfaces reach T + 410 ms and a frame expires its entry; LAN B's copy
+// at T + 20 ms is behind the expiry clock but within the window of its
+// partner, whose entry is gone. It is passed and counted in prp_unchecked,
+// and enters nothing. Control: with no a or b interface (the fallback),
+// a frame behind the clock is routine lag, and is entered. Mutant: the
+// count dropped, which passes the copy uncounted.
+func TestPRPBehindClockNoEntry(t *testing.T) {
+	ns := t0.UnixNano()
+	for _, c := range []struct {
+		name             string
+		holds            []bool
+		unchecked, enter uint64
+	}{{"a and b", []bool{true, true}, 1, 0}, {"control: the fallback", []bool{false, false}, 0, 1}} {
+		p := newPRP(400, 16, c.holds)
+		judgeAt(p, 0, ns, rctFrame(1, 1, lanA), "a")
+		p.advance(1, ns+410e6)
+		judgeAt(p, 0, ns+410e6, rctFrame(1, 2, lanA), "a") // expires the entry of 1
+		entered := p.entered
+		pass := judgeAt(p, 1, ns+20e6, rctFrame(1, 1, lanB), "b")
+		if !pass || p.Discards != 0 || p.Unchecked != c.unchecked || p.entered-entered != c.enter {
+			t.Errorf("%s: passed %v, discards %d, unchecked %d (want %d), entered %d (want %d)",
+				c.name, pass, p.Discards, p.Unchecked, c.unchecked, p.entered-entered, c.enter)
+		}
+	}
+}

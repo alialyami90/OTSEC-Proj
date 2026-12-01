@@ -791,6 +791,30 @@ func TestRigDropsDecoderJumbo(t *testing.T) {
 	t.Logf("%d frames of 2,100 octets whole; the 9,000-octet frame counted in drops_decoder", n)
 }
 
+// TestRigJumboWhole: D6's N10 on #884. A frame of 9,000 octets, a record
+// over PIPE_BUF, into an empty pipe 2 that the engine reads reaches the
+// engine whole, with drops_decoder 0. Control: a stage that drops every
+// record over PIPE_BUF (the release-form mutant in
+// d4-sensor-holder-replay.yml) fails it.
+func TestRigJumboWhole(t *testing.T) {
+	r := newFrig(t)
+	c := r.startChain(t, chainOpts{})
+	f := make([]byte, 9000)
+	copy(f, ether(0x20, 0x14, 0x88b5, nil))
+	for i := 14; i < len(f); i++ {
+		f[i] = byte(i)
+	}
+	send(t, c.taps[0], f)
+	c.agt.waitStage(t, "the frame", 10*time.Second, func(st pipe3.Record, _ map[uint8]pipe3.Record) bool { return st.W[pipe3.SPackets] >= 1 })
+	c.stop(t)
+	st, _ := c.agt.snapshot()
+	got := c.frames(t)
+	if st.W[pipe3.SDropsDecoder] != 0 || len(got) != 1 || !bytes.Equal(got[0], f) {
+		t.Fatalf("the 9,000-octet frame into an empty pipe: drops_decoder %d (want 0), %d frames read (want 1, whole)", st.W[pipe3.SDropsDecoder], len(got))
+	}
+	t.Logf("a frame of 9,000 octets reached the engine whole; drops_decoder 0")
+}
+
 // TestRigPause: P-4's frame-stage half (owed by S2's brief). During a
 // timed replay the frame stage is stopped for 2 s, between the two copies
 // of a PRP pair sent 5 ms apart. Each frame's time in the engine's stream

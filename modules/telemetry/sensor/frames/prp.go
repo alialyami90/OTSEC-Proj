@@ -169,8 +169,8 @@ func (p *prp) advance(i int, ns int64) {
 }
 
 // clock is the expiry clock: the lowest progress over the interfaces that
-// hold expiry, or the largest over all when none does.
-func (p *prp) clock() int64 {
+// hold expiry, with held true, or the largest over all when none does.
+func (p *prp) clock() (int64, bool) {
 	var lo, hi int64
 	held := false
 	for i, v := range p.prog {
@@ -182,9 +182,9 @@ func (p *prp) clock() int64 {
 		}
 	}
 	if !held {
-		return hi // no interface is a or b (D2's fallback)
+		return hi, false // no interface is a or b (D2's fallback)
 	}
-	return lo
+	return lo, true
 }
 
 // judge decides one frame (its tags put back), seen at capture time ns on
@@ -207,7 +207,7 @@ func (p *prp) judge(f []byte, ns int64, ifLAN string) bool {
 	if (ifLAN == "a" && r.lan != lanA) || (ifLAN == "b" && r.lan != lanB) {
 		p.WrongLAN++ // handled as any other frame (CH-29)
 	}
-	c := p.clock()
+	c, held := p.clock()
 	p.expire(c)
 	if ns < c-p.window {
 		p.Unchecked++ // its partner's entry may have expired: passed, nothing inserted (D4-145)
@@ -234,6 +234,14 @@ func (p *prp) judge(f []byte, ns int64, ifLAN string) bool {
 		}
 		p.Discards++
 		return false
+	}
+	if held && ns < c {
+		// Behind the expiry clock with no entry: its partner's entry may
+		// have expired, so it is passed unjudged and counted (D3's N7 on
+		// #884). Not with the fallback, where a slower interface is below
+		// the clock in routine lag.
+		p.Unchecked++
+		return true
 	}
 	if len(p.table) >= p.max {
 		p.TableFull++

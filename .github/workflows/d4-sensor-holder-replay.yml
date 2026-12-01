@@ -237,12 +237,12 @@ jobs:
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
           sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$RUNNER_TEMP/otsec-sensor-frames" \
             OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
+            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
       - name: Controls, the frame stage's mutants that its unit tests must kill (S3a)
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
-          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig|TestPRPOutcomes|TestPRPReadOutOfOrder|TestPRPStepBack|TestPRPLateInput|TestPRPOrderBoundHeldHead|TestPRPFlood|TestPRPQuietLAN|TestPRPFallback|TestPRPUncheckedInPipe3|TestPRPExpiryBound)$'
+          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig|TestPRPOutcomes|TestPRPReadOutOfOrder|TestPRPStepBack|TestPRPLateInput|TestPRPOrderBoundHeldHead|TestPRPFlood|TestPRPQuietLAN|TestPRPFallback|TestPRPUncheckedInPipe3|TestPRPExpiryBound|TestPRPBehindClockNoEntry)$'
           go test ./$d -run "$tests" -count=1
           # NAME<TAB>FILE<TAB>perl substitution. Each must change the file,
           # and the tests must then fail.
@@ -267,12 +267,14 @@ jobs:
           wrong LAN not counted	prp.go	s/\t\tp\.WrongLAN\+\+/\t\t_ = 0/
           tag differs not counted	prp.go	s/\t\t\tp\.TagDiffers\+\+/\t\t\t_ = 0/
           RCT size one off	prp.go	s/size == end-hdr/size == end-hdr+1/
-          expiry on the newest time read	prp.go	s/\treturn lo\n/\treturn hi\n/
-          no fallback with no a or b interface	prp.go	s/return hi \/\/ no interface/return lo \/\/ no interface/
+          expiry on the newest time read	prp.go	s/\treturn lo, true\n/\treturn hi, true\n/
+          no fallback with no a or b interface	prp.go	s/return hi, false \/\/ no interface/return lo, false \/\/ no interface/
           a late frame inserted	prp.go	s/\tif ns < c-p\.window \{\n\t\tp\.Unchecked\+\+[^\n]*\n\t\treturn true\n\t\}\n//
           a late frame not counted	prp.go	s/\t\tp\.Unchecked\+\+/\t\t_ = 0/
           delete and reinsert	prp.go	s/(\tk\.seq = r\.seq\n)/$1\tif e := p.table[k]; e != nil \&\& c-e.ns > p.window {\n\t\tdelete(p.table, k)\n\t}\n/
           a copy past the window taken as a duplicate	prp.go	s/ \|\| ns-e\.ns > p\.window \|\| e\.ns-ns > p\.window//
+          behind the clock with no entry not counted	prp.go	s/if held && ns < c \{/if false \&\& held \&\& ns < c {/
+          behind the clock counted in the fallback	prp.go	s/if held && ns < c \{/if (held || !held) \&\& ns < c {/
           progress without the watermark	stage.go	s/\t\t\t\ts\.prp\.advance\(in\.idx, m\)\n//
           prp_unchecked not in pipe 3	stage.go	s/st\.W\[pipe3\.SPRPUnchecked\] = p\.LANsSeen, s\.lastFrameNS, p\.Unchecked/st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, 0/
           no stamp margin	stage.go	s/in\.before\.UnixNano\(\) - StampMargin\.Nanoseconds\(\)/in.before.UnixNano()/
@@ -325,6 +327,9 @@ jobs:
           # reckoning from FIONREAD's octets, as at 4fceb4c6.
           mutant "$rl" frames-pipe-octets 's/if used != 0 \|\| pagesOf\(len\(rec\)\) > e\.pages \{/if pagesOf(len(rec))+pagesOf(used)+1 > e.pages {/'
           expect_fail "$RUNNER_TEMP/frames-pipe-octets" TestRigDropsDecoderJumbo "the 9,000-octet frame into a pipe holding 15 records"
+          # D6's N10 on #884: a stage that drops every record over PIPE_BUF.
+          mutant "$rl" frames-drops-jumbo 's/if used != 0 \|\| pagesOf\(len\(rec\)\) > e\.pages \{/if true || used != 0 || pagesOf(len(rec)) > e.pages {/'
+          expect_fail "$RUNNER_TEMP/frames-drops-jumbo" TestRigJumboWhole "the 9,000-octet frame into an empty pipe"
           # D6's N3 on #884: a clock frame stamped with the clock now.
           mutant "$st" frames-clock-now 's/if t <= 0 \|\| uint64\(t\) <= s\.lastTS \{/if t = s.now().UnixNano(); uint64(t) <= s.lastTS {/'
           expect_fail "$RUNNER_TEMP/frames-clock-now" TestRigClockFrames "before the engine read it"
@@ -338,7 +343,7 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-prp-iface" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
           # D4-145 (D1's ruling on #884): PRP entries that expire on the
           # newest time read, as at 4fceb4c6, lose the pause's pair.
-          mutant "$pr" frames-prp-newest 's/\treturn lo\n/\treturn hi\n/'
+          mutant "$pr" frames-prp-newest 's/\treturn lo, true\n/\treturn hi, true\n/'
           expect_fail "$RUNNER_TEMP/frames-prp-newest" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
           mutant "$pr" frames-prp-full 's/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/'
           expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"

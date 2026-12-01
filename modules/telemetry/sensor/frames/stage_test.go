@@ -492,6 +492,43 @@ func FuzzStageRead(f *testing.F) {
 	q = newP1(1)
 	q.rec(pipe1.Record{Kind: pipe1.KindFrame, Slot: 1, OrigLen: 5000, CapLen: 5000, TimeNS: uint64(ns), Data: payload(pipe1.MaxFirstChunk, 1)})
 	f.Add(append(q.b, cont(pipe1.MaxFirstChunk+1, 1, 1)...), 0)
+	// A seed for each refusal site of stage.go and pipe1.go that the
+	// seeds above do not reach, so the coverage condition does not rest on
+	// what a campaign keeps (D6's R1 on #884). Each is a good stream with
+	// one octet set, or cut.
+	good := newP1(1)
+	fr := good.frame(ns, ether(1, 2, 0x0800, payload(46, 1)))
+	frAt := len(good.b) - len(fr)
+	good.counters()
+	ctAt := len(good.b) - pipe1.CountersLen
+	mod := func(at int, v ...byte) []byte {
+		b := bytes.Clone(good.b)
+		copy(b[at:], v)
+		return b
+	}
+	for _, b := range [][]byte{
+		mod(7, 13),               // DecodeStart: not a pipe 1 stream
+		mod(8, 2),                // the start record's version
+		mod(11, 1),               // its reserved octet
+		mod(12, 0, 0, 0, 0),      // MaxCap 0
+		mod(10, 2),               // the start record of another slot
+		mod(frAt+26, 1),          // a frame's reserved octet
+		mod(frAt+8, 0, 0, 0, 0),  // a frame's CapLen 0
+		mod(frAt+24, 0xff, 0x0f), // a frame past MaxRecord
+		mod(frAt+3, 2),           // a frame of another slot (the Assembler)
+		mod(ctAt+2, 1),           // a counters record's reserved octet
+		mod(ctAt+1, 2),           // a counters record of another slot
+		mod(frAt, 9),             // an unknown kind
+		append(bytes.Clone(good.b[:16]), cont(pipe1.MaxFirstChunk, 1, 1)[:1]...), // end inside a record
+		bytes.Clone(good.b[:5]), // end before the start record
+	} {
+		f.Add(b, 0)
+	}
+	f.Add(append(newP1(1).b, cont(pipe1.MaxFirstChunk, 1, 1)...)[:pipe1.StartLen+3], 0)
+	q = newP1(1)
+	q.rec(pipe1.Record{Kind: pipe1.KindCont, Offset: pipe1.MaxFirstChunk, Data: []byte{1}})
+	q.b[pipe1.StartLen+1] = 1 // a continuation's reserved octet
+	f.Add(q.b, 0)
 	f.Fuzz(func(t *testing.T, b []byte, cut int) {
 		s, e, a, _ := newTestStage(t, Config{ClockTick: SensorTickInterval})
 		if cut < 0 || cut > len(b) {

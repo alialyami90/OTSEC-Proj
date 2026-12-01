@@ -43,7 +43,10 @@
 //     backlog, still finds its pairs, and a quiet LAN's watermark keeps the
 //     table emptying. A frame below the expiry clock less the window, which
 //     only a backward clock step or a breach of the margin's assumption
-//     gives, is passed, enters nothing, and counts in prp_unchecked (pipe
+//     gives, is passed, enters nothing, and counts in prp_unchecked; so
+//     does a frame below the expiry clock itself that finds no entry,
+//     whose partner's entry may have expired (D3's N7 on #884), except
+//     under the fallback, where a slower interface lags routinely (pipe
 //     3's stage record; the heartbeat's field waits for C13 0.5). During a
 //     backward step the expiry clock holds still, so every PRP frame is
 //     unchecked until the clock passes the old times again. A forward step

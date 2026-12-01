@@ -80,33 +80,36 @@ func TestGolden(t *testing.T) {
 }
 
 // TestRefusals: every rule, each with an accepted twin one step away.
-func TestRefusals(t *testing.T) {
-	good := unhex(golden[0].hex)
-	set := func(b []byte, i int, v byte) []byte { c := bytes.Clone(b); c[i] = v; return c }
-	startGood := unhex("4f5453454350330a" + "0100" + "000000000000")
-	for _, c := range []struct {
-		name string
-		b    []byte
-		want error
-	}{
+// refusal is one refused octet string and the error that refuses it.
+type refusal struct {
+	name string
+	b    []byte
+	want error
+}
+
+func set(b []byte, i int, v byte) []byte { c := bytes.Clone(b); c[i] = v; return c }
+
+var startGood = unhex("4f5453454350330a" + "0100" + "000000000000")
+
+// startRefusals are DecodeStart's refusals and recordRefusals Decode's.
+// Both are TestRefusals' cases and FuzzDecode's seeds, so each refusal
+// site is reached by a seed (D6's R1 on #884).
+func startRefusals() []refusal {
+	return []refusal{
 		{"start short", startGood[:StartLen-1], ErrShort},
 		{"start magic", set(startGood, 6, '1'), ErrMagic},
 		{"start version 2", set(startGood, 8, 2), ErrVersion},
 		{"start version 0", set(startGood, 8, 0), ErrVersion},
 		{"start reserved 10", set(startGood, 10, 1), ErrReserved},
 		{"start reserved 15", set(startGood, 15, 1), ErrReserved},
-	} {
-		if err := DecodeStart(c.b); err != c.want {
-			t.Errorf("%s: %v, want %v", c.name, err, c.want)
-		}
 	}
+}
+
+func recordRefusals() []refusal {
+	good := unhex(golden[0].hex)
 	iface := unhex(golden[1].hex)
 	noHolder := unhex(golden[2].hex)
-	for _, c := range []struct {
-		name string
-		b    []byte
-		want error
-	}{
+	return []refusal{
 		{"short", good[:RecordLen-1], ErrShort},
 		{"kind 0", set(good, 0, 0), ErrKind},
 		{"kind 3", set(good, 0, 3), ErrKind},
@@ -116,17 +119,29 @@ func TestRefusals(t *testing.T) {
 		{"stage slot", set(good, 1, 1), ErrField},
 		{"stage flags", set(good, 2, 1), ErrField},
 		{"stage LANsSeen bit 2", set(good, 8+8*SLANsSeen, 4), ErrField},
-		{"stage reserved word 12", set(good, 8+8*stageWords, 1), ErrReserved},
+		{"stage reserved word 13", set(good, 8+8*stageWords, 1), ErrReserved},
 		{"stage reserved word 14", set(good, RecordLen-1, 1), ErrReserved},
 		{"interface flag 2", set(iface, 2, 3), ErrField},
 		{"interface reserved word 7", set(iface, 8+8*interfaceWords, 1), ErrReserved},
 		{"interface Received without the flag", set(noHolder, 8+8*IReceived, 1), ErrField},
 		{"interface DropsDriver without the flag", set(noHolder, 8+8*IDropsDriver, 1), ErrField},
-	} {
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	for _, c := range startRefusals() {
+		if err := DecodeStart(c.b); err != c.want {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+	for _, c := range recordRefusals() {
 		if _, err := Decode(c.b); err != c.want {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
 	}
+	good := unhex(golden[0].hex)
+	iface := unhex(golden[1].hex)
+	noHolder := unhex(golden[2].hex)
 	// The accepted twins: the last used word of each kind, and LANsSeen at
 	// both bits.
 	for name, b := range map[string][]byte{
@@ -269,6 +284,12 @@ func FuzzDecode(f *testing.F) {
 	f.Add(enc(Record{Kind: KindStage, W: [Words]uint64{SLANsSeen: LANA}}, Record{Kind: KindStage, W: [Words]uint64{SLANsSeen: LANB}}))
 	f.Add(enc(Record{Kind: KindInterface, Flags: FlagHolder}, Record{Kind: KindInterface}))
 	f.Add(enc(Record{Kind: KindStage, W: [Words]uint64{SPackets: 5}}, Record{Kind: KindStage, W: [Words]uint64{SPackets: 4}}))
+	for _, c := range startRefusals() {
+		f.Add(c.b)
+	}
+	for _, c := range recordRefusals() {
+		f.Add(append(bytes.Clone(start), c.b...))
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var s Stream
 		if s.Start(b) == nil {
