@@ -528,6 +528,20 @@ These block acceptance of the milestone named. They do not block Phase 0 or Phas
 | B-06 | Test-harness language is undecided pending the toolchain ADR. The recording simulator prototype uses Python 3 and asyncssh 2.24.1 as test-only tooling. A6 recommends A1 permit the verification harness to use a different language from the implementation where that strengthens oracle independence. | Phase 1 harness build | A6, 2026-10-23 | resolved: A1 approved Python with pinned deps for verification tooling under `tests/`, independent of the implementation toolchain; independence rests on the no-import rule (2026-10-23) |
 | B-07 | SEL manual bodies (command tables, example outputs) cannot be read from this environment: the network policy denies `selinc.com` (proxy CONNECT 403, confirmed by A6) and mirrors expose only front matter. Blocks the documented-behaviour simulator layer, `documented-example` fixtures, and every register entry marked "located, not read". | Phase 2 simulator and parser work | A6 and A2, 2026-10-23 | mostly resolved 2026-10-23: the owner supplied SEL manuals and datasheets; A6 built the SEL-751 documented-behaviour profile from manual date code 20260910 (`simulated`). The non-SEL contrast family is dropped (ADR-0006). Still open: the RTAC contrast family per ADR-0006 (manual `5033_IM_20260925.pdf` supplied, not yet read by A6) and comparison of A2's and A6's independent transcriptions |
 
+## Threat-model rows' evidence
+
+### HR-24: a tied Telnet or SNMPv3 session (D6, brief P4-4-HR24-S2)
+
+HR-24 closes only on stage 3's counted run with its control (D4-95, D4-140 item 5). Stage 2 pins the cases and the pass conditions before any stage-3 code exists. Evidence class: `desk` for the labels; the cases are built, never captured. Written from `docs/phase4/D4-hr24-design.md` sections 6.1 to 6.7, C13 0.3 and C2 0.10, on `main` at `4a51c653`.
+
+| Part | Where | State |
+| --- | --- | --- |
+| The pass conditions (design 6.7), with each judgement path's latency bound | `tests/integration/gt_pcap/hr24-conditions.tsv`, pinned by `test_hr24_conditions.py` | Pinned. The latency bounds: 70 s after the later commit on the end-seen path, `flow_idle_s` + 2g + 70 s on the expiry path, 60 s on `no-profile`, and 60 s after a window ends for a summary |
+| The cases as data: C2 0.10 runs, C13 0.3 streams derived from built frames by a stated model, ties, and full expected sets | `tests/integration/gt_pcap/hr24_cases.py` and `hr24_model.py`; labels `tests/fixtures/network/gt-pcap/hr24/hr24-cases.tsv`; ids and cells in that folder's `SOURCE.md` | Section 6.4 items 1 (`sole`, 24 cases) and 6 (`noprof`, 2) pinned in `hr24.sha256`. Items 2 to 5 and 7, and the own runs of section 6.6 at *n* = 12,000, follow in later PRs under the brief |
+| The cases decode under the pinned contracts | `tests/integration/hr24cases`, run by `a6-gt-pcap`'s `hr24` job | Every run under C2 0.10, every stream frame under C13 0.3, and every expected head through CH-51's grammar |
+| The Windows `BytesRetrans` measurement under loss | `a6-hr24-retrans.yml`, on a GitHub-hosted runner only | Owed: a later PR under the brief, after D7's pin and inventory step for its packet-dropping tool and D3's review |
+| Stage 3's counted run, with its control | Stage 3's driver at a named entry point | Owed (stage 3; v2 section 4). HR-24 also rests on HR-23's counted run, C13 0.3's forward-step N-10 leg and SL-T25 (u) |
+
 ## Proposed architecture-critical risks (A6 input to the Phase 0 exit gate)
 
 A1 consolidates the five risks the gate requires. A6 proposes these, ranked by consequence:
