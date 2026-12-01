@@ -56,12 +56,11 @@ func fxHeartbeat03() *Heartbeat {
 	return h
 }
 
-// fxHeartbeat04 is a 0.4 heartbeat: 0.3's, with the two agent counts of
-// CH-58 and CH-62.
+// fxHeartbeat04 is a 0.4 heartbeat: 0.3's, with CH-62's agent count.
 func fxHeartbeat04() *Heartbeat {
 	h := fxHeartbeat03()
 	h.Schema = Identifier04
-	h.Agent.EngineLinesRefused, h.Agent.DNP3ResyncOverflow = ptr(uint64(0)), ptr(uint64(0))
+	h.Agent.DNP3ResyncOverflow = ptr(uint64(0))
 	return h
 }
 

@@ -106,9 +106,9 @@
 // S4. The merge that moves self to 0.4 accepts every 0.4 form; a later key
 // or value takes 0.5 (§1.2):
 //
-//   - CH-58 and CH-62: the heartbeat agent's engine_lines_refused and
-//     dnp3_resync_overflow, required at 0.4, status only and never in
-//     counters.
+//   - CH-62: the heartbeat agent's dnp3_resync_overflow, required at 0.4,
+//     status only and never in counters. CH-58's overlong engine lines are
+//     counted in counters.engine_lines_refused, as since 0.2 (D4-144).
 //   - CH-60: node.would_tie on a stored untied flow start (§4.2's rules).
 //   - CH-61: nine new insecure.reason values, each on its placement, goose
 //     on layer 2 with no ip (InsecureReasons04).

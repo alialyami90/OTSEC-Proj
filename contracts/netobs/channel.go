@@ -151,10 +151,10 @@ type Agent struct {
 	OverlapUnjoined    *uint64 `json:"overlap_unjoined,omitempty"`
 
 	// New in 0.4 and required in a 0.4 heartbeat, status only and never in
-	// Counters (C13 0.4 §8): the engine lines refused as longer than
-	// engine_line_max_bytes (CH-58, CH-34), and the resync rows HR-25's
-	// script held back (CH-62 §6.2). Absent below 0.4, so omitempty.
-	EngineLinesRefused *uint64 `json:"engine_lines_refused,omitempty"`
+	// Counters (C13 0.4 §8): the resync rows HR-25's script held back
+	// (CH-62 §6.2). Absent below 0.4, so omitempty. An overlong engine line
+	// (CH-58) is counted once, in counters.engine_lines_refused (CH-34;
+	// D1's ruling in D4-144).
 	DNP3ResyncOverflow *uint64 `json:"dnp3_resync_overflow,omitempty"`
 }
 
@@ -166,7 +166,7 @@ func (a *Agent) counts04() []struct {
 	return []struct {
 		name string
 		v    *uint64
-	}{{"engine_lines_refused", a.EngineLinesRefused}, {"dnp3_resync_overflow", a.DNP3ResyncOverflow}}
+	}{{"dnp3_resync_overflow", a.DNP3ResyncOverflow}}
 }
 
 // counts03 lists the agent's counts new in 0.3 by their field names.
