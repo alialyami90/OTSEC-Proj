@@ -314,10 +314,11 @@ jobs:
   # and every capture frame by frame, the hashes pin the bytes, and the labels
   # must equal the committed ones. tests/integration/hr24cases then decodes
   # every run under C2 0.10 and every stream frame under C13 0.3, and checks
-  # every expected head against CH-51's grammar. tshark reads every
-  # IPv4, TCP and UDP checksum in the captures as Good. The labels are the
-  # builder's, never tshark's. Only the labels are uploaded; the cases and the
-  # captures are rebuilt here, never committed.
+  # every expected head against CH-51's grammar; it decodes the first run of
+  # every own-run cell the same way. tshark reads every IPv4, TCP and UDP
+  # checksum in the captures as Good. The labels are the builder's, never
+  # tshark's. Only the labels are uploaded; the cases and the captures are
+  # rebuilt here, never committed.
   hr24:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -345,24 +346,69 @@ jobs:
           echo "hr24: $(ls *.pcap | wc -l) captures and $(ls *.json | wc -l) cases, as pinned"
       - name: The labels equal the committed ones
         run: diff -u tests/fixtures/network/gt-pcap/hr24/hr24-cases.tsv "$RUNNER_TEMP/hr24/hr24-cases.tsv"
-      - name: Decode every case under C2 0.10 and C13 0.3
+      - name: Write the first run of every own-run cell (design 6.6)
+        run: python3 tests/integration/gt_pcap/hr24_ownrun.py sample "$RUNNER_TEMP/hr24-own"
+      - name: Decode every case, and the own-run sample, under C2 0.10 and C13 0.3
         env:
           OTSEC_HR24_CASES: ${{ runner.temp }}/hr24
+          OTSEC_HR24_OWNRUN: ${{ runner.temp }}/hr24-own
         run: go test ./tests/integration/hr24cases -run 'TestHR24' -count=1 -v
+      # An IPv6 frame has no IP checksum, so its TCP or UDP checksum alone is
+      # read. Three captures are left out, each for a frame built so on
+      # purpose (SOURCE.md, the overlaps): hr24-ovl-31 and -32 send a segment
+      # as IP fragments, whose first fragment holds no whole TCP segment, and
+      # hr24-ovl-38 holds a segment whose data offset passes the frame.
       - name: tshark reads every checksum as correct
         run: |
           cd "$RUNNER_TEMP/hr24"
+          n=0
           for f in *.pcap; do
+            case "$f" in hr24-ovl-31.pcap|hr24-ovl-32.pcap|hr24-ovl-38.pcap) continue ;; esac
             tshark -r "$f" -o ip.check_checksum:TRUE -o tcp.check_checksum:TRUE -o udp.check_checksum:TRUE \
               -T fields -E separator=, -e frame.number -e ip.checksum.status -e tcp.checksum.status \
-              -e udp.checksum.status > "$RUNNER_TEMP/hr24-sums.csv"
-            awk -F, -v f="$f" '$2 != "1" || ($3 != "1" && $4 != "1") { print f ": packet " $1 ": " $0; bad = 1 }
-              END { exit bad }' "$RUNNER_TEMP/hr24-sums.csv"
+              -e udp.checksum.status -e ipv6.version > "$RUNNER_TEMP/hr24-sums.csv"
+            awk -F, -v f="$f" '($2 != "1" && $5 != "6") || ($3 != "1" && $4 != "1") {
+              print f ": packet " $1 ": " $0; bad = 1 } END { exit bad }' "$RUNNER_TEMP/hr24-sums.csv"
+            n=$((n + 1))
           done
-          echo "hr24: every IPv4, TCP and UDP checksum Good in $(ls *.pcap | wc -l) captures"
+          echo "hr24: every IPv4, TCP and UDP checksum Good in $n captures (3 left out by name)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: gt-pcap-hr24-labels
           path: ${{ runner.temp }}/hr24/hr24-cases.tsv
           if-no-files-found: warn
+
+  # HR-24's own runs (brief P4-4-HR24-S2; design 6.6): every cell of
+  # hr24-ownrun.tsv rebuilt at n = 12,000 seeded runs by hr24_ownrun.py, in
+  # four shards. The generator's files are checked against
+  # hr24-ownrun.sha256, each cell's seed list and runs against its row, and
+  # each run's capture is written and counted. Nothing is uploaded: the runs
+  # are rebuilt here, never committed. Evidence class: simulated.
+  hr24-ownrun:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the generator's files against their pins
+        run: sha256sum -c tests/fixtures/network/gt-pcap/hr24/hr24-ownrun.sha256
+      - name: Rebuild this shard's cells at n = 12,000, writing each run's capture
+        run: >-
+          python3 tests/integration/gt_pcap/hr24_ownrun.py digest --shard ${{ matrix.shard }}/4
+          --pcaps "$RUNNER_TEMP/own" > "$RUNNER_TEMP/own.tsv"
+      - name: Check each cell's seeds and runs against its pins, and count its captures
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          grep -v '^#' tests/fixtures/network/gt-pcap/hr24/hr24-ownrun.tsv | tail -n +2 |
+            awk -F'\t' -v OFS='\t' -v s="$SHARD" '(NR - 1) % 4 == s { print $1, $7, $8, $9 }' > "$RUNNER_TEMP/pins.tsv"
+          diff -u "$RUNNER_TEMP/pins.tsv" "$RUNNER_TEMP/own.tsv"
+          while IFS="$(printf '\t')" read -r id n seeds runs; do
+            count="$(cd "$RUNNER_TEMP/own/$id" && ls *.pcap | wc -l)"
+            echo "$count" | grep -qx "$n"
+            echo "$id: $count runs rebuilt and counted; seeds $seeds and runs $runs as pinned"
+          done < "$RUNNER_TEMP/own.tsv"

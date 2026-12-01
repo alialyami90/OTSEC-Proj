@@ -58,8 +58,11 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    slot, and the client's next line, up to its line end, is a password
    line. password_lines counts those lines, once each however many copies
    carry them, on a joined record without `incomplete`. A prompt the
-   client does not answer adds nothing. The model writes no
-   `slot-not-placed`: no case sends a password before its prompt.
+   client does not answer adds nothing. After the client's `ACC` or
+   `2AC` line, client data that comes before the relay has answered it
+   is a password sent before its prompt: its slot is not placed
+   (`slot-not-placed`, 0.1 section 3.2), and the record carries no
+   password_lines (CH-55, B-i); part 3 added this.
    This rule is a shortcut, not CH-55 itself: it finds the prompt within
    one segment, and takes the client's next data segment as the password
    line, where CH-55 places the slots on the stream after reassembly
@@ -91,13 +94,70 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    command_octets_received octets in its first reply, and an SNMPv3
    message at authPriv is its stored form re-wrapped by D2's formula.
 
-Addresses are TEST-NET-1 and MACs locally administered. Nothing here sends
-a packet or reads session content beyond the bytes this module wrote.
+Rules 10 to 15 were added in part 3 (D6, brief P4-4-HR24-S2). Each applies
+only to a case that states the condition it names, so a case that states
+none is built exactly as under rules 1 to 9.
+
+10. Capture order and the sensor's clock. Each frame has the time it was
+    captured (`cap`) and the time the sensor stamps on it (`ns`). They are
+    equal unless the case states a step of the sensor's clock: a frame
+    captured inside a stated span is stamped `cap` + the step. Frames are
+    taken in capture order; the engine, the frame stage and every record
+    read the stamped time. The node receives each message at the capture
+    time of the frame that made it; the message's own times are stamped.
+11. Sensor runs. A case may state sensor stops at given capture times,
+    each clean or unclean; frames the case marks unseen fill the gap. At a
+    clean stop the engine writes an `end` with cause `sensor-stop` for each
+    connection still open, and the frame stage writes each tracked entry's
+    record (the end of input, CH-53), so they join. At an unclean stop
+    neither writes anything. The next run has a new run_id, its own seq
+    from 1, its own frame numbers, a fresh engine and a fresh frame stage,
+    so a flow still open is a midstream join with no entry (CH-53), and
+    the agent marks its `end` incomplete. The new run opens with a
+    sensor-hello whose prior.previous_end is the stop's.
+12. The frame stage's table. It holds at most MaxOverlapFlows (4,096)
+    entries, half-open ones included, and refuses a new one at the bound,
+    counted in frame_stage.overlap_table_full; it never evicts. Before it
+    refuses, it frees each half-open entry, and each entry whose flow
+    carried no payload, older than MaxConnectTimeoutMS (30 s), with no
+    record (CH-53). Rule 5's build check still fails any frame that meets
+    an entry past a timer.
+13. Frames the engine does not take. A TCP segment whose checksum is bad,
+    and one whose data offset passes the frame, are captured, counted in
+    the heartbeat, and taken by the frame stage, which reads no payload
+    byte: a bad checksum is counted as any segment is; a data offset past
+    the frame marks the entry incomplete (CH-53, a malformed header). The
+    engine drops both before its TCP analyzer (Zeek 9.0.1 at the default
+    ignore_checksums; `desk`), so neither moves a connection, its span,
+    its packet counts or its last time.
+14. IP fragments and header forms. A segment sent as IP fragments is
+    captured as its fragments, the last one carrying the segment's time.
+    The frame stage does not reassemble: a fragment marks every tracked
+    entry between its two addresses incomplete, and its octets are not
+    counted (CH-53, IP fragments). The engine reassembles, and takes the
+    segment whole at its last fragment. IPv4 options, IPv6 extension
+    headers and TCP options change no payload length: each is read from
+    the headers (CH-53).
+15. PRP counts. Inside a span the case states prp_mismatched, LAN B's
+    copies pass the discard as they do while the table is full (design
+    section 4), and are counted in prp_mismatched, not prp_table_full.
+16. The engine's handshake (CH-53, "Two rules of the engine's"; Zeek
+    9.0.1 as C13 0.3 reads it, `desk`). A TCP connection whose responder
+    has sent nothing is removed at the first frame at or after its first
+    frame + tcp_attempt_delay (5 s), and a SYN with another ISN on a
+    connection whose originator has not yet sent an ACK starts the next
+    connection; each such `end` carries the cause `idle`, the C13 cause
+    nearest to a removal by timer.
+
+Addresses are TEST-NET-1 (and, for IPv6, 2001:db8::/32) and MACs locally
+administered. Nothing here sends a packet or reads session content beyond
+the bytes this module wrote.
 """
 
 import base64
 import copy
 import hashlib
+import ipaddress
 import json
 import os
 import struct
@@ -145,9 +205,11 @@ DIGEST = "sha256:" + hashlib.sha256(b"hr24 stage 2 sensor configuration").hexdig
 
 TICK_NS = 10_000_000_000  # C13's SensorTickInterval
 CLOSE_DELAY_NS = 5_000_000_000  # Zeek's tcp_close_delay
+ATTEMPT_NS = 5_000_000_000  # Zeek's tcp_attempt_delay (rule 16)
 SECOND = 1_000_000_000
 MS = 1_000_000
 MAX_CONNECT_NS = 30 * SECOND  # CH-53's MaxConnectTimeoutMS
+LOGIN_LINES = (b"ACC\r\n", b"2AC\r\n")  # rule 7: the lines a prompt answers
 PROMPT = b"Password: ?"  # the SEL-751's password prompt (S22 p. 7.32)
 
 FIN, SYN, RST, PSH, ACK = synth.FIN, synth.SYN, synth.RST, synth.PSH, synth.ACK
@@ -185,23 +247,120 @@ class Frame:
         self.prp_pair = prp_pair
         self.lan = None  # set on PRP copies: "A" or "B"
         self.rct_seq = None
+        self.cap = ns  # rule 10: the capture time; ns is the stamped time
+        # Rules 13 and 14, each off unless a case sets it.
+        self.ip_opts, self.tcp_opts, self.ext6 = b"", b"", ()
+        self.bad_csum = self.bad_doff = False
+        self.frag_split = None  # octet offsets into the IP payload, each a multiple of 8
+        self._bytes = None
 
     def key(self):
         a, b = (self.src, self.sport), (self.dst, self.dport)
         return (self.l4,) + tuple(sorted([a, b])) + (self.vlan,)
 
-    def to_bytes(self):
+    def plain(self):
+        """Built exactly as under rules 1 to 9."""
+        return not (self.ip_opts or self.tcp_opts or self.ext6 or self.bad_csum or self.bad_doff
+                    or self.frag_split or ":" in self.src)
+
+    def engine_takes(self):
+        """Rule 13: the engine drops a bad checksum and a data offset past the frame."""
+        return not (self.bad_csum or self.bad_doff)
+
+    def _l4(self):
         if self.l4 == "tcp":
-            seg = synth.tcp(self.src, self.dst, self.sport, self.dport, self.seq, self.ack, self.flags, self.payload)
-            pkt = synth.ipv4(self.src, self.dst, synth.TCP, seg, self.ident)
-        else:
-            pkt = synth.ipv4(self.src, self.dst, synth.UDP,
-                             synth.udp(self.src, self.dst, self.sport, self.dport, self.payload), self.ident)
-        data = synth.eth(self.dmac, self.smac, synth.ETH_IPV4, pkt, self.vlan)
+            opts = self.tcp_opts + b"\x01" * (-len(self.tcp_opts) % 4)  # NOPs to a 4-octet boundary
+            doff = 15 if self.bad_doff else (20 + len(opts)) // 4
+            hdr = struct.pack("!HHIIBBHHH", self.sport, self.dport, self.seq & 0xFFFFFFFF, self.ack & 0xFFFFFFFF,
+                              doff << 4, self.flags, 8192, 0, 0) + opts
+            c = _l4_checksum(self.src, self.dst, synth.TCP, hdr + self.payload)
+            if self.bad_csum:
+                c ^= 0x5A5A
+            return synth.TCP, hdr[:16] + struct.pack("!H", c) + hdr[18:] + self.payload
+        hdr = struct.pack("!HHHH", self.sport, self.dport, 8 + len(self.payload), 0)
+        c = _l4_checksum(self.src, self.dst, synth.UDP, hdr + self.payload) or 0xFFFF
+        return synth.UDP, hdr[:6] + struct.pack("!H", c) + self.payload
+
+    def _eth(self, pkt, v6):
+        data = synth.eth(self.dmac, self.smac, 0x86DD if v6 else synth.ETH_IPV4, pkt, self.vlan)
         if self.lan is not None:
             data = data.ljust(prp.MIN_BEFORE_RCT, b"\0")
             data += prp.rct(self.rct_seq, prp.LAN_A if self.lan == "A" else prp.LAN_B, data)
         return data
+
+    def physical(self):
+        """The frames the sensor captures for this one (rule 14: a
+        fragmented segment is several), each as bytes."""
+        if not self.frag_split:
+            return [self.to_bytes()]
+        proto, seg = self._l4()
+        v6 = ":" in self.src
+        cuts = [0] + list(self.frag_split) + [len(seg)]
+        out = []
+        for i in range(len(cuts) - 1):
+            a, b = cuts[i], cuts[i + 1]
+            more = i < len(cuts) - 2
+            if v6:
+                fh = struct.pack("!BBHI", proto, 0, (a // 8) << 3 | (1 if more else 0), 0x2400 + self.ident)
+                pkt = _ip6(self.src, self.dst, 44, fh + seg[a:b])
+            else:
+                pkt = _ip4(self.src, self.dst, proto, seg[a:b], self.ident, b"", (0x2000 if more else 0) | (a // 8))
+            out.append(self._eth(pkt, v6))
+        return out
+
+    def to_bytes(self):
+        """The frame's bytes; for a fragmented segment, its last fragment."""
+        if self._bytes is not None:
+            return self._bytes
+        if self.frag_split:
+            self._bytes = self.physical()[-1]
+            return self._bytes
+        if self.plain():
+            if self.l4 == "tcp":
+                seg = synth.tcp(self.src, self.dst, self.sport, self.dport, self.seq, self.ack, self.flags,
+                                self.payload)
+                pkt = synth.ipv4(self.src, self.dst, synth.TCP, seg, self.ident)
+            else:
+                pkt = synth.ipv4(self.src, self.dst, synth.UDP,
+                                 synth.udp(self.src, self.dst, self.sport, self.dport, self.payload), self.ident)
+            self._bytes = self._eth(pkt, False)
+            return self._bytes
+        proto, seg = self._l4()
+        if ":" in self.src:
+            chain = list(self.ext6)
+            body = b"".join(struct.pack("!BB", chain[i + 1] if i + 1 < len(chain) else proto, 0) +
+                            b"\x01\x04\x00\x00\x00\x00" for i in range(len(chain)))  # PadN, 8 octets each
+            pkt = _ip6(self.src, self.dst, chain[0] if chain else proto, body + seg)
+            self._bytes = self._eth(pkt, True)
+        else:
+            self._bytes = self._eth(_ip4(self.src, self.dst, proto, seg, self.ident, self.ip_opts, 0x4000), False)
+        return self._bytes
+
+
+def _packed(addr):
+    return ipaddress.ip_address(addr).packed
+
+
+def _l4_checksum(src, dst, proto, seg):
+    if ":" in src:
+        pseudo = _packed(src) + _packed(dst) + struct.pack("!I3xB", len(seg), proto)
+    else:
+        pseudo = _packed(src) + _packed(dst) + struct.pack("!BBH", 0, proto, len(seg))
+    return synth.checksum(pseudo + seg)
+
+
+def _ip4(src, dst, proto, payload, ident, opts, flags_off):
+    """IPv4 with options (padded with end-of-list to 4 octets) and the
+    flags and fragment offset given; DF unless a fragment."""
+    opts = opts + b"\x00" * (-len(opts) % 4)
+    ihl = 5 + len(opts) // 4
+    hdr = struct.pack("!BBHHHBBH4s4s", 0x40 | ihl, 0, 4 * ihl + len(payload), ident & 0xFFFF, flags_off, 64, proto,
+                      0, _packed(src), _packed(dst)) + opts
+    return hdr[:10] + struct.pack("!H", synth.checksum(hdr)) + hdr[12:] + payload
+
+
+def _ip6(src, dst, nh, payload):
+    return struct.pack("!IHBB", 0x60000000, len(payload), nh, 64) + _packed(src) + _packed(dst) + payload
 
 
 def prp_double(frames, skew_ns=prp.SKEW_NS):
@@ -216,21 +375,22 @@ def prp_double(frames, skew_ns=prp.SKEW_NS):
         seqs[f.smac] = (s + 1) & 0xFFFF
         for lan, dt in (("A", 0), ("B", skew_ns)):
             c = copy.copy(f)
-            c.lan, c.rct_seq, c.ns = lan, s, f.ns + dt
+            c.lan, c.rct_seq, c.ns, c.cap, c._bytes = lan, s, f.ns + dt, f.cap + dt, None
             out.append(c)
     return out
 
 
-def discard(frames, full_spans):
-    """The PRP discard stage (rule 2): LAN B's copy is dropped unless its
-    time falls in a span where the case states the table full. Returns the
-    passed frames and the counts (discarded, passed while full)."""
+def discard(frames, full_spans, mismatched_spans=()):
+    """The PRP discard stage (rules 2 and 15): LAN B's copy is dropped
+    unless its time falls in a span where the case states the table full
+    or PRP mismatched. Returns the passed frames and the counts (discarded,
+    passed while full)."""
     out, dropped, full = [], 0, 0
     for f in frames:
         if f.lan == "B":
             if any(a <= f.ns < b for a, b in full_spans):
                 full += 1
-            else:
+            elif not any(a <= f.ns < b for a, b in mismatched_spans):
                 dropped += 1
                 continue
         out.append(f)
@@ -470,6 +630,7 @@ class Conn:
         self.isn = first.seq if self.syn else None
         self.fin = {}
         self.closed_by = set()  # the ends that sent a FIN or an RST (rule 8)
+        self.responded = self.acked = False  # rule 16: the responder has sent; the originator has ACKed
         self.last_ns = first.ns
         self.closed_ns = None
         self.end_reason = None
@@ -537,10 +698,38 @@ class FrameStage:
     (rule 5), with CH-55's password lines (rule 7). Records are
     (key, start_ns, overlap, password_lines, incomplete)."""
 
-    def __init__(self, node_ips, endpoints, idle_ns=60 * SECOND):
+    def __init__(self, node_ips, endpoints, idle_ns=60 * SECOND, max_flows=4096):
         self.node_ips, self.endpoints = set(node_ips), set(endpoints)
         self.entries, self.records = {}, []
         self.idle_ns = idle_ns
+        self.max_flows = max_flows
+        self.refused = []  # rule 12: the capture time of each refusal
+        self.now = None  # the capture time of the frame in hand, which each record carries
+
+    def _admit(self, f):
+        """Rule 12: room for a new entry, after freeing the entries whose flow
+        carried no payload for MaxConnectTimeoutMS; False at the bound."""
+        if len(self.entries) < self.max_flows:
+            return True
+        for k in [k for k, e in self.entries.items() if not e["payload"] and f.ns - e["made"] >= MAX_CONNECT_NS]:
+            del self.entries[k]
+        if len(self.entries) < self.max_flows:
+            return True
+        self.refused.append(f.cap)
+        return False
+
+    def fragment(self, f):
+        """Rule 14: a fragment marks every tracked entry between its two
+        addresses incomplete, and nothing of it is counted."""
+        for k, e in self.entries.items():
+            if e["state"] == "tracked" and {f.src, f.dst} == {k[1][0], k[2][0]}:
+                e["incomplete"] = True
+
+    def flush(self):
+        """Rule 11: at a clean stop, each tracked entry's record (the end of input)."""
+        for k, e in self.entries.items():
+            if e["state"] == "tracked" and e["start"] is not None:
+                self._write(e, k)
 
     def _tracked_key(self, f):
         if f.src in self.node_ips and (f.dst, f.dport) in self.endpoints:
@@ -550,15 +739,23 @@ class FrameStage:
         return None, None
 
     def _write(self, e, key):
-        pw = None if e["incomplete"] else e["pw"]
-        self.records.append((key, e["start"], e["count"], pw, e["incomplete"]))
-        e["count"], e["pw"], e["incomplete"] = 0, 0, False
+        pw = None if e["incomplete"] or e.get("unplaced") else e["pw"]
+        self.records.append((key, e["start"], e["count"], pw, e["incomplete"], self.now))
+        e["count"], e["pw"], e["incomplete"], e["unplaced"] = 0, 0, False, False
 
     def frame(self, f):
+        self.now = f.cap
+        if f.frag_split:
+            self.fragment(f)
+            return
         key, to_dev = self._tracked_key(f)
         if key is None or f.l4 != "tcp":
             return
         e = self.entries.get(key)
+        if f.bad_doff:
+            if e is not None and e["state"] == "tracked":
+                e["incomplete"], e["last"] = True, f.ns  # rule 13: a malformed header
+            return
         if e is not None:
             # Rule 5's limits: the model frees no entry at a timer, so a frame
             # that would meet a freed entry fails the build, unlabelled.
@@ -571,8 +768,9 @@ class FrameStage:
         syn = f.flags & SYN and not f.flags & ACK
         if to_dev and syn:
             if e is None:
-                self.entries[key] = {"state": "half", "start": f.ns, "isn": f.seq, "dev_isn": None, "made": f.ns,
-                                     "last": f.ns, "payload": False}
+                if self._admit(f):
+                    self.entries[key] = {"state": "half", "start": f.ns, "isn": f.seq, "dev_isn": None,
+                                         "made": f.ns, "last": f.ns, "payload": False}
             elif e["state"] == "kept" and e.get("held_syn") is None:
                 e["held_syn"], e["isn_next"] = f.ns, f.seq
             return
@@ -593,8 +791,14 @@ class FrameStage:
                                  "made": start, "last": f.ns, "payload": False}
             return
         if e["state"] == "tracked":
+            if not to_dev and f.payload:
+                e["await"] = False  # rule 7: the relay has answered the login line
             if not to_dev and PROMPT in f.payload:
                 e["slot"] = "prompt"  # rule 7: a credential slot opens
+            if to_dev and f.payload and e.get("await") and f.payload not in LOGIN_LINES:
+                e["unplaced"], e["await"] = True, False  # rule 7: client data before the relay's prompt
+            if to_dev and f.payload in LOGIN_LINES:
+                e["await"] = True
             if to_dev and f.payload:
                 hi = e["hi"]
                 d = (hi - f.seq) & 0xFFFFFFFF
@@ -642,65 +846,129 @@ def citation(run_id, frames, total, n_of):
 
 
 def derive(frames, case):
-    """The C13 0.3 stream of one case: (emit_ns, record) pairs in emission
-    order, the per-connection details for the labels, and the counts."""
+    """The C13 0.3 stream of one case: (emit_cap, order, phase, conn,
+    record, run, emit_ns) tuples in emission order, the captured frames,
+    and the PRP counts. Rules 3 to 8, and 10 to 15 where the case states
+    their conditions."""
     settings = case["settings"]
     idle_ns = settings["flow_idle_s"] * SECOND
-    n_of = {}
-    passed, dropped, full = discard(sorted((f for f in frames if f.seen), key=lambda f: f.ns),
-                                    case.get("prp_full_spans", []))
-    # Number every frame the sensor captured (before the discard) for citations.
-    captured = sorted((f for f in frames if f.seen), key=lambda f: f.ns)
-    for i, f in enumerate(captured, 1):
-        n_of[id(f)] = i
-    stage = FrameStage([NODE[0]], case["endpoints"], idle_ns)
-    conns, live, last_on = [], {}, {}
-
-    def end_conn(c, ns, reason):
-        c.end_reason, c.end_ns = reason, ns
-        live.pop(c.key, None)
-
-    for f in passed:
-        # Frame time: remove closed connections past the close delay, and cut idle ones (rule 3).
-        for k, c in list(live.items()):
-            if c.closed_ns is not None and f.ns >= c.closed_ns + CLOSE_DELAY_NS:
-                end_conn(c, f.ns, c.end_reason_pending)
-            elif f.ns >= last_on[k] + idle_ns:
-                end_conn(c, f.ns, "idle")
-                stage.idle_cut(k)
-        k = f.key()
-        c = live.get(k)
-        syn = f.l4 == "tcp" and f.flags & SYN and not f.flags & ACK
-        if c is not None and syn and c.closed_ns is not None and f.seq != c.isn:
-            end_conn(c, f.ns, c.end_reason_pending)
-            c = None
-        if c is None:
-            c = Conn(k, f)
-            live[k] = c
-            conns.append(c)
-        else:
-            c.frames.append(f)
-        last_on[k] = f.ns
-        if len(c.closed_by) < 2:
-            c.last_ns = f.ns
-        if f.l4 == "tcp" and f.flags & (FIN | RST):
-            c.closed_by.add((f.src, f.sport))
-        stage.frame(f)
-        if f.l4 == "tcp" and c.closed_ns is None:
-            if f.flags & RST:
-                c.closed_ns, c.end_reason_pending = f.ns, "rst"
-            elif f.flags & FIN:
-                c.fin[(f.src, f.sport)] = True
-                if len(c.fin) == 2:
-                    c.closed_ns, c.end_reason_pending = f.ns, "fin"
-    for c in live.values():
-        c.end_ns, c.end_reason = None, None  # still open when the case ends: no `end`
-
-    run_id = case["run_id"]
+    stops = stops_of(case)
+    run_ids = sensor_runs(case)
+    captured = sorted((f for f in frames if f.seen), key=lambda f: f.cap)
+    # Rule 10 and 11: frames are numbered in capture order within their run,
+    # the physical frames of a fragmented segment each taking a number.
+    n_of, by_run = {}, [[] for _ in run_ids]
+    for f in captured:
+        by_run[sum(1 for s, _, _ in stops if s <= f.cap)].append(f)
+    for run_frames in by_run:
+        n = 0
+        for f in run_frames:
+            n += len(f.physical()) if f.frag_split else 1
+            n_of[id(f)] = n
+    endpoints = case["endpoints"]
+    node_ips = case.get("node_ips", [NODE[0]])
+    mismatched = [(a, b) for a, b in case.get("prp_mismatched_spans", [])]
+    recs, dropped, full, refusals = [], 0, 0, []
 
     def cv(ns):
         return coverage(settings, bool(case.get("prp")),
                         [d for a, b, d in case.get("degraded_spans", []) if a <= ns < b])
+
+    for r, run_frames in enumerate(by_run):
+        passed, d, fl = discard(run_frames, case.get("prp_full_spans", []), mismatched)
+        dropped, full = dropped + d, full + fl
+        stage = FrameStage(node_ips, endpoints, idle_ns)
+        conns, live, last_on = [], {}, {}
+
+        def end_conn(c, f_cap, ns, reason):
+            c.end_reason, c.end_ns, c.end_cap = reason, ns, f_cap
+            live.pop(c.key, None)
+
+        for f in passed:
+            # Frame time: remove closed connections past the close delay, and cut idle ones (rule 3).
+            for k, c in list(live.items()):
+                if c.closed_ns is not None and f.ns >= c.closed_ns + CLOSE_DELAY_NS:
+                    end_conn(c, f.cap, f.ns, c.end_reason_pending)
+                elif f.ns >= last_on[k] + idle_ns:
+                    end_conn(c, f.cap, f.ns, "idle")
+                    stage.now = f.cap
+                    stage.idle_cut(k)
+                elif c.syn and not c.responded and f.ns >= c.frames[0].ns + ATTEMPT_NS:
+                    end_conn(c, f.cap, f.ns, "idle")  # rule 16: the engine's attempt timer
+            stage.frame(f)
+            if not f.engine_takes():
+                continue  # rule 13
+            k = f.key()
+            c = live.get(k)
+            syn = f.l4 == "tcp" and f.flags & SYN and not f.flags & ACK
+            if c is not None and syn and c.closed_ns is not None and f.seq != c.isn:
+                end_conn(c, f.cap, f.ns, c.end_reason_pending)
+                c = None
+            elif c is not None and syn and c.syn and not c.acked and f.seq != c.isn:
+                end_conn(c, f.cap, f.ns, "idle")  # rule 16: another ISN in the handshake is a reuse
+                c = None
+            if c is None:
+                c = Conn(k, f)
+                live[k] = c
+                conns.append(c)
+            else:
+                c.frames.append(f)
+            if (f.src, f.sport) != c.client:
+                c.responded = True
+            elif f.flags & ACK:
+                c.acked = True
+            last_on[k] = f.ns
+            if len(c.closed_by) < 2:
+                c.last_ns = f.ns
+            if f.l4 == "tcp" and f.flags & (FIN | RST):
+                c.closed_by.add((f.src, f.sport))
+            if f.l4 == "tcp" and c.closed_ns is None:
+                if f.flags & RST:
+                    c.closed_ns, c.end_reason_pending = f.ns, "rst"
+                elif f.flags & FIN:
+                    c.fin[(f.src, f.sport)] = True
+                    if len(c.fin) == 2:
+                        c.closed_ns, c.end_reason_pending = f.ns, "fin"
+        refusals += stage.refused
+        stop = stops[r] if r < len(stops) else None  # (cap, kind, gap)
+        for c in list(live.values()):
+            if stop is not None and stop[1] == "clean":
+                end_conn(c, stop[0], stamped(case, stop[0]), "sensor-stop")
+            else:
+                c.end_ns, c.end_reason = None, None  # still open when the run ends uncleanly or the case ends: no `end`
+        if stop is not None and stop[1] == "clean":
+            stage.now = stop[0]
+            stage.flush()
+        recs += _records(conns, stage, run_ids[r], r, n_of, cv)
+    return recs, captured, {"prp_discards": dropped, "prp_table_full": full, "refusals": refusals}
+
+
+def endpoint_text(ep):
+    return f"[{ep[0]}]:{ep[1]}" if ":" in ep[0] else f"{ep[0]}:{ep[1]}"
+
+
+def stamped(case, cap):
+    """Rule 10: the sensor's time for a capture time."""
+    return cap + sum(d for a, b, d in case.get("clock_steps", []) if a <= cap < b)
+
+
+def apply_steps(frames, steps):
+    """Rule 10: stamp each frame captured inside a step's span with the step."""
+    for f in frames:
+        f.ns = f.cap + sum(d for a, b, d in steps if a <= f.cap < b)
+
+
+def stops_of(case):
+    """Rule 11: each stop as (capture time, clean or unclean, ns until the next run's hello)."""
+    return sorted((x[0], x[1], x[2] if len(x) > 2 else RESTART_NS) for x in case.get("restarts", []))
+
+
+def sensor_runs(case):
+    """Rule 11: the run_id of each sensor run, the first the case's own."""
+    return [case["run_id"]] + [uuid_of(case["run_id"], i) for i in range(1, len(case.get("restarts", [])) + 1)]
+
+
+def _records(conns, stage, run_id, r, n_of, cv):
     seen_keys = set()
     recs = []
     for c in conns:
@@ -719,7 +987,7 @@ def derive(frames, case):
             "kind": "flow", "first_sight": first_sight, "resolution_ns": 1000,
             "l2": {"src_mac": f0.smac if (f0.src, f0.sport) == src else f0.dmac,
                    "dst_mac": f0.dmac if (f0.src, f0.sport) == src else f0.smac,
-                   "vlan": f0.vlan or 0, "ethertype": "0x0800"},
+                   "vlan": f0.vlan or 0, "ethertype": "0x86dd" if ":" in f0.src else "0x0800"},
             "ip": {"src": src[0], "dst": dst[0], "l4": f0.l4, "sport": src[1], "dport": dst[1]},
             "direction": direction, "protocol": proto,
         }
@@ -729,7 +997,7 @@ def derive(frames, case):
                      flow={"phase": "start", "packets": 1, "bytes": len(f0.to_bytes())})
         if first_sight:
             start["frames"] = [{"n": n0, "ts": utc(f0.ns, 9), "data": base64.b64encode(f0.to_bytes()).decode()}]
-        recs.append((f0.ns, 1, "start", c, start))
+        recs.append((f0.cap, 1, "start", c, start, r, f0.ns))
         if c.end_ns is None:
             continue
         flow = {"phase": "end", "packets": len(c.frames), "bytes": sum(len(f.to_bytes()) for f in c.frames),
@@ -749,43 +1017,50 @@ def derive(frames, case):
             flow["rexmit_inconsistent"] = _rexmit_inconsistent(c.frames)
         end = dict(base, first_sight=False, first_utc=utc(f0.ns), last_utc=utc(c.last_ns), coverage=cv(c.end_ns),
                    citation=citation(run_id, c.frames, len(c.frames), n_of), flow=flow)
-        recs.append((c.end_ns, 0, "end", c, end))
+        recs.append((c.end_cap, 0, "end", c, end, r, c.end_ns))
 
-    # The agent's join (rule 5): each TCP end takes the record of its key
-    # whose start equals the connection's first frame time to the microsecond.
-    by_key = {}
-    for r in stage.records:
-        by_key.setdefault(r[0], []).append(r)
-    for ns, _, phase, c, rec in recs:
-        if phase != "end" or rec["ip"]["l4"] != "tcp":
-            continue
+    # The agent's join (rule 5; CH-53, "An `end`'s span"). Each TCP `end`,
+    # in the order the agent reads them, takes the records of its key that
+    # the frame stage wrote before it and no earlier `end` took: for a `fin`
+    # or `rst` end every one whose start is at or after its own, for any
+    # other end every one whose start lies in its own times. It joins when
+    # it took exactly one, and that one's start equals its first frame's
+    # time to the microsecond; otherwise it is incomplete.
+    pending = {}
+    for x in stage.records:
+        pending.setdefault(x[0], []).append(list(x) + [False])
+    ends = sorted((x for x in recs if x[2] == "end" and x[4]["ip"]["l4"] == "tcp"), key=lambda x: (x[0], x[1]))
+    for cap, _, _, c, rec, _, _ in ends:
         f0 = c.frames[0]
-        cands = [r for r in by_key.get(c.key, []) if r[1] // 1000 == f0.ns // 1000]
+        lo, hi = f0.ns // 1000, (None if c.end_reason in ("fin", "rst") else c.last_ns // 1000)
+        took = [x for x in pending.get(c.key, []) if not x[6] and x[5] <= cap and x[1] // 1000 >= lo
+                and (hi is None or x[1] // 1000 <= hi)]
+        for x in took:
+            x[6] = True
         fl = rec["flow"]
-        if len(cands) != 1:
+        if len(took) != 1 or took[0][1] // 1000 != lo:
             fl["incomplete"] = True
             continue
-        _, _, count, pw, inc = cands[0]
+        _, _, count, pw, inc, _, _ = took[0]
+        fl["to_device_overlap_octets"] = count
         if inc:
             fl["incomplete"] = True
-            fl["to_device_overlap_octets"] = count
-        else:
-            fl["to_device_overlap_octets"] = count
-            if pw is not None:
-                fl["password_lines"] = pw
-    return recs, captured, {"prp_discards": dropped, "prp_table_full": full}
+        elif pw is not None:
+            fl["password_lines"] = pw
+    return recs
 
 
-def _heartbeat(case, seq, ns, counts, degraded):
-    pk, by, disc, full, drops = counts
+def _heartbeat(case, seq, ns, counts, degraded, run_id=None, table_full=0):
+    pk, by, disc, full, drops = counts[:5]
+    mis = counts[5] if len(counts) > 5 else 0
     return {
-        "schema": C13, "type": "heartbeat", "sensor_id": SENSOR_ID, "run_id": case["run_id"], "seq": str(seq),
-        "at_utc": utc(ns), "coverage": coverage(case["settings"], bool(case.get("prp")), degraded),
+        "schema": C13, "type": "heartbeat", "sensor_id": SENSOR_ID, "run_id": run_id or case["run_id"],
+        "seq": str(seq), "at_utc": utc(ns), "coverage": coverage(case["settings"], bool(case.get("prp")), degraded),
         "counters": {"packets": pk, "bytes": by, "drops_driver": 0, "drops_decoder": 0, "drops_channel": drops,
                      "decoder_errors": 0, "sessions_unparsed": 0, "table_evictions": 0,
                      "dnp3_pending_overflows": 0, "dnp3_seq_reused": 0, "prp_discards": disc, "redactions": 0,
                      "logins_not_placed": 0, "drops_holder": 0, "frames_overlong": 0, "frames_outgoing": 0,
-                     "prp_mismatched": 0, "prp_table_full": full, "prp_tag_differs": 0, "prp_wrong_lan": 0,
+                     "prp_mismatched": mis, "prp_table_full": full, "prp_tag_differs": 0, "prp_wrong_lan": 0,
                      "engine_lines_refused": 0},
         "ring_oldest_utc": utc(case["t0"]), "interface_check": "ok",
         "interfaces": [{"name": "eth1", "carrier": "up", "packets": pk}],
@@ -794,21 +1069,24 @@ def _heartbeat(case, seq, ns, counts, degraded):
                                             "shutdown")},
                   "taken_ahead": 0, "sync_late": 0, "entries_unreadable": 0, "overlap_join_refused": 0,
                   "overlap_unjoined": 0},
-        "egress_check": "ok", "frame_stage": {"overlap_table_full": 0},
+        "egress_check": "ok", "frame_stage": {"overlap_table_full": table_full},
     }
 
 
-def _hello(case, ns, newest, drops, lost, resume):
+def _hello(case, ns, newest, drops, lost, resume, run_id=None, counter=1, previous_end="clean"):
     h = {
-        "schema": C13, "type": "sensor-hello", "sensor_id": SENSOR_ID, "generation": "1", "run_counter": "1",
-        "run_id": case["run_id"], "current": True, "first_seq": "1", "newest_seq": str(newest),
-        "drops_channel": str(drops), "lost": list(lost), "pinned_by": "signature", "config_digest": DIGEST,
-        "buffer_bytes": "2147483648", "sensor_utc": utc(ns, 0),
+        "schema": C13, "type": "sensor-hello", "sensor_id": SENSOR_ID, "generation": "1",
+        "run_counter": str(counter), "run_id": run_id or case["run_id"], "current": True, "first_seq": "1",
+        "newest_seq": str(newest), "drops_channel": str(drops), "lost": list(lost), "pinned_by": "signature",
+        "config_digest": DIGEST, "buffer_bytes": "2147483648", "sensor_utc": utc(ns, 0),
     }
     if not resume:
-        h["prior"] = {"runs_skipped": "0", "records_lost": "0", "lost": [], "previous_end": "clean",
+        h["prior"] = {"runs_skipped": "0", "records_lost": "0", "lost": [], "previous_end": previous_end,
                       "started_by": "agent"}
     return h
+
+
+RESTART_NS = 2 * SECOND  # rule 11: from a stop to the next run's hello
 
 
 def stream(frames, case):
@@ -819,74 +1097,98 @@ def stream(frames, case):
     lost are numbered and not sent, and are declared in drops_channel and
     the next tick's lost list (CH-15, CH-40). While the case states the link
     down nothing is sent; at its end the agent sends a resume hello and then
-    every record it buffered, in seq order (CH-13 row 5)."""
+    every record it buffered, in seq order (CH-13 row 5). At each stop of
+    the sensor (rule 11) the next run's hello follows RESTART_NS later, and
+    its seq, counters and lost spans start afresh. A record of a run after
+    the first is named by its run_id and seq, `<run_id>/<seq>`."""
     recs, captured, prp_counts = derive(frames, case)
     t0, t1 = case["t0"], case["t1"]
-    events = [(ns, order, "rec", (phase, c, rec)) for ns, order, phase, c, rec in recs]
+    stops = stops_of(case)
+    run_ids = sensor_runs(case)
+    for s, _, gap in stops:
+        if any(s <= f.cap < s + gap for f in captured):
+            raise AssertionError(f"rule 11: a frame captured while the sensor was stopped at {s}")
+    events = [(cap, order, "rec", (phase, c, rec, r, ns)) for cap, order, phase, c, rec, r, ns in recs]
     hb = t0 + TICK_NS
     while hb <= t1:
         events.append((hb, 2, "hb", None))
         hb += TICK_NS
+    for i, (s, kind, gap) in enumerate(stops):
+        events.append((s + gap, -1, "hello", (i + 1, kind)))
     events.sort(key=lambda e: (e[0], e[1]))
     lost_names = set(case.get("lost", []))
     down = case.get("link_down", [])
     full_spans = case.get("prp_full_spans", [])
-    out = [{"at_utc": utc(t0), "frame": _hello(case, t0, 0, 0, [], False)}]
+    mis_spans = case.get("prp_mismatched_spans", [])
+    out = [{"at_utc": utc(t0), "frame": _hello(case, stamped(case, t0), 0, 0, [], False)}]
     seq, names, buffered, spoofed = 0, {}, [], set()
-    pk = by = disc = full = drops = 0
+    pk = by = disc = full = drops = mis = 0
     lost_spans, pending_lost, ci = [], [], 0
-    was_down = False
+    was_down, run, run_start = False, 0, t0
 
-    def send(ns, frame):
-        out.append({"at_utc": utc(ns), "frame": frame})
+    def send(cap, frame):
+        out.append({"at_utc": utc(cap), "frame": frame})
 
-    for ns, order, what, data in events:
-        is_down = any(a <= ns < b for a, b in down)
+    for cap, order, what, data in events:
+        ns = stamped(case, cap)
+        is_down = any(a <= cap < b for a, b in down)
         if was_down and not is_down:
-            up = max(b for a, b in down if a <= ns or b <= ns)
-            send(up, _hello(case, up, seq, drops, lost_spans, True))
+            up = max(b for a, b in down if a <= cap or b <= cap)
+            send(up, _hello(case, stamped(case, up), seq, drops, lost_spans, True, run_ids[run], run + 1))
             for f in buffered:
                 send(up, f)
             buffered = []
         was_down = is_down
+        if what == "hello":
+            run, kind = data
+            run_start, seq, pk, by, disc, full, drops, mis = cap, 0, 0, 0, 0, 0, 0, 0
+            lost_spans, pending_lost = [], []
+            while ci < len(captured) and captured[ci].cap < cap:
+                ci += 1
+            send(cap, _hello(case, ns, 0, 0, [], False, run_ids[run], run + 1, kind))
+            continue
         if what == "rec":
-            phase, c, rec = data
+            phase, c, rec, r, made = data
             seq += 1
-            rec = dict(rec, seq=str(seq), made_utc=utc(ns))
+            rec = dict(rec, seq=str(seq), made_utc=utc(made))
             name = case["name_of"](c, phase)
             if name:
-                names.setdefault(name, []).append(str(seq))
+                names.setdefault(name, []).append(str(seq) if r == 0 else f"{run_ids[r]}/{seq}")
                 if any(f.who != c.frames[0].who for f in c.frames) or c.frames[0].who.startswith("S"):
                     spoofed.add(name.split(".")[0])
             if name in lost_names:
                 drops += 1
-                pending_lost.append(ns)
+                pending_lost.append(made)
             elif is_down:
                 buffered.append(rec)
             else:
-                send(ns, rec)
+                send(cap, rec)
             continue
-        while ci < len(captured) and captured[ci].ns <= ns:
+        while ci < len(captured) and captured[ci].cap <= cap:
             f = captured[ci]
-            pk, by = pk + 1, by + len(f.to_bytes())
+            for b in (f.physical() if f.frag_split else [f.to_bytes()]):
+                pk, by = pk + 1, by + len(b)
             if f.lan == "B":
                 if any(a <= f.ns < b for a, b in full_spans):
                     full += 1
+                elif any(a <= f.ns < b for a, b in mis_spans):
+                    mis += 1
                 else:
                     disc += 1
             ci += 1
         seq += 1
         degraded = [d for a, b, d in case.get("degraded_spans", []) if a <= ns < b]
-        h = _heartbeat(case, seq, ns, (pk, by, disc, full, drops), degraded)
+        refused = sum(1 for x in prp_counts["refusals"] if run_start <= x <= cap)
+        h = _heartbeat(case, seq, ns, (pk, by, disc, full, drops, mis), degraded, run_ids[run], refused)
         if pending_lost:
             lost_spans.append({"from_utc": utc(min(pending_lost)), "to_utc": utc(max(pending_lost))})
             pending_lost = []
         if is_down:
             buffered.append(h)
             continue
-        send(ns, h)
-        send(ns, {"schema": C13, "type": "tick", "sensor_id": SENSOR_ID, "run_id": case["run_id"],
-                  "sensor_utc": utc(ns, 0), "newest_seq": str(seq), "sent_seq": str(seq),
-                  "drops_channel": str(drops), "lost": list(lost_spans), "buffered_records": "0",
-                  "buffered_bytes": "0"})
+        send(cap, h)
+        send(cap, {"schema": C13, "type": "tick", "sensor_id": SENSOR_ID, "run_id": run_ids[run],
+                   "sensor_utc": utc(ns, 0), "newest_seq": str(seq), "sent_seq": str(seq),
+                   "drops_channel": str(drops), "lost": list(lost_spans), "buffered_records": "0",
+                   "buffered_bytes": "0"})
     return out, names, captured, prp_counts, spoofed
