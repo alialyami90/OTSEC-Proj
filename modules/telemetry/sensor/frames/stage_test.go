@@ -383,8 +383,9 @@ func FuzzStageRead(f *testing.F) {
 	p.counters()
 	f.Add(p.b, 20)
 	f.Add(newP1(1).b, 3)
-	// Seeds for the two refusals a mutation seldom reaches: a tagged frame
-	// of 11 octets, and a holder count that falls.
+	// Seeds for the three refusals a mutation seldom reaches: a tagged
+	// frame of 11 octets, a holder count that falls, and a time after 2106
+	// (which run 46650376122's three minutes did not reach).
 	q := newP1(1)
 	q.frame(ns, ether(1, 2, 0x0800, nil)[:11], 10)
 	f.Add(q.b, 0)
@@ -393,6 +394,9 @@ func FuzzStageRead(f *testing.F) {
 	q.counters()
 	q.recv = 1
 	q.counters()
+	f.Add(q.b, 0)
+	q = newP1(1)
+	q.frame(int64(1<<32)*1e9, ether(1, 2, 0x0800, payload(46, 1)))
 	f.Add(q.b, 0)
 	f.Fuzz(func(t *testing.T, b []byte, cut int) {
 		s, e, a, _ := newTestStage(t, Config{ClockTick: SensorTickInterval})
