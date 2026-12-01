@@ -155,6 +155,9 @@ type SensorStatus struct {
 	// raises intake-checkpoint-failed (section 1.9 item 9; D6's B1 on
 	// #676's 98aa92e8).
 	SchedPanics uint64 `json:"sched_panics"`
+	// Resync is CH-62's two run totals, counted at commit (C13 0.4 §6.3):
+	// a lower bound is shown as one, never as a count.
+	Resync *sensorlink.ResyncStats `json:"resync,omitempty"`
 	// HealthHeld counts the ceiling's refusals of the sensor's health
 	// events since start, not the events: an event tried again, as a
 	// forwarder's owed report or a drop count is, is counted at each try
@@ -556,6 +559,10 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	}
 	s.DispatchTimeouts, s.ResultTimeouts, s.LockWaitMaxMS = st.DispatchTimeouts, st.ResultTimeouts, st.LockWaitMax.Milliseconds()
 	s.SchedPanics = st.SchedPanics
+	if st.Resync.RunID != "" {
+		rs := st.Resync
+		s.Resync = &rs
+	}
 	s.Coverage, s.Blind = sensorCoverage(in.link.BlindStatus())
 	s.HealthHeld = r.sensorHeld.Load()
 	s.LinkKeyPin = r.statusLinkPin()

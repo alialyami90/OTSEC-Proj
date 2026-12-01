@@ -574,7 +574,8 @@ func outsideRecord(t *testing.T, r *Runtime) (n int) {
 // F4's interim behaviour (section 1.9 item 4, brief P4-4-F27): a Result
 // that does not have the link's lock within HoldLockWait, here because the
 // read loop is in a network commit that does not end, gives up. The run
-// goes on with no session in its collection.run, result_timeouts rises and
+// goes on, its collection.run keeps the session marked hold: timeout
+// (TestResultTimeoutKeepsSession, INT-D5b), result_timeouts rises and
 // network-session-not-tied stands; the run's own flow commits untied at
 // its deadline, and the base rules judge it: own-session-outside-record.
 // sensor-failed is not raised. Control: a Result that waits for the lock
@@ -610,8 +611,8 @@ func TestResultTimeoutUntiedJudged(t *testing.T) {
 	go func() { time.Sleep(3 * sensorlink.HoldLockWait); release() }() // so a control ends
 	from := time.Now()
 	got := s.resultHold(bg, h, okInvocation, ownSession)
-	if took := time.Since(from); got != nil || took < sensorlink.HoldLockWait || took > 2*sensorlink.HoldLockWait {
-		t.Fatalf("result after %s: session %v; want none, after %s", took, got, sensorlink.HoldLockWait)
+	if took := time.Since(from); got["hold"] != "timeout" || took < sensorlink.HoldLockWait || took > 2*sensorlink.HoldLockWait {
+		t.Fatalf("result after %s: session %v; want it marked hold: timeout, after %s", took, got, sensorlink.HoldLockWait)
 	}
 	block.Store(false)
 	release()
@@ -633,8 +634,9 @@ func TestResultTimeoutUntiedJudged(t *testing.T) {
 
 // Item 9 in the scheduler calls (section 1.9 item 9): a panic inside
 // Result while it holds the link's lock, here in the intake hold's save of
-// the release, is recovered and taken as a timeout. The run goes on with
-// no session, result_timeouts rises and network-session-not-tied stands,
+// the release, is recovered and taken as a timeout. The run goes on, its
+// session marked hold: timeout (TestSchedulerPanicTakenAsTimeout, INT-D5b),
+// result_timeouts rises and network-session-not-tied stands,
 // sensor-failed is not raised, the sensor's work goes on (a later
 // connection is served), and the run's flow commits untied at its deadline
 // and alerts. Control: no recover in schedCall, which ends the process.
@@ -657,8 +659,8 @@ func TestSchedulerPanicTakenAsTimeoutUntied(t *testing.T) {
 		t.Fatal(err)
 	}
 	boom.Store(true)
-	if got := s.resultHold(bg, h, okInvocation, ownSession); got != nil {
-		t.Fatalf("session details after a panic: %v", got)
+	if got := s.resultHold(bg, h, okInvocation, ownSession); got["hold"] != "timeout" {
+		t.Fatalf("session details after a panic: %v; want them marked hold: timeout", got)
 	}
 	boom.Store(false)
 	s.recordedRun(bg, h)

@@ -78,6 +78,11 @@ type backlog struct {
 	from, to time.Time
 	length   time.Duration
 	toOff    int64
+	// ends: the backlog has one break, whose two ends are known on one
+	// clock, so from and to place every record of it: node.would_tie's
+	// measure (C13 0.4 §4.3). A first break after a start, a break on two
+	// clocks and a backlog extended by a second break have none.
+	ends bool
 }
 
 // backlogTie is backlog_tie_s.
@@ -113,24 +118,29 @@ func (l *Link) breakEnd(h *netobs.SensorHello, gen, taken uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b := &s.bl
-	long, length := !firstBreakKnown, time.Duration(0)
+	long, length, oneClock := !firstBreakKnown, time.Duration(0), false
 	if b.seen {
 		length = mono - b.lastMono
-		long = length > bound || (!breakNoEnds && absDur(wall.Sub(b.lastWall)-length) > MaxSkew)
+		oneClock = absDur(wall.Sub(b.lastWall)-length) <= MaxSkew
+		long = length > bound || (!breakNoEnds && !oneClock)
 	}
 	if b.on && b.known && !backlogEndRecordOnly && (h.RunID != b.run || gen > b.gen) {
 		b.on = false // a hello of another run or a later generation: through
 	}
+	extended := b.on
 	switch {
 	case !b.on:
 		*b = backlog{lastMono: b.lastMono, lastWall: b.lastWall, seen: b.seen, on: true, first: !b.seen,
-			long: long, from: b.lastWall, to: wall, length: length, toOff: off}
+			long: long, from: b.lastWall, to: wall, length: length, toOff: off, ends: b.seen && oneClock}
 	case backlogLatestBreak:
 		b.long, b.from, b.to, b.length, b.toOff = long, b.lastWall, wall, length, off
 	case long:
 		b.long = true
 	case !b.long && length > b.length:
 		b.from, b.to, b.length, b.toOff = b.lastWall, wall, length, off
+	}
+	if extended {
+		b.ends = false
 	}
 	switch n := num(h.NewestSeq); {
 	case !b.known && h.Current != nil && *h.Current:

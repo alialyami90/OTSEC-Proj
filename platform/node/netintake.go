@@ -363,17 +363,20 @@ func (s *Scheduler) abandonHold(ctx context.Context, h *heldRun) {
 // them, and returns the session details its collection.run carries, so
 // the run's session can be rebuilt from the committed record (D1 on the
 // split of PR B). It returns nil when the hold doesn't watch the run, and
-// when the Result fails: its lock not had within sensorlink.HoldLockWait,
-// a panic in it before the release's batch is in the store, or the
-// stream's head before the release unreadable, as it is while the network
-// database is swapped out for a Resume. In each the link has committed
-// nothing tied and kept the run held: the run goes on, its collection.run
-// carries no session, its flows commit untied at the run's deadline and
-// the base rules judge them. A panic after the batch is in the store does
-// not fail the Result: the link finishes the release and returns the
-// receipts' after_seq, so the session is handed on and judged (section 1.9
-// items 4 and 9; D6's note 1 on #663; D1's ruling on #676). After
-// sensor-failed the link is not called.
+// when the Result fails with the stream's head before the release
+// unreadable, as it is while the network database is swapped out for a
+// Resume: the run goes on, its collection.run carries no session, its
+// flows commit untied at the run's deadline and the base rules judge them.
+// A Result that times out, its lock not had within sensorlink.HoldLockWait
+// or a panic in it taken as a timeout before the release's batch is in the
+// store, keeps the session (section 1.9 item 4; C13 T-12): collection.run
+// carries its facts with hold: timeout and the after_seq read here without
+// the link's lock, so the detector judges it under hold-timeout, and its
+// flows commit untied at the run's deadline and keep their own key. A
+// panic after the batch is in the store does not fail the Result: the link
+// finishes the release and returns the receipts' after_seq, so the session
+// is handed on and judged (section 1.9 items 4 and 9; D6's note 1 on #663;
+// D1's ruling on #676). After sensor-failed the link is not called.
 func (s *Scheduler) resultHold(ctx context.Context, h *heldRun, invocationID string, res sessionResult) map[string]string {
 	if h == nil {
 		return nil
@@ -395,13 +398,24 @@ func (s *Scheduler) resultHold(ctx context.Context, h *heldRun, invocationID str
 	// release, which the release's after_seq can't be below, until
 	// recordedRun (D4's finding 4 on #576).
 	var head uint64
+	headRead := false
 	if db := s.rt.Store(s.rt.sensor.Load().stream); db != nil {
 		if seq, err := db.LastCommitted(ctx, s.rt.sensor.Load().stream); err == nil {
-			head = uint64(seq)
+			head, headRead = uint64(seq), true
 		}
 	}
 	s.rt.intake.enter(h.run.RequestID, head, false)
 	rel, err := s.rt.sensor.Load().link.Result(ctx, h.run.RequestID, sess)
+	if errors.Is(err, sensorlink.ErrHoldTimeout) && headRead && !timeoutDropsSession {
+		// Kept and marked: the link committed nothing of the run, so the
+		// head read before the call is the after_seq.
+		d := sessionDetails(h.run, sess, sensorlink.Released{AfterSeq: head})
+		d["hold"] = holdTimeout
+		if causeFromLive {
+			liveCauses.Store(invocationID, netobs.AggregateHoldTimeout)
+		}
+		return d
+	}
 	if err != nil {
 		s.rt.intake.missing()
 		return nil
@@ -439,7 +453,63 @@ func sessionDetails(run sensorlink.HoldRun, s sensorlink.Session, rel sensorlink
 	if !s.ConnectedAt.IsZero() {
 		d["connected_at"] = s.ConnectedAt.UTC().Format(time.RFC3339Nano)
 	}
+	// The marks the session's cause is read from (G4 §6.2): written at
+	// this commit, from the Result alone.
+	if rel.Skewed {
+		d["skewed"] = "true"
+	}
+	if rel.Backlog {
+		d["backlog"] = "true"
+	}
 	return d
+}
+
+// holdTimeout is collection.run's hold detail for a Result that timed out.
+const holdTimeout = "timeout"
+
+// timeoutDropsSession is a test seam, false in the node: the control of
+// TestResultTimeoutKeepsSession and T-12, a node that writes no session
+// for a Result that timed out, as before INT-D5b. causeFromLive is the
+// restart leg's control (G4 §6.2): a node that takes the cause from its
+// live state, liveCauses by invocation, not from the committed record.
+var (
+	timeoutDropsSession, causeFromLive bool
+	liveCauses                         sync.Map
+)
+
+// sessionCause is the aggregate key a run's own-session-unseen alert goes
+// under, read from its committed collection.run alone, in G4 §6.2's
+// order: hold-timeout, then sensor-records-late, then clock-skew; "" for
+// the asset's own key.
+func sessionCause(d map[string]string) (string, error) {
+	var hold, backlog, skewed bool
+	var errs []error
+	if v, ok := d["hold"]; ok {
+		hold = v == holdTimeout
+		if !hold {
+			errs = append(errs, fmt.Errorf("hold %q", v))
+		}
+	}
+	for k, p := range map[string]*bool{"backlog": &backlog, "skewed": &skewed} {
+		if v, ok := d[k]; ok {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			*p = b
+		}
+	}
+	switch {
+	case len(errs) > 0:
+		return "", errors.Join(errs...)
+	case hold:
+		return netobs.AggregateHoldTimeout, nil
+	case backlog:
+		return netobs.AggregateRecordsLate, nil
+	case skewed:
+		return netobs.AggregateClockSkew, nil
+	}
+	return "", nil
 }
 
 // RunSession is a run's session as its committed collection.run records
@@ -457,6 +527,9 @@ type RunSession struct {
 	EndedUTC     string
 	OpenFlow     bool
 	AfterSeq     uint64
+	// Cause is the session's aggregate key (sessionCause), "" for its
+	// asset's own.
+	Cause string
 }
 
 // runSessionOf rebuilds a run's session from its committed collection.run.
@@ -507,6 +580,9 @@ func runSessionOf(st c5.Stored) (RunSession, bool, error) {
 		errs = append(errs, err)
 	}
 	if s.AfterSeq, err = strconv.ParseUint(d["after_seq"], 10, 64); err != nil {
+		errs = append(errs, err)
+	}
+	if s.Cause, err = sessionCause(d); err != nil {
 		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {

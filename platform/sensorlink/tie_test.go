@@ -11,7 +11,8 @@ import (
 // C13 0.2 T-13, no tie across a move of either clock (SL-17; CH-22,
 // CH-41; D5-sensor-node.md section 1.5's TestTieStoredTimeAfterNodeStep,
 // TestTieRecordBeforeSensorStep, TestTieNodeMovedSinceSample and
-// TestSkewCountPrecedence), without (a)'s alert-key leg (INT-D5b's).
+// TestSkewCountPrecedence), with (a)'s alert-key leg as C13 0.4 CH-60
+// reads it.
 // Desk only: the test-only source (sim_test.go) on the rig's clocks. On
 // the test clock ticks come every 10 s, tie_grace_s is 30 s unless a case
 // says otherwise, and each dial that fails puts its session in the late
@@ -79,8 +80,9 @@ func TestTieStoredTimeAfterNodeStep(t *testing.T) {
 	// 2 s after it both clocks stepped back 300 s; 340 s after the dial's
 	// end, true time, a session from the node's address to the relay,
 	// stamped about X + 50 s, past the capture floor.
+	minor := ""
 	a := func(t *testing.T) (*rig, time.Time) {
-		r, s, _ := t13(t, 60*time.Second, nil, nil)
+		r, s, _ := t13(t, 60*time.Second, func(s *sim) { s.minor = minor }, nil)
 		s.dialFails(1, 10*time.Second)
 		s.pass(2 * time.Second)
 		s.step(-300*time.Second, -300*time.Second)
@@ -100,6 +102,22 @@ func TestTieStoredTimeAfterNodeStep(t *testing.T) {
 			withSeam(t, &skewNoStored)
 			r, _ := a(t)
 			tiedTo(t, r.one(40001), 1)
+		})
+		// The alert-key leg, on a 0.4 run, as C13 0.4 CH-60 reads T-13 (a):
+		// the dial's run was released before the step, with no skew
+		// standing and the link not broken, so it is not in node.would_tie's
+		// memory, and the move of 300 s is above the cap besides (§4.3).
+		// So nothing of it is marked, and its session, whose collection.run
+		// is not marked skewed, alerts under its own key too.
+		t.Run("the alert key, on a 0.4 run", func(t *testing.T) {
+			minor = netobs.Identifier04
+			t.Cleanup(func() { minor = "" })
+			r, _ := a(t)
+			nd := r.one(40001)
+			skewedUntied(t, nd)
+			if nd.WouldTie != "" || len(r.l.hold.would) != 0 {
+				t.Fatalf("would_tie %q, %d runs in the memory; want none", nd.WouldTie, len(r.l.hold.would))
+			}
 		})
 	})
 	// (b): tie_grace_s 60 s; both clocks 300 s ahead; a failing dial

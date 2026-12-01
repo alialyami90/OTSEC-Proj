@@ -254,6 +254,13 @@ type HoldStats struct {
 	LateTied    uint64 `json:"late_tied"`
 	LateHorizon uint64 `json:"late_untied_horizon"`
 	LateEvicted uint64 `json:"late_untied_evicted"`
+	// node.would_tie (C13 0.4 CH-60): the runs in its memory now; the
+	// flows it marked; the runs the memory's bound evicted; and the marks
+	// not written because C13 refused the final body.
+	WouldTieRuns    int    `json:"would_tie_runs"`
+	WouldTieMarked  uint64 `json:"would_tie_marked"`
+	WouldTieEvicted uint64 `json:"would_tie_evicted"`
+	WouldTieRefused uint64 `json:"would_tie_refused"`
 }
 
 // stamps are the stored-time half of the rule on the two clocks for a
@@ -324,6 +331,9 @@ type hold struct {
 	// stretch.
 	late      []lateEntry
 	lateShort bool
+	// would is node.would_tie's memory (wouldtie.go), oldest first: memory
+	// only, empty at each start.
+	would []wouldRun
 }
 
 // lateEntry is a session released with no flow tied (part (e)): its run,
@@ -391,11 +401,15 @@ func (h *hold) keyOf(o *netobs.Observation) (FlowKey, bool) {
 	switch {
 	case h.addrs[s.Addr()]:
 		return FlowKey{Node: s, Peer: d, L4: o.IP.L4}, true
-	case h.addrs[d.Addr()]:
+	case h.addrs[d.Addr()] && !holdKeySrcOnly:
 		return FlowKey{Node: d, Peer: s, L4: o.IP.L4}, true
 	}
 	return FlowKey{}, false
 }
+
+// holdKeySrcOnly is a test seam, false in the node: Q-10's control, a hold
+// that keys a record only by its src as the node's end.
+var holdKeySrcOnly bool
 
 // grace is g.
 func (h *hold) grace() time.Duration { return h.cfg.TieGrace }
@@ -455,7 +469,7 @@ func (k FlowKey) String() string { return fmt.Sprintf("%s %s-%s", k.L4, k.Node, 
 // statsNow is the counts with the hold's current size.
 func (h *hold) statsNow() HoldStats {
 	s := h.stats
-	s.Runs, s.Open, s.Late = len(h.runs), len(h.open), len(h.late)
+	s.Runs, s.Open, s.Late, s.WouldTieRuns = len(h.runs), len(h.open), len(h.late), len(h.would)
 	for _, r := range h.runs {
 		for _, f := range r.rec.Flows {
 			s.Held += len(f.Records)
@@ -583,15 +597,21 @@ func note(f *HeldFlow, st *netobs.Observation) {
 // held for the run, and its flows commit untied. It is a scheduler call: it
 // waits at most HoldLockWait for the link's lock, and a panic in it is
 // recovered; either returns ErrHoldTimeout, and nothing is held.
+//
+// A run dispatched while no tie is made for skew is held as any other run,
+// its window refused and counted here, as the onset does: none of its ties
+// is made, and its flows are released at its Result, untied and marked,
+// with the window known, so that node.would_tie is decided there (C13 0.4
+// CH-60 §4.4; D5's N3 on #864).
 func (l *Link) Dispatch(ctx context.Context, run HoldRun) error {
 	return l.schedCall(&l.stats.DispatchTimeouts, func() error {
 		h := l.hold
 		if !h.on() {
 			return nil
 		}
-		if c := l.standing(); c != "" {
-			// No tie is made for skew: nothing is held, and the run's window
-			// is refused, counted and reported by its Result (section 1.5).
+		c := l.standing()
+		if c != "" && skewDispatchNoHold {
+			// The control: the rule before INT-D5b, nothing held.
 			l.countRefusal(c)
 			h.skewed[run.RequestID] = true
 			return nil
@@ -603,7 +623,13 @@ func (l *Link) Dispatch(ctx context.Context, run HoldRun) error {
 			return fmt.Errorf("sensorlink: the hold for run %s was not saved, so its flows commit untied: %w", run.RequestID, err)
 		}
 		h.n++
-		h.runs[run.RequestID] = &holdRun{rec: *h.last, order: h.n, stamps: stamps{live: true, dispOff: l.offNow(), dispWall: l.now()}}
+		hr := &holdRun{rec: *h.last, order: h.n, stamps: stamps{live: true, dispOff: l.offNow(), dispWall: l.now()}}
+		if c != "" {
+			// Refused and counted once, here (section 1.5).
+			l.countRefusal(c)
+			hr.skewed, hr.onset = true, true
+		}
+		h.runs[run.RequestID] = hr
 		return nil
 	})
 }
@@ -621,6 +647,9 @@ type Released struct {
 	// Skewed: the run's window was refused for skew, so its collection.run
 	// is marked skewed (CH-41).
 	Skewed bool
+	// Backlog: the link was broken at the Result, so the run's window
+	// overlaps a break and its collection.run is marked backlog (CH-39).
+	Backlog bool
 }
 
 // Result ties the run's held flows by its session and commits them in
@@ -671,7 +700,7 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 		head, err := l.head(ctx)
 		skewed := l.hold.skewed[requestID] || (r != nil && r.skewed)
 		delete(l.hold.skewed, requestID)
-		return Released{AfterSeq: head, Skewed: skewed}, err
+		return Released{AfterSeq: head, Skewed: skewed, Backlog: l.broken()}, err
 	}
 	h, g, now := l.hold, l.hold.grace(), l.hold.now()
 	rec := cloneRec(r.rec)
@@ -741,10 +770,27 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 		}
 		rel = append(rel, markSkewed(h.releaseFlow(f, tie, s.InvocationID, rec.Run.AssetID), skewed)...)
 	}
+	// A run released with no flow tied while skew stood or the link was
+	// broken enters node.would_tie's memory before its release, so that
+	// its own flows' would_tie is decided at this commit (C13 0.4 CH-60
+	// §4.4). A release that does not end, by an error or a panic, takes it
+	// out again.
+	broken := l.broken()
+	planned := h.repoint != nil || slices.ContainsFunc(rel, func(x Release) bool { return x.Tie != nil })
+	added := !planned && (r.skewed || broken && !wouldTieSkewOnly) && r.live
+	if added {
+		l.wouldAdd(wouldRun{run: rec.Run, s: s, stamps: r.stamps, resWall: now, mono: l.opt.Monotonic()})
+		defer func() {
+			if added {
+				l.wouldUndo(rec.Run.RequestID)
+			}
+		}()
+	}
 	after, err := l.release(ctx, r, rec, rel, remaining)
 	if err != nil {
 		return Released{}, err
 	}
+	added = false // kept
 	// A session released with no flow tied, none left waiting and its
 	// window not refused enters the late index (part (e); D3's L2 (i)).
 	tied := h.repointed || slices.ContainsFunc(rel, func(x Release) bool { return x.Tie != nil })
@@ -754,6 +800,7 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 	out.AfterSeq = after
 	out.OpenFlow = h.repointed
 	out.Skewed = r.skewed
+	out.Backlog = broken
 	return out, nil
 }
 
@@ -1240,20 +1287,26 @@ func (l *Link) takeHeld(ctx context.Context, st *netobs.Observation, hr HeldReco
 		return l.lateTie(ctx, st, hr, k)
 	}
 	if c := l.standing(); c != "" {
-		// No tie is made for skew: the record commits untied, counted and
-		// marked here, since a cause read here may have come after observe
-		// read none (the closure moves with the wall clock). A run the
-		// onset refused was counted then.
+		// No tie is made for skew. A cause read here may have come after
+		// observe read none (the closure moves with the wall clock), so the
+		// run is refused here as at the onset, counted once: none of its
+		// ties is made. The record is held as any other, and its run's
+		// release commits it untied and marked, at its Result with the
+		// window known (C13 0.4 CH-60 §4.4) or at its deadline.
 		if !r.onset {
 			l.countRefusal(c)
 		}
+		r.skewed, r.onset = true, true
 		if l.marks(c) && !skewTakeHeldUnmarked {
 			if b, err := nodeBody(hr.Observation, "skewed", true); err == nil {
 				hr.Observation = b
 			}
 		}
-		l.commitOne(ctx, hr, nil, "")
-		return true
+		if skewDispatchNoHold {
+			// The control: the rule before INT-D5b, committed here.
+			l.commitOne(ctx, hr, nil, "")
+			return true
+		}
 	}
 	rec := cloneRec(r.rec)
 	fi := slices.IndexFunc(rec.Flows, func(f HeldFlow) bool { return f.Key == k })
