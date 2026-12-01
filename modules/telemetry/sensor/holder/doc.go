@@ -176,6 +176,7 @@
 //     __netif_receive_skb_core calls skb_vlan_untag before the packet taps,
 //     and skb_vlan_untag frees the frame when it cannot pull the tag and the
 //     two octets after it, so any 802.1Q or 802.1ad frame under 20 octets.
+//
 // A real 802.3 MAC discards runts anyway, so only a replay or a veth
 // carries one. It is a limit of AP-30's malformed-frame coverage (D1's
 // ruling 7301564247 on #872).
