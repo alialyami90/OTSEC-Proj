@@ -98,78 +98,120 @@ func TestHR24CasesAgainstContracts(t *testing.T) {
 	names := pinnedCases(t)
 	checked := 0
 	for _, name := range names {
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
+		if checkCase(t, dir, name, strings.TrimSuffix(name, ".json"), tmpl) {
+			checked++
 		}
-		var c caseFile
-		if err := json.Unmarshal(b, &c); err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if c.ID+".json" != name {
-			t.Errorf("%s: its id is %q", name, c.ID)
-		}
-		if c.Contracts["c2"] != c2Version || c.Contracts["c13"] != c13Version {
-			t.Errorf("%s: pinned to %v, want c2 %s and c13 %s", name, c.Contracts, c2Version, c13Version)
-		}
-		for _, r := range c.Runs {
-			inv, err := adapter.DecodeInvocation(r.Invocation)
-			if err != nil {
-				t.Errorf("%s run %s: invocation: %v", c.ID, r.Name, err)
-			}
-			res, err := adapter.DecodeResult(r.Result)
-			if err != nil {
-				t.Errorf("%s run %s: result: %v", c.ID, r.Name, err)
-				continue
-			}
-			if res.Schema != c2Version {
-				t.Errorf("%s run %s: result schema %q, want %s", c.ID, r.Name, res.Schema, c2Version)
-			}
-			if res.InvocationID != inv.InvocationID || res.OperationID != inv.OperationID {
-				t.Errorf("%s run %s: the result does not answer its invocation", c.ID, r.Name)
-			}
-		}
-		if len(c.Stream) == 0 {
-			t.Errorf("%s: no C13 stream", c.ID)
-		}
-		conn := ""
-		for i, f := range c.Stream {
-			m, err := netobs.DecodeFromSensorIn(f.Frame, conn)
-			if err != nil {
-				t.Errorf("%s stream[%d] (%s): %v", c.ID, i, m.Type, err)
-				continue
-			}
-			if m.Hello != nil {
-				if m.Hello.Schema != c13Version {
-					t.Errorf("%s stream[%d]: hello schema %q, want %s", c.ID, i, m.Hello.Schema, c13Version)
-				}
-				conn = m.Hello.Schema
-			} else if conn == "" {
-				t.Errorf("%s stream[%d]: a %s before any sensor-hello", c.ID, i, m.Type)
-			}
-		}
-		for _, set := range [][]expectedAlert{c.Expected.Candidate, c.Expected.Control} {
-			for _, e := range set {
-				if !slices.Contains(netobs.Rules, netobs.Rule(e.Rule)) {
-					t.Errorf("%s: expected rule %q is not a rule", c.ID, e.Rule)
-				}
-				if e.Rule != string(netobs.RuleOwnSessionMismatch) {
-					continue
-				}
-				a := tmpl
-				a.Observation = e.Head + ": excess stated by the detector"
-				if err := a.Validate(); err != nil {
-					t.Errorf("%s: expected head %q: %v", c.ID, e.Head, err)
-				}
-			}
-		}
-		checked++
 	}
 	t.Logf("%d of %d pinned cases checked against %s and %s", checked, len(names), c2Version, c13Version)
 	if checked != len(names) {
 		t.Errorf("checked %d cases, the hash list names %d", checked, len(names))
+	}
+}
+
+// checkCase decodes one case file's C2 runs, C13 stream and expected heads
+// under the contract versions it names, and reports whether it was read.
+func checkCase(t *testing.T, dir, name, wantID string, tmpl netobs.Alert) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Errorf("%s: %v", name, err)
+		return false
+	}
+	var c caseFile
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Errorf("%s: %v", name, err)
+		return false
+	}
+	if c.ID != wantID {
+		t.Errorf("%s: its id is %q", name, c.ID)
+	}
+	if c.Contracts["c2"] != c2Version || c.Contracts["c13"] != c13Version {
+		t.Errorf("%s: pinned to %v, want c2 %s and c13 %s", name, c.Contracts, c2Version, c13Version)
+	}
+	for _, r := range c.Runs {
+		inv, err := adapter.DecodeInvocation(r.Invocation)
+		if err != nil {
+			t.Errorf("%s run %s: invocation: %v", c.ID, r.Name, err)
+		}
+		res, err := adapter.DecodeResult(r.Result)
+		if err != nil {
+			t.Errorf("%s run %s: result: %v", c.ID, r.Name, err)
+			continue
+		}
+		if res.Schema != c2Version {
+			t.Errorf("%s run %s: result schema %q, want %s", c.ID, r.Name, res.Schema, c2Version)
+		}
+		if res.InvocationID != inv.InvocationID || res.OperationID != inv.OperationID {
+			t.Errorf("%s run %s: the result does not answer its invocation", c.ID, r.Name)
+		}
+	}
+	if len(c.Stream) == 0 {
+		t.Errorf("%s: no C13 stream", c.ID)
+	}
+	conn := ""
+	for i, f := range c.Stream {
+		m, err := netobs.DecodeFromSensorIn(f.Frame, conn)
+		if err != nil {
+			t.Errorf("%s stream[%d] (%s): %v", c.ID, i, m.Type, err)
+			continue
+		}
+		if m.Hello != nil {
+			if m.Hello.Schema != c13Version {
+				t.Errorf("%s stream[%d]: hello schema %q, want %s", c.ID, i, m.Hello.Schema, c13Version)
+			}
+			conn = m.Hello.Schema
+		} else if conn == "" {
+			t.Errorf("%s stream[%d]: a %s before any sensor-hello", c.ID, i, m.Type)
+		}
+	}
+	for _, set := range [][]expectedAlert{c.Expected.Candidate, c.Expected.Control} {
+		for _, e := range set {
+			if !slices.Contains(netobs.Rules, netobs.Rule(e.Rule)) {
+				t.Errorf("%s: expected rule %q is not a rule", c.ID, e.Rule)
+			}
+			if e.Rule != string(netobs.RuleOwnSessionMismatch) {
+				continue
+			}
+			a := tmpl
+			a.Observation = e.Head + ": excess stated by the detector"
+			if err := a.Validate(); err != nil {
+				t.Errorf("%s: expected head %q: %v", c.ID, e.Head, err)
+			}
+		}
+	}
+	return true
+}
+
+// TestHR24OwnRunsAgainstContracts decodes a sample of the own-run cells
+// (design 6.6): the first seeded run of every cell, which hr24_ownrun.py's
+// `sample` writes, under the same contract versions. OTSEC_HR24_OWNRUN names
+// the directory; a6-gt-pcap's hr24 job sets it, and without it the test
+// skips. Every cell's own runs are built by the same code, so a run that
+// decodes stands for the form of its cell's runs; their bytes are pinned by
+// hr24-ownrun.tsv.
+func TestHR24OwnRunsAgainstContracts(t *testing.T) {
+	dir := os.Getenv("OTSEC_HR24_OWNRUN")
+	if dir == "" {
+		t.Skip("OTSEC_HR24_OWNRUN is not set: a6-gt-pcap's hr24 job runs this on the generator's sample")
+	}
+	var tmpl netobs.Alert
+	if err := json.Unmarshal([]byte(alertTemplate), &tmpl); err != nil {
+		t.Fatal(err)
+	}
+	names, err := filepath.Glob(filepath.Join(dir, "hr24-ownrun-*.json"))
+	if err != nil || len(names) == 0 {
+		t.Fatalf("no own-run sample in %s (%v)", dir, err)
+	}
+	checked := 0
+	for _, path := range names {
+		name := filepath.Base(path)
+		if checkCase(t, dir, name, strings.TrimSuffix(name, ".json"), tmpl) {
+			checked++
+		}
+	}
+	t.Logf("%d own-run samples checked against %s and %s", checked, c2Version, c13Version)
+	if checked != len(names) {
+		t.Errorf("checked %d own-run samples of %d", checked, len(names))
 	}
 }
 

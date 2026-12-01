@@ -45,6 +45,8 @@ CRLF = b"\r\n"
 CREDENTIAL = b"[REDACTED]" + CRLF
 RELAY_EP = (m.RELAY[0], m.TELNET_PORT)
 SWITCH_EP = (m.SWITCH[0], m.SNMP_PORT)
+# The IPv6 addresses part 3's cases use (2001:db8::/32), named in a case's node object only when it uses them.
+V6_ADDRESSES = {"2001:db8::10": "node", "2001:db8::30": "relay", "2001:db8::40": "switch"}
 
 
 class Case:
@@ -63,6 +65,10 @@ class Case:
         self.checks = []
         self.spoofed = set()  # the flows that carry a spoofed frame (design section 6.3)
         self.flow_checks = []  # (record name, field, value): checked on the derived records
+        # Part 3's conditions (hr24_model.py rules 10 to 15); each empty unless a case states it.
+        self.restarts, self.steps, self.mismatched, self.degraded = [], [], [], []
+        self.endpoints, self.node_ips, self.sensor_notes = [RELAY_EP], [m.NODE[0]], {}
+        self.summary_window = False
 
     def expect_flow(self, name, field, value):
         """A check on the model's derived `end` records of a flow (the sum of
@@ -1016,7 +1022,8 @@ def assemble():
         c.comparison = "-"
         cases.append((c, fn))
         k += 1
-    return [c for c, _ in cases]
+    import hr24_part3  # part 3's cases come after parts 1 and 2's, which keep their numbers
+    return [c for c, _ in cases] + hr24_part3.build(k)
 
 
 def name_of(conn, phase):
@@ -1026,24 +1033,55 @@ def name_of(conn, phase):
     return f"{who}.{phase}"
 
 
+def pcap_frames(captured):
+    """Every physical frame the sensor captured, in capture order (rules 10
+    and 14): a fragmented segment's fragments 10 us apart, its last at its
+    own time."""
+    out = []
+    for f in captured:
+        phys = f.physical() if f.frag_split else [f.to_bytes()]
+        out += [pcapfile.Frame(f.ns - (len(phys) - 1 - i) * 10_000, b) for i, b in enumerate(phys)]
+    return out
+
+
 def write_case(c, out):
+    doc, frames = case_doc(c)
+    pcapfile.write(os.path.join(out, c.id + ".pcap"), frames)
+    with open(os.path.join(out, c.id + ".json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, indent=1, sort_keys=True)
+        f.write("\n")
+    return doc
+
+
+def case_doc(c):
+    """The case's document and its capture's frames, built in memory."""
     last = max(f.ns for f in c.frames)
-    window = c.settings["coalesce_window_s"] * m.SECOND if c.variant == "after-four" else 0
+    window = c.settings["coalesce_window_s"] * m.SECOND if c.variant == "after-four" or c.summary_window else 0
     # Long enough for every `end` (a UDP flow's comes flow_idle_s after its
     # last datagram), for the link to come back, and for an after-four
     # window to close with its summary.
     up = max([b for _, b in c.link_down] + [last])
     t1 = max(last + (c.settings["flow_idle_s"] + 30) * m.SECOND, up + 30 * m.SECOND) + window
     m.background(c.frames, c.t0 + 500 * m.MS, t1)
+    for f in c.frames:  # rule 11: nothing is captured while the sensor is stopped
+        if any(a <= f.cap < a + gap for a, _, gap in m.stops_of({"restarts": c.restarts})):
+            f.seen = False
     spec = {
         "run_id": m.uuid_of(c.id, "sensor-run"), "t0": c.t0, "t1": t1, "settings": c.settings,
-        "endpoints": [RELAY_EP], "name_of": name_of, "lost": c.lost, "prp": c.prp,
+        "endpoints": c.endpoints, "name_of": name_of, "lost": c.lost, "prp": c.prp,
         "prp_full_spans": c.prp_full, "link_down": c.link_down,
     }
+    extra = {"restarts": c.restarts, "clock_steps": c.steps, "prp_mismatched_spans": c.mismatched,
+             "degraded_spans": c.degraded, "node_ips": c.node_ips if c.node_ips != [m.NODE[0]] else None}
+    spec.update({k: v for k, v in extra.items() if v})
     frames = m.prp_double(sorted(c.frames, key=lambda f: f.ns))
+    if c.steps:
+        m.apply_steps(frames, c.steps)
     stream, names, captured, _, spoofed = m.stream(frames, spec)
     c.spoofed |= spoofed
-    by_seq = {e["frame"]["seq"]: e["frame"] for e in stream if "seq" in e["frame"]}
+    runs = m.sensor_runs(spec)
+    by_seq = {(e["frame"]["seq"] if e["frame"]["run_id"] == runs[0] else e["frame"]["run_id"] + "/" + e["frame"]["seq"]):
+              e["frame"] for e in stream if e["frame"].get("type") == "observation"}
     for name, field, value in c.flow_checks:
         ends = [by_seq[q] for q in names.get(name + ".end", []) if q in by_seq]
         if not ends:
@@ -1053,23 +1091,24 @@ def write_case(c, out):
         else:
             got = sum(e["flow"].get(field, 0) for e in ends)
         c.check(f"{name}: {field} over its end records", got, value)
-    pcapfile.write(os.path.join(out, c.id + ".pcap"), [pcapfile.Frame(f.ns, f.to_bytes()) for f in captured])
+    v6 = [a for a in c.node_ips if a != m.NODE[0]]
     doc = {
         "id": c.id, "title": c.title, "cell": c.cell, "protocol": c.protocol, "route": c.route,
         "kind": c.kind, "variant": c.variant, "rig": c.rig,
         "contracts": {"c13": m.C13, "c2": m.C2},
         "pcap": c.id + ".pcap",
         "node": {
-            "node_addrs": [m.NODE[0]], "node_mac": m.NODE[1],
+            "node_addrs": [m.NODE[0]] + v6, "node_mac": m.NODE[1],
             "segments": "routed" if c.variant == "router" else "own",
             "router_mac": m.ROUTER_MAC if c.variant == "router" else None,
             "assets": {k: {"asset_id": v} for k, v in sorted(m.ASSETS.items())},
-            "addresses": {m.NODE[0]: "node", m.RELAY[0]: "relay", m.SWITCH[0]: "switch", m.H1[0]: "h1",
-                          m.H2[0]: "h2"},
+            "addresses": dict({m.NODE[0]: "node", m.RELAY[0]: "relay", m.SWITCH[0]: "switch", m.H1[0]: "h1",
+                               m.H2[0]: "h2"}, **({a: n for a, n in V6_ADDRESSES.items()} if v6 else {})),
             "settings": {k: v for k, v in c.settings.items() if k != "since_utc"},
             "baseline": "acknowledged before the case; it holds every pair, service and function the case's "
                         "flows carry, so no baseline rule raises on an untied flow",
-            "frame_stage_lists": {"node_addrs": [m.NODE[0]], "endpoints": [f"{RELAY_EP[0]}:{RELAY_EP[1]}"]},
+            "frame_stage_lists": {"node_addrs": list(c.node_ips),
+                                  "endpoints": [m.endpoint_text(e) for e in c.endpoints]},
             "events": c.node_events,
         },
         "runs": [{k: v for k, v in r.items() if not k.startswith("_")} for r in c.runs],
@@ -1085,10 +1124,13 @@ def write_case(c, out):
         "expected_none": not c.expected,
         "notes": c.notes,
     }
-    with open(os.path.join(out, c.id + ".json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump(doc, f, indent=1, sort_keys=True)
-        f.write("\n")
-    return doc
+    sensor = {"restarts": [{"at_utc": m.utc(a), "stop": kind, "next_hello_utc": m.utc(a + gap)}
+                           for a, kind, gap in m.stops_of({"restarts": c.restarts})],
+              "clock_steps": [{"from_utc": m.utc(a), "to_utc": m.utc(b), "step_ns": d} for a, b, d in c.steps]}
+    sensor.update(c.sensor_notes)
+    if any(sensor.values()):
+        doc["sensor"] = {k: v for k, v in sensor.items() if v}
+    return doc, pcap_frames(captured)
 
 
 def main(out):
@@ -1096,14 +1138,16 @@ def main(out):
     rows = []
     for c in assemble():
         doc = write_case(c, out)
-        heads = " | ".join(f"{a['via']}:{a['head']}" for a in doc["expected"]["candidate"])
+        heads = " | ".join(f"{a['via']}:{a['head'] or a['rule']}" for a in doc["expected"]["candidate"])
         rows.append([c.id, c.cell, c.protocol, c.route, c.kind, c.variant, "yes" if c.rig else "no",
-                     ",".join(t["flow"] + ">" + t["run"] for t in c.ties), heads or "none",
+                     ",".join("+".join(t.get("records") or [t["flow"]]) + ">" + (t["run"] or "-") for t in c.ties),
+                     heads or "none",
                      ",".join(doc["expected"]["control_cites_none_of"])])
     with open(os.path.join(out, "hr24-cases.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("# HR-24 stage 2's cases (D6, brief P4-4-HR24-S2): one row per case. Columns: id; the design's\n")
-        f.write("# cell; protocol; route; kind; variant; rig cell; ties (flow>run, checked on both builds);\n")
-        f.write("# the candidate's expected alerts as via:head; the flows no control alert may cite.\n")
+        f.write("# cell; protocol; route; kind; variant; rig cell; ties (flow>run, or record>run, and flow>- for a\n")
+        f.write("# flow that must stay untied; checked on both builds); the candidate's expected alerts as via:head\n")
+        f.write("# (another rule's as via:rule); the flows no control alert may cite.\n")
         f.write("\t".join(["id", "cell", "protocol", "route", "kind", "variant", "rig", "ties", "candidate",
                            "control_cites_none"]) + "\n")
         for r in rows:
