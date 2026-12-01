@@ -370,20 +370,41 @@ class Rehearsal:
             print(f"rig: the audit database was not read: {e}")
             return []
 
-    def class_bytes(self, cls="network-observation"):
-        """The bytes the node's store counts for cls in the network
-        database (its class_bytes row, the count the quota check reads),
-        read read-only while the node runs; None when it can't be read."""
+    def _network(self, query, args=()):
+        """query's rows in the node's network database, read read-only
+        while the node runs; None when it can't be read."""
         path = os.path.join(self.slice.layout["store_dir"], "network.db")
         try:
             db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1)
             try:
-                row = db.execute("SELECT bytes FROM class_bytes WHERE class = ?", (cls,)).fetchone()
-                return row[0] if row else 0
+                return db.execute(query, args).fetchall()
             finally:
                 db.close()
         except sqlite3.Error:
             return None
+
+    def class_bytes(self, cls="network-observation"):
+        """The bytes the node's store counts for cls in the network
+        database: its class_bytes row, the count the quota check reads."""
+        rows = self._network("SELECT bytes FROM class_bytes WHERE class = ?", (cls,))
+        return None if rows is None else (rows[0][0] if rows else 0)
+
+    def network_rows(self, after_id):
+        """The network database's events after row id after_id, in order:
+        [(id, stream, seq, committed_at, event text)], or None. With
+        after_id None, the last row id alone, as an int."""
+        if after_id is None:
+            rows = self._network("SELECT COALESCE(MAX(id), 0) FROM events")
+            return None if rows is None else rows[0][0]
+        rows = self._network("SELECT id, stream, seq, committed_at, event FROM events WHERE id > ? ORDER BY id LIMIT 5000",
+                             (after_id,))
+        return None if rows is None else [(i, s, q, c, e.decode("utf-8", "replace") if isinstance(e, bytes) else str(e))
+                                          for i, s, q, c, e in rows]
+
+    def observation_head(self):
+        """The observation stream's last committed seq, or None."""
+        rows = self._network("SELECT MAX(seq) FROM events WHERE stream = ?", ("network-observation/" + SENSOR_ID,))
+        return None if not rows else rows[0][0]
 
     def node_link(self):
         """The node's TCP states toward the source's address and port, read

@@ -15,7 +15,9 @@ then be a counted unknown, and a pass fails it.
 test it marks `not-counted` (G2, D4-141 item 4.1.5) is left out of the
 COUNTED line and listed on its own NOT-COUNTED line with its outcome; a
 failure there still fails the run, since a rehearsal's failure is a
-finding. Each leg's label is printed (G1).
+finding. Each leg's label is printed (G1). With --legs, a test that has no
+line in the file has no G1 label: it is counted nowhere, and fails the
+run (D3's N1 on #879).
 """
 
 import json
@@ -68,10 +70,15 @@ def legs(path):
 
 def main(argv):
     results = outcomes(argv[1])
-    marked = legs(argv[argv.index("--legs") + 1]) if "--legs" in argv else {}
-    counted, apart = [], []
+    labelled = "--legs" in argv
+    marked = legs(argv[argv.index("--legs") + 1]) if labelled else {}
+    counted, apart, unlabelled = [], [], []
     for name, outcome, msg in results:
         leg = marked.get(name.rsplit("::", 1)[-1])
+        if labelled and not leg:
+            unlabelled.append(name)
+            print(f"UNLABELLED {outcome.upper()} {name}: no legs line, so no G1 label; counted nowhere")
+            continue
         if leg:
             print(f"LABEL {leg['leg']} {name}: {leg['label']}")
         if leg and leg["not_counted"]:
@@ -89,6 +96,7 @@ def main(argv):
         print(f"NOT-COUNTED {len(apart)} (G2): {m['passed']} passed, {m['failed']} failed, {m['unknown']} unknown, "
               f"{m['skipped']} other skips")
     bad = problems(results, "--expect-unknown" in argv[2:])
+    bad += [f"{name}: no legs line under --legs, so no G1 label" for name in unlabelled]
     for p in bad:
         print(f"::error::{p}")
     return 1 if bad else 0

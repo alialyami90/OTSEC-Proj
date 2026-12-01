@@ -58,6 +58,16 @@
 name: a6-sensor-rig
 on:
   workflow_dispatch:
+    inputs:
+      # D1's B2 (i) on #879: fill marks (a)'s case at the first prune after
+      # the fill, as at 06b16fd2, and measures where a missed alert is lost.
+      # That run of (a) ends as an UNKNOWN, never a pass. The 8a_flood job
+      # alone reads it; the controls run (a) as the leg is.
+      r2a_case:
+        description: "(a)'s case: settled (the leg) or fill (a measurement, never a pass)"
+        type: choice
+        options: [settled, fill]
+        default: settled
   push:
     branches: [main]
   pull_request:
@@ -204,6 +214,7 @@ jobs:
       - name: The leg, as root, in namespaces of the rig's own
         env:
           PART: ${{ matrix.part }}
+          R2A_CASE: ${{ inputs.r2a_case }}
         run: |
           bin="$RUNNER_TEMP/rig-bin"
           : > "$RUNNER_TEMP/legs.jsonl"
@@ -211,7 +222,8 @@ jobs:
             selftest) sel=tests/integration/sensor_rig/test_rig_r2a_selftest.py; k="" ;;
             *) sel=tests/integration/sensor_rig/test_rig_r2a_legs.py; k="test_${PART%%_*}" ;;
           esac
-          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" OTSEC_RIG_NODE_BIN="$bin/node-rig.test"             OTSEC_RIG_LEGS="$RUNNER_TEMP/legs.jsonl" GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" PYTHONDONTWRITEBYTECODE=1             python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/r2a.xml" ${k:+-k "$k"} "$sel" || true
+          case "$PART" in 8a_flood) r2a_case="$R2A_CASE" ;; *) r2a_case="" ;; esac
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_BIN="$bin" OTSEC_RIG_NODE_BIN="$bin/node-rig.test"             OTSEC_RIG_LEGS="$RUNNER_TEMP/legs.jsonl" GITHUB_EVENT_PATH="$GITHUB_EVENT_PATH" PYTHONDONTWRITEBYTECODE=1 OTSEC_R2A_CASE="$r2a_case"             python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/r2a.xml" ${k:+-k "$k"} "$sel" || true
           python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/r2a.xml" --legs "$RUNNER_TEMP/legs.jsonl"
   long-r2a-controls:
     if: >-

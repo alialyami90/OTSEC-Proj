@@ -7,14 +7,21 @@ python job and by nothing that needs root. Each check has its control.
   - G2's marking: on a binary with build tags, exactly the legs of the
     four families G2 names; with none, nothing.
   - rig_counts.py --legs: a not-counted leg is out of the COUNTED line and
-    on the NOT-COUNTED line, and its failure still fails the run.
+    on the NOT-COUNTED line, and its failure still fails the run; a test
+    with no legs line is counted nowhere and fails the run (D3's N1 on
+    #879).
+  - the hand-off's held step (D3's B1 on #879): Rehearsal's watcher counts
+    a status write whose admin request carries the tagged file's text, and
+    sensorrig.go still holds the text it watches for.
   - the forwarding check names every value off its pin, and nothing at it.
   - rig_control.py calls a kill only on the leg's own failure on the
     condition the control breaks, after an unmutated pass.
 """
 
+import json
 import os
 import sys
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -23,10 +30,12 @@ sys.path.insert(0, HERE)
 import rig_control  # noqa: E402
 import rig_counts  # noqa: E402
 import rig_netns  # noqa: E402
+import rig_r2a  # noqa: E402
 import rig_rehearsal  # noqa: E402
 import rig_terms  # noqa: E402
 
 WORKFLOW = os.path.join(REPO, ".github", "workflows", "a6-sensor-rig.yml")
+SENSORRIG = os.path.join(REPO, "platform", "node", "sensorrig.go")
 
 WF_TESTC_UPLOAD = """
       - name: The test-built node
@@ -70,7 +79,8 @@ def test_counts_leave_a_not_counted_leg_out_and_still_fail_on_it(tmp_path, capsy
     xml = junit(tmp_path, [("test_a", ""), ("test_b", ""), ("test_c", '<failure message="LEG-CONDITION x"/>')])
     legs = tmp_path / "legs.jsonl"
     legs.write_text('{"test": "test_b", "leg": "sl-t10/x", "label": "L", "not_counted": true}\n'
-                    '{"test": "test_a", "leg": "8a-flood", "label": "L", "not_counted": false}\n')
+                    '{"test": "test_a", "leg": "8a-flood", "label": "L", "not_counted": false}\n'
+                    '{"test": "test_c", "leg": "8b-cut-stall", "label": "L", "not_counted": false}\n')
     rc = rig_counts.main(["rig_counts.py", xml, "--legs", str(legs)])
     out = capsys.readouterr().out
     assert "COUNTED 1 passed, 1 failed, 0 unknown, 0 other skips" in out
@@ -82,6 +92,53 @@ def test_counts_leave_a_not_counted_leg_out_and_still_fail_on_it(tmp_path, capsy
     # A not-counted leg that fails still fails the run.
     xml2 = junit(tmp_path, [("test_b", '<failure message="x"/>')])
     assert rig_counts.main(["rig_counts.py", xml2, "--legs", str(legs)]) == 1
+
+
+def test_counts_under_legs_count_no_test_without_a_label(tmp_path, capsys):
+    xml = junit(tmp_path, [("test_a", ""), ("test_d", "")])
+    legs = tmp_path / "legs.jsonl"
+    legs.write_text('{"test": "test_a", "leg": "8a-flood", "label": "L", "not_counted": false}\n')
+    rc = rig_counts.main(["rig_counts.py", xml, "--legs", str(legs)])
+    out = capsys.readouterr().out
+    assert "COUNTED 1 passed, 0 failed" in out and "UNLABELLED PASSED m::test_d" in out
+    assert rc == 1, "a passed test with no G1 label let the run pass"
+    # Control: with test_d's line, both are counted and the run passes.
+    legs.write_text(legs.read_text() + '{"test": "test_d", "leg": "8c-blind", "label": "L", "not_counted": false}\n')
+    assert rig_counts.main(["rig_counts.py", xml, "--legs", str(legs)]) == 0
+    assert "COUNTED 2 passed, 0 failed" in capsys.readouterr().out
+
+
+class OnePass:
+    """A stop event for Rehearsal._watch_held that lets one pass run."""
+
+    def __init__(self):
+        self.n = 0
+
+    def wait(self, _):
+        self.n += 1
+        return self.n > 1
+
+
+def held_count(tmp_path, detail):
+    """Rehearsal's own watcher and counter, over a status file whose one
+    admin request carries detail."""
+    r = rig_r2a.Rehearsal.__new__(rig_r2a.Rehearsal)
+    r.held_seen = set()
+    r.slice = types.SimpleNamespace(layout={"store_dir": str(tmp_path)})
+    (tmp_path / "status.json").write_text(json.dumps({"written": "2026-12-01T00:00:00Z", "admin_requests": [
+        {"file": "enrol.req", "state": "pending", "detail": detail}]}))
+    r._watch_held(OnePass())
+    return r.held()
+
+
+def test_the_held_step_counter_sees_the_tagged_files_text(tmp_path):
+    with open(SENSORRIG, encoding="utf-8") as f:
+        assert rig_r2a.Rehearsal.HELD in f.read(), "sensorrig.go no longer holds the text the watcher counts"
+    # The detail rigHand writes, with rigHandWait at 5 s.
+    held = "the sensor manager held its step past 5s; the part is tried again at the next relay"
+    assert held_count(tmp_path, held) == 1
+    # Control: the same status without the text.
+    assert held_count(tmp_path, "the part is tried again at the next relay") == 0
 
 
 def test_the_forwarding_check_names_each_value_off_its_pin():

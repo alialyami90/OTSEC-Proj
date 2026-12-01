@@ -99,6 +99,12 @@ QUOTAS = ("-quota", "platform=2097152,audit=4194304")
 # 142526033939).
 OBS_QUOTA = int(os.environ.get("OTSEC_R2A_OBS_QUOTA", str(8 << 20)))
 SETTLE = 60  # seconds after the fill before the case waits for a prune
+# "fill" is D1's B2 (i) on #879: one run with the case marked at the first
+# prune after the fill, as at 06b16fd2 (job 142526033939), measuring where
+# a missed alert is lost; it ends as an UNKNOWN, never a pass. a6-sensor-
+# rig.yml's dispatch input r2a_case sets it for the 8a_flood job alone.
+CASE = os.environ.get("OTSEC_R2A_CASE") or "settled"
+FULL_NEAR = 16 << 10  # within this of its quota the class takes no flood record (about 14 KB)
 PRUNE_TARGET = 0.8  # Runtime's PruneTarget: the class is pruned back to this share of its quota
 # (a)'s store is a tmpfs of this many MiB: a volume the flood takes when the
 # observation class's quota check is removed (control (4)), and that the
@@ -110,10 +116,16 @@ FILL_LIMIT = 600  # seconds the flood is given to fill the class
 class ClassSampler:
     """Samples the observation class's byte count every half second while
     a leg runs (Rehearsal.class_bytes), timed from t0 (monotonic): its
-    largest value and each minute's."""
+    largest value and each minute's. Once watch is set (at the mark), it
+    also reads each event the network database commits after that, in row
+    order, and notes the first whose netobs is of kind function, which
+    only the labelled case has (case: its stream, seq and when it was
+    seen); sample is the first observation event's text it read."""
 
     def __init__(self, r, t0):
         self.r, self.t0, self.samples, self.stop = r, t0, [], threading.Event()
+        self.watch, self.last_id, self.case, self.sample = threading.Event(), None, None, None
+        self.rows, self.unparsed = 0, 0
         self.t = threading.Thread(target=self._run, daemon=True)
 
     def _run(self):
@@ -121,6 +133,24 @@ class ClassSampler:
             n = self.r.class_bytes()
             if n is not None:
                 self.samples.append((time.monotonic() - self.t0, n))
+            if self.watch.is_set():
+                self._read()
+
+    def _read(self):
+        if self.last_id is None:
+            self.last_id = self.r.network_rows(None)
+            return
+        for rid, stream, seq, _, text in self.r.network_rows(self.last_id) or []:
+            self.last_id, self.rows = rid, self.rows + 1
+            try:
+                kind = (json.loads(text).get("netobs") or {}).get("kind")
+            except ValueError:
+                self.unparsed += 1
+                continue
+            if kind and self.sample is None:
+                self.sample = text[:200]
+            if kind == "function" and self.case is None:
+                self.case = {"stream": stream, "seq": seq, "at": time.monotonic()}
 
     def __enter__(self):
         self.t.start()
@@ -211,7 +241,7 @@ def test_8a_flood(tmp_path, request):
                                and m["hd"].get("class") == "network-observation"]
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
-        pruned = None
+        pruned = marked = None
         middle = fill
         if full:
             # From its fill the class drops records as class-full until the
@@ -223,11 +253,16 @@ def test_8a_flood(tmp_path, request):
             # the fill, at `middle`, and the flood runs as long again after
             # it: the case is in the middle of a flood of at least twice the
             # fill time.
-            r.run_for(SETTLE)
+            assert CASE in ("settled", "fill"), CASE
+            if CASE == "settled":
+                r.run_for(SETTLE)
             at_target = lambda n: n is not None and n <= PRUNE_TARGET * OBS_QUOTA
             back = r.run_until(lambda: at_target(r.class_bytes()), 75)
             middle = time.monotonic() - start
             pruned = middle - fill if back else None
+            sampler.watch.set()
+            time.sleep(1.5)  # the watch's first read: the row id it reads after
+            marked = time.monotonic()
             r.source.send("mark")
             r.run_for(middle)
         # A class that never filled has no middle: no case is sent, and the
@@ -257,8 +292,15 @@ def test_8a_flood(tmp_path, request):
         elapsed = time.monotonic() - start
         volume = subprocess.run(["df", "-B1", "--output=used,size", os.path.join(r.d, "slice")],
                                 capture_output=True, text=True).stdout.split()[-2:]
+        head = r.observation_head()
+        nf_status = [a["at"] for a in r.alarms(since) if a["code"] == "network-full"]
         sampler.__exit__()
         most, minutes = sampler.most(), sampler.minutes()
+        # Around the case's send: the class's samples from the mark for 30 s.
+        m0 = marked - start if marked else None
+        near = [n for at, n in sampler.samples if m0 is not None and m0 <= at <= m0 + 30]
+        full_near = sum(1 for n in near if n > OBS_QUOTA - FULL_NEAR)
+        stored = round(sampler.case["at"] - marked, 1) if sampler.case and marked else None
         # After the fill, the share of samples with the class within 16 KiB
         # of its quota, where a flood record (about 14 KB) no longer fits.
         after = [n for at, n in sampler.samples if at >= fill]
@@ -275,6 +317,30 @@ def test_8a_flood(tmp_path, request):
           f"{at_quota if at_quota is None else round(100 * at_quota)}% of the samples; the class back at its prune target "
           f"and the case marked {pruned if pruned is None else round(pruned, 1)} s after the fill (None: not within "
           f"{SETTLE + 75} s), {middle:.0f} s after the first hello")
+    nf_forwarded = [m["rcv"] for m in full_alarms]
+    if alerts:
+        verdict = "no loss: the alert was stored and forwarded"
+    elif sampler.case:
+        verdict = ("DETECTOR-SIDE: the case's function record was stored, and no alert came; "
+                   f"refused by the detector {detector.get('observations_refused_by')}, not judged {detector.get('not_judged')}")
+    elif made:
+        verdict = ("STORE-SIDE: the case's function record never reached the network database"
+                   + (f", with the class within 16 KiB of its quota in {full_near} of the {len(near)} samples of the 30 s "
+                      "from the mark" if near else ""))
+    else:
+        verdict = "no case was made"
+    print(f"MEASURED {r.label}: the case ({CASE}): the class at the mark {near[0] if near else None} bytes, within 16 KiB of "
+          f"its quota in {full_near} of {len(near)} samples in the 30 s from it; the case's function record in the network "
+          f"database: {sampler.case and {k: v for k, v in sampler.case.items() if k != 'at'}}, {stored} s after the mark "
+          f"({sampler.rows} rows read after the mark, {sampler.unparsed} unparsed; the first observation read: "
+          f"{sampler.sample!r}); store.network-full forwarded at {nf_forwarded}; status network-full at {nf_status}; "
+          f"the detector through {detector.get('through')} of the stream's head {head}, alerts {detector.get('alerts')}, "
+          f"not stored {detector.get('alerts_not_stored')}, refused {detector.get('observations_refused')} by "
+          f"{detector.get('observations_refused_by')}, not judged {detector.get('not_judged')}, lag {detector.get('lag_s')} s; "
+          f"the dialled link's class-full count: not read, since on the test-built node its drop counts reach no status "
+          f"or health event (tickSensor reports the intake link's); verdict: {verdict}")
+    if CASE == "fill":
+        pytest.skip(f"UNKNOWN: D1's B2 (i) on #879, the case at the old timing: a measurement, never a pass: {verdict}")
     print("NOT MEASURED here: F4's half of (a), the longest scheduler wait on the link's lock and dispatch_timeouts and "
           "result_timeouts, since the test-built node's scheduler takes the intake link's lock, which no record crosses "
           "(status reads that link). Owed at PR 8's head, with control (2) (D1 on #879).")

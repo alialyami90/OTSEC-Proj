@@ -15,7 +15,12 @@
     relay and collector, dials the source, which offers the committed
     runs, and the node acks them to the end and raises the labelled
     dnp3-sa-failed-master case's sa-failed alert, which is forwarded.
-    Control: before the enrolment the node never reaches the source.
+    Control: before the enrolment the node never reaches the source. It
+    crosses readAdminFile's kind check and the act hand-off, so it is
+    recorded under C7-5's family and G2 marks it not-counted: a rig check,
+    not C7-5 evidence (D3's N2 on #879).
+
+Each test writes its line for rig_counts.py --legs, its G1 label.
 
 Linux and root, except the marking's test, which needs only the two
 binaries and go. OTSEC_RIG_REQUIRED=1 turns a test that can't run into a
@@ -45,8 +50,16 @@ def need(why):
         pytest.skip(why)
 
 
-def test_every_namespace_is_at_the_forwarding_pins_and_the_check_catches_one_that_is_not():
+def leg(request, name):
+    """The test's line for rig_counts.py --legs: G1's label and G2's
+    marking (D3's N1 on #879)."""
+    line = rig_rehearsal.record(request.node.name, name, rig_r2a.NODE_BIN, rig_rehearsal.head_revision(rig_r2a.REPO))
+    print(f"LEG {name}: {rig_rehearsal.LEGS[name]}; {line['label']}; not-counted: {line['not_counted']}")
+
+
+def test_every_namespace_is_at_the_forwarding_pins_and_the_check_catches_one_that_is_not(request):
     need(rig_netns.why_not())
+    leg(request, "selftest/forwarding-pins")
     with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node, rig_node.SecondSensor(node) as b:
         made = (rig.rig_ns, rig.sensor_ns, node.name, b.name)
         states = {ns: rig_netns.forwarding_state(ns) for ns in made}
@@ -78,8 +91,9 @@ def test_every_namespace_is_at_the_forwarding_pins_and_the_check_catches_one_tha
         assert key in str(other.value), f"the check did not name {key}"
 
 
-def test_the_node_reaches_each_sensor_over_its_own_link():
+def test_the_node_reaches_each_sensor_over_its_own_link(request):
     need(rig_netns.why_not())
+    leg(request, "selftest/second-link")
     with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node, rig_node.SecondSensor(node) as b:
         listeners = {}
         for name, ns, addr in (("a", rig.sensor_ns, rig_node.SENSOR_ADDR), ("b", b.name, rig_node.SENSOR_B_ADDR)):
@@ -125,9 +139,10 @@ def test_the_node_reaches_each_sensor_over_its_own_link():
     assert not reached_decoy, "the second sensor's address reached the first sensor's namespace"
 
 
-def test_g2_marks_the_four_families_on_the_test_built_node_and_nothing_on_the_product():
+def test_g2_marks_the_four_families_on_the_test_built_node_and_nothing_on_the_product(request):
     need("" if rig_r2a.BIN and rig_r2a.NODE_BIN and rig_r2a.shutil.which("go") else
          "OTSEC_RIG_BIN, OTSEC_RIG_NODE_BIN and go are needed")
+    leg(request, "selftest/g2-marking")
     product, tagged = rig_r2a.exe("otsec"), rig_r2a.NODE_BIN
     tags = {b: rig_rehearsal.build_tags(b) for b in (product, tagged)}
     marks = {b: rig_rehearsal.not_counted(rig_rehearsal.LEGS, tags[b]) for b in (product, tagged)}
@@ -137,12 +152,13 @@ def test_g2_marks_the_four_families_on_the_test_built_node_and_nothing_on_the_pr
     print(f"CONTROL the product binary {product}: tags {tags[product]}, marked {marks[product]}; "
           f"label: {rig_rehearsal.label(product, rev)}")
     assert tags[product] == [] and marks[product] == []
-    assert tags[tagged] and sorted(rig_rehearsal.family(m) for m in marks[tagged]) == sorted(rig_rehearsal.HANDOFF_FAMILIES)
+    assert tags[tagged] and sorted({rig_rehearsal.family(m) for m in marks[tagged]}) == sorted(rig_rehearsal.HANDOFF_FAMILIES)
     assert all(rig_rehearsal.family(leg) in rig_rehearsal.HANDOFF_FAMILIES for leg in marks[tagged])
 
 
-def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path):
+def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path, request):
     need(rig_r2a.why_not())
+    leg(request, "c7-5-end-to-end/selftest-enrol")
     with rig_r2a.Rehearsal(tmp_path) as r:
         hello_after = None if r.held() else r.enrolled - r.started
         runs = rig_r2a.committed_runs()
@@ -164,10 +180,11 @@ def test_the_rehearsal_enrols_through_the_relay_and_streams_the_runs(tmp_path):
     assert closes.count("run-complete") >= 3, closes
 
 
-def test_the_source_is_never_reached_before_the_enrolment(tmp_path):
+def test_the_source_is_never_reached_before_the_enrolment(tmp_path, request):
     """The rehearsal's control: the same arrangement with no enrolment file.
     The node holds the configuration's entry, and dials nothing."""
     need(rig_r2a.why_not())
+    leg(request, "selftest/no-dial-before-enrol")
     r = rig_r2a.Rehearsal(tmp_path)
     r.enrol = lambda: None
     with r:

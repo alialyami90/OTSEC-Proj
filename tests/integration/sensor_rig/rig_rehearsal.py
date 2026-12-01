@@ -33,8 +33,10 @@ import subprocess
 HANDOFF_FAMILIES = ("sl-t4-node", "c7-5-end-to-end", "sl-t10", "d4-111-4.2")
 
 # Every leg the rig knows, by ID: R2a's legs (section 1.9 item 8 and D4-136
-# item 3.4), and the four G2 families, which run again on PR 8's head
-# (D4-140 item 1.2 (a)). A leg's family is its ID up to any "/".
+# item 3.4), its self-tests (the enrolment's under C7-5's family, since it
+# crosses the act hand-off: D3's N2 on #879), and the four G2 families,
+# which run again on PR 8's head (D4-140 item 1.2 (a)). A leg's family is
+# its ID up to any "/".
 LEGS = {
     "8a-flood": "section 1.9 item 8 (a): the flood over the real link, with F3's lag condition",
     "8b-cut-stall": "section 1.9 item 8 (b): the cut and stall, with its drop-every-packet case",
@@ -42,6 +44,12 @@ LEGS = {
     "8f-skew": "section 1.9 item 8 (f): a sensor_utc offset of 10 s across scheduled runs",
     "8h-close-loop": "section 1.9 item 8 (h): a source that closes cleanly after every hello",
     "sl-t10/revoke-close-unread": "D4-136 item 3.4: a revocation's close over the real link, the end not reading",
+    "selftest/forwarding-pins": "R2a's self-test: every namespace the rig makes at the forwarding pins",
+    "selftest/second-link": "R2a's self-test: the node reaches each sensor over its own link",
+    "selftest/g2-marking": "R2a's self-test: G2's marking, on the test-built node and the product binary",
+    "c7-5-end-to-end/selftest-enrol": "R2a's self-test: the enrolment through the relay and the collector, "
+                                      "which crosses the act hand-off (a rig check, not C7-5 evidence)",
+    "selftest/no-dial-before-enrol": "R2a's self-test's control: no dial before the enrolment",
     "sl-t4-node": "SL-T4's node leg (owed on PR 8's head)",
     "c7-5-end-to-end": "C7-5 end to end (owed on PR 8's head)",
     "d4-111-4.2": "D4-111 item 4.2 (owed on PR 8's head)",
