@@ -3612,3 +3612,125 @@ The briefs below carry the exclusions listed under "After D4-140".
     - a finding carries over only through an unchanged move.
   - A pass on the test-built node closes nothing. It never shortens PR 7's or PR 8's review (D3's K4).
 - **Scratch files:** `d5-w0-*`.
+
+## After D4-142: the Windows 2 s bound, INT-D4b, HR-24's next cases and R2a (issued 2026-12-01, D4-143)
+
+### P4-NODE-WIN2S (D5; D6 reviews, and D3 only if product code changes): the 2 s return bounds on Windows, and `TestRefusedCountsBeginAgain/not-restored`'s wait
+- Objective and rationale: D4-143 item 3.3. Windows `platform/node` tests fail a flat 2 s return bound when the runner stalls, with no hold. They are read "slow, not held" under F-016 and slow every merge. `not-restored` failed on its premise under a stall. D5's diagnosis is 7303759122 on #869.
+- Owner, and the reviewers: D5. D6 reviews reliability and each control. D3 reviews only if product code changes. Both start together on the same head.
+- Required inputs and dependencies: D5's 7303759122; F-016 in `docs/verification.md`; the test helpers `within`, `runSentErr`, `heldOrSlow` and `heldWindow`; `countsRig.start`, `waitSettled` and `sensorStep` in `platform/node`'s tests.
+- Files or modules each role may modify: test files and test helpers in `platform/node/` and `platform/node/sensortest/`.
+- Expected interfaces: none change.
+- Deliverable: one PR. (1) Past 2 s, a return within `heldWindow` passes and logs "F-016 reading:" with its time; no return within `heldWindow` fails as held; tests that hold a gate keep `heldOrSlow`'s three readings, with "slow, not held" a pass that logs. Every affected test is listed. (2) `not-restored` waits for settlement (`waitSettled(1)`, then `sensorStep`) before it reads status; `countsRig.start` is unchanged. (3) The PR states the limit: a test with no gate cannot tell a finite hold under 60 s from slowness. (4) D5 reads `TestLinkKeyFaultNodeStarts/no_key_in_the_provider`'s failure in job 142322320141 at `a6c4164c` (D4-143 item 5.6).
+- Acceptance tests: a stub that never returns still fails as held within `heldWindow`; a return at about 2.5 s passes and logs; the `not-restored` fix shown under the slowed replay (`desk`); both `go` jobs and both Windows shards, with per-shard times under 690 s (D4-137 item 2.3.2); `integration-long` under `full-ci`.
+- Owed: none.
+- Explicit exclusions: product code; workflows; any bound other than these test return bounds.
+- Uncertainty or safety risks: a wider window can hide a real hold under 60 s in a test with no gate; each such test is named.
+- Scratch files: `d5-win2s-*`
+### P4-4-INT-D4b (D4; D6, D2 and D5 review): the detector's marks, aggregate keys and G4's checkpoint minor
+- Objective and rationale: R6 (passive IDS), with C13 0.2's CH-39, CH-41 and CH-47 on the detector side. `docs/phase4/D5-p44int-split.md` §1 (row 3) and §2.2 define the scope. G4 is approved (D1's 7300420838 on #864, under D4-113 item 4); where G4 §1.2 and CH-60 differ, CH-60 governs. C13 0.4 is approved (#868, D1's 7300457752). D4-142 item 2.6 places the detector's read of `node.would_tie` here.
+- Owner, and the reviewers: D4 owns it. D6 reviews detection accuracy and the controls, D2 reviews protocol interpretation, and D5 reviews the `netdetect.Session` cause (a node call). All three start together on the same head.
+- Required inputs and dependencies:
+  - `D5-p44int-split.md` §1 and §2.2, including the table of legs that G4's minor moves;
+  - G4 on issue #864: D4's revision 7298489019, the amendment 7298548302, D6's 7298537758 (N1, N2, N8, R1, R2) and 7298554730, D1's rulings 7297866827, 7297968065 and the approval 7300420838;
+  - `docs/phase4/D4-c13-0.4-proposal.md` §1.2 (the checkpoint's two orders), §4 (CH-60, §4.2 validity, §4.5 the detector) and §9;
+  - D4-142 items 2.1 to 2.7.
+- **Order (ruled here, as §1.2 asks of the code brief): G4 merges first.** `otsec.netcheckpoint/0.4` holds C13 0.3 records. C13 0.4's own code PR (a later brief) moves netobs's `self` to 0.4 and the checkpoint to 0.5. INT-D4b does not move netobs's `self`.
+- **`node.would_tie` in this PR:**
+  - The detector keys an `own-session-outside-record` alert by `node.would_tie` when present, and otherwise by `node.dst_asset` (§4.5). `node.skewed` and `node.backlog` alone key nothing. `own-session-unseen` goes by its session's mark or cause. `hold-timeout` keys only `own-session-unseen`.
+  - netobs's decoder gains the key under §1.2's `newAt` rule: it is refused as `decode` in a record stamped below 0.4, and §4.2's validity rules apply. With `self` at 0.3, no stored record carries it, so the detector legs build observations directly.
+  - The legs that need the node's writer wait for INT-D5b: T-6's `own-session-outside-record` half, and the aggregating legs of `TestDetectorRestoreAtEveryCut` (D6's N2). Name them in the PR as owed.
+- Files or modules each role may modify:
+  - D4: `modules/detection/` and `contracts/netobs/`.
+  - D5: `platform/node/netbridge_test.go`'s three checkpoint tests, on INT-D4b's branch, when D1 asks.
+  - D6: `tests/contract/c13_v02_records_d6_test.go`'s two legs and `cc_d3_n12_d6_test.go`, with `tests/security/detector_before_clock_d6_test.go` confirmed, on INT-D4b's branch, by a D6 instance that D1 names (D6's N8).
+  - D4 asks D1 on the PR when its branch is ready for those moves. No other role's file is changed by D4.
+- Expected interfaces: C13 0.3 records; G4's checkpoint minor `otsec.netcheckpoint/0.4`, with `DetectorWindow`, `PendingSession` and `CheckpointIdentifier` as G4 states; the `netdetect.Session` cause; CH-47's keys `clock-skew`, `sensor-records-late` and `hold-timeout`, with `assets` (up to 8, enrolled first, the first in configuration order counted on a shared endpoint) and `assets_total` (exact up to 32, a bound above it); and the cause order `hold-timeout`, then `sensor-records-late`, then `clock-skew`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-int-d4b` off current `main`, unwired (F-027's gate holds). It carries §2.2's tests, G4's minor with its read and write legs, the `would_tie` read above, and the moved legs, each by its owner. The PR body states the checkpoint move's cost for `release.md` §7.2, for D7 (D7's N2 on #868, 7299100390).
+- Acceptance tests:
+  - §2.2's table, each test with its control shown failing: `TestLostSpanSessionNotJudged`, `TestSkewAggregateTwoPerWindow` (its restore leg included), `TestRecordsLateAggregate`, `TestFunctionCiteSpansTwoFlows` (if it passes on `main`'s `cite`, say so; the test pins it), and `TestHoldTimeoutAlertNamesAssets` (its restore leg included).
+  - G4's read and write legs. A 0.3 build refuses a 0.4 checkpoint as `schema` and takes CH-35's bridge (`TestDetectorLaterCheckpoint`).
+  - `would_tie` keying: with control (a) "keyed by `node.skewed`, which aggregates the flow without the field"; control (b) "keyed by `node.backlog`"; and the refusal below 0.4 by key presence (`""`, `0`, `[]` and `null` included).
+  - The `assets_total` bound: exact at 32, a bound at 33 and above, never above `hits`.
+  - C13 0.4 §9's Q-3 (each row of §4.2's table), Q-4's other legs and controls (the shared address 192.0.2.21, keying by the counted asset, a reader of `clock-skew` alone) and Q-5 (a `would_tie` on a flow not from a node address changes no key), or the PR names the PR that carries each. With `self` at 0.3, §4.2's rules are reached only by a checker at minor 4 in a unit test, and the PR says so.
+  - A dispatched `a6-gt-pcap` run at the PR's head, with the `hr24` job green (C13 0.4 §7; D4-143 item 4.2).
+  - Self-check items 1 to 11. Both `go` jobs and both Windows shards green. `integration-long` under `full-ci`.
+  - F-027's greps in the PR body.
+- Owed:
+  - T-6's `own-session-outside-record` half and the aggregating restore legs, owed by INT-D5b, which runs after C13 0.4's code PR moves `self` to 0.4 (D4-143 item 4.2).
+  - T-12 and `TestResultTimeoutKeepsSession`, owed by INT-D5b.
+  - Each surface's `assets_total` leg (Q-17 and the status and D8 legs), owed by that surface's first PR.
+- Explicit exclusions:
+  - moving netobs's `self` to 0.4, and any other CH-58, CH-59, CH-61 or CH-62 form (C13 0.4's code brief);
+  - C6 0.4;
+  - any node or link code (INT-D5b);
+  - any wiring;
+  - any C13 or design text (records go through D1).
+- Uncertainty or safety risks:
+  - An aggregate key can hide a per-asset alert. Every flow without `would_tie` must keep its own key, and the controls above prove it.
+  - A checkpoint minor that a rolled-back build reads as `decode`, rather than `schema`, would skip the bridge. Test the rollback leg.
+- Scratch files: `d4-intd4b-*`
+
+### P4-4-HR24-S2, part 3 (D6; D4, D3 and D2 review): the remainder of stage 2, less §6.4 item 7 and §6.7
+- Objective and rationale: as P4-4-HR24-S2 above (D4-142 item 5.5). Parts 1, 2 and 4 are merged (#848, #852, #850).
+- Owner, and the reviewers: a D6 instance. D4 and D3 pass the cases, D4 accepts each label file, and D2 reviews the C2 results' shape.
+- Required inputs and dependencies: P4-4-HR24-S2; the design's §4 to §6; D4-142 items 1.6, 1.7 and 4.1 to 4.3; `hr24/SOURCE.md` and `hr24-cases.tsv` on `main`.
+- Files or modules each role may modify: as P4-4-HR24-S2.
+- Expected interfaces: as P4-4-HR24-S2.
+- Deliverable: one PR with §6.4 items 3, 4 and 5; the echo and sensor-restart pairs; D4-142 item 4.3's pair for an attacker-forced `idle` cut; and §6.6's own runs at *n* = 12,000, seeded, with the generator and seeds pinned. A smaller *n* needs D1's ruling.
+- Acceptance tests: as P4-4-HR24-S2.
+- Owed: §6.4 item 7 and §6.7's pass conditions, by HR-24 stage 2's part 5, briefed after D4-142 items 4.1 and 4.2.
+- Explicit exclusions: as P4-4-HR24-S2.
+- Uncertainty or safety risks: as P4-4-HR24-S2.
+- Scratch files: `d6-hr24s2p3-*`
+
+### P4-4-HR24-TM (D3; records-auditor first, then D4 and D6): the SNMPv3 loss credit in HR-24's row
+- Objective and rationale: the third edit of D4-142 item 4.1.
+- Owner, and the reviewers: D3. records-auditor, then D4 and D6.
+- Required inputs and dependencies: D4-142 item 4.1; D3's N2 on #852 (7295678143); the design's §5 and §6.4.
+- Files or modules each role may modify: HR-24's row in `docs/threat-model.md`.
+- Expected interfaces: none.
+- Deliverable: one records PR (#875) that states the credit, the known miss with the edit still owed by D4, ruling 5's route to the owner with stage 3's measurement, and that no risk is accepted.
+- Acceptance tests: records-auditor's read; D4's and D6's acceptance.
+- Owed: D4's two design edits (D4-142 item 4.1).
+- Explicit exclusions: any other row.
+- Uncertainty or safety risks: none beyond a misstated residual.
+- Scratch files: `d3-hr24tm-*`
+### P4-4-SB-R2a (D6; D5, D3 and D4 review): F-027's rig legs on the test-built node, a rehearsal
+- Objective and rationale: R6 and P5. PR 8 (the wiring) waits on R2a (D4-140 items 1.2 and 1.3; D4-141 item 4.1.5; v2 §1 on #841, 7291718967). R2a runs `docs/verification.md` F-027's owed §1.9 rig legs on the test-built node that W0 (#869, merged as `aabb16e1`) builds, against R1's rig (`tests/integration/sensor_rig/`, `c13peer`). **It is a rehearsal that closes nothing:** each leg runs again on PR 8's head.
+- Owner, and the reviewers: a D6 instance owns it. D5 reviews the node calls and reliability, D3 the trust boundaries (the act hand-off, `readAdminFile`, keys), and D4 the flood's labelled case and the lag condition. All three start together on the same head.
+- Required inputs and dependencies:
+  - `docs/verification.md` F-027, "Still owed", the rows that land in R2a: 8 (a) with F3's lag condition; 8 (a) with F4's lock wait under 2 s, and `dispatch_timeouts` and `result_timeouts` at 0; 8 (b), (c), (f) and (h); 8 (g); and controls (1) to (5). Also D4-136 item 3.4, the revocation close over the real link with an end that does not read;
+  - `docs/phase4/D5-sensor-node.md` §1.9 item 8;
+  - D4-141 item 4.1 (C1 to C6, B2, G1 to G5), and item 5.4: a second sensor link for (g), and a fixed-rate record source with a second sensor namespace for (a) and (g);
+  - D4-142 item 4.8 (D6's 7298345706, "For D1"): the rig pins each new namespace's `ip_forward` and `rp_filter`, with a check;
+  - W0's harness on `main` (`platform/node/sensorrig.go`, `cmd/otsec` rig tests, `ci.yml`'s tagged step) and W0's PR body (#869).
+- Files or modules each role may modify: D6 may modify `tests/integration/sensor_rig/`, `tests/security/` (G-rows), and `.github/workflows/a6-sensor-rig.yml`, with pinned actions only. No other role's path changes. A need in `platform/` or `cmd/` is asked of D1 on the PR, and goes to D5.
+- Expected interfaces: C13 0.3 on the link (`c13peer`); the node's status fields named in §1.9 item 8; W0's tagged enrolment and revocation through the node's own guards.
+- Deliverable: one PR on a fresh branch `agent/verification-r2a` off current `main`, or two parts if D6 proposes a split on the PR first. It contains:
+  1. Each leg above, with its control shown failing.
+  2. G2's mechanical `not-counted` marking, with its control. Legs that cross `readAdminFile`'s kind check or the act hand-off (SL-T4's node leg, C7-5 end to end, SL-T10, and D4-111 item 4.2) are marked `not-counted` whenever the node carries `-tags`.
+  3. Every result reads "test-built node (`otsec_rig`) at <sha>", `simulated`.
+  4. The tagged binary is built into the job's temporary folder, and is never uploaded or cached (G1 to G5).
+  5. The second link and namespace, the fixed-rate source, and the `ip_forward` and `rp_filter` pins with their check.
+  6. W0's owed P2 and P3 (D4-141 item 4.1.6): one tagged D6 test in `tests/security/`, written by this instance, with P2 run after P3 in the same binary so that a no-op undo is found (D6's 7300870282), and its control.
+  7. G4's check of this workflow: no upload or cache step names the tagged binary, with `wf_testc_upload` as its control. Each run counts "held its step past 5s" (the hand-off holds `settleMu` for up to 5 s), and no act, relay or revocation latency is taken from a run where it appears (D3's and D6's point 2 on #869).
+- Acceptance tests:
+  - `a6-sensor-rig`'s `COUNTED` line shows 0 unknown on every counted leg, with each control's failure in the log.
+  - The `not-counted` marking's control: an untagged run marks nothing, and a tagged run marks exactly the four named legs.
+  - The `ip_forward` and `rp_filter` check fails on a namespace left at the runner's value.
+  - The two `go` jobs, both Windows shards, and `integration-long` under `full-ci`.
+- Owed:
+  - each leg again on PR 8's head;
+  - SL-T13 (d)'s real-link audit leg (PR 8's head);
+  - V-M6, R6.4, C-11 and AP-33's search (R3).
+- Explicit exclusions:
+  - no product binary built with `otsec_rig`;
+  - no `go build` or `go install` with the tag (C4);
+  - no device;
+  - not the owner's PC;
+  - no change to `platform/` or `cmd/`;
+  - no sensor process (none exists);
+  - no claim that any leg closes F-027.
+- Uncertainty or safety risks: a rehearsal pass on tagged wiring can be over-read. Each result is labelled as above, and a finding carries to PRs 7 and 8 only under G5's rule.
+- Scratch files: `d6-r2a-*`
