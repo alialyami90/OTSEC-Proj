@@ -687,7 +687,11 @@ def inject_close(k):
     (who X), so the relay takes k octets the collector never sent. The FIN
     rides on the injected segment, so the span to the relay is the run's
     plus k (design section 7.1 item 2 (a): the FIN octet is not counted).
-    The collector's own FIN then comes below the relay's rcv_nxt."""
+    The collector's own FIN then comes below the relay's rcv_nxt, at x, and
+    its last ACK at x + 1, its own SND.NXT after that FIN. The ACK loop a
+    real pair of stacks would then run, each end answering the other's
+    out-of-window segment with an ACK (RFC 9293 section 3.10.7.4), is left
+    out."""
     def closer(conn):
         x = conn.nxt[True]
         if k:
@@ -696,7 +700,7 @@ def inject_close(k):
             conn.frame(False, m.FIN | m.ACK)
             conn.nxt[False] += 1
             conn.frame(True, m.FIN | m.ACK, seq=x)
-            conn.frame(True, m.ACK)
+            conn.frame(True, m.ACK, seq=x + 1)
         else:
             conn.close(gap=20 * m.MS)
     return closer
