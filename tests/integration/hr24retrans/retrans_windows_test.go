@@ -21,6 +21,10 @@
 // The pass condition (hr24-conditions.tsv, rexmit-windows): in each case,
 // BytesRetrans, read once the peer's EOF is in and BytesInFlight is 0, is at
 // most the payload octets the client sent again on the wire, by the capture.
+// Two cases must also show what they measure (D4's B1 and N1 on #850):
+// repacketized fails unless a retransmission carried new octets, and tail
+// names each copy a tail-loss probe or an RTO (probeReading). Each case logs
+// the client's data segments as the capture saw them.
 // Evidence class: CI-Windows, simulated.
 package hr24retrans
 
@@ -32,7 +36,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -75,11 +81,20 @@ type tcpKeepalive struct{ OnOff, Time, Interval uint32 }
 
 func tcpInfo(t *testing.T, c *net.TCPConn) tcpInfoV0 {
 	t.Helper()
+	info, err := readTCPInfo(c)
+	if err != nil {
+		t.Fatalf("SIO_TCP_INFO: %v", err)
+	}
+	return info
+}
+
+// readTCPInfo is tcpInfo without the test, for the capture's goroutine.
+func readTCPInfo(c *net.TCPConn) (tcpInfoV0, error) {
+	var info tcpInfoV0
 	raw, err := c.SyscallConn()
 	if err != nil {
-		t.Fatal(err)
+		return info, err
 	}
-	var info tcpInfoV0
 	var ioErr error
 	err = raw.Control(func(fd uintptr) {
 		version := uint32(0)
@@ -93,10 +108,7 @@ func tcpInfo(t *testing.T, c *net.TCPConn) tcpInfoV0 {
 	if err == nil {
 		err = ioErr
 	}
-	if err != nil {
-		t.Fatalf("SIO_TCP_INFO: %v", err)
-	}
-	return info
+	return info, err
 }
 
 func keepalive(t *testing.T, c *net.TCPConn, idle, interval time.Duration) {
@@ -197,6 +209,9 @@ type pkt struct {
 	flags   uint8
 	payload int
 	dropped bool
+	// timeouts is the sender's TimeoutEpisodes, read once the capture held
+	// the packet (measure reads it for the client's data); -1 when unread.
+	timeouts int32
 }
 
 func parse(b []byte) (pkt, bool) {
@@ -218,8 +233,8 @@ func parse(b []byte) (pkt, bool) {
 }
 
 // run passes every packet unchanged except those drop asks to drop, and
-// records each one, until stop.
-func (d *divert) run(drop func(p pkt, i int) bool) (stop func() []pkt) {
+// records each one, as drop may have annotated it, until stop.
+func (d *divert) run(drop func(p *pkt, i int) bool) (stop func() []pkt) {
 	var mu sync.Mutex
 	var seen []pkt
 	start := time.Now()
@@ -236,8 +251,8 @@ func (d *divert) run(drop func(p pkt, i int) bool) (stop func() []pkt) {
 				return // shut down
 			}
 			p, ok := parse(buf[:n])
-			p.at = time.Since(start)
-			if ok && drop(p, i) {
+			p.at, p.timeouts = time.Since(start), -1
+			if ok && drop(&p, i) {
 				p.dropped = true
 			} else {
 				d.send.Call(uintptr(d.h), uintptr(unsafe.Pointer(&buf[0])), uintptr(n), 0,
@@ -266,15 +281,19 @@ func (d *divert) run(drop func(p pkt, i int) bool) (stop func() []pkt) {
 // one-octet segment at that end less one (C13 0.3 CH-53). That is what the
 // sensor counts, so a BytesRetrans above it credits an injection. probes
 // counts the keep-alives: segments of at most one octet at that end less one.
-func resent(ps []pkt, client uint16) (octets, copies, probes int) {
-	var hi uint32
+// coalesced counts the octets above that end carried by a segment that also
+// resends octets below it: new data in a retransmission, which the overlap
+// count leaves out (D4's B1 on #850).
+func resent(ps []pkt, client uint16) (c tally) {
+	var hi, isn uint32
+	var first time.Duration
 	have := false
 	for _, p := range ps {
 		if p.sport != client {
 			continue
 		}
 		if p.flags&0x02 != 0 { // SYN
-			hi, have = p.seq+1, true
+			hi, isn, have = p.seq+1, p.seq+1, true
 			continue
 		}
 		if !have || p.payload == 0 && p.seq != hi-1 {
@@ -282,17 +301,112 @@ func resent(ps []pkt, client uint16) (octets, copies, probes int) {
 		}
 		below := int32(hi - p.seq)
 		if p.payload <= 1 && below == 1 {
-			probes++
+			c.probes++
 		}
+		s := seg{off: p.seq - isn, n: p.payload, dropped: p.dropped, timeouts: p.timeouts}
 		if below > 0 && p.payload > 0 && !(p.payload == 1 && below == 1) {
-			octets += min(int(below), p.payload)
-			copies++
+			s.again = min(int(below), p.payload)
+			c.octets += s.again
+			c.copies++
+			if p.payload > int(below) {
+				s.coalesced = p.payload - int(below)
+				c.coalesced += s.coalesced
+			}
+		}
+		if p.payload > 0 {
+			if len(c.segs) == 0 {
+				first = p.at
+			}
+			s.at = p.at - first
+			c.segs = append(c.segs, s)
 		}
 		if end := p.seq + uint32(p.payload); int32(end-hi) > 0 {
 			hi = end
 		}
 	}
-	return octets, copies, probes
+	return c
+}
+
+// tally is resent's reading of the client's segments.
+type tally struct {
+	octets, copies, probes, coalesced int
+	segs                              []seg
+}
+
+// seg is one client segment that carries payload, as the capture saw it.
+type seg struct {
+	off       uint32        // sequence offset from the ISN + 1
+	n         int           // payload octets
+	at        time.Duration // since the client's first data segment
+	dropped   bool
+	again     int   // octets at or below the highest end sent before (counted)
+	coalesced int   // octets above it, in a segment that also resends
+	timeouts  int32 // the sender's TimeoutEpisodes once the capture held it; -1 unread
+}
+
+func (s seg) String() string {
+	fate := "passed"
+	if s.dropped {
+		fate = "dropped"
+	}
+	return fmt.Sprintf("offset %d, %d octets (%d again, %d new in a retransmission), at %.3f ms, %s, TimeoutEpisodes %d",
+		s.off, s.n, s.again, s.coalesced, float64(s.at.Microseconds())/1000, fate, s.timeouts)
+}
+
+// repacketized is the repacketized case's own requirement (D4's B1 on #850):
+// some retransmission carried new octets with the old, or the case measured
+// nothing about how a repacketized retransmission counts.
+func repacketized(o outcome) error {
+	if o.coalesced <= 0 {
+		return fmt.Errorf("no retransmission carried new octets: not repacketized on this build: unknown")
+	}
+	return nil
+}
+
+// probeReading names each resent copy of a lone tail segment, for section
+// 3.1's question whether BytesRetrans counts a tail-loss probe (D4's N1 on
+// #850). No ACK reaches the client while the copies are lost, so a copy is
+// sent either by the retransmission timer, which counts a timeout and backs
+// off (RFC 6298 section 5.5), or by a tail-loss probe, which does neither
+// (RFC 8985 section 7). A copy is "RTO" when the sender's TimeoutEpisodes
+// had risen since the copy before it, "backed-off RTO" when it had not after
+// an RTO, and "tail-loss probe" when no timeout had yet been counted. A count
+// raised only after the capture holds its copy would read as a probe, so each
+// copy's gap from the one before is printed beside 2 x SRTT, the probe
+// timeout's base (RFC 8985 section 7.2), and an RTO's gap doubles.
+func probeReading(segs []seg, srttUs uint32) string {
+	if len(segs) == 0 || segs[0].again != 0 {
+		return "unknown: no original send in the capture"
+	}
+	out := fmt.Sprintf("2xSRTT %.3f ms", float64(2*srttUs)/1000)
+	prev, rto, probe, unread, k := segs[0], false, false, segs[0].timeouts < 0, 0
+	for _, s := range segs[1:] {
+		if s.again == 0 {
+			continue
+		}
+		k++
+		name := "tail-loss probe"
+		switch {
+		case s.timeouts < 0 || prev.timeouts < 0:
+			name, unread = "unknown", true
+		case s.timeouts > prev.timeouts:
+			name, rto = "RTO", true
+		case rto:
+			name = "backed-off RTO"
+		default:
+			probe = true
+		}
+		out += fmt.Sprintf("; copy %d +%.3f ms after the one before, %s (TimeoutEpisodes %d)",
+			k, float64((s.at-prev.at).Microseconds())/1000, name, s.timeouts)
+		prev = s
+	}
+	switch {
+	case k == 0 || unread:
+		return out + ": unknown"
+	case probe:
+		return out + ": a tail-loss probe was sent"
+	}
+	return out + ": no tail-loss probe was sent"
 }
 
 // --- the cases -------------------------------------------------------------
@@ -313,22 +427,27 @@ type lossCase struct {
 	// wantResent: the capture must show a retransmission, or the case
 	// proves nothing.
 	wantResent bool
+	// wantCoalesced: a retransmission must carry new octets (repacketized).
+	// readProbe: name each copy a tail-loss probe or an RTO (probeReading).
+	wantCoalesced, readProbe bool
 }
 
 var cases = []lossCase{
 	{name: "none", writes: []int{100, 100, 100}, gap: 20 * time.Millisecond, nodelay: true},
 	{name: "middle", writes: []int{100, 100, 100}, gap: 20 * time.Millisecond, nodelay: true,
 		drop: map[int]bool{1: true}, wantResent: true},
-	{name: "tail", writes: []int{100}, nodelay: true, drop: map[int]bool{0: true, 1: true}, wantResent: true},
+	{name: "tail", writes: []int{100}, nodelay: true, drop: map[int]bool{0: true, 1: true}, wantResent: true,
+		readProbe: true},
 	{name: "repacketized", writes: []int{50, 50}, gap: 5 * time.Millisecond, drop: map[int]bool{0: true},
-		wantResent: true},
+		wantResent: true, wantCoalesced: true},
 	{name: "keepalive", writes: []int{10}, nodelay: true, idle: 4 * time.Second, kaIdle: time.Second,
 		kaInterval: 500 * time.Millisecond},
 }
 
 type outcome struct {
-	bytesRetrans, inFlight, fastRetrans, timeouts uint32
-	resent, copies, probes, dropped               int
+	bytesRetrans, inFlight, fastRetrans, timeouts, srttUs uint32
+	resent, copies, probes, coalesced, dropped            int
+	segs                                                  []seg
 }
 
 func measure(t *testing.T, lc lossCase) outcome {
@@ -344,10 +463,16 @@ func measure(t *testing.T, lc lossCase) outcome {
 	}
 	d := openDivert(t, fmt.Sprintf("loopback and tcp and (tcp.DstPort == %d or tcp.SrcPort == %d)", port, port))
 	var mu sync.Mutex
+	var conn atomic.Pointer[net.TCPConn]
 	data := 0
-	stop := d.run(func(p pkt, _ int) bool {
+	stop := d.run(func(p *pkt, _ int) bool {
 		if p.dport != port || p.payload == 0 {
 			return false
+		}
+		if c := conn.Load(); c != nil {
+			if info, err := readTCPInfo(c); err == nil {
+				p.timeouts = int32(info.TimeoutEpisodes)
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -380,6 +505,7 @@ func measure(t *testing.T, lc lossCase) outcome {
 		t.Fatal(err)
 	}
 	tc := c.(*net.TCPConn)
+	conn.Store(tc)
 	defer tc.Close()
 	if err := tc.SetNoDelay(lc.nodelay); err != nil {
 		t.Fatal(err)
@@ -408,8 +534,9 @@ func measure(t *testing.T, lc lossCase) outcome {
 	ps := stop()
 	client := uint16(tc.LocalAddr().(*net.TCPAddr).Port)
 	o := outcome{bytesRetrans: info.BytesRetrans, inFlight: info.BytesInFlight, fastRetrans: info.FastRetrans,
-		timeouts: info.TimeoutEpisodes}
-	o.resent, o.copies, o.probes = resent(ps, client)
+		timeouts: info.TimeoutEpisodes, srttUs: info.RttUs}
+	r := resent(ps, client)
+	o.resent, o.copies, o.probes, o.coalesced, o.segs = r.octets, r.copies, r.probes, r.coalesced, r.segs
 	for _, p := range ps {
 		if p.dropped {
 			o.dropped++
@@ -435,10 +562,26 @@ func TestHR24RetransWindows(t *testing.T) {
 	for _, lc := range cases {
 		t.Run(lc.name, func(t *testing.T) {
 			o := measure(t, lc)
-			line := fmt.Sprintf("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d", lc.name, o.bytesRetrans, o.resent, o.copies,
-				o.probes, o.dropped, o.inFlight, o.fastRetrans, o.timeouts)
+			segLog := "client data segments, as the capture saw them:"
+			for i, s := range o.segs {
+				segLog += fmt.Sprintf("\n  %d: %v", i, s)
+			}
+			t.Log(segLog)
+			reading := "-"
+			if lc.readProbe {
+				reading = probeReading(o.segs, o.srttUs)
+			}
+			if lc.wantCoalesced {
+				reading = "repacketized"
+				if err := repacketized(o); err != nil {
+					reading = err.Error()
+					t.Error(err)
+				}
+			}
+			line := fmt.Sprintf("%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s", lc.name, o.bytesRetrans, o.resent, o.copies,
+				o.coalesced, o.probes, o.dropped, o.inFlight, o.fastRetrans, o.timeouts, reading)
 			lines = append(lines, line)
-			t.Logf("case\tBytesRetrans\tresent\tcopies\tprobes\tdropped\tBytesInFlight\tFastRetrans\tTimeoutEpisodes\n%s", line)
+			t.Logf("case\tBytesRetrans\tresent\tcopies\tcoalesced\tprobes\tdropped\tBytesInFlight\tFastRetrans\tTimeoutEpisodes\treading\n%s", line)
 			if o.inFlight != 0 {
 				t.Errorf("BytesInFlight %d after the peer's EOF: the read is not the collector's", o.inFlight)
 			}
@@ -457,7 +600,7 @@ func TestHR24RetransWindows(t *testing.T) {
 		})
 	}
 	if p := os.Getenv("OTSEC_HR24_RETRANS_OUT"); p != "" {
-		out := "case\tbytes_retrans\tresent_octets\tresent_copies\tkeepalive_probes\tdropped\tbytes_in_flight\tfast_retrans\ttimeout_episodes\n"
+		out := "case\tbytes_retrans\tresent_octets\tresent_copies\tcoalesced_octets\tkeepalive_probes\tdropped\tbytes_in_flight\tfast_retrans\ttimeout_episodes\treading\n"
 		for _, l := range lines {
 			out += l + "\n"
 		}
@@ -469,7 +612,9 @@ func TestHR24RetransWindows(t *testing.T) {
 
 // TestHR24RetransCountControls shows the capture's count and the pass
 // condition able to fail, without WinDivert: a re-sent segment is counted,
-// a keep-alive is a probe, and a count above the capture fails. It also shows
+// a keep-alive is a probe, and a count above the capture fails; a
+// repacketization that carries no new data fails the repacketized case; and
+// the tail reading names a probe and an RTO. It also shows
 // D2-13's guard refusing the driver's directory off a GitHub-hosted runner.
 func TestHR24RetransCountControls(t *testing.T) {
 	for _, g := range []struct {
@@ -502,15 +647,62 @@ func TestHR24RetransCountControls(t *testing.T) {
 		{sport: 5, seq: 1249, payload: 1},   // a keep-alive at the end less one
 		{sport: 9, seq: 1, payload: 500},    // the server's: not counted
 	}
-	octets, copies, probes := resent(ps, 5)
-	if octets != 150 || copies != 2 || probes != 1 {
-		t.Fatalf("resent %d, copies %d, probes %d; want 150, 2 and 1 (the keep-alive left out, as CH-53 does)",
-			octets, copies, probes)
+	c := resent(ps, 5)
+	if c.octets != 150 || c.copies != 2 || c.probes != 1 || c.coalesced != 50 {
+		t.Fatalf("resent %d, copies %d, probes %d, coalesced %d; want 150, 2, 1 and 50 (the keep-alive left out, as CH-53 does)",
+			c.octets, c.copies, c.probes, c.coalesced)
 	}
 	if within(outcome{bytesRetrans: 150, resent: 150}) != nil {
 		t.Fatal("a count equal to the capture failed")
 	}
 	if within(outcome{bytesRetrans: 151, resent: 150}) == nil {
 		t.Fatal("a count above the capture passed: the condition cannot fail")
+	}
+
+	// The repacketized case's requirement (D4's B1 on #850): a lost 50-octet
+	// segment resent together with the 50 octets after it, which were sent
+	// before, is a repacketization that carries no new data, and fails; the
+	// same retransmission with the 50 after it never sent before passes.
+	syn := pkt{sport: 5, flags: 0x02, seq: 999}
+	for _, rc := range []struct {
+		name         string
+		ps           []pkt
+		resent, coal int
+		met          bool
+	}{
+		{"no-new-data", []pkt{syn, {sport: 5, seq: 1000, payload: 50, dropped: true}, {sport: 5, seq: 1050, payload: 50},
+			{sport: 5, seq: 1000, payload: 100}}, 100, 0, false},
+		{"new-data", []pkt{syn, {sport: 5, seq: 1000, payload: 50, dropped: true},
+			{sport: 5, seq: 1000, payload: 100}}, 50, 50, true},
+	} {
+		c := resent(rc.ps, 5)
+		err := repacketized(outcome{resent: c.octets, copies: c.copies, coalesced: c.coalesced})
+		t.Logf("repacketization, %s: resent %d, coalesced %d, requirement: %v", rc.name, c.octets, c.coalesced, err)
+		if c.octets != rc.resent || c.coalesced != rc.coal || (err == nil) != rc.met {
+			t.Errorf("repacketization, %s: resent %d, coalesced %d, requirement %v; want %d, %d, met %v",
+				rc.name, c.octets, c.coalesced, err, rc.resent, rc.coal, rc.met)
+		}
+	}
+
+	// The tail reading (D4's N1 on #850): a copy sent before any timeout is
+	// the probe; a copy at which TimeoutEpisodes rose is the RTO.
+	for _, pc := range []struct {
+		name  string
+		te    [3]int32
+		reads string
+	}{
+		{"probe-then-rto", [3]int32{0, 0, 1}, ": a tail-loss probe was sent"},
+		{"rto-then-backoff", [3]int32{0, 1, 1}, ": no tail-loss probe was sent"},
+		{"unread", [3]int32{0, -1, 1}, ": unknown"},
+	} {
+		ps := []pkt{syn}
+		for i, te := range pc.te {
+			ps = append(ps, pkt{sport: 5, seq: 1000, payload: 100, at: time.Duration(i) * 30 * time.Millisecond, timeouts: te})
+		}
+		got := probeReading(resent(ps, 5).segs, 50)
+		t.Logf("tail reading, %s: %s", pc.name, got)
+		if !strings.HasSuffix(got, pc.reads) {
+			t.Errorf("tail reading, %s: %q; want it to end %q", pc.name, got, pc.reads)
+		}
 	}
 }
