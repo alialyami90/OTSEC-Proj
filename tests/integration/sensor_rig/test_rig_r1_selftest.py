@@ -501,6 +501,7 @@ def test_the_holders_three_forms_are_built_with_the_go_that_go_mod_names(holder_
     for form, lines in info.items():
         assert lines[0].endswith(": " + want), (form, lines[0])
         assert "build\t-trimpath=true" in lines and "build\tCGO_ENABLED=0" in lines, (form, lines)
+        assert "build\tGOOS=linux" in lines and "build\tGOARCH=amd64" in lines, (form, lines)
     assert not [ln for ln in info["release"] + info["no-tsync"] if ln.startswith("build\t-tags")]
     assert "build\t-tags=otsec_sensortest" in info["test"]
 
@@ -701,11 +702,11 @@ def test_sl_t22_the_call_filter_kills_the_holder_at_each_path_and_no_frame_arriv
     """The holder's test form under its filter (-test-confine full) tries
     the path once: the kernel must kill it with SIGSYS, and no frame may
     reach tap0. "write" is the brief's mutant, one write to the socket's
-    descriptor. A path that sends no frame must be shown killed at its own
-    call, by the kernel's record of the kill. The control: the same holder
-    with no profile (-test-confine none) does it, and its frame arrives, or
-    for a path with no frame its call succeeds; otherwise the path is a
-    counted unknown."""
+    descriptor. Each path must be shown killed at its call
+    (rig_holder.KILLED_AT), by the kernel's record of the kill. The
+    control: the same holder with no profile (-test-confine none) does it,
+    and its frame arrives, or for a path with no frame its call succeeds;
+    otherwise the path is a counted unknown."""
     with rig_netns.Rig() as rig:
         cap = rig_netns.Capture(rig.rig_ns, TAP).start()
         rig.up()
@@ -725,11 +726,11 @@ def test_sl_t22_the_call_filter_kills_the_holder_at_each_path_and_no_frame_arriv
           + ("" if frameless else f"; its own frame arrived: {rig_holder.marker(path) in control}"))
     assert rc == -signal.SIGSYS, f"the filter did not kill the holder: exit {rc}: {h.stderr}"
     assert filtered == [], "a frame reached tap0 from the holder under its filter"
-    if frameless:
-        if at is None:
-            unknown_on_this_runner(f"SL-T22 {path}: the kernel's log holds no record of the kill, so the call it was "
-                                   "killed at is not known")
-        assert at == rig_holder.FRAMELESS[path], f"killed at {rig_holder.call_name(at)}, not at {path}"
+    if at is None:
+        unknown_on_this_runner(f"SL-T22 {path}: the kernel's log holds no record of the kill, so the call it was "
+                               "killed at is not known")
+    want = rig_holder.KILLED_AT[path]
+    assert at == want, f"killed at {rig_holder.call_name(at)}, not at {rig_holder.call_name(want)}"
     if ctrl.told(path) != "<nil>" or not ctrl.started:
         unknown_on_this_runner(f"SL-T22 {path}: with no profile it did not succeed: told {ctrl.told(path)}; "
                                f"exit {ctrl.rc}: {ctrl.stderr.strip()}")
