@@ -34,8 +34,10 @@
 // the four units starts (S6), makes each FIFO in one directory on a
 // memory-backed filesystem, under /run. The directory is owned by root,
 // mode 0700, with an ACL entry --x for each of the four accounts and none
-// for any other (N9): no account can list it, read a FIFO's times from
-// it, or remove, rename, replace or plant a FIFO in it. S6 makes it with
+// for any other (N9): no account other than the four can list it or
+// read a FIFO's times from it (the four can stat a FIFO by its known name,
+// and already see the traffic; D3's N11), and none of the four can remove,
+// rename, replace or plant a FIFO in it. S6 makes it with
 // a root-owned entry: no RuntimeDirectory= and no tmpfiles entry owned by
 // a stage's account, either of which would give that account the
 // directory. The engine, under its RootDirectory=, reaches its two FIFOs
@@ -154,7 +156,13 @@
 // the pipe has no room for one of them, the holder writes no more of that
 // frame and counts it once under drops_holder; the frame stage discards a
 // frame whose continuations stop, and counts nothing. A jumbo frame is
-// therefore carried whole or dropped and counted, never cut.
+// therefore carried whole or dropped and counted, never cut. A holder
+// killed part-way through a frame leaves a frame that nobody counts: the
+// new run that follows marks the cut (D3's N12). Pipe 1's Assembler bounds
+// the reassembly: a frame declared above the start record's MaxCap is
+// refused, no continuation takes a frame past its declared length, and a
+// frame or counters record that arrives while continuations are owed
+// discards the frame in progress.
 //
 // What S6 tests. Each leg runs on the running host, with its control:
 //   - From every other account, opening each FIFO for reading and for

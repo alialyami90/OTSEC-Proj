@@ -1,0 +1,95 @@
+# D4 (P4-4-SB-S2): the socket holder's toolchain-bump guard, and its rig
+# legs that run with the holder alone.
+#
+# The holder is built as docs/release.md §1 builds a release
+# (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
+# under its call filter (modules/security/sensorconfine) over a full
+# GT-PCAP replay on a veth pair between two network namespaces. A Go
+# version that makes a call the filter refuses kills the holder, and the
+# job fails. Every go.mod change runs it before it merges (D3's answer 1 on
+# #841; brief P4-4-SB-S2).
+#
+# GT-PCAP is rebuilt by its own builders and checked against its committed
+# hashes, as a6-gt-pcap.yml does; the PRP-derived set needs the public
+# captures, fetched at their pinned SHA-256s by D4's fetch script. Nothing
+# is uploaded. No secrets, read-only token. Nothing captures a real network:
+# the holder reads mon0, one end of a veth pair the test makes, and every
+# frame comes from a file. Evidence class: CI-Linux, simulated.
+name: d4-sensor-holder-replay
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/otsec-sensor-holder/**'
+      - 'modules/telemetry/sensor/**'
+      - 'modules/security/sensorconfine/**'
+      - '.github/workflows/d4-sensor-holder-replay.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/otsec-sensor-holder/**'
+      - 'modules/telemetry/sensor/**'
+      - 'modules/security/sensorconfine/**'
+      - '.github/workflows/d4-sensor-holder-replay.yml'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Runner and kernel
+        run: |
+          uname -r
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          go version
+          ip -V
+      - name: Fetch the public captures (pinned SHA-256s)
+        run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps"
+      - name: Rebuild GT-PCAP and check it against the committed hashes
+        run: |
+          set -eu
+          g="$RUNNER_TEMP/gt"
+          gt=tests/integration/gt_pcap
+          pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap"
+          for f in dnp3-read dnp3-write dnp3-select-operate dnp3-malformed dnp3-digitalbond-part1 dnp3-digitalbond-part2 modbus modbus-digitalbond-part1 modbus-digitalbond-part2; do
+            python3 "$gt/prp.py" "$RUNNER_TEMP/caps/$f.pcap" "$g/prp"
+          done
+          (cd "$g/prp" && sha256sum -c --quiet "$pins/prp-derived.sha256")
+          python3 "$gt/dnp3_cases.py" "$g/dnp3"
+          (cd "$g/dnp3" && sha256sum -c --quiet "$pins/dnp3/dnp3.sha256")
+          python3 "$gt/prp_pairs.py" "$g/prp-pairs"
+          (cd "$g/prp-pairs" && sha256sum -c --quiet "$pins/prp-pairs/prp-pairs.sha256")
+          python3 "$gt/movedport.py" "$RUNNER_TEMP/caps/modbus.pcap" "$g/modbus"
+          (cd "$g/modbus" && sha256sum -c --quiet "$pins/modbus/modbus-moved-port.sha256")
+          python3 "$gt/resync_cases.py" "$g/resync"
+          (cd "$g/resync" && sha256sum -c --quiet "$pins/resync/resync.sha256")
+          python3 "$gt/hr23_cases.py" "$g/hr23"
+          (cd "$g/hr23" && sha256sum -c --quiet "$pins/hr23/hr23.sha256")
+          python3 "$gt/fp_set.py" "$g/fp"
+          (cd "$g/fp" && sha256sum -c --quiet "$pins/fp/fp.sha256")
+          python3 "$gt/hr24_cases.py" "$g/hr24"
+          (cd "$g/hr24" && sha256sum -c --quiet "$pins/hr24/hr24.sha256")
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24; do
+            echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
+          done
+      - name: Build the holder in its release form, and the tests
+        run: |
+          set -eu
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-holder" ./cmd/otsec-sensor-holder
+          go version -m "$RUNNER_TEMP/otsec-sensor-holder"
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder.test" ./modules/telemetry/sensor/holder
+      - name: The holder under its filter over GT-PCAP, and its rig legs
+        run: |
+          sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" \
+            OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=20m \
+            -test.run '^(TestRigGTPCAP|TestRigPausedReader|TestRigFullPipe|TestRigOverlongOutgoing|TestRigDriverDrops|TestRigEPIPE|TestCheckPipe)$'
