@@ -17,7 +17,12 @@ workflow file, line by line, against the brief's terms:
     `contents: read` and nothing else, and no job sets its own;
   - no `pull_request_target` or `workflow_run` trigger;
   - no `${{` in any `run:`, comments included, since Actions expands it
-    before the shell reads the line (D3's N1 on #846).
+    before the shell reads the line (D3's N1 on #846);
+  - G4 (D4-141 item 4.1.5; brief P4-4-SB-R2a): nothing a job builds, the
+    test-built node among them, leaves the job: no step uses an upload or
+    cache action, and every setup-go says `cache: false`. Its control is
+    D6's wf_testc_upload on #869: go test -c and then upload-artifact of
+    the binary (test_rig_r2a_logic.py).
 
 It exits 1 on any problem, so a workflow that drifts from its terms fails
 its own first step. It reads YAML as lines, not with a parser: the
@@ -77,7 +82,32 @@ def problems(text):
     if not jobs(text):
         out.append("no jobs")
     out += _token_and_trigger_problems(text)
+    out += g4_problems(text)
     out += [f"a run: block holds ${{{{: {ln.strip()}" for ln in _run_lines(text) if "${{" in ln]
+    return out
+
+
+UPLOAD_OR_CACHE = re.compile(r"\buses:\s*[^\s@#]*/(upload-artifact|upload-pages-artifact|cache)(/[^\s@#]*)?@")
+
+
+def g4_problems(text):
+    """G4's term: no upload or cache action, and setup-go's cache off."""
+    out = []
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("#"):
+            continue
+        if UPLOAD_OR_CACHE.search(ln):
+            out.append(f"G4: a step uploads or caches what the job built: {ln.strip()}")
+        if re.search(r"\buses:\s*actions/setup-go@", ln):
+            indent = len(ln) - len(ln.lstrip())
+            body = []
+            for more in lines[i + 1:]:
+                if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                    break
+                body.append(more.strip())
+            if "cache: false" not in body:
+                out.append(f"G4: setup-go without cache: false: {ln.strip()}")
     return out
 
 

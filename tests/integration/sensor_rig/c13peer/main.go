@@ -33,6 +33,14 @@
 // With -never-tls it is the address that accepts TCP and never speaks TLS
 // (SL-T23 (b); §1.9 item 8 (b)).
 //
+// The fixed-rate source (R2a; gen.go): -flood-rate makes flow starts on the
+// current run at that many a second, or as fast as the link takes them with
+// -flood-rate 0 and -flood; -heartbeat-every adds a heartbeat that often,
+// with -flat naming the interfaces whose packets never rise; -labelled names
+// a JSON list of records made once, at the next record after a "mark" line
+// on stdin. A "stop" line ends the observations, and a "flat a,b" line sets
+// the interfaces whose packets never rise from the next heartbeat on.
+//
 // Output: one JSON line per event on stdout, the first
 // {"event":"ready","addr":...,"pin":...}. It runs until stdin closes.
 // Nothing under cmd/, platform/ or modules/ imports it, and it dials
@@ -40,13 +48,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -63,6 +72,13 @@ func main() {
 	handshake := flag.Duration("handshake", 10*time.Second, "HandshakeTimeout and HelloTimeout: set it above a stall leg's stall")
 	keyFile := flag.String("key", "", "the source's key file, read or made there (mode 0600), so that a later start keeps the pin")
 	never := flag.Bool("never-tls", false, "accept TCP and never speak TLS")
+	floodRate := flag.Float64("flood-rate", 0, "gen.go: flow starts a second on the current run; 0 with -flood: as fast as the link takes them")
+	flood := flag.Bool("flood", false, "gen.go: make flow starts (with -flood-rate)")
+	hbEvery := flag.Duration("heartbeat-every", 0, "gen.go: a heartbeat on the current run this often; 0: none made")
+	flat := flag.String("flat", "", "gen.go: interfaces, comma-separated, whose packets never rise in the made heartbeats")
+	labelled := flag.String("labelled", "", "gen.go: a JSON list of records made once, after a mark line on stdin")
+	resolvedDst := flag.String("resolved-dst", "", "gen.go: the destination of every other flow start; empty: the run's own")
+	frames := flag.Int("flood-frames", 0, "gen.go: full-size frames each made flow start cites, at most 8; 0: the template's")
 	flag.Parse()
 
 	var mu sync.Mutex
@@ -78,8 +94,38 @@ func main() {
 		fail(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	var gen *Gen
+	if *flood || *floodRate > 0 || *hbEvery > 0 {
+		gen = &Gen{Rate: *floodRate, Observations: *flood || *floodRate > 0, HeartbeatEvery: *hbEvery, Flat: map[string]bool{},
+			ResolvedDst: *resolvedDst, Frames: *frames}
+		for _, f := range strings.Split(*flat, ",") {
+			if f != "" {
+				gen.Flat[f] = true
+			}
+		}
+		if *labelled != "" {
+			b, err := os.ReadFile(*labelled)
+			if err == nil {
+				err = json.Unmarshal(b, &gen.Labelled)
+			}
+			if err != nil {
+				fail(err)
+			}
+		}
+	}
+	// stdin: "mark" and "stop" lines for the source; its end stops it.
 	go func() {
-		_, _ = io.Copy(io.Discard, os.Stdin)
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			switch line := strings.TrimSpace(sc.Text()); {
+			case gen != nil && line == "mark":
+				gen.Mark()
+			case gen != nil && line == "stop":
+				gen.Stop()
+			case gen != nil && strings.HasPrefix(line, "flat"):
+				gen.SetFlat(strings.Split(strings.TrimSpace(strings.TrimPrefix(line, "flat")), ","))
+			}
+		}
 		cancel()
 	}()
 	if *never {
@@ -88,7 +134,7 @@ func main() {
 		return
 	}
 	cfg := Config{SensorID: *sensorID, Generation: *generation, NodePin: *nodePin, KeyFile: *keyFile, Tick: *tick,
-		Idle: *idle, Handshake: *handshake, PinnedBy: "console", BufferBytes: 1 << 31, Event: event}
+		Idle: *idle, Handshake: *handshake, PinnedBy: "console", BufferBytes: 1 << 31, Gen: gen, Event: event}
 	if cfg.Runs, cfg.Digest, err = loadRuns(*runsFile); err != nil {
 		fail(err)
 	}

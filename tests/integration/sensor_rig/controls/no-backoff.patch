@@ -1,0 +1,12 @@
+diff --git a/platform/sensorlink/dial.go b/platform/sensorlink/dial.go
+index 18c87473..18c6de8d 100644
+--- a/platform/sensorlink/dial.go
++++ b/platform/sensorlink/dial.go
+@@ -489,6 +489,7 @@ func (d *Dialer) Run(ctx context.Context) error {
+ 			}
+ 		}
+ 		wait := time.Duration(float64(step) * (1 + BackoffJitter*(2*d.cfg.Jitter()-1)))
++		wait = 0 // (h)'s own control: no back-off between dials
+ 		step = min(2*step, BackoffMax)
+ 		if err := d.cfg.Sleep(ctx, wait); err != nil {
+ 			return nil

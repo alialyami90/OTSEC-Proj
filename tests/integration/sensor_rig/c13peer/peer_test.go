@@ -733,13 +733,19 @@ func readThroughSeq(t *testing.T, c net.Conn, n uint64) {
 }
 
 // StopReading: after node-hello the source reads nothing, so the node's
-// writes block (D4-136 item 3.4's end that does not read). Control: the
-// same writes to a source that reads go through.
+// writes block (D4-136 item 3.4's end that does not read), with its small
+// receive buffer and, on Linux, with KeepReadBuffer's. Control: the same
+// writes to a source that reads go through.
 func TestStopReading(t *testing.T) {
 	runs, _ := testRuns(t)
-	for _, stop := range []bool{true, false} {
+	cases := []Faults{{StopReading: true}, {}}
+	if runtime.GOOS == "linux" { // the rig's: R2a's leg runs on Linux only
+		cases = append(cases, Faults{StopReading: true, KeepReadBuffer: true})
+	}
+	for _, f := range cases {
+		stop := f.StopReading
 		j := newJudge(t)
-		p, addr, _ := startPeer(t, j, Faults{StopReading: stop}, nil)
+		p, addr, _ := startPeer(t, j, f, nil)
 		c, err := j.dial(addr, p.Pin, wait)
 		if err != nil {
 			t.Fatal(err)
@@ -768,9 +774,9 @@ func TestStopReading(t *testing.T) {
 			}
 		}
 		_ = c.Close()
-		t.Logf("stop_reading %v: the node's writes blocked %v after %d octets", stop, blocked, written)
+		t.Logf("stop_reading %v, keep_read_buffer %v: the node's writes blocked %v after %d octets", stop, f.KeepReadBuffer, blocked, written)
 		if blocked != stop {
-			t.Fatalf("stop_reading %v: blocked %v after %d octets", stop, blocked, written)
+			t.Fatalf("stop_reading %v, keep_read_buffer %v: blocked %v after %d octets", stop, f.KeepReadBuffer, blocked, written)
 		}
 	}
 }

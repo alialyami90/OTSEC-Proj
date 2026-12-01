@@ -21,10 +21,11 @@ import (
 // what a node of a later minor stored before it was rolled back to this
 // build, and of the 0.1 and 0.2 checkpoints it finds at the upgrade. Under
 // the brief's "Later-minor legs move with the minor", the later
-// checkpoint minor is now 0.5, since this build writes
-// otsec.netcheckpoint/0.4 (G4, D4-143 item 4.2; P4-4-INT-D4b), and the
-// later alert minor stays otsec.netobs/0.4, since C13's self is 0.3.
-// Desk only: the 0.1, 0.2, 0.4 and 0.5 documents and records are this
+// checkpoint minor is now 0.6, since this build writes
+// otsec.netcheckpoint/0.5 (C13 0.4 section 1.2; D4-143 item 4.2;
+// P4-4-C13-04-CODE), and the later alert minor is otsec.netobs/0.5, since
+// C13's self is 0.4.
+// Desk only: the 0.1 to 0.4 and 0.6 documents and the 0.5 records are this
 // build's own, edited by hand to C13 0.2 section 11's and C13 0.3 section
 // 1.2's text; no sensor, and
 // no node of another minor, wrote them, and no device was contacted.
@@ -188,14 +189,15 @@ func storedAlerts(t *testing.T, r *Runtime) int {
 
 // The read of an older detector checkpoint at the upgrade: a 0.1 one (C13
 // 0.2 CH-35's table, "Read"; P4-4-CC deliverable 2, D5's node leg) and a
-// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12), and a 0.3 one,
-// main's before G4 (G4 section 5; D6's B3 on #878). A node at this
+// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12), a 0.3 one,
+// main's before G4 (G4 section 5; D6's B3 on #878), and a 0.4 one, G4's,
+// which holds C13 0.3 records (C13 0.4 section 1.2). A node at this
 // code, given the checkpoint an older node left, the only detector
 // checkpoint in the store, restores from it with no alarm and raises no
-// alert again, and its next checkpoint is otsec.netcheckpoint/0.4, after
+// alert again, and its next checkpoint is otsec.netcheckpoint/0.5, after
 // which the older document is gone. ConfigDocuments still refuses to write
-// the older document: this build writes 0.4 only. The control is an exact
-// match on the 0.4 identifier in detectorDocument, which passes the older
+// the older document: this build writes 0.5 only. The control is an exact
+// match on the 0.5 identifier in detectorDocument, which passes the older
 // document over: a first start that raises the two alerts again.
 func TestDetectorReads01Checkpoint(t *testing.T) {
 	readsOlderCheckpoint(t, netobs.CheckpointIdentifier01)
@@ -207,6 +209,10 @@ func TestDetectorReads02Checkpoint(t *testing.T) {
 
 func TestDetectorReads03Checkpoint(t *testing.T) {
 	readsOlderCheckpoint(t, netobs.CheckpointIdentifier03)
+}
+
+func TestDetectorReads04Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier04)
 }
 
 func readsOlderCheckpoint(t *testing.T, schema string) {
@@ -236,23 +242,24 @@ func readsOlderCheckpoint(t *testing.T, schema string) {
 	}
 	tick(t, r)
 	now := detectorCkpts(t, r)
-	if got := configSchemas(t, r); len(now) != 1 || now[0] <= vOld || len(got) != 1 || got[0] != "otsec.netcheckpoint/0.4" {
+	if got := configSchemas(t, r); len(now) != 1 || now[0] <= vOld || len(got) != 1 || got[0] != "otsec.netcheckpoint/0.5" {
 		t.Fatalf("checkpoints %v (the %s one %d), schemas %v", now, schema, vOld, got)
 	}
 }
 
 // R-4 (C13 0.2 section 15; CH-35's bridge items 1 and 2) and N-13's leg
-// (1) (C13 0.3 sections 1.2 and 12), moved to 0.5 with the minor (the
-// brief's "Later-minor legs move with the minor"; G4): this build restores
-// its own checkpoint with no alarm. Given the 0.5 one a rolled-forward node,
+// (1) (C13 0.3 sections 1.2 and 12), moved to 0.6 with the minor (the
+// brief's "Later-minor legs move with the minor"; C13 0.4 section 1.2):
+// this build restores its own checkpoint with no alarm. Given the 0.6 one a
+// rolled-forward node,
 // which this build refuses as schema,
 // left, the only detector checkpoint in the store, and an
 // own-session-mismatch alert that node stored, it raises
 // network-detector-not-restored, starts from the oldest retained
 // observation and raises its alerts again, as CH-35 states, removes the
-// 0.5 document once its own first checkpoint commits, and keeps the 0.4
+// 0.6 document once its own first checkpoint commits, and keeps the 0.5
 // alert. The next start restores from its own. The control is main's exact
-// match on CheckpointIdentifier, which passes the 0.5 document over: a
+// match on CheckpointIdentifier, which passes the 0.6 document over: a
 // first start with no alarm, and the document never removed.
 func TestDetectorLaterCheckpoint(t *testing.T) {
 	c, dir := holdConfig(t)
@@ -271,23 +278,23 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 	}
 	r.Close()
 
-	// A 0.5 node's checkpoint, in this build's form, and an
+	// A 0.6 node's checkpoint, in this build's form, and an
 	// own-session-mismatch alert it stored; the older checkpoint is gone,
 	// as that node's first checkpoint removed it.
-	doc05 := laterMinor(t, doc, "otsec.netcheckpoint/0.5", nil)
-	if _, err := netobs.DecodeDetectorCheckpoint(doc05); !slices.Equal(netobs.Codes(err), []netobs.Code{netobs.CodeSchema}) {
-		t.Fatalf("the 0.5 checkpoint: %v, want schema, so the test shows nothing", err)
+	doc06 := laterMinor(t, doc, "otsec.netcheckpoint/0.6", nil)
+	if _, err := netobs.DecodeDetectorCheckpoint(doc06); !slices.Equal(netobs.Codes(err), []netobs.Code{netobs.CodeSchema}) {
+		t.Fatalf("the 0.6 checkpoint: %v, want schema, so the test shows nothing", err)
 	}
-	v05 := appendStoredAs(t, c, c5.Record{Stream: NetBaselineStream(sensorID), Class: c5.ClassConfiguration, Event: doc05},
+	v06 := appendStoredAs(t, c, c5.Record{Stream: NetBaselineStream(sensorID), Class: c5.ClassConfiguration, Event: doc06},
 		c5.DocumentInfo{Kind: c5.DocumentWorkingState, Series: c5.SeriesNetCheckpointDetector}, seqs)
 	e, err := event.Decode(got[0].Event)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.ID.Seq = 0
-	e.Health.Details["schema"], e.Health.Details["rule"] = "otsec.netobs/0.4", "own-session-mismatch"
+	e.Health.Details["schema"], e.Health.Details["rule"] = "otsec.netobs/0.5", "own-session-mismatch"
 	if _, err := netobs.AlertFromEvent(e); err == nil {
-		t.Fatal("this build reads the 0.4 alert, so the test shows nothing")
+		t.Fatal("this build reads the 0.5 alert, so the test shows nothing")
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -299,13 +306,13 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 	tick(t, r)
 	d, now := detectorStatus(t, st), detectorCkpts(t, r)
 	if countAlarms(st, AlarmDetectorNotRestored) != 1 || d.Restored || d.Through != 1 {
-		t.Fatalf("0.5 checkpoint: status %+v, %d not-restored alarms", d, countAlarms(st, AlarmDetectorNotRestored))
+		t.Fatalf("0.6 checkpoint: status %+v, %d not-restored alarms", d, countAlarms(st, AlarmDetectorNotRestored))
 	}
 	if n := storedAlerts(t, r); n != 5 {
-		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the 0.4 one, and the 2 raised again", n)
+		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the 0.5 one, and the 2 raised again", n)
 	}
-	if len(now) != 1 || now[0] <= v05 || slices.Contains(configSchemas(t, r), "otsec.netcheckpoint/0.5") {
-		t.Fatalf("checkpoints %v (the 0.5 one %d), schemas %v", now, v05, configSchemas(t, r))
+	if len(now) != 1 || now[0] <= v06 || slices.Contains(configSchemas(t, r), "otsec.netcheckpoint/0.6") {
+		t.Fatalf("checkpoints %v (the 0.6 one %d), schemas %v", now, v06, configSchemas(t, r))
 	}
 	r.Close()
 
@@ -323,14 +330,14 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 // three asset_id values are 0.2's own now and do not move (the brief's
 // "Later-minor legs move with the minor"): a stored 0.2 alert keyed
 // clock-skew, with its assets, is read by the restore and not skipped. The
-// unknown degraded value moves with the minor, to 0.4 now that this build
-// is 0.3, whose own records refuse it strictly: a stored 0.4 alert whose
+// unknown degraded value moves with the minor, to 0.5 now that this build
+// is 0.4, whose own records refuse it strictly: a stored 0.5 alert whose
 // coverage.degraded holds a value this build does not know is read and not
 // skipped. A stored observation one C13 minor above this build's, computed,
 // is refused at judging under later-minor since C4 0.6 step 3
 // (docs/phase4/D4-c4-0.6-proposal.md section 3.2), and still taken. The
 // controls are D4's on contracts/netobs: each value refused at every minor
-// makes the restore skip the alert; and the value left at 0.3, this
+// makes the restore skip the alert; and the value left at 0.4, this
 // build's own minor, which the restore skips.
 func TestDetectorBridgeLaterRecords(t *testing.T) {
 	c, dir := holdConfig(t)
@@ -356,7 +363,7 @@ func TestDetectorBridgeLaterRecords(t *testing.T) {
 	var recs []c5.Record
 	for _, set := range []map[string]string{
 		{"schema": netobs.Identifier02, "asset_id": netobs.AggregateClockSkew, "assets": relayID, "assets_total": "1"},
-		{"schema": "otsec.netobs/0.4", "coverage.degraded": "drops-driver prp-late"}} {
+		{"schema": "otsec.netobs/0.5", "coverage.degraded": "drops-driver prp-late"}} {
 		e, err := event.Decode(outside)
 		if err != nil {
 			t.Fatal(err)

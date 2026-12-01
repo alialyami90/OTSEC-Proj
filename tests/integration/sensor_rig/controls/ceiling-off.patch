@@ -1,0 +1,13 @@
+diff --git a/platform/node/sensorceiling.go b/platform/node/sensorceiling.go
+index 7f94d293..cf546db1 100644
+--- a/platform/node/sensorceiling.go
++++ b/platform/node/sensorceiling.go
+@@ -44,7 +44,7 @@ var errPastCeiling = errors.New("node: the platform class is at the sensor's cei
+ 
+ // ceilingOff is a test seam, false in the node: the ceiling removed (section
+ // 1.9 item 8's control 1), for F1's dial leg (P4-4-DE PR 6c-2).
+-var ceilingOff bool
++var ceilingOff = true // R2a's control (1): the ceiling removed
+ 
+ // PlatformFloor is collection's need over the outage, C, and the sensor's
+ // share, S, in bytes (section 1.9 item 5): C = R x 2 x 4,096 x H, where R

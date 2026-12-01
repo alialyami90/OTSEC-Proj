@@ -3734,3 +3734,123 @@ The briefs below carry the exclusions listed under "After D4-140".
   - no claim that any leg closes F-027.
 - Uncertainty or safety risks: a rehearsal pass on tagged wiring can be over-read. Each result is labelled as above, and a finding carries to PRs 7 and 8 only under G5's rule.
 - Scratch files: `d6-r2a-*`
+
+## After D4-143: HR-24's design edits, C13 0.4 in code, and the frame stage (issued 2026-12-01, D4-144)
+
+### P4-4-HR24-DES (D4; records-auditor first, then D3 and D6): HR-24's design, the SNMPv3 loss credit and M5's form
+- Objective and rationale: D4-142 items 4.1 (D4's two edits) and 4.2 (M5's form).
+- Owner, and the reviewers: D4. records-auditor, then D3 and D6.
+- Required inputs and dependencies: D4-142 items 4.1 and 4.2; D3's N2 on #852 (7295678143) and on #848 (7295677530); HR-24's row (#875).
+- Files or modules each role may modify: `docs/phase4/D4-hr24-design.md`.
+- Expected interfaces: none.
+- Deliverable: one records PR. It corrects §5 items 2 and 3 for the credit and its scale, with ruling 5's route to the owner and no risk accepted. It adds the credit to §6.4 item 7 as a known miss. It chooses M5's form, and the text follows everywhere.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance.
+- Owed: CH-55 (B-iii)'s text, by D1's next records PR.
+- Explicit exclusions: C13's text; the cases.
+- Uncertainty or safety risks: a misstated residual.
+- Scratch files: `d4-hr24des-*`
+- Result: #880, merged as `f63e5d75` at `ee7411c4` (D4-144 item 1.2).
+
+### P4-4-C13-04-CODE (D4; D6, D3, D5, D2 and D7 review): C13 0.4 and C6 0.4 in code
+- Objective and rationale: C13 0.4 and C6 0.4 are approved (D4-143 item 2.2). The order is INT-D4b, then this PR, then INT-D5b (D4-143 item 4.2). This PR moves netobs's `self` to 0.4 and the detector's checkpoint to `otsec.netcheckpoint/0.5`, which holds C13 0.4 records. Per C13 0.4 §1.2, it accepts every 0.4 form of CH-58 to CH-62 in one merge.
+- Owner, and the reviewers: D4 owns it. They review as follows, all starting together on the same head:
+  - D6: the contract tests, the old-reader leg and the moved legs;
+  - D3: the parse surface, and CH-61's reasons;
+  - D5: the node's reads of the new forms, and the checkpoint move;
+  - D2: CH-61's protocol readings and CH-62's DNP3 `resync`;
+  - D7: the release rows (§1.3's §7.1 row; the node-and-sensor pair in `release.md` §7.2; C6 0.4's receivers-first rule).
+- Required inputs and dependencies:
+  - `docs/phase4/D4-c13-0.4-proposal.md` in full, chiefly §0, §1, §4.2, §5, §6, §8 and §9;
+  - D1's approval 7300457752 and rulings 7299370192 and 7299956417 on #868;
+  - D4-143 items 2.2 (condition 3 ruled) and 4.2;
+  - INT-D4b (#878): the `would_tie` decode and G4's checkpoint 0.4. Branch from #878's head if it has not merged, and merge `main` once it has.
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/`, `contracts/syslog/` (C6 0.4), `modules/detection/` (Q-9's learner leg), `modules/telemetry/` (C6's `Render` only).
+  - The legs that 0.4 moves, each by its owner on this branch, when D4 asks D1 on the PR. C13 0.4 §4.5 lists D6's legs: `TestC13v02R1R6Minors`, `TestC13v02R2StoredReader`'s later-minor leg, `TestC13v02T9Aggregate`'s forward-read leg, and the checkpoint loop again, at 0.5. D5's legs are `netbridge_test.go`'s later-checkpoint tests. D4 lists any others under self-check item 11.
+  - D4 changes no other role's test (CLAUDE.md §5.3).
+- Expected interfaces: C13 0.4, `otsec.netobs/0.4`; `otsec.netcheckpoint/0.5`; C6 0.4, `otsec.syslog/0.4`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-04-code`, unwired. It carries:
+  - the reader and writer for every 0.4 key and value (CH-60's `node.would_tie` at 0.4, CH-61's nine reasons, CH-62's `resync` record and its overflow count). CH-58's agent count is dropped: the count is CH-34's `counters.engine_lines_refused` (D4-144 item 2.1);
+  - the §1.2 refusals in records stamped below 0.4;
+  - the checkpoint at 0.5;
+  - C6 0.4's `hd assets_total=33..N`.
+  `channelIdentifiers` lists 0.2, 0.3 and 0.4.
+- Acceptance tests:
+  - C13 0.4 §9's Q-1, Q-2, Q-7, Q-8, Q-9 (detector and learner), Q-11 and Q-17, each with its control shown failing.
+  - D6's Q-14, the old-reader leg, which runs in the C13 old-reader workflow if one exists. If none exists, the PR says so and D1 records it as owed.
+  - The moved legs, by their owners.
+  - Self-check items 1 to 11; item 11's grep of every 0.3 and 0.4 literal is mandatory.
+  - A dispatched `a6-gt-pcap` run at the final head with `hr24` and the four `hr24-ownrun` shards green (D4-143 item 4.2).
+  - Both `go` jobs, both Windows shards, and `integration-long` under `full-ci`.
+- Owed:
+  - Q-3 to Q-5, by INT-D4b;
+  - Q-6 and Q-10, by INT-D5b (D5);
+  - Q-12, Q-15 and Q-18, by S4;
+  - Q-13, by S6 (D6);
+  - Q-16, by S3a;
+  - D7, after this merges: C13 0.4 §1.3's §7.1 row, with its spent clause dropped (condition 4); the node-and-sensor pair in §7.2; the checkpoint's two moves, G4's 0.4 (#878's body gives its cost) and 0.5 here; and C6 0.4's line in the release record.
+- Explicit exclusions:
+  - any node or link code (INT-D5b);
+  - any sensor code;
+  - wiring;
+  - any C13 or design text (D1's records PR).
+- Uncertainty or safety risks:
+  - No later merge may add a key or value under 0.4. One that does takes 0.5 (§1.2), so every 0.4 form lands here.
+  - A node rolled back below this merge refuses every sensor at `hello` (§1.2's pair entry).
+- Scratch files: `d4-c1304-*`
+
+### P4-4-SB-S3a (D4; D6, D3 and D2 review): the frame stage: pipes, PRP, the engine's feed and clock frames
+- Objective and rationale: R6, with SL-3's stage split. Plan v2 §1 "S3a" (#841, 7291718967), adopted in D4-140. The frame stage sits between the socket holder (S2, #865) and the engine (S1, #849).
+- Owner, and the reviewers: D4 owns it. D6 reviews correctness and the controls, D3 the trust boundary (pipe 1's reader and its fuzz targets) and SL-T2, and D2 the PRP discard and protocol framing. All three start together on the same head. D7 adds a records-only commit to the branch for `docs/release.md` §1's inventory lines (v2, D7's finding 3).
+- Required inputs and dependencies:
+  - plan v2 §1 S3a;
+  - C13's CH-28 and CH-29;
+  - C13 0.4 §2.3 (`drops_decoder` and the counters' owners), §2.4 (clock frames, option (a)) and §9's Q-16;
+  - D4-142 item 4.4 (D2's N2 on #849, 7296581181: a frame queued in pipe 1 can carry an earlier time than a clock frame already written);
+  - S2's holder and its pipe 1 format (`modules/telemetry/sensor/holder`, `cmd/otsec-sensor-holder`);
+  - SL-3 and SL-T2, and SL-T22 in `docs/phase4/D3-sensor-link.md`;
+  - D4-73's PRP discard rule, and D3's PRP parameters (`prp_window_ms`, `prp_table_entries`);
+  - GT-PCAP plan §2C (the LAN B RCT on the LAN A interface);
+  - R1's rig (`tests/integration/sensor_rig/`);
+  - D4-143 item 3.2 (the 802.1Q runt limit).
+- Files or modules each role may modify:
+  - D4: `cmd/otsec-sensor-frames/` and `modules/telemetry/sensor/frames/`, with pipe 3's format package.
+  - D6: the rig legs in `tests/integration/sensor_rig/`, on the branch or a paired PR.
+  - D7: `docs/release.md` §1's lines.
+- Expected interfaces: C13 0.3 records, with the 0.4 forms of CH-58's frame-stage answers (§2.3 and §2.4) built ready but not stamped until C13 0.4's code PR moves `self`; and pipe 1's format from S2.
+- Deliverable: one PR on a fresh branch `agent/telemetry-sensor-frames` off current `main`, unwired. It builds:
+  - the strict pipe 1 reader;
+  - the tag put back;
+  - D3's PRP discard;
+  - the pcap stream to the engine;
+  - pipe 3's counters, in its format package, under pipe 1's rules;
+  - clock frames under C13 0.4 §2.4.
+
+  **D4-142 item 4.4 is settled in the design:** the PR states how a clock frame's stamp is chosen so that no later frame carries an earlier time, or what the engine does with a frame older than its clock. The clock-frame test includes such a frame.
+- Acceptance tests:
+  - P-2 and P-3, with the LAN B RCT on the LAN A interface, on R1's rig.
+  - D4-73's PRP discard rule.
+  - SL-T2's descriptor and namespace check for the frame stage.
+  - SL-T22's "frames arrive complete and in order" leg.
+  - W-1's `drops_decoder` leg, and P-4's pause and PRP check (owed by S2's brief).
+  - **Q-16's three legs, with their three controls** (C13 0.4 §9). These close D4-102 item 8.1.
+  - Fuzz targets on the pipe 1 reader and the pipe 3 decoder, with coverage conditions (D3 §4, AP-30).
+  - Each test with its control shown failing (self-check items 1 to 11).
+  - Both `go` jobs, both Windows shards, `a6-sensor-rig` with 0 unknown on counted legs, `replay` (as D4-143 item 3.4 says), and `integration-long` under `full-ci`.
+- Owed:
+  - S3b: redaction, ring and overlap records (needs G1);
+  - SL-T22's "holder killed: the stages end" leg, by S6;
+  - S4: the engine's bring-up with the frame stage, and GRO/LRO's fail-closed rule (D4-143 item 5.1).
+- Explicit exclusions:
+  - redaction, the ring and overlap records (S3b);
+  - the agent;
+  - moving netobs's `self`;
+  - any wiring into the node;
+  - any device;
+  - any real NIC;
+  - the owner's PC for anything that needs privileges.
+- Uncertainty or safety risks:
+  - The frame stage parses attacker-controlled frames; the fuzz targets and the strict reader are its guard.
+  - A clock frame that steps time back would move the engine's timers wrongly; Q-16's controls show it cannot.
+  - The 802.1Q runt limit (D4-143 item 3.2) stands.
+- Scratch files: `d4-s3a-*`

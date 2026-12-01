@@ -60,9 +60,15 @@ type run struct {
 	Records     []json.RawMessage `json:"records"`
 	trim        uint64
 	drops       uint64
+	gen         *Gen // the current run's made records, after its own (gen.go)
 }
 
-func (r *run) newest() uint64 { return uint64(len(r.Records)) }
+func (r *run) newest() uint64 {
+	if r.gen != nil {
+		return uint64(len(r.Records)) + r.gen.n()
+	}
+	return uint64(len(r.Records))
+}
 
 // Faults are what the source puts on the wire on purpose, each for rows H,
 // S and A of C13 0.2 §15 and the legs of §1.9 item 8 that need them.
@@ -100,6 +106,14 @@ type Faults struct {
 	// only when the node closes it or stdin closes (D3's N1 on #851): a leg
 	// whose node never closes cannot pass on the source's 30 s.
 	StopReading bool `json:"stop_reading,omitempty"`
+	// KeepReadBuffer, with StopReading, leaves the receive buffer at the
+	// kernel's, from the namespace's net.ipv4.tcp_rmem: the source's TCP
+	// still takes the node's acknowledgements while its window is shut,
+	// so the records go on and the node's writes back up until they block
+	// (R2a's D4-136 item 3.4 leg). With the 4096-octet buffer the source
+	// drops the node's segments, and the node's flow stops before its
+	// writes block (measured on the rig, #879).
+	KeepReadBuffer bool `json:"keep_read_buffer,omitempty"`
 	// CloseAfterHello closes cleanly after the hello and its tick (§1.9
 	// item 8 (h)).
 	CloseAfterHello bool `json:"close_after_hello,omitempty"`
@@ -130,6 +144,7 @@ type Config struct {
 	Tick        time.Duration // SensorTickInterval, 10 s
 	Idle        time.Duration // IdleTimeout, 30 s
 	Handshake   time.Duration // HandshakeTimeout and HelloTimeout, 10 s
+	Gen         *Gen          // the fixed-rate source on the current run, or nil (gen.go)
 	Event       func(map[string]any)
 }
 
@@ -175,6 +190,17 @@ func NewPeer(cfg Config) (*Peer, error) {
 	}
 	p := &Peer{cfg: cfg, cert: cert, Pin: pinOf(cert.Leaf), closes: map[string]uint64{}}
 	p.tls = p.tlsConfig()
+	if g := cfg.Gen; g != nil {
+		cur := cfg.Runs[len(cfg.Runs)-1]
+		if err := g.attach(cur); err != nil {
+			return nil, err
+		}
+		g.Offset, _ = time.ParseDuration(cfg.Faults.ClockOffset)
+		if g.Event == nil {
+			g.Event = cfg.Event
+		}
+		cur.gen = g
+	}
 	return p, nil
 }
 
@@ -325,7 +351,7 @@ func (p *Peer) count(reason string) {
 }
 
 func (p *Peer) handle(ctx context.Context, raw net.Conn) {
-	if p.cfg.Faults.StopReading {
+	if p.cfg.Faults.StopReading && !p.cfg.Faults.KeepReadBuffer {
 		if tc, ok := raw.(*net.TCPConn); ok {
 			_ = tc.SetReadBuffer(4096)
 		}
@@ -571,13 +597,50 @@ func (s *session) serve() string {
 		idleC = nil // no idle close: nothing is read, so nothing could reset it
 	}
 	next := s.first
+	var wake <-chan time.Time
+	if g := s.r.gen; g != nil {
+		w := time.NewTicker(10 * time.Millisecond)
+		defer w.Stop()
+		wake = w.C
+	}
 	for {
-		for ; next <= s.r.newest(); next++ {
+		// At most a batch at a time, so the node's acks are read while
+		// the made records flow (gen.go).
+		for sent := 0; next <= s.r.newest() && sent < 256; next, sent = next+1, sent+1 {
 			if err := s.record(next); err != nil {
 				return ""
 			}
 		}
+		if g := s.r.gen; g != nil {
+			g.extend(time.Now(), next > s.r.newest())
+		}
+		if next <= s.r.newest() {
+			// More to send: read every frame the node has sent, and a
+			// due tick, without waiting, then the next batch.
+			for polled := false; !polled; {
+				select {
+				case f := <-frames:
+					if f.err != nil {
+						return ""
+					}
+					idle.Reset(s.p.cfg.Idle)
+					if reason := s.fromNode(f); reason != "" {
+						return reason
+					}
+				case <-tick.C:
+					if err := s.tick(); err != nil {
+						return ""
+					}
+				case <-s.ctx.Done():
+					return "shutdown"
+				default:
+					polled = true
+				}
+			}
+			continue
+		}
 		select {
+		case <-wake:
 		case f := <-frames:
 			if f.err != nil {
 				return ""
@@ -636,6 +699,9 @@ func (s *session) offer(taken map[string]string) map[string]any {
 	}
 	s.r, s.first = r, r.trim+1
 	s.sentSeq = s.first - 1
+	if r.gen != nil {
+		r.gen.begin(time.Now())
+	}
 	h := map[string]any{"schema": schema, "type": "sensor-hello", "sensor_id": p.cfg.SensorID,
 		"generation": dec(p.cfg.Generation), "run_counter": dec(r.Counter), "run_id": r.RunID, "current": r.Current,
 		"first_seq": dec(s.first), "newest_seq": dec(r.newest()), "drops_channel": dec(r.drops), "lost": []any{},
@@ -680,7 +746,16 @@ func setFields(m map[string]any, over map[string]any) {
 
 // record sends the offered run's record seq, as its fault says.
 func (s *session) record(seq uint64) error {
-	b := s.r.Records[seq-1]
+	var b []byte
+	var labelled bool
+	if seq <= uint64(len(s.r.Records)) {
+		b = s.r.Records[seq-1]
+	} else {
+		var err error
+		if b, labelled, err = s.r.gen.record(seq); err != nil {
+			return err
+		}
+	}
 	switch s.p.cfg.Faults.Records[dec(seq)] {
 	case "skip":
 		return nil
@@ -718,6 +793,9 @@ func (s *session) record(seq uint64) error {
 		return err
 	}
 	s.sentSeq = seq
+	if labelled {
+		s.p.cfg.Event(Event{"event": "labelled-sent", "seq": seq})
+	}
 	return nil
 }
 

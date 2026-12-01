@@ -149,6 +149,24 @@ type Agent struct {
 	// leaves out nil only, never 0.
 	OverlapJoinRefused *uint64 `json:"overlap_join_refused,omitempty"`
 	OverlapUnjoined    *uint64 `json:"overlap_unjoined,omitempty"`
+
+	// New in 0.4 and required in a 0.4 heartbeat, status only and never in
+	// Counters (C13 0.4 §8): the resync rows HR-25's script held back
+	// (CH-62 §6.2). Absent below 0.4, so omitempty. An overlong engine line
+	// (CH-58) is counted once, in counters.engine_lines_refused (CH-34;
+	// D1's ruling in D4-144).
+	DNP3ResyncOverflow *uint64 `json:"dnp3_resync_overflow,omitempty"`
+}
+
+// counts04 lists the agent's counts new in 0.4 by their field names.
+func (a *Agent) counts04() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"dnp3_resync_overflow", a.DNP3ResyncOverflow}}
 }
 
 // counts03 lists the agent's counts new in 0.3 by their field names.
@@ -319,6 +337,11 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 				c.null("agent."+x.name, x.v == nil)
 			}
 		}
+		for _, x := range h.Agent.counts04() {
+			if c.new04("agent."+x.name, x.v != nil) {
+				c.null("agent."+x.name, x.v == nil)
+			}
+		}
 	}
 	if c.new03("frame_stage", h.FrameStage != nil) {
 		c.null("frame_stage", h.FrameStage == nil)
@@ -428,6 +451,10 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}
 		pa, na = prev.Agent.counts03(), h.Agent.counts03()
+		for i := range pa {
+			fall("agent."+pa[i].name, pa[i].v, na[i].v)
+		}
+		pa, na = prev.Agent.counts04(), h.Agent.counts04()
 		for i := range pa {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}

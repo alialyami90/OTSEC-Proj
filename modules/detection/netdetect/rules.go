@@ -41,6 +41,12 @@ func flowStart(o *netobs.Observation) bool {
 	return o.Kind == netobs.KindFlow && o.Flow != nil && o.Flow.Phase == "start"
 }
 
+// resync reports a resync record (C13 0.4 CH-62), which the detector and
+// the learner take the seq of and never read.
+func resync(o *netobs.Observation) bool {
+	return o.Kind == netobs.KindFlow && o.Flow != nil && o.Flow.Phase == "resync"
+}
+
 // pairOf is o's pair as the client sent it: src to dst's port. ok is false
 // with no destination port.
 func pairOf(o *netobs.Observation) (netobs.Pair, bool) {
