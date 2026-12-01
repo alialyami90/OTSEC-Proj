@@ -3734,6 +3734,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - no claim that any leg closes F-027.
 - Uncertainty or safety risks: a rehearsal pass on tagged wiring can be over-read. Each result is labelled as above, and a finding carries to PRs 7 and 8 only under G5's rule.
 - Scratch files: `d6-r2a-*`
+- Result: #879, merged as `5c979e93` at `d5f568ce` (D4-145 item 1.2).
 
 ## After D4-143: HR-24's design edits, C13 0.4 in code, and the frame stage (issued 2026-12-01, D4-144)
 
@@ -3871,7 +3872,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: product code; the 720 s budget; other jobs.
 - Uncertainty or safety risks: a rebalance only moves time; D4-145 item 2.5 sets the trigger for a third shard.
 - Scratch files: `d5-shard3-*`
-- Result: #885, merged as `b8d9e43d` (D4-145 item 1.1).
+- Result: #885, merged as `b8d9e43d` at `539286f1` (D4-145 item 1.1).
 
 ### P4-4-INT-D5b (D5; D6, D3 and D4 review): the node fills the cause, writes `node.would_tie`, and the alert-key legs
 - Objective and rationale: R6, and CH-39, CH-41, CH-47 and CH-60 on the node side. `docs/phase4/D5-p44int-split.md` §1 (row 4) and §2.4 give the scope. The order is INT-D4b (#878), then C13 0.4's code (#882), then this PR (D4-143 item 4.2). INT-D5b merges before PR 8 (D4-141 item 3), and PR 8 waits on it.
@@ -3916,7 +3917,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 ### P4-4-C13-05-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.5` proposal
 - Objective and rationale: D4-145 items 2.1 and 2.2. The frame stage counts `prp_unchecked`, which reaches the heartbeat only through a C13 minor, and CH-53's wording follows issue #888's ruling. Items owed before S4 ride with them.
 - Owner, and the reviewers: D4. records-auditor reads first, then D3, D5, D6, D2 and D7 together. D1 approves.
-- Required inputs and dependencies: `docs/phase4/D4-c13-0.4-proposal.md` as the pattern; D1's ruling on #884; D1's ruling on issue #888; D4-144 items 4.4 and 4.7; D4-145 item 4.5; D4-143 item 5.10.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.4-proposal.md` as the pattern; D1's ruling on #884, and D2's observation 7316919809 that `prp_unchecked` can rise without a clock step, for a frame reordered within one socket; D1's ruling on issue #888; D4-144 items 4.4 and 4.7; D4-145 item 4.5; D4-143 item 5.10.
 - Files or modules each role may modify: `docs/phase4/D4-c13-0.5-proposal.md`, new, by D4.
 - Expected interfaces: C13 0.4 on `main`; C4's `SensorCounters04` if `sensor.counters` gains the key.
 - Deliverable: one records PR. It carries `counters.prp_unchecked` (with the node's status showing it while above 0), CH-53's wording, CH-51 mechanism 3's sentence, and the items of D4-145 item 4.5, each carried or ruled not needed. It also states the minor's reader and rollback rules, the checkpoint mapping, D7's §7.1 row and §9's tests, each with its writer and control.
@@ -3925,3 +3926,53 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: code; any change to approved text.
 - Uncertainty or safety risks: a key left out of 0.5 takes 0.6 later.
 - Scratch files: `d4-c1305-*`
+
+### P4-4-SB-S3b (D4; D3 first, then D6 and D2 review): the frame stage's redaction, ring and overlap records
+- Objective and rationale: R6, AP-30 and HR-24. This is plan v2 §1 "S3b" (#841, 7291718967), adopted in D4-140. HR-24's counted run needs this cut. S3a (#884, merged as `2a42e154`) built the frame stage's pipes, the PRP discard and the clock frames.
+- Owner, and the reviewers: D4. D3 reviews first (redaction and the fuzz target). D6 and D2 then review together on the same head. D7 adds a records-only commit if the frame stage's build changes.
+- Required inputs and dependencies:
+  - plan v2 §1 S3b;
+  - D4-67, and D4-68 ruling 13 (redaction by position, failing closed);
+  - C13 0.3's CH-53 to CH-55;
+  - **D1's ruling 7318765646 on issue #888.** The frame stage writes M, the joining record, before L, the other record in an `end`'s span, on one pipe 3. This is a requirement, with leg F on `ovl-26` to `-29`. CH-53's wording comes with C13 0.5 (#890), which must be approved before the agent's join code merges, in S4;
+  - D4-142 item 4.5 (D3's 7296580858): a refused overlong line hides its row, and only `engine_lines_refused` rises. S3b and S5's briefs say whether the node alarms on that rise. **D1's answer:** an attacker can force the refusal, so a rise in `counters.engine_lines_refused` must not be silent. The node raises an alarm once per run on a rise (P5), and its status shows the count. The node's half is owed by S5 (agent and heartbeat) or by PR 8's node side, and is named in S5's brief. S3b records the requirement;
+  - SL-T25 in `docs/phase4/D3-sensor-link.md`;
+  - C13 0.3's N-10, N-11 and N-19;
+  - G-2;
+  - SL-T15;
+  - HR-24's design §3.3 (the header-only overlap count);
+  - `tests/fixtures/network/gt-pcap/hr24/` (the `ovl-*` cases);
+  - G1's sets, on `main`.
+- Files or modules each role may modify:
+  - D4: `cmd/otsec-sensor-frames/` and `modules/telemetry/sensor/frames/`.
+  - D6: its rig legs in `tests/integration/sensor_rig/`, on this branch or a paired PR.
+  - D7: `docs/release.md` §1.
+- Expected interfaces: C13 0.3's CH-53 to CH-55 forms on pipe 3; the frame stage's pipe formats from S3a.
+- Deliverable: one PR on a fresh branch `agent/telemetry-sensor-frames-s3b` off current `main`, unwired. It builds:
+  - redaction by position, failing closed;
+  - the site build's refusal of a slot that is off;
+  - the ring;
+  - the overlap records, written M before L on one pipe 3.
+- Acceptance tests:
+  - a fuzz target on the redaction path, with a coverage condition. Its property: a slot it cannot place leaves that side's bytes unwritten;
+  - SL-T25 (h), (k)'s frame-stage half, (l), (o), (q), (s), (t) and (n)'s second case, as tests of the sensor's own programs;
+  - C13 0.3 N-10 and N-11's frame-stage leg, and N-19 (2), the burst bound, both by D6;
+  - G-2's site-build half;
+  - SL-T15's build check: the switch is absent from the site binary, in the release form;
+  - **leg F**: the write order on `ovl-26` to `-29`, with the control "L before M";
+  - each test with its control shown failing (self-check items 1 to 11);
+  - `replay` and `a6-sensor-rig` with 0 unknown on every counted leg; the `a6-gt-pcap` dispatch, since `hr24` reads overlap records; both `go` jobs and both Windows shards; and `integration-long` under `full-ci`.
+- Owed:
+  - the agent's join, with oldest-first removal (#888), in S4;
+  - the 8,192/8,193 pair and O1 to O3, in HR-24 stage 2 part 5 (D6);
+  - the "undecoded first sight" clauses, in S4 and S5.
+- Explicit exclusions:
+  - the agent;
+  - any C13 text, which goes in 0.5 (#890);
+  - wiring;
+  - any device;
+  - the owner's PC for privileged legs.
+- Uncertainty or safety risks:
+  - redaction that fails open would forward credentials. The fuzz property and the fail-closed rule bound it;
+  - the ring holds raw frames: its size and its site default of zero (O-11) stand.
+- Scratch files: `d4-s3b-*`
