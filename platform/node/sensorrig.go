@@ -308,7 +308,7 @@ func (r *Runtime) rigEnrolment(ctx context.Context, p sensorlink.Peer) (sensorli
 	if !ok {
 		return sensorlink.Enrolment{}, fmt.Errorf("node: sensor %s has no live enrolment", id)
 	}
-	if e := m.sstate.file.Sensors[id]; false && (en.Generation != p.Generation() || e.SensorSPKI != p.Pin()) { // CONTROL D3 B3 on #869: reverted in the next commit
+	if e := m.sstate.file.Sensors[id]; en.Generation != p.Generation() || e.SensorSPKI != p.Pin() {
 		return sensorlink.Enrolment{}, fmt.Errorf("node: sensor %s: the peer's generation %d and pin %s are not the live enrolment's (%d, %s)",
 			id, p.Generation(), p.Pin(), en.Generation, e.SensorSPKI)
 	}
