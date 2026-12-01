@@ -522,6 +522,43 @@ def test_link_control_with_the_neighbours_forgotten_a_dial_fails_on_arp():
     assert {p.split(":")[0] for p in problems} == {"cut", "drop", "stall"}, problems
 
 
+def cut_and_clear(node):
+    """Both ends' neighbour states before a cut, and after the cut and
+    clear()."""
+    before = node.neighbour_states()
+    node.cut()
+    node.clear()
+    return before, node.neighbour_states()
+
+
+def neighbour_problems(states):
+    return [f"{dev}: its entry for the other end is {state}, not PERMANENT" for dev, state in states.items()
+            if state != "PERMANENT"]
+
+
+def test_link_a_cut_and_clear_leave_both_ends_permanent_entries():
+    """D5's re-review of #851 (7296160634): taking lnk0 down flushes its
+    permanent entry, so clear() puts both ends' entries back. Without it a
+    later stall past ARP's probes would read as a black hole from the
+    sensor's end."""
+    with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+        before, after = cut_and_clear(node)
+    print(f"MEASURED neighbour states before a cut {before}, after the cut and clear() {after}")
+    assert neighbour_problems(before) == [] and neighbour_problems(after) == []
+
+
+def test_link_control_clear_without_the_re_add_leaves_the_sensor_end_without_its_entry(monkeypatch):
+    """The rig broken on purpose: clear() with its re-add made a no-op. The
+    same check must fail at the sensor's end, whose entry the cut flushed."""
+    with rig_netns.Rig() as rig, rig_node.NodeNamespace(rig) as node:
+        monkeypatch.setattr(node, "permanent_neighbours", lambda: None)
+        before, after = cut_and_clear(node)
+    problems = neighbour_problems(after)
+    print(f"CONTROL clear() without the re-add: before {before}, after {after}; the check reports {problems}")
+    assert neighbour_problems(before) == [], before
+    assert any(p.startswith(rig_node.LINK_SENSOR) for p in problems), problems
+
+
 # c13peer's flags across a start (D4's N1, D5's N2 on #851).
 
 def test_two_starts_on_one_key_file_state_one_pin(peer_bin, tmp_path):

@@ -150,6 +150,18 @@ class NodeNamespace:
             if time.monotonic() > deadline:
                 raise RuntimeError(f"{LINK_NODE} never came back up")
             time.sleep(0.02)
+        # Taking lnk0 down flushed its entries, the permanent one included
+        # (D5's re-review of #851, 7296160634): put both back.
+        self.permanent_neighbours()
+
+    def neighbour_states(self):
+        """{device: the state of its entry for the other end, or None when
+        it has none}, from `ip neigh show`."""
+        out = {}
+        for ns, dev, addr, _ in self._neighbours():
+            words = sh("ip", "-n", ns, "neigh", "show", addr, "dev", dev).split()
+            out[dev] = words[-1] if words else None
+        return out
 
     def inside(self):
         """A context in which this thread, and every process it starts, is
