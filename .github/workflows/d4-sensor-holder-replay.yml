@@ -293,7 +293,7 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-bare" TestRigFramesInOrder "differs from what was replayed"
           mutant "$st" frames-read-clock 's/s\.prp\.judge\(f, int64\(r\.TimeNS\), in\.cfg\.LAN\)/s.prp.judge(f, s.now().UnixNano(), in.cfg.LAN)/; s/ok, err := s\.write\(r\.TimeNS, wl, f\)/ok, err := s.write(uint64(s.now().UnixNano()), wl, f)/'
           expect_fail "$RUNNER_TEMP/frames-read-clock" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
-          mutant "$rl" frames-waits 's/if unix\.SetNonblock\(efd, true\) != nil \{/if unix.SetNonblock(efd, false) != nil {/; s/\tif pagesOf\(len\(rec\)\)\+pagesOf\(used\)\+1 > e\.pages \{\n\t\treturn false, nil\n\t\}\n//'
+          mutant "$rl" frames-waits 's/if unix\.SetNonblock\(efd, true\) != nil \{/if unix.SetNonblock(efd, false) != nil {/; s/\tif pagesOf\(len\(rec\)\)\+pagesOf\(used\)\+1 > e\.pages \{\n\t\treturn false, nil\n\t\}\n/\t_ = used\n/'
           expect_fail "$RUNNER_TEMP/frames-waits" TestRigDropsDecoder "within"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
           expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
