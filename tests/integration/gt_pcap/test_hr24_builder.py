@@ -146,7 +146,7 @@ def test_a_password_line_follows_the_prompt_and_counts_once():
 def engine(frames):
     case = {"settings": {"flow_idle_s": 60, "since_utc": m.utc(T)}, "endpoints": [(m.RELAY[0], 23)],
             "run_id": "r"}
-    return [(phase, rec) for _, _, phase, _, rec in m.derive(frames, case)[0]]
+    return [(x[2], x[4]) for x in m.derive(frames, case)[0]]
 
 
 def closed_run(frames):
@@ -287,9 +287,10 @@ def test_each_case_states_its_ties_and_its_expected_set(tmp_path):
             continue
         d = json.loads((tmp_path / name).read_text(encoding="utf-8"))
         assert d["ties"], name
-        # Only a boundary case at its bound expects nothing (6.4 item 2).
+        # Only a boundary case at its bound, an own run labelled no alert, or an
+        # attack built to raise nothing (kind quiet) expects nothing (6.4 items 2 and 5).
         assert bool(d["expected"]["candidate"]) != d["expected_none"], name
-        assert d["expected"]["candidate"] or d["kind"] == "boundary", name
+        assert d["expected"]["candidate"] or d["kind"] in ("boundary", "own", "quiet"), name
         assert all(c["built"] == c["stated"] for c in d["construction_checks"]), name
         if d["kind"] == "spoofed":
             assert d["expected"]["control_cites_none_of"], name
