@@ -79,7 +79,9 @@ var wouldTieAll, wouldTieUncapped, wouldTieWidenCap, wouldTieSkewFirst, wouldTie
 // finished after a panic past its receipts returns no mark and leaves the
 // memory, as at b6020b21); in broken, "brokenLive",
 // "brokenSeen" and "brokenBacklog", each term; in breakEnd,
-// "endsAnyClock", "endsFirst" and "endsExtended"; and Q-10's
+// "endsAnyClock", "endsFirst" and "endsExtended"; in brokenLong,
+// "backlogBroken" (the mark on any break), "longGE" (the bound compared
+// with >=), "longSeen", "longLive" and "longBacklog", each term; and Q-10's
 // "resyncReset" (countResync's reset at a new run).
 var wouldTieDrop string
 
@@ -141,6 +143,34 @@ func (l *Link) broken() bool {
 	defer s.mu.Unlock()
 	return !live && wouldTieDrop != "brokenLive" || !s.bl.seen && wouldTieDrop != "brokenSeen" ||
 		s.bl.on && wouldTieDrop != "brokenBacklog"
+}
+
+// brokenLong reports whether the link is broken now by a break known to
+// be longer than backlog_tie_s (CH-39; D1's ruling on D3's B1 on #887),
+// which marks the run's collection.run backlog: no frame accepted since
+// the start; no live connection, with the node's monotonic time since the
+// last accepted frame above backlog_tie_s; or a long backlog being read, a
+// break on two clocks included. A break that becomes long only after the
+// Result leaves the run unmarked: its session alerts under its own key.
+// Off the 0.2 path it is false.
+func (l *Link) brokenLong() bool {
+	if !l.skewOn() {
+		return false
+	}
+	if wouldTieDrop == "backlogBroken" {
+		return l.broken() // the control: the mark on any break, as at b6020b21
+	}
+	l.guard.mu.Lock()
+	live := l.guard.live != nil
+	l.guard.mu.Unlock()
+	mono, bound := l.opt.Monotonic(), l.backlogTie()
+	s := &l.skew
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	down := mono - s.bl.lastMono
+	over := down > bound || wouldTieDrop == "longGE" && down >= bound
+	return !s.bl.seen && wouldTieDrop != "longSeen" || !live && over && wouldTieDrop != "longLive" ||
+		s.bl.on && s.bl.long && wouldTieDrop != "longBacklog"
 }
 
 // wouldCap is the cap for the link's g: WouldTieCap, lowered so that the

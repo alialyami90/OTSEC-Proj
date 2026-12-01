@@ -474,83 +474,161 @@ func waitConnected(t *testing.T, l *Link) {
 	}
 }
 
+// backlogOutcome is what a Result shows of the break: Released.Backlog on
+// the release's path and on the early return for a run not held, and the
+// runs in node.would_tie's memory.
+type backlogOutcome struct {
+	rel, early bool
+	memory     int
+}
+
+// resultAt dispatches req-1, lets d pass and gives its Result with no flow
+// held, then a Result for a run not held.
+func resultAt(t *testing.T, r *rig, d time.Duration) backlogOutcome {
+	t.Helper()
+	if err := r.l.Dispatch(bg, HoldRun{RequestID: "req-1", AssetID: relay, Endpoint: endpoint, L4: "tcp"}); err != nil {
+		t.Fatal(err)
+	}
+	from := r.now()
+	r.pass(d)
+	rel, err := r.l.Result(bg, "req-1", Session{InvocationID: inv(1), StartedAt: from, EndedAt: r.now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early, err := r.l.Result(bg, "req-x", Session{InvocationID: inv(2), StartedAt: from, EndedAt: r.now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return backlogOutcome{rel.Backlog, early.Backlog, len(r.l.hold.would)}
+}
+
+// downFor is a 0.4 link whose sensor's last frame was accepted, then the
+// connection cut: the Result comes down after it, on the monotonic clock.
+func downFor(t *testing.T, down time.Duration) backlogOutcome {
+	r, s := breakRigAt(t, 30*time.Second, netobs.Identifier04)
+	s.cut()
+	s.pass(down - time.Second)
+	return resultAt(t, r, time.Second)
+}
+
+// noFrame is a link after a start with a connection served and its hello
+// not yet read: no frame accepted since the start.
+func noFrame(t *testing.T) backlogOutcome {
+	r, _ := holdRig02(t)
+	r.dial(enrolment())
+	waitConnected(t, r.l)
+	return resultAt(t, r, time.Second)
+}
+
+// readingAfter is a link reading the backlog of a break of brk.
+func readingAfter(t *testing.T, brk time.Duration) backlogOutcome {
+	r, s := breakRigAt(t, 30*time.Second, netobs.Identifier04)
+	s.cut()
+	s.hold = true
+	s.write(obs02(0))
+	s.pass(brk)
+	s.connect(true) // N = 1, not yet read
+	if !r.l.skew.bl.on {
+		t.Fatal("no backlog being read")
+	}
+	return resultAt(t, r, time.Second)
+}
+
 // TestBrokenAtResult, D6's B2 on #887: "the link was broken" at a Result
-// ("For D1" item 1) is each of: no live connection; no frame accepted
-// since the start (a connection served, its hello not yet read); a
-// backlog being read. Each gives Released.Backlog, on the release's path
-// and on the early return for a run not held, and puts a run released
-// with no flow tied in node.would_tie's memory. A live connection with no
-// backlog gives neither. Control: each term of broken() dropped.
+// ("For D1" item 1), which puts a run released with no flow tied in
+// node.would_tie's memory, is each of: no live connection, however short
+// the break; no frame accepted since the start; a backlog being read,
+// however short its break. A live connection with no backlog is none.
+// Control: each term of broken() dropped.
 func TestBrokenAtResult(t *testing.T) {
-	type outcome struct {
-		rel, early bool
-		memory     int
-	}
-	result := func(t *testing.T, r *rig) outcome {
-		t.Helper()
-		if err := r.l.Dispatch(bg, HoldRun{RequestID: "req-1", AssetID: relay, Endpoint: endpoint, L4: "tcp"}); err != nil {
-			t.Fatal(err)
-		}
-		from := r.now()
-		r.pass(time.Second)
-		rel, err := r.l.Result(bg, "req-1", Session{InvocationID: inv(1), StartedAt: from, EndedAt: r.now()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		early, err := r.l.Result(bg, "req-x", Session{InvocationID: inv(2), StartedAt: from, EndedAt: r.now()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return outcome{rel.Backlog, early.Backlog, len(r.l.hold.would)}
-	}
-	noLive := func(t *testing.T) outcome {
-		r, s := breakRigAt(t, 30*time.Second, netobs.Identifier04)
-		s.cut()
-		s.pass(61 * time.Second)
-		return result(t, r)
-	}
-	noFrame := func(t *testing.T) outcome {
-		r, _ := holdRig02(t)
-		r.dial(enrolment())
-		waitConnected(t, r.l)
-		return result(t, r)
-	}
-	reading := func(t *testing.T) outcome {
-		r, s := breakRigAt(t, 30*time.Second, netobs.Identifier04)
-		s.cut()
-		s.hold = true
-		s.write(obs02(0))
-		s.pass(61 * time.Second)
-		s.connect(true) // N = 1, not yet read
-		if !r.l.skew.bl.on {
-			t.Fatal("no backlog being read")
-		}
-		return result(t, r)
-	}
 	for _, tc := range []struct {
 		name, drop string
-		run        func(*testing.T) outcome
+		run        func(*testing.T) backlogOutcome
 	}{
-		{"no live connection", "brokenLive", noLive},
+		{"no live connection", "brokenLive", func(t *testing.T) backlogOutcome { return downFor(t, 5*time.Second) }},
 		{"no frame since the start", "brokenSeen", noFrame},
-		{"a backlog being read", "brokenBacklog", reading},
+		{"a backlog being read", "brokenBacklog", func(t *testing.T) backlogOutcome { return readingAfter(t, 20*time.Second) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if o := tc.run(t); o != (outcome{true, true, 1}) {
-				t.Fatalf("%+v; want Backlog on both paths and the run in the memory", o)
+			if o := tc.run(t); o.memory != 1 {
+				t.Fatalf("%+v; want the run in the memory", o)
 			}
 			t.Run("control: the term dropped", func(t *testing.T) {
 				withDrop(t, tc.drop)
-				if o := tc.run(t); o != (outcome{}) {
-					t.Fatalf("%+v; the control should give neither", o)
+				if o := tc.run(t); o.memory != 0 {
+					t.Fatalf("%+v; the control kept the run", o)
 				}
 			})
 		})
 	}
 	t.Run("a live connection, no backlog", func(t *testing.T) {
 		r, _ := breakRigAt(t, 30*time.Second, netobs.Identifier04)
-		if o := result(t, r); o != (outcome{}) {
+		if o := resultAt(t, r, time.Second); o != (backlogOutcome{}) {
 			t.Fatalf("%+v; want neither", o)
+		}
+	})
+}
+
+// TestBacklogMarkLongBreak, D1's ruling on D3's B1 on #887 (CH-39): the
+// collection.run backlog mark (Released.Backlog, on the release's path and
+// the early return) is written only for a break known at the Result to be
+// longer than backlog_tie_s (60 s). The attack leg: the link down for 5 s
+// around a Result (a keyless reset) gives no mark, though the run enters
+// the memory; control: the mark on any break, as at b6020b21. The
+// boundary: down exactly 60 s, no mark; 60 s + 1 ms, marked; control: the
+// bound compared with >=. One leg per term, each marked: no frame since
+// the start; down past the bound; a long backlog being read; and the
+// short-backlog negative, unmarked. Control: each term dropped.
+func TestBacklogMarkLongBreak(t *testing.T) {
+	bound := DefaultBacklogTie
+	t.Run("the attack: down 5 s", func(t *testing.T) {
+		if o := downFor(t, 5*time.Second); o != (backlogOutcome{false, false, 1}) {
+			t.Fatalf("%+v; want no mark, the run in the memory", o)
+		}
+		t.Run("control: the mark on any break", func(t *testing.T) {
+			withDrop(t, "backlogBroken")
+			if o := downFor(t, 5*time.Second); !o.rel || !o.early {
+				t.Fatalf("%+v; the control did not mark", o)
+			}
+		})
+	})
+	t.Run("the boundary", func(t *testing.T) {
+		if o := downFor(t, bound); o.rel || o.early {
+			t.Fatalf("down exactly backlog_tie_s: %+v; want no mark", o)
+		}
+		if o := downFor(t, bound+time.Millisecond); !o.rel || !o.early {
+			t.Fatalf("down backlog_tie_s + 1 ms: %+v; want the mark", o)
+		}
+		t.Run("control: >=", func(t *testing.T) {
+			withDrop(t, "longGE")
+			if o := downFor(t, bound); !o.rel {
+				t.Fatalf("%+v; the control did not mark", o)
+			}
+		})
+	})
+	for _, tc := range []struct {
+		name, drop string
+		run        func(*testing.T) backlogOutcome
+	}{
+		{"no frame since the start", "longSeen", noFrame},
+		{"down past the bound", "longLive", func(t *testing.T) backlogOutcome { return downFor(t, bound+time.Second) }},
+		{"a long backlog being read", "longBacklog", func(t *testing.T) backlogOutcome { return readingAfter(t, bound+time.Second) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if o := tc.run(t); !o.rel || !o.early {
+				t.Fatalf("%+v; want the mark", o)
+			}
+			t.Run("control: the term dropped", func(t *testing.T) {
+				withDrop(t, tc.drop)
+				if o := tc.run(t); o.rel || o.early {
+					t.Fatalf("%+v; the control marked", o)
+				}
+			})
+		})
+	}
+	t.Run("a short backlog being read", func(t *testing.T) {
+		if o := readingAfter(t, 20*time.Second); o.rel || o.early || o.memory != 1 {
+			t.Fatalf("%+v; want no mark, the run in the memory", o)
 		}
 	})
 }

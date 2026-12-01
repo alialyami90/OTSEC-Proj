@@ -647,8 +647,9 @@ type Released struct {
 	// Skewed: the run's window was refused for skew, so its collection.run
 	// is marked skewed (CH-41).
 	Skewed bool
-	// Backlog: the link was broken at the Result, so the run's window
-	// overlaps a break and its collection.run is marked backlog (CH-39).
+	// Backlog: the link was broken at the Result by a break known then to
+	// be longer than backlog_tie_s (brokenLong), so the run's window
+	// overlaps it and its collection.run is marked backlog (CH-39).
 	Backlog bool
 }
 
@@ -710,7 +711,7 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 		head, err := l.head(ctx)
 		skewed := l.hold.skewed[requestID] || (r != nil && r.skewed)
 		delete(l.hold.skewed, requestID)
-		return Released{AfterSeq: head, Skewed: skewed, Backlog: l.broken()}, err
+		return Released{AfterSeq: head, Skewed: skewed, Backlog: l.brokenLong()}, err
 	}
 	h, g, now := l.hold, l.hold.grace(), l.hold.now()
 	rec := cloneRec(r.rec)
@@ -793,7 +794,7 @@ func (l *Link) result(ctx context.Context, requestID string, s Session) (out Rel
 	}
 	// Set before the release, so that a panic after its receipts, which
 	// finishes it, keeps them.
-	out.Skewed, out.Backlog = r.skewed, broken
+	out.Skewed, out.Backlog = r.skewed, l.brokenLong()
 	after, err := l.release(ctx, r, rec, rel, remaining)
 	if err != nil {
 		return Released{}, err
