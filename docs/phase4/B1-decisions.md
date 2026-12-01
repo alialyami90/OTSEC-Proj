@@ -3859,3 +3859,99 @@ Evidence class: `desk` for the rulings and reviews; `CI-Linux` and `CI-Windows` 
   6. D3's P4-4-O6TEXT.
   7. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-142.
+
+## D4-142: eleven PRs merged (6d, S1, S2-D3, R1, G1 part 1, HR-24 stage 2 parts 1, 2 and 4, two design corrections); G4's open points ruled; S2, W0 and the O-6 text started (D1, 2026-12-01)
+
+Evidence class: `desk` for the rulings and reviews. The merges are `CI-Linux` and `CI-Windows`, on D1's merge check. Nothing was run against a device. It follows D4-141.
+
+- **1. Merged, each on D1's merge check at the head named.** The check covers four things:
+  - every check run completed, with none failed, cancelled or timed out;
+  - each expected name has a `success` that GitHub Actions posted, the twenty `integration-long` legs included;
+  - `a6-gt-pcap`'s jobs where GT-PCAP is touched, and `a6-sensor-rig`'s `COUNTED` lines with 0 unknown on each counted leg (D4-141 item 5.2);
+  - F-027's greps: 9 `NewDialer`, `ServeSensor` and `Serve` lines in product code, 4 `relayKinds` lines, and no caller of `sensorconfine.Confine` outside its package, the same on `main` and each head.
+  1. **#855 (D4) as `1e73ce10` at `2d52e2c7`,** documents only. HR-24's design takes bound-24 and bound-25's label under CH-53: `unjudged M5:incomplete M6b:incomplete`, with no `comparison M1` (D1's 7294448382 item 2), in §6.4, §4, §6.6 and §6.7, and the sensor-restart pair. D2 and D6 accept.
+  2. **#846 (D6, P4-4-SB-R1 part 1) as `1f838b0c` at `b5a8443c`.** It adds the second monitoring interface, the node's namespace, the fault-injecting disk and `a6-sensor-rig.yml`. The MTU is set to 9000, with a control at 1500. D3, D5 and D4 accept. The rig's legs counted 16 passed, 0 unknown, and the `long` legs 2 passed.
+  3. **#849 (D4, P4-4-SB-S1) as `398625f9` at `b0396260`.** It adds the stream script (`to_json(rec, T)`), the byte-equal test and the live measurement, all on the stock image.
+     - The evidence is run 46536932973 at `a29cd597`. `b0396260` differs from it only by removing the push trigger, and branch `run/d4-engine-stream` is deleted.
+     - Accepted by D7 (7296563439), D3 (7296580858), D2 (7296581181) and D6 (7296693581).
+     - **Its proposed [S2] text is the input to P4-4-C13-04-DRAFT, the one C13 minor before S4** (D4-140 item 1.4). It is approved there, together with two sentences:
+       - D3's N1: the `\xNN` text cannot be reversed, because a NUL byte and the literal text `\x00` give the same value;
+       - D2's N1: CH-34 gives the interval grammar (units, a plural `s`, `0 secs`, and an exponent).
+
+       Until then no C13 text changes.
+  4. **#863 (D4) as `d692a4e8` at `bc9b9322`,** documents only. It corrects the baseline note's §4, "Rules that fire together": an untied flow from the node's address also raises `unknown-pair`, `unresolved-address` (on either end) and `new-service`. The function rules can fire in code, but do not arise on the node's own flows. D2 and D6 accept.
+  5. **#845 (D3, P4-4-SB-S2D3) as `9f0c57e9` at `9512fe59`.** It adds `modules/security/sensorconfine` and one root step in `ci.yml`'s Linux `go` job (D1's 7294248652 item 4). `Confine` does the following:
+     - drops all five capability sets on every thread;
+     - sets no_new_privs and no core dump;
+     - refuses a socket without `PACKET_AUXDATA`;
+     - installs a hand-built filter with TSYNC.
+
+     D4 and D6 accept. Unwired.
+  6. **#848 and #852 (D6, HR-24 stage 2, parts 1 and 2) as `d9560ea7` at `c58914f3` and `bf234717` at `89136122`.** 56 cases are pinned. D2, D3 and D4 accept, and D4 accepts the label files.
+     - D2's B1 and N1 on #852 were withdrawn (7295475400): the collector re-encodes the unencrypted Reports through `storedForm` (D6's 7295442027), so bound-13 and bound-14 stand and the +4 applies to every reply the collector decodes. D4-141 item 5.6 is confirmed.
+  7. **#850 (D6, HR-24 stage 2, part 4) as `74ab785c` at `41c2cac0`.** This is the Windows `BytesRetrans` measurement under loss, with WinDivert 2.2.2 pinned and recorded (D4-141 item 5.8).
+     - **Measured** (CI-Windows, one run, loopback): a repacketized retransmission of 50 resent and 50 new octets reads `BytesRetrans` 50, so it is not an over-count.
+     - **Not measured:** whether a tail-loss probe is counted, because none was sent.
+     - D3 accepts the tool's use for this job only (7295386719, and 7297005929 at `41c2cac0`); D4 accepts the measurement (7297024857).
+  8. **#851 (D6, P4-4-SB-R1 part 2) as `6c541a07` at `6a784348`.** It adds `c13peer`, with a `-key` file, per-process hello fields, and TLS 1.2, ALPN and ticket modes. It also adds the link's cut, stall and drop faults over permanent neighbour entries. D3, D5 and D4 accept.
+     - Merging #846 with `--delete-branch` closed #851, which was based on #846's branch. D1 restored the branch, reopened #851 and moved its base to `main`. Before a parent merges, D1 moves each stacked PR to `main`.
+  9. **#856 (D6, P4-4-SB-G1 part 1) as `d6337bcc` at `27871c04`.** It adds six kinds, 19 captures and 19 label files.
+     - D2's first review is 7295179537 (its report named 4005262441 by mistake). It accepts at `27871c04` (7297097962).
+     - D4 accepts all 19 label files (7297202878).
+  10. **#859 (D5, P4-4-DE PR 6d) as `fcba3f53` at `12b52f54`, unwired.**
+      - **What it holds:** the rows of D4-141 item 2. They are:
+        - SL-T13 (d) in process, with a 48 KiB audit class that the uncapped writer fills, and SER refused in run 4;
+        - `intake.drop-counted` at most once every 10 minutes for each class, with `sensorrun.json` 0.2;
+        - the ceiling's outage leg;
+        - the held events, with `time.node-stepped` at rank 0;
+        - the gap tests;
+        - the poison record;
+        - `TestSensorStopDialledBounded`, which now times the dialer and the rest of `Close` apart.
+      - **Reviews.** D3 (7297676480) and D6 (7297742375) accept, after one fix round (D1's 7296574812). D4 accepts the alert class's rate (7296722437): a later (rule, asset) can reach an upstream reader up to 10 minutes after its first drop.
+      - **The Windows stop rule** (D4-137 item 2.3.2; D1's 7298319136). Run 46549394343:
+        - run: 375.641, 304.002 and 386.962 s, median 375.641 s;
+        - skip: 262.448, 348.250 and 304.829 s, median 304.829 s.
+
+        Both are under 690 s.
+- **2. G4 (issue #864), the open points ruled** (D1's 7297866827 and 7297968065). D4 proposed it, and D6 (7297503382) and D5 (7297861055) accept it with conditions. D3 commented (7297954803).
+  1. **The bound.** 32 asset IDs for each window. `assets_total` is exact up to 32 and may over-count past it, never under-count, and T-6 stays at 50 (D6's choice).
+  2. **The cause order:** `hold-timeout`, then `sensor-records-late`, then `clock-skew`, following CH-39 (D5). It is recorded in the design's §6.2.
+  3. **Deciding while skew stands: option (a).** The link marks only the flows that would have tied. Option (b), deciding from the configuration alone, is refused while (a) is available. D3's four conditions apply:
+     - a new node-only field, not a new meaning of `node.skewed`, covering `node.backlog` too;
+     - a cap on |E|;
+     - a bounded memory that leaves a flow on its own key when the link cannot decide;
+     - item 4's test pair, with a control.
+
+     D5 builds it in INT-D5b. Any C13 text it needs goes into P4-4-C13-04-DRAFT.
+  4. **`hold-timeout`.** A timed-out session's flows keep their own asset's key. Only `own-session-unseen` takes `hold-timeout`, so no new mark is needed.
+  5. **D4 revises the proposal once,** after S2, covering D6's B1, B2 and B4 and D5's B2 (two assets on one endpoint: the first in configuration order counts). D5 and D6 re-read it, and D1 approves it before INT-D4b merges.
+- **3. Started.**
+  - **P4-4-SB-S2 (D4), draft #865.** D3 accepts its pipe and FIFO handoff design at `32d5d0e7` (7297960742), after one revision for D3's B1 and B2 (7297875905). The revision adds one unit for each end with `KillMode=control-group`, and names as assumptions the engine's close-on-exec and that it starts no program. S6's added legs are named there. N11 and N12 are fixed in the code round.
+  - **P4-4-SB-W0 (D5)** started after 6d merged.
+  - **P4-4-O6TEXT (D3), #866.** records-auditor found nothing blocking. D6 does not accept (7298345706, B1 to B5), and a fix round is in progress.
+  - **P4-4-SB-G1's later sets (D6), #860 to #862.** D2 and D4 have reviewed them, and a fix round is in progress.
+- **4. Open items.**
+  1. **Owner D4 (HR-24 design §5), with D3 (HR-24's row): the SNMPv3 loss credit.** If a collector datagram is lost upstream of the sensor, there is room for one datagram, and it can be a SET of the same length from a credential holder. It passes M2 and M3 on T5. `bound-07` and `bound-11` show it, and `SOURCE.md` names them as the known miss (D3's N2 on #852). It stays a stated residual of HR-24, reported by stage 3's counted run.
+  2. **Owner D4.** M5 is written both as "≠" and as "alerts only on more". If "≠" is built, its lower side is untested (D3's N2 on #848).
+  3. **Owner D6 (HR-24 stage 2's remainder).** A boundary pair for the slack of an attacker-forced `idle` cut, beside the restart pair (D3's N3 on #852).
+  4. **For S3a's brief.** The frame stage cannot keep "a clock frame is never later than a frame written after it" by construction, because a frame still queued in the first pipe can carry an earlier time. S3a's design and test cover it (D2's N2 on #849).
+  5. **For S3b's and S5's briefs.**
+     - A refused overlong line hides its row, and only `engine_lines_refused` rises. The briefs state whether the node alarms on that rise (D3's N2 on #849).
+     - The agent's UTF-8 check needs its own raw-byte test, because Zeek's DNS analyzer escapes NUL and invalid bytes before `to_json` (D6 on #849).
+  6. **For PR 8:**
+     - the node reads the observation total back from the cursor, with a crash test, and never counts the cursor's total on top of the restored counts (D6's N4 on #859);
+     - `run_forked` across node restarts joins the real-link leg (D3's N2 on #859).
+  7. **Owner D5.** `TestSensorStopDialledBounded`'s 4.0 s failure in job 142288089432 (on #862) is not explained. If it recurs on the dialer's side, it is a dialer finding. The rest of `Close` now passes up to `SensorStopTimeout`'s 10 s, where `main` failed past 3 s in total, and D6 accepts that bound.
+  8. **Owner D6 (the rig), for S6 and R2a.** `rig_node.py` says new namespaces have forwarding off. By the kernel's default (`devconf_inherit_init_net`) they take the runner's `ip_forward` and `rp_filter`. This is not measured. The rig pins both, with a check (D6 on #866).
+  9. **When #866 merges, these texts still say the listener is bound to the management interface only, or that SL-T19 needs three namespaces** (records-auditor on #866). Each is corrected:
+     - ADR-0009's "The link" line, by D1, in the records PR after #866;
+     - `D5-sensor-node.md`, by D5, at its next change;
+     - `D6-sensor-rig.md`, by D6, at its next change.
+- **5. Next, in order:**
+  1. HR25-B3: the owner's choice on D4's diagnosis (HANDOFF owner item 27).
+  2. The reviews and fix rounds of item 3.
+  3. W0 (D5), then R2a's brief.
+  4. S2's code (D4), then G4's revision, then P4-4-C13-04-DRAFT.
+  5. HR-24 stage 2's remainder (D6): §6.4 items 3, 4, 5 and 7, the echo and sensor-restart pairs, the own runs at n = 12,000, and item 4.3's pair.
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-143.
