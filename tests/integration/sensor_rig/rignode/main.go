@@ -193,11 +193,20 @@ func copyAsset(a any) (map[string]any, error) {
 		return nil, err
 	}
 	m["asset_id"] = ResolvedAssetID
+	// Its Telnet endpoint only: the Syslog endpoints' sender address is the
+	// slice asset's, and an address two assets share resolves to neither.
+	var tel []any
 	eps, _ := m["endpoints"].([]any)
-	if len(eps) != 1 {
-		return nil, fmt.Errorf("the slice asset has %d endpoints, want 1", len(eps))
+	for _, e := range eps {
+		if em := e.(map[string]any); em["transport"] == "telnet" {
+			em["host"] = ResolvedAddr
+			tel = append(tel, em)
+		}
 	}
-	eps[0].(map[string]any)["host"] = ResolvedAddr
+	if len(tel) != 1 {
+		return nil, fmt.Errorf("the slice asset has %d Telnet endpoints, want 1", len(tel))
+	}
+	m["endpoints"] = tel
 	for _, at := range m["attributes"].([]any) {
 		if am := at.(map[string]any); am["name"] == "serial_number" {
 			am["value"] = "SIMR2ARESOLVED01"
