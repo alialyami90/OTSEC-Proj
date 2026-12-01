@@ -49,7 +49,7 @@ type Param struct {
 // name when the value is not printable UTF-8 (see printable); the value is
 // then standard base64 of the bytes. Repeated names keep the event's order.
 //
-//	v        C6 identifier of the rendering, for example otsec.syslog/0.3
+//	v        C6 identifier of the rendering, for example otsec.syslog/0.4
 //	ev       C4 identifier of the event, for example otsec.event/0.1
 //	eid      C4 event ID, canonical text; receivers remove duplicates by it
 //	origin   device or platform
@@ -93,7 +93,9 @@ type Param struct {
 //	map      mapping table@version
 //	htype    health type
 //	hrel     a related event ID (repeated)
-//	hd       a health detail, key=value, sorted by key (repeated)
+//	hd       a health detail, key=value, sorted by key (repeated); from
+//	         0.4 a netobs.alert's assets_total above 32 is written as the
+//	         bound 33..N (see detailValue)
 //	rsha256  SHA-256 of the record's native bytes
 //	rlen     length of the record's native bytes
 //	esha256  SHA-256 of the evidence capture
@@ -197,7 +199,7 @@ func params(e *event.Event, omit string, content bool) []Param {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			add("hd", k+"="+h.Details[k])
+			add("hd", k+"="+detailValue(h.Type, k, h.Details[k]))
 		}
 	}
 	if n := e.Native; n != nil {
@@ -223,6 +225,26 @@ func params(e *event.Event, omit string, content bool) []Param {
 		}
 	}
 	return ps
+}
+
+// exactAssetsTotal is the largest assets_total that is a count: C13's
+// MaxAggregateAssetsHeld, the asset IDs an aggregated window holds.
+const exactAssetsTotal = 32
+
+// detailValue is the forwarded text of health detail k of a health event of
+// type htype (C6 0.4; C13 0.4 §4.5, CH-47). A netobs.alert's assets_total
+// is exact while at most exactAssetsTotal; above it the window covers at
+// least 33 assets and at most N, so it is written 33..N and never read as a
+// count (P10). C4's stored form stays the plain decimal. Every other detail
+// is written as it is.
+func detailValue(htype, k, v string) string {
+	if htype != event.HealthNetobsAlert || k != "assets_total" {
+		return v
+	}
+	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > exactAssetsTotal {
+		return fmt.Sprintf("%d..%d", exactAssetsTotal+1, n)
+	}
+	return v
 }
 
 // printable reports whether s can travel as an escaped PARAM-VALUE without

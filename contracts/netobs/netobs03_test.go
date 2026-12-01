@@ -56,6 +56,15 @@ func fxHeartbeat03() *Heartbeat {
 	return h
 }
 
+// fxHeartbeat04 is a 0.4 heartbeat: 0.3's, with the two agent counts of
+// CH-58 and CH-62.
+func fxHeartbeat04() *Heartbeat {
+	h := fxHeartbeat03()
+	h.Schema = Identifier04
+	h.Agent.EngineLinesRefused, h.Agent.DNP3ResyncOverflow = ptr(uint64(0)), ptr(uint64(0))
+	return h
+}
+
 // fxMismatch is a 0.3 own-session-mismatch alert, raised before any
 // baseline is acknowledged.
 func fxMismatch() *Alert {
@@ -300,7 +309,7 @@ func TestChannel03Minor(t *testing.T) {
 			t.Errorf("a %s hello: %v", h.Schema, err)
 		}
 	}
-	for _, s := range []string{Identifier, "otsec.netobs/0.4"} {
+	for _, s := range []string{Identifier, "otsec.netobs/0.5"} {
 		h := fxSensorHello()
 		h.Schema = s
 		if _, err := DecodeFromSensor(mustJSON(t, h)); !hasCode(err, CodeSchema) {
@@ -584,20 +593,26 @@ func TestMismatchHead(t *testing.T) {
 	}
 }
 
-// C13 0.3 §1.2, with G4's minor: 0.4 code writes otsec.netcheckpoint/0.4,
-// reads 0.3, 0.2 and 0.1 strictly, and a window is judged as an alert of
-// the C13 minor its checkpoint holds, so a 0.2 checkpoint holds no
-// own-session-mismatch window.
+// C13 0.3 §1.2, with G4's minor and C13 0.4's: 0.5 code writes
+// otsec.netcheckpoint/0.5, reads 0.4, 0.3, 0.2 and 0.1 strictly, and a
+// window is judged as an alert of the C13 minor its checkpoint holds, so a
+// 0.2 checkpoint holds no own-session-mismatch window.
 func TestCheckpoint02Read(t *testing.T) {
-	if CheckpointIdentifier != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
-		t.Fatalf("identifiers %s %s %s", CheckpointIdentifier, CheckpointIdentifier03, CheckpointIdentifier02)
+	if CheckpointIdentifier != "otsec.netcheckpoint/0.5" || CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
+		t.Fatalf("identifiers %s %s %s %s", CheckpointIdentifier, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02)
 	}
 	k := fxDetectorCheckpoint()
 	b, err := k.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.4" {
+	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.5" {
+		t.Fatalf("a 0.5 checkpoint: %v", err)
+	}
+	k.Schema = CheckpointIdentifier04
+	if b, err := k.Encode(); err != nil {
+		t.Fatal(err)
+	} else if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.4" {
 		t.Fatalf("a 0.4 checkpoint: %v", err)
 	}
 	k.Schema = CheckpointIdentifier03
@@ -634,7 +649,7 @@ func TestCheckpoint02Read(t *testing.T) {
 	for _, tc := range []struct {
 		schema string
 		ok     bool
-	}{{CheckpointIdentifier, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
+	}{{CheckpointIdentifier, true}, {CheckpointIdentifier04, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
 		k := fxDetectorCheckpoint()
 		k.Schema, k.Coverage, k.Windows[0].Coverage = tc.schema, &cv, cv
 		k.Windows = append([]DetectorWindow{w}, k.Windows...) // sorted by rule

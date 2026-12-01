@@ -23,6 +23,9 @@ var optional15 = []string{
 	"insecure.login", "insecure.login.user", "insecure.login.why", "insecure.redirect_only",
 	"service.version", "encrypted.tls", "encrypted.tls.sni",
 	"egress_check", "flow.password_lines", "ring_oldest_utc", "l2.inner_vlans",
+	// A member of a resync record's counts, which holds only the causes
+	// counted (C13 0.4 CH-62 §6.1): the sweep record counts one cause.
+	"flow.dnp3_resync.counts.header_crc",
 }
 
 // new15 are the keys §15 adds to a record. A stored record written before
@@ -54,9 +57,21 @@ func sweepEnd(l4 string) func(string) *Observation {
 		if schema == Identifier02 {
 			return clear03(fxEnd03(l4), Identifier02)
 		}
-		return fxEnd03(l4)
+		o := fxEnd03(l4)
+		o.Schema = schema
+		return o
 	}
 }
+
+// sweepResync is a resync record, new in 0.4 (CH-62); sweepSince names it
+// so that the sweep reads it only at 0.4.
+func sweepResync(schema string) *Observation {
+	o := fxResync()
+	o.Schema = schema
+	return o
+}
+
+var sweepSince = map[string]string{"resync": Identifier04}
 
 // sweepRecords are the full records of the sweep, by name: one of each
 // kind and form §15 names.
@@ -66,6 +81,7 @@ func sweepRecords() map[string]func(string) *Observation {
 		"end-tcp": sweepEnd("tcp"), "end-udp": sweepEnd("udp"), "service": nullService,
 		"telnet-placed": nullTelnet, "telnet-not-placed": nullTelnetNotPlaced, "http": nullHTTP,
 		"snmpv3": nullSNMPv3, "tls": nullTLS, "identity": nullIdentity, "undecoded": nullUndecoded,
+		"resync": sweepResync,
 	}
 }
 
@@ -125,6 +141,9 @@ func TestKeySweep15(t *testing.T) {
 	swept := map[string]map[string]bool{"heartbeat": {}, "observation": {}}
 	for _, schema := range channelIdentifiers {
 		for name, rec := range recs {
+			if since, ok := sweepSince[name]; ok && minorOf(schema) < minorOf(since) {
+				continue
+			}
 			if _, err := DecodeFromSensorIn(mustJSON(t, rec(schema)), schema); err != nil {
 				t.Errorf("control, %s %s as built: %v", schema, name, err)
 				continue
@@ -244,6 +263,9 @@ var (
 func TestKeySweep15Stored(t *testing.T) {
 	for _, schema := range channelIdentifiers {
 		for name, f := range sweepRecords() {
+			if since, ok := sweepSince[name]; ok && minorOf(schema) < minorOf(since) {
+				continue
+			}
 			s := sweepStored(f(schema))
 			if _, err := DecodeStored(mustJSON(t, s)); err != nil {
 				t.Errorf("control, stored %s %s as built: %v", schema, name, err)

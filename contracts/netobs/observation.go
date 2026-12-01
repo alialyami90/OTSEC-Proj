@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"regexp"
@@ -122,15 +123,21 @@ const (
 	DirectionNone         = "none"
 )
 
-// Flow is a flow's start or end (C13 §4.3). End is set exactly on the end,
-// and SynOnly exactly on a TCP end: true only when SynOnly(segments) holds
-// for the flow (C13 §14 item 10).
+// Flow is a flow's start or end (C13 §4.3), or from 0.4 a resync record
+// (CH-62). End is set exactly on the end, and SynOnly exactly on a TCP end:
+// true only when SynOnly(segments) holds for the flow (C13 §14 item 10).
+// Packets and Bytes are required on a start and an end, and absent on a
+// resync record, so their keys are omitempty and the rule names them
+// (C13 0.4 §6.1); a valid start or end never has 0.
 type Flow struct {
 	Phase   string `json:"phase"`
-	Packets int64  `json:"packets"`
-	Bytes   int64  `json:"bytes"`
+	Packets int64  `json:"packets,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
 	End     string `json:"end,omitempty"`
 	SynOnly *bool  `json:"syn_only,omitempty"`
+
+	// DNP3Resync, new in 0.4, is present exactly on a resync record (CH-62).
+	DNP3Resync *DNP3Resync `json:"dnp3_resync,omitempty"`
 
 	// New in 0.3, on an end only, each a delta since the connection's
 	// previous end. Each is a pointer, so that absent, 0 and false stay
@@ -158,6 +165,26 @@ type Flow struct {
 	// required, never beside Incomplete.
 	PasswordLines *int64 `json:"password_lines,omitempty"`
 }
+
+// DNP3Resync is one resync row of HR-25's probe log, on the transport end
+// that ip.src names (C13 0.4 CH-62 §6.1). Why and Cause are closed sets.
+// Counts is cumulative on that end from the analyzer's start, keyed by the
+// causes whose count is not zero, each from 1; ScannedOctets is the end's
+// cumulative count, from 0 to 2^63 - 1.
+type DNP3Resync struct {
+	Why           string           `json:"why"`
+	Cause         string           `json:"cause"`
+	Counts        map[string]int64 `json:"counts"`
+	ScannedOctets int64            `json:"scanned_octets"`
+}
+
+// The closed sets of a resync record (C13 0.4 CH-62 §6.1). ResyncCauses is
+// in the order of HR-25's design §2.8.
+var (
+	ResyncWhys   = []string{"first", "interval", "end", "budget"}
+	ResyncCauses = []string{"magic", "header_crc", "link_length", "chunk_crc", "embedded_header", "first_chunk_missing",
+		"fir_restart", "transport_seq", "fragment_limit", "app_parse", "gap", "truncated", "budget", "invariant"}
+)
 
 // counts03 lists the end's counts new in 0.3 by their field names, the
 // four of CH-52 first.
@@ -218,6 +245,18 @@ const (
 
 // SAOutcomes lists every SA outcome.
 var SAOutcomes = []string{SAChallenged, SAAggressive, SAFailed, SANone, SAUnknown}
+
+// The insecure list's reasons (C13 §4.3). InsecureReasons03 are those of
+// 0.1 to 0.3. InsecureReasons04 are CH-61's nine, each refused as form in a
+// record below 0.4 (C13 0.4 §1.2), with the transports it is placed on:
+// none for goose, the one reason without ip (§5).
+var (
+	InsecureReasons03 = []string{"telnet", "ftp", "http-plain", "snmp-v1", "snmp-v2c", "modbus-tcp"}
+	InsecureReasons04 = map[string][]string{
+		"iec104": {"tcp"}, "mms": {"tcp"}, "goose": nil, "c37.118": {"tcp", "udp"}, "enip": {"tcp", "udp"},
+		"sel-fast-operate": {"tcp"}, "snmp-v3-noauth": {"udp"}, "amt-redirection": {"tcp"}, "serial-tunnel": {"tcp"},
+	}
+)
 
 // Insecure is a use of a protocol on V-M6's insecure list.
 type Insecure struct {
@@ -549,6 +588,14 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 		f := o.Flow
 		needsIP("flow", "tcp", "udp")
 		switch f.Phase {
+		case "resync":
+			// New in 0.4 (CH-62): a 0.4 value of a 0.3 key, refused as form
+			// below 0.4 by a check the record's minor gates (§1.2).
+			if c.minor < 4 {
+				c.fail(CodeForm, "flow.phase", "%q is not start or end in a 0.%d record", f.Phase, c.minor)
+				break
+			}
+			o.checkResync(c)
 		case "start":
 			if f.End != "" {
 				c.fail(CodeConflict, "flow.end", "only on the end phase")
@@ -570,10 +617,20 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 				c.fail(CodeConflict, "flow.syn_only", "true needs direction client-server: a syn-only flow starts with the client's SYN")
 			}
 		default:
-			c.fail(CodeForm, "flow.phase", "%q is not start or end", f.Phase)
+			c.fail(CodeForm, "flow.phase", "%q is not start, end or resync", f.Phase)
 		}
-		if f.Packets < 1 || f.Bytes < f.Packets {
-			c.fail(CodeRange, "flow.packets", "packets %d, bytes %d: at least one frame of at least one byte each", f.Packets, f.Bytes)
+		if f.Phase != "resync" {
+			c.required("flow.packets")
+			c.required("flow.bytes")
+			if f.Packets < 1 || f.Bytes < f.Packets {
+				c.fail(CodeRange, "flow.packets", "packets %d, bytes %d: at least one frame of at least one byte each", f.Packets, f.Bytes)
+			}
+		}
+		// dnp3_resync is refused below 0.4 by its key's presence, whatever
+		// its value (C13 0.4 §1.2), and is present exactly on a resync
+		// record.
+		if (f.DNP3Resync != nil || c.keys["flow.dnp3_resync"]) && c.new04("flow.dnp3_resync", true) && f.Phase != "resync" {
+			c.fail(CodeConflict, "flow.dnp3_resync", "only on a resync record")
 		}
 		f.check03(c, l4)
 	case o.Service != nil:
@@ -588,7 +645,18 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 		needsIP("function", "tcp", "udp")
 		o.Function.check(c, o.Protocol)
 	case o.Insecure != nil:
-		needsIP("insecure", "tcp", "udp")
+		// Each of CH-61's reasons on its placement; goose never with ip
+		// (C13 0.4 §5). An unknown reason is refused by its check.
+		switch l4s, ok := InsecureReasons04[o.Insecure.Reason]; {
+		case ok && l4s == nil:
+			if o.IP != nil {
+				c.fail(CodeConflict, "insecure", "%s is layer 2, never with ip", o.Insecure.Reason)
+			}
+		case ok:
+			needsIP("insecure", l4s...)
+		default:
+			needsIP("insecure", "tcp", "udp")
+		}
 		o.Insecure.check(c)
 	case o.Encrypted != nil:
 		needsIP("encrypted", "tcp", "udp")
@@ -693,6 +761,63 @@ func (f *Flow) check03(c *checker, l4 string) {
 	}
 }
 
+// checkResync applies C13 0.4 CH-62 §6.1 to a resync record: dnp3_resync
+// present, and no packets, bytes, end or syn_only; not a first sight;
+// protocol dnp3, the analyzer that ran; why and cause in their closed sets;
+// counts keyed only by the fourteen causes, each from 1; scanned_octets
+// from 0. The end's 0.3 counts are refused by check03, as on a start.
+func (o *Observation) checkResync(c *checker) {
+	f := o.Flow
+	for _, k := range []struct {
+		name string
+		set  bool
+	}{
+		{"flow.packets", f.Packets != 0}, {"flow.bytes", f.Bytes != 0},
+		{"flow.end", f.End != ""}, {"flow.syn_only", f.SynOnly != nil},
+	} {
+		if k.set || c.keys[k.name] {
+			c.fail(CodeConflict, k.name, "never on a resync record")
+		}
+	}
+	if o.FirstSight {
+		c.fail(CodeConflict, "first_sight", "a resync record is never a first sight")
+	}
+	if o.Protocol != "dnp3" {
+		c.fail(CodeConflict, "protocol", "%q: a resync record is the DNP3 analyzer's, dnp3", o.Protocol)
+	}
+	r := f.DNP3Resync
+	if r == nil {
+		if !c.nulls["flow.dnp3_resync"] {
+			c.fail(CodeMissing, "flow.dnp3_resync", "required on a resync record")
+		}
+		return
+	}
+	const p = "flow.dnp3_resync."
+	if !contains(ResyncWhys, r.Why) {
+		c.fail(CodeForm, p+"why", "%q is not one of %v", r.Why, ResyncWhys)
+	}
+	if !contains(ResyncCauses, r.Cause) {
+		c.fail(CodeForm, p+"cause", "%q is not a resync cause", r.Cause)
+	}
+	if r.Counts == nil && c.keys != nil && !c.keys[p+"counts"] {
+		c.fail(CodeMissing, p+"counts", "required, {} when no cause is counted")
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Counts)) {
+		switch v := r.Counts[k]; {
+		case !contains(ResyncCauses, k):
+			c.fail(CodeDecode, p+"counts", "key %q is not a resync cause", k)
+		case v < 1:
+			c.fail(CodeRange, p+"counts."+k, "%d: a count is from 1, and a cause not counted is left out", v)
+		}
+	}
+	if c.keys != nil && !c.keys[p+"scanned_octets"] {
+		c.fail(CodeMissing, p+"scanned_octets", "required")
+	}
+	if r.ScannedOctets < 0 {
+		c.fail(CodeRange, p+"scanned_octets", "%d not in [0, 2^63 - 1]", r.ScannedOctets)
+	}
+}
+
 func (f *Function) check(c *checker, protocol string) {
 	c.required("function.code")
 	c.required("function.objects")
@@ -776,7 +901,13 @@ func (f *Function) check(c *checker, protocol string) {
 }
 
 func (in *Insecure) check(c *checker) {
-	if !contains([]string{"telnet", "ftp", "http-plain", "snmp-v1", "snmp-v2c", "modbus-tcp"}, in.Reason) {
+	_, new04 := InsecureReasons04[in.Reason]
+	switch {
+	case contains(InsecureReasons03, in.Reason):
+	case new04 && c.minor < 4:
+		// A 0.4 value of a 0.3 key: refused as form below 0.4 (C13 0.4 §1.2).
+		c.fail(CodeForm, "insecure.reason", "%q is not on the insecure list in a 0.%d record", in.Reason, c.minor)
+	case !new04:
 		c.fail(CodeForm, "insecure.reason", "%q is not on the insecure list", in.Reason)
 	}
 	if l := in.Login; l != nil {

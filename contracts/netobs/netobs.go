@@ -35,10 +35,17 @@ const Identifier02 = "otsec.netobs/0.2"
 // buffered runs (C13 0.3 §1.1, CH-36).
 const Identifier03 = "otsec.netobs/0.3"
 
-// channelIdentifiers are the channel minors this code knows (CH-36).
-var channelIdentifiers = []string{Identifier02, Identifier03}
+// Identifier04 is C13 0.4's identifier (docs/phase4/D4-c13-0.4-proposal.md,
+// approved in D4-143 item 2.2). A 0.4 node lists 0.2, 0.3 and 0.4 on the
+// channel and stores a run's records at the minor of its hello (C13 0.4
+// §1.2, CH-36). Every 0.4 form of CH-58 to CH-62 is accepted by the merge
+// that moves self to 0.4; a later key or value takes 0.5 (§1.2).
+const Identifier04 = "otsec.netobs/0.4"
 
-var self = version.ID{Name: "netobs", Major: 0, Minor: 3}
+// channelIdentifiers are the channel minors this code knows (CH-36).
+var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04}
+
+var self = version.ID{Name: "netobs", Major: 0, Minor: 4}
 
 // SelfIdentifier returns this code's own C13 identifier, the minor its
 // stored readers read strictly (self). It is the netobs detail of a C4
@@ -323,7 +330,7 @@ func (c *checker) channelSchema(s string) {
 		c.strictSchema(s, s)
 		return
 	}
-	c.strictSchema(Identifier03, Identifier03)
+	c.strictSchema(Identifier04, Identifier04)
 	c.fail(CodeSchema, "schema", "%q is not a channel minor this code knows, %v", s, channelIdentifiers)
 }
 
@@ -351,6 +358,13 @@ func (c *checker) new02(field string, set bool) bool {
 // 0.2: refused below 0.3, required on the 0.3 channel.
 func (c *checker) new03(field string, set bool) bool {
 	return c.newAt(3, field, set)
+}
+
+// new04 checks a key that C13 0.4 adds (C13 0.4 §1.2): refused as decode
+// below 0.4 by its presence, whatever its value, and required on the 0.4
+// channel.
+func (c *checker) new04(field string, set bool) bool {
+	return c.newAt(4, field, set)
 }
 
 // newAt checks a field new in the given minor. The field is present when
