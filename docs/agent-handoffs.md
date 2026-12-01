@@ -3854,3 +3854,72 @@ The briefs below carry the exclusions listed under "After D4-140".
   - A clock frame that steps time back would move the engine's timers wrongly; Q-16's controls show it cannot.
   - The 802.1Q runt limit (D4-143 item 3.2) stands.
 - Scratch files: `d4-s3a-*`
+
+## After D4-144: the Windows shards, INT-D5b and C13 0.5 (issued 2026-12-01, D4-145)
+
+### P4-NODE-SHARD3 (D5; D6, and D7 for the workflow): headroom in the Windows run shard
+- Objective and rationale: D4-144 item 4.1. The run shard took 610.3, 576.8 and 686.7 s, against the 690 s stop.
+- Owner, and the reviewers: D5. D6 reviews reliability, and D7 the workflow.
+- Required inputs and dependencies: D4-137 items 2.3 and 2.3.2; `ci.yml`'s Windows shards; #834's split.
+- Files or modules each role may modify: `.github/workflows/ci.yml` (the shard lines only) and test files in `platform/node/`.
+- Expected interfaces: the job names `go-node-windows (run)` and `go-node-windows (skip)`, unchanged.
+- Deliverable: one PR that measures each test's time on `main`, restores headroom by rebalancing, by a third shard or by cheaper tests, and reports the stop rule.
+- Acceptance tests: the shard guard (no gap, no overlap); three real executions per shard under 690 s.
+- Owed: none.
+- Explicit exclusions: product code; the 720 s budget; other jobs.
+- Uncertainty or safety risks: a rebalance only moves time; D4-145 item 2.5 sets the trigger for a third shard.
+- Scratch files: `d5-shard3-*`
+- Result: #885, merged as `b8d9e43d` (D4-145 item 1.1).
+
+### P4-4-INT-D5b (D5; D6, D3 and D4 review): the node fills the cause, writes `node.would_tie`, and the alert-key legs
+- Objective and rationale: R6, and CH-39, CH-41, CH-47 and CH-60 on the node side. `docs/phase4/D5-p44int-split.md` §1 (row 4) and §2.4 give the scope. The order is INT-D4b (#878), then C13 0.4's code (#882), then this PR (D4-143 item 4.2). INT-D5b merges before PR 8 (D4-141 item 3), and PR 8 waits on it.
+- Owner, and the reviewers: D5 owns it. D6 reviews reliability and the controls, D3 the trust boundaries (CH-60's |E| cap and its memory, D3's conditions 2 to 4) and D4 C13's meaning. All three start together on the same head.
+- Required inputs and dependencies:
+  - `D5-p44int-split.md` §2.4;
+  - C13 0.4 §4 (CH-60: §4.1 the field, §4.2 validity, §4.3 the cap of 30 s, §4.4 the memory of 1,024 runs over 15 minutes, monotonic from `Result`) and §6.3 (Q-10);
+  - G4 on #864, with D1's approval 7300420838;
+  - D5's review of #882 (7308794202): items (a) to (e) are this brief's;
+  - D4-144 item 4.2 (the restore point, if INT-D5b touches it);
+  - `docs/phase4/D5-sensor-node.md`.
+- Files or modules each role may modify: D5 may modify `platform/node/` and its test packages, `platform/sensorlink/`, and `docs/phase4/D5-sensor-node.md`.
+- Expected interfaces: C13 0.4 (`otsec.netobs/0.4`), `otsec.netcheckpoint/0.5`, and the `netdetect.Session` cause from INT-D4b.
+- Deliverable: one PR on a fresh branch `agent/platform-int-d5b` off `main` once #882 has merged, unwired. It holds:
+  - the node filling `Session`'s cause, in G4 §6.2's order: `hold-timeout`, then `sensor-records-late`, then `clock-skew`;
+  - **the `node.would_tie` writer** (CH-60). It writes only on an untied flow `start` from a node address with no `platform_session`, on a record whose own schema is 0.4 or later (D5's (a)), within the capped window, and with the bounded memory. The body is validated after `nodeBody` or `tieBody` changes it, or the field is decided before `ValidateStored` (D5's (b));
+  - Q-10's status totals, counted at commit, with the overflow read from the kept heartbeat as a bound (D5's (c));
+  - a 0.4 hello, heartbeat and `resync` leg through `sensorlink` (D5's (d));
+  - `D5-sensor-node.md` brought into line: §1.10's two values, §1.5 item 3 and §1.6, as C13 0.4 §4.5 says (D5's (e)).
+- Acceptance tests:
+  - §2.4's table: `TestSchedulerPanicTakenAsTimeout`, `TestResultTimeoutKeepsSession`, `TestNodeFillsHoldTimeoutCause`, and the alert-key legs of T-10 and T-13 (a) and of every other node test under §2.3's rule;
+  - C13 0.4's Q-6 (D3's condition 4: a spoofed flow under skew, outside every run's capped window, has no `would_tie` and keeps its own key; the same flow inside a window is marked);
+  - Q-10, with fixtures whose `counts` count the record's own cause (#882 refuses `counts[cause] < 1`; D5's 7312998602);
+  - T-6's `own-session-outside-record` half and the aggregating legs of `TestDetectorRestoreAtEveryCut`, owed here by INT-D4b;
+  - the |E| cap's boundary at 30 s, and the memory's at 1,024 runs and 15 minutes;
+  - each test with its control shown failing (self-check items 1 to 11);
+  - both `go` jobs; the Windows stop rule (D4-137 item 2.3.2) on both shards; and `integration-long` under `full-ci`.
+- Owed:
+  - the restore re-alert (D4-144 item 4.2), unless the comments settle a mechanism that this PR then carries;
+  - PR 8's wiring legs.
+- Explicit exclusions:
+  - wiring (F-027's gate holds);
+  - any contract change (C13 0.4 is coded in #882);
+  - the sensor;
+  - the detector, which is D4's.
+- Uncertainty or safety risks:
+  - A `would_tie` written too widely aggregates a spoofed flow's alert. The cap, the memory, §4.2's validity rules and Q-6 bound it.
+  - A mark that the node writes but the detector refuses raises an alarm. (b) prevents it.
+  - The Windows run shard is near its stop (D4-144 item 4.1).
+- Scratch files: `d5-intd5b-*`
+
+### P4-4-C13-05-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.5` proposal
+- Objective and rationale: D4-145 items 2.1 and 2.2. The frame stage counts `prp_unchecked`, which reaches the heartbeat only through a C13 minor, and CH-53's wording follows issue #888's ruling. Items owed before S4 ride with them.
+- Owner, and the reviewers: D4. records-auditor reads first, then D3, D5, D6, D2 and D7 together. D1 approves.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.4-proposal.md` as the pattern; D1's ruling on #884; D1's ruling on issue #888; D4-144 items 4.4 and 4.7; D4-145 item 4.5; D4-143 item 5.10.
+- Files or modules each role may modify: `docs/phase4/D4-c13-0.5-proposal.md`, new, by D4.
+- Expected interfaces: C13 0.4 on `main`; C4's `SensorCounters04` if `sensor.counters` gains the key.
+- Deliverable: one records PR. It carries `counters.prp_unchecked` (with the node's status showing it while above 0), CH-53's wording, CH-51 mechanism 3's sentence, and the items of D4-145 item 4.5, each carried or ruled not needed. It also states the minor's reader and rollback rules, the checkpoint mapping, D7's §7.1 row and §9's tests, each with its writer and control.
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, briefed after approval, before S5's agent writes heartbeats and before S3b's join code merges.
+- Explicit exclusions: code; any change to approved text.
+- Uncertainty or safety risks: a key left out of 0.5 takes 0.6 later.
+- Scratch files: `d4-c1305-*`
