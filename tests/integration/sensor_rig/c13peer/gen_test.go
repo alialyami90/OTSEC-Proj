@@ -319,9 +319,12 @@ func TestGenMarkEndsBatch(t *testing.T) {
 		p, addr, ev, base := genPeer(t, j, g)
 		var marked atomic.Bool
 		go func() {
-			for range marks {
+			// Each mark after the last one's records are made, so that no
+			// two marks make one set.
+			for k := 1; k <= marks; k++ {
 				time.Sleep(300 * time.Millisecond)
 				g.Mark()
+				ev.waitFor(t, "labelled-made", k)
 			}
 			time.Sleep(200 * time.Millisecond)
 			marked.Store(true)
