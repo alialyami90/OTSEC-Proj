@@ -165,18 +165,21 @@ def mms():
     return cap
 
 
-# GOOSE: P1 publishes one data set of two booleans to 01:0C:CD:01:00:01, an
-# address in IEC 61850-8-1's GOOSE multicast range: a state change (stNum 1)
-# repeated twice, then a second change (stNum 2), untagged.
+# GOOSE: P1 publishes to 01:0C:CD:01:00:01, an address in IEC 61850-8-1's
+# GOOSE multicast range: a state change (stNum 1) repeated twice, then a
+# second change (stNum 2), untagged. The data set is empty (numDatSetEntries
+# 0): the pinned tshark 4.2.2's GOOSE dissector fails an assertion
+# (packet-goose.c:717, "recursion_depth <= 100") on the first element of a
+# data set of two booleans, so it could read no frame whole (a6-gt-pcap's
+# kinds job on #861 at 945abf3f).
 GOOSE_DST = "01:0c:cd:01:00:01"
 
 
-def goose_pdu(st, sq, values, t_s):
+def goose_pdu(st, sq, t_s):
     utc = struct.pack("!I", t_s) + b"\x00\x00\x00\x0a"
     pdu = tlv(0x61, tlv(0x80, b"GTP1LD0/LLN0$GO$gcb01") + tlv(0x81, b"\x07\xd0") + tlv(0x82, b"GTP1LD0/LLN0$GooseDS") +
               tlv(0x83, b"GTP1_GOOSE1") + tlv(0x84, utc) + tlv(0x85, bytes([st])) + tlv(0x86, bytes([sq])) +
-              tlv(0x87, b"\x00") + tlv(0x88, b"\x01") + tlv(0x89, b"\x00") + tlv(0x8A, b"\x02") +
-              tlv(0xAB, b"".join(tlv(0x83, bytes([v])) for v in values)))
+              tlv(0x87, b"\x00") + tlv(0x88, b"\x01") + tlv(0x89, b"\x00") + tlv(0x8A, b"\x00") + tlv(0xAB, b""))
     return struct.pack("!HHHH", 1, 8 + len(pdu), 0, 0) + pdu
 
 
@@ -184,10 +187,9 @@ def goose():
     cap = capture("goose", "GOOSE from P1 to 01:0C:CD:01:00:01: a state change, two repetitions, a second change")
     clock = synth.Clock()
     t = 1_762_545_600
-    for st, sq, values, gap in ((1, 0, (1, 0), None), (1, 1, (1, 0), 2_000_000), (1, 2, (1, 0), 4_000_000),
-                                (2, 0, (1, 1), 500_000_000)):
+    for st, sq, gap in ((1, 0, None), (1, 1, 2_000_000), (1, 2, 4_000_000), (2, 0, 500_000_000)):
         cap.add([kinds.pcapfile.Frame(clock.tick(gap), synth.eth(GOOSE_DST, "02:00:00:00:00:45", 0x88B8,
-                                                                goose_pdu(st, sq, values, t)))])
+                                                                goose_pdu(st, sq, t)))])
     l2_row(cap, [1, 2, 3, 4], "02:00:00:00:00:45", GOOSE_DST, "goose", 0x88B8)
     return cap
 

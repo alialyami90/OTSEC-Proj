@@ -69,7 +69,7 @@ import prp_check
 from gtlabel import TSHARK
 
 PROTO = {"telnet": "telnet", "ftp": "ftp", "http": "http", "tls": "tls", "snmp": "snmp", "modbus": "mbtcp",
-         "iec104": "104apci", "mms": "mms", "goose": "goose", "lldp": "lldp"}
+         "iec104": "iec60870_104", "mms": "mms", "goose": "goose", "lldp": "lldp"}
 PI_ERROR, PI_WARN = 0x00800000, 0x00600000  # tshark's expert severities, as _ws.expert.severity shows them
 SNMP_VERSIONS = {0: "v1", 1: "v2c", 3: "v3"}
 REDIRECTS = {301, 302, 303, 307, 308}
@@ -452,7 +452,7 @@ def check_ap30(cap, d, log):
         elif want.startswith("field:"):
             ok = want[6:] in p.fields
         else:
-            ok = want in found
+            ok = want in found or (want == "clean" and not found)
         if not ok:
             bad.append(f"{cap.name}: frame {n}: labelled {nt['frame']} {want}, tshark reports {sorted(found) or 'nothing'}")
         if str(wire) != nt["wire_len"] or len(p.data) != wire:

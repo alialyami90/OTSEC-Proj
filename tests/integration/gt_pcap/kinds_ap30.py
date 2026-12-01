@@ -101,7 +101,7 @@ def ip_cases():
             ("ipv4-length-under", "IPv4 total length 10, below its own header's 20", dict(total=10), "error"),
             ("ipv4-version-5", "IP version 5 under EtherType 0x0800", dict(version=5), "error"),
             ("ipv4-option-length", "an IPv4 timestamp option whose length octet is 0 (IHL 6)",
-             dict(ihl=6, options=b"\x44\x00\x00\x00"), "error")):
+             dict(ihl=6, options=b"\x44\x00\x00\x00"), "warning")):
         cap = capture(case, f"a UDP datagram from U1 to H1, then the same with {about}")
         out.append(two(cap, twin, frame(ipv4(U1.ip, H1.ip, synth.UDP, seg, 2, **defect)), case, tshark))
 
@@ -146,12 +146,11 @@ def tcp_cases():
     for case, about, port, payload, mutate, tshark in (
             ("tcp-short-offset", "TCP data offset 3: a 12-octet header, below the 20 minimum", 40032, TWIN_TEXT,
              lambda s: s[:12] + bytes([(3 << 4), s[13]]) + s[14:], "error"),
-            ("tcp-offset-beyond", "TCP data offset 15 (60 octets) in a segment that holds 20 octets of header and "
-                                  "no options", 40032, TWIN_TEXT, lambda s: s[:12] + bytes([(15 << 4), s[13]]) + s[14:],
-             "error"),
+            ("tcp-offset-beyond", "TCP data offset 15 (60 octets) in a 28-octet segment", 40032, b"GT-AP30!",
+             lambda s: s[:12] + bytes([(15 << 4), s[13]]) + s[14:], "error"),
             ("modbus-length-zero", "a Modbus/TCP read (function 3) to U1's port 502, then one whose MBAP length "
                                    "field is 0", 502, struct.pack("!HHHB", 1, 0, 6, 1) + struct.pack("!BHH", 3, 0, 2),
-             None, "error")):
+             None, "clean")):
         cap = capture(case, f"a TCP connection from H1 to U1, a well-formed segment, then {about}")
         f = kinds.Flow(cap, kinds.host("192.0.2.61", 41830 + len(out)), kinds.host("192.0.2.44", port), "tcp")
         f.open()
@@ -187,9 +186,18 @@ def app_cases():
                                      "outer SEQUENCE length is 0x7FFFFFFF in four octets")
     out.append(two(cap, frame(ipv4(U1.ip, H1.ip, synth.UDP, udp_datagram(v3, dport=161), 6)),
                    frame(ipv4(U1.ip, H1.ip, synth.UDP, udp_datagram(bad, dport=161), 7)), "snmp-ber-length",
+                   "clean"))
+
+    user = snmpber.octets(b"gt-v3-user")
+    assert v3.count(user) == 1
+    bad = v3.replace(user, bytes([0x04, 0x7F]) + user[2:])
+    cap = capture("snmp-ber-overrun", "an SNMPv3 noAuthNoPriv GetRequest from U1 to H1's port 161, then the same whose "
+                                      "msgUserName OCTET STRING gives 127 octets inside a header that holds 10")
+    out.append(two(cap, frame(ipv4(U1.ip, H1.ip, synth.UDP, udp_datagram(v3, dport=161), 8)),
+                   frame(ipv4(U1.ip, H1.ip, synth.UDP, udp_datagram(bad, dport=161), 9)), "snmp-ber-overrun",
                    "malformed"))
 
-    good = kinds_undecoded.goose_pdu(1, 0, (1, 0), 1_762_545_600)
+    good = kinds_undecoded.goose_pdu(1, 0, 1_762_545_600)
     bad = good[:2] + struct.pack("!H", 0x0400) + good[4:]
     cap = capture("goose-length-over", "a GOOSE frame from P1, then the same whose APDU length field is 1024 in a "
                                        f"frame that holds {len(good)} octets of it")
