@@ -66,11 +66,13 @@ import (
 const rigEnv = "OTSEC_RIG_NODE"
 
 // rigSpec is the rig's file: the node's configuration, which the rig
-// writes at run time, and the configuration's entry for its sensor.
+// writes at run time, the configuration's entry for its sensor, and the
+// head commit the rig built the node from, for G1's label.
 type rigSpec struct {
 	Config        string `json:"config"`
 	SensorAddress string `json:"sensor_address"`
 	SensorSPKI    string `json:"sensor_spki"`
+	Revision      string `json:"revision"`
 }
 
 // TestRigNode runs the test-built node until it is stopped (SIGINT or
@@ -97,12 +99,12 @@ func TestRigNode(t *testing.T) {
 
 // rigRunNode runs the node of spec as runNode does, on the test-built
 // node: the two sensor kinds admitted, and the configuration's entry on the
-// node's context. RunFrom makes the node's options itself, with no seam;
-// rigNoSeams is the check every start in this file makes.
+// node's context. RunFrom makes the node's options itself, so the start
+// check on them is the node's own: rigWire wires no dial while a field of
+// the options' SensorSeams is set (B1 on #869; platform/node's
+// TestRigWireReadsTheNodesOptions). The tests here start the node with
+// their own options, and rigNoSeams checks those.
 func rigRunNode(ctx context.Context, spec rigSpec, stderr io.Writer) error {
-	if err := rigNoSeams(node.RuntimeOptions{}); err != nil {
-		return err
-	}
 	cfg, err := node.LoadConfig(spec.Config)
 	if err != nil {
 		return err
@@ -113,24 +115,27 @@ func rigRunNode(ctx context.Context, spec rigSpec, stderr io.Writer) error {
 	}
 	undo := node.RigAdmitSensorKinds()
 	defer undo()
-	fmt.Fprintf(stderr, "test-built node (otsec_rig) at %s, simulated: a rehearsal that closes nothing\n", rigRevision())
+	fmt.Fprintf(stderr, "test-built node (otsec_rig) at %s, simulated: a rehearsal that closes nothing\n", rigRevision(spec))
 	return node.RunFrom(node.RigSensorContext(ctx, addr, spec.SensorSPKI), cfg, func(s string) { fmt.Fprintln(stderr, s) }, node.PreStart{})
 }
 
-// rigRevision is the commit the binary was built from, as its build
-// information records it, or "unknown".
-func rigRevision() string {
+// rigRevision is G1's commit, with where it comes from (D6's N4 on #869):
+// the rig file's revision, the head the rig built the node from; or the
+// build information's vcs.revision, which a go test -c binary does not
+// record; or "unknown". GITHUB_SHA is never read: on a pull request's run
+// it is the merge commit, not the head.
+func rigRevision(spec rigSpec) string {
+	if spec.Revision != "" {
+		return spec.Revision + " (the rig's file)"
+	}
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range bi.Settings {
 			if s.Key == "vcs.revision" && s.Value != "" {
-				return s.Value
+				return s.Value + " (vcs.revision)"
 			}
 		}
 	}
-	if s := os.Getenv("GITHUB_SHA"); s != "" {
-		return s
-	}
-	return "unknown"
+	return "unknown (no revision in the rig's file or the build)"
 }
 
 // rigNoSeams is the start check (B2): every field of opt.SensorSeams is
@@ -577,15 +582,14 @@ func (n *rigNode) decided(files ...rigFile) bool {
 	return true
 }
 
-// noDecision is the detail of the alarm that says the node holds no
-// decision for f: admin-request-no-decision naming its file, or
-// audit-unavailable naming its request, whose decision the node could not
-// record; "" while neither stands.
-func (n *rigNode) noDecision(f rigFile) string {
+// auditRejected is the detail of the alarm that says the node could not
+// record the collector's reply to f's request, its collector.request
+// record rejected: collection-audit-unavailable naming the request, with
+// "record rejected"; "" while it does not stand.
+func (n *rigNode) auditRejected(f rigFile) string {
 	id := n.shown()[f.name].RequestID
 	for _, a := range n.st.Snapshot(rigNodeID).Alarms {
-		if a.Code == node.AlarmAdminRequestNoDecision && strings.Contains(a.Detail, f.name) ||
-			a.Code == node.AlarmAuditUnavailable && id != "" && strings.Contains(a.Detail, id) {
+		if a.Code == node.AlarmAuditUnavailable && id != "" && strings.Contains(a.Detail, id) && strings.Contains(a.Detail, "record rejected") {
 			return a.Code + ": " + a.Detail
 		}
 	}
@@ -739,6 +743,7 @@ const (
 	rigLegOther    = "other-bytes" // accepted, numbered, naming other signed bytes
 	rigLegTainted  = "tainted"     // names the request, numbered at or below the high mark
 	rigLegMismatch = "kind"        // the payload carries the other kind's body
+	rigLegKey      = "install-key" // the enrolment bound to another install key, accepted
 	rigLegVerified = "verified"    // accepted, numbered, naming the request
 )
 
@@ -802,14 +807,18 @@ func (c *rigActCollector) Refuse(_ context.Context, requestID string, r *authz.R
 // comparison of the verified kind with the file's cannot be reached from a
 // file (readAdminFile refuses a signed kind that is not the file's, and
 // the payload is decoded strictly), so this is the nearest a file gets.
-// The node holds no decision for it: the alarm that says why stands for
-// each file (admin-request-no-decision, or audit-unavailable when the
-// collector.request record of the reply does not validate; it is logged),
-// the file stays waiting, and the node acts on nothing. Control: the verified leg, where the same files are
-// acted on.
+// The collector decides both (two numbers sent), and the node holds no
+// decision for either: its collector.request record of each reply is
+// rejected, which collection-audit-unavailable names with the request
+// (D6's N2 on #869), the file stays waiting, and the node acts on nothing.
+// A sixth leg, the install-key binding that rigSensorPart adds for an
+// enrolment (D6's N3): an enrolment bound to another install key, which
+// the collector accepts, is refused by the node's part, and no
+// sensor.enrolled is written. Control: the verified leg, where the same
+// files are acted on.
 func TestRigActOnlyOnVerified(t *testing.T) {
 	ik := nodeconfigtest.InstallKeyID(rigIK)
-	for _, leg := range []string{rigLegRefused, rigLegUnnamed, rigLegOther, rigLegTainted, rigLegMismatch, rigLegVerified} {
+	for _, leg := range []string{rigLegRefused, rigLegUnnamed, rigLegOther, rigLegTainted, rigLegMismatch, rigLegKey, rigLegVerified} {
 		t.Run(leg, func(t *testing.T) {
 			nc, pin := rigConfig(t, nil)
 			end := newRigSensorEnd(t)
@@ -821,6 +830,10 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 				revoke.NodeSensorRevoke, revoke.NodeSensorEnrol = nil, rigPayload(t, authz.KindNodeSensorEnrol, rigNodeID, ik, pin, end.addr()).NodeSensorEnrol
 			}
 			files := []rigFile{rigSign(t, "admin-request-b-enrol.json", enrol), rigSign(t, "admin-request-c-revoke.json", revoke)}
+			if leg == rigLegKey {
+				enrol.InstallKeyID = nodeconfigtest.InstallKeyID("ik_rig_other")
+				files = []rigFile{rigSign(t, "admin-request-b-enrol.json", enrol)}
+			}
 			col.otherSum = authz.AdminPayloadSHA256(rigSign(t, "", rigPayload(t, authz.KindNodeSensorEnrol, rigNodeID, ik, pin, end.addr())).env)
 			write := files
 			if leg == rigLegTainted {
@@ -832,7 +845,7 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 			n := startRigNode(t, nc, pin, rigServe(t, col), end.addr())
 			n.eventually("every file decided", func() bool {
 				if leg == rigLegMismatch {
-					return n.noDecision(files[0]) != "" && n.noDecision(files[1]) != ""
+					return n.auditRejected(files[0]) != "" && n.auditRejected(files[1]) != ""
 				}
 				if !n.decided(files...) {
 					return false
@@ -845,14 +858,17 @@ func TestRigActOnlyOnVerified(t *testing.T) {
 			s := n.shown()
 			want := map[string][2]string{
 				rigLegRefused: {"refused", ""}, rigLegUnnamed: {"accepted", "pending"}, rigLegOther: {"accepted", "pending"},
-				rigLegTainted: {"accepted", "refused"}, rigLegMismatch: {"waiting", ""}, rigLegVerified: {"accepted", "done"},
+				rigLegTainted: {"accepted", "refused"}, rigLegMismatch: {"waiting", ""}, rigLegKey: {"accepted", "refused"}, rigLegVerified: {"accepted", "done"},
 			}[leg]
 			col.mu.Lock()
 			sent := col.seq
 			col.mu.Unlock()
 			if leg == rigLegMismatch {
+				if sent != 2 {
+					t.Errorf("the collector decided %d requests, want 2", sent)
+				}
 				for _, f := range files {
-					t.Logf("%s: the collector decided %d requests; %s", f.name, sent, n.noDecision(f))
+					t.Logf("%s: the collector decided %d requests; %s", f.name, sent, n.auditRejected(f))
 				}
 			}
 			for _, f := range files {

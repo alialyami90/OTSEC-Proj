@@ -24,7 +24,14 @@ package node
 //   - The dial wiring is rigWire: the configured sensor's link, run file,
 //     health and dial, given to the manager at the first act, with the
 //     configuration's entry (address and pin) that RigSensorContext puts on
-//     the node's context. The serve function is ServeSensor.
+//     the node's context. It reads the node's own options first, and wires
+//     nothing while a field of SensorSeams is set.
+//   - The serve function is rigServe (D3's S1 to S6 on #869): node-hello
+//     and Link.ServeConn on the link in the manager's slinks, the one its
+//     revocation and enrolment close, for the manager's live enrolment of
+//     the peer's sensor, read under the manager's step lock. A connection
+//     whose peer is not the configured sensor, or whose generation or pin
+//     is not the live enrolment's, closes unserved.
 //
 // It imports neither crypto/tls nor crypto/x509, builds no tls.Config, and
 // holds no key, pin or certificate: the dialer is the product's and the key
@@ -42,21 +49,31 @@ package node
 //     only when an accepted request's file is still in admin_dir.
 //   - The dialled link is a link of its own, with the observation stream's
 //     source cursor in the network database and its pins in memory; the
-//     intake's link, which ServeSensor serves, has no cursor store on main.
-//     One link for both is PR 8's.
+//     intake's link, which ServeSensor serves, has no cursor store on main,
+//     and on the test-built node it serves nothing. One link for both is
+//     PR 8's.
+//   - The enrolment rigServe hands the link carries no expected
+//     config_digest (CH-32 is PR 8's, with the configuration's entry), so
+//     an accepted hello raises sensor-coverage-mismatch.
+//   - rigServe waits for the manager's step lock while it reads the live
+//     enrolment, bounded by the dial's context.
 //   - sensor.revoked's wait for a trusted install key is PR 7's (#821's
 //     placement), so a revocation is handed on whatever the install key.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
 	"otsec.local/otsec/contracts/authz"
+	"otsec.local/otsec/contracts/netobs"
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/platform/sensorlink"
 )
@@ -150,20 +167,9 @@ func (r *Runtime) rigHand(ctx context.Context, decide func() adminPart) adminPar
 	if m == nil || m.kick == nil {
 		return adminPart{state: partPending, detail: "the node has no sensor manager (no network_sensor section)"}
 	}
-	got := make(chan struct{})
-	go func() {
-		m.run.Lock()
-		close(got)
-	}()
-	t := time.NewTimer(rigHandWait)
-	defer t.Stop()
-	select {
-	case <-got:
-	case <-t.C:
-		go func() {
-			<-got
-			m.run.Unlock()
-		}()
+	wctx, cancel := context.WithTimeout(context.Background(), rigHandWait)
+	defer cancel()
+	if !m.rigLock(wctx) {
 		return adminPart{state: partPending, detail: "the sensor manager held its step past " + rigHandWait.String() + "; the part is tried again at the next relay"}
 	}
 	defer m.run.Unlock()
@@ -176,6 +182,26 @@ func (r *Runtime) rigHand(ctx context.Context, decide func() adminPart) adminPar
 	return p
 }
 
+// rigLock takes the manager's step lock unless ctx ends first; then the
+// lock, once taken, is let go at once, and it reports false.
+func (m *sensorManager) rigLock(ctx context.Context) bool {
+	got := make(chan struct{})
+	go func() {
+		m.run.Lock()
+		close(got)
+	}()
+	select {
+	case <-got:
+		return true
+	case <-ctx.Done():
+		go func() {
+			<-got
+			m.run.Unlock()
+		}()
+		return false
+	}
+}
+
 // rigWire gives the manager the configured sensor's link and dial, once,
 // when ctx carries the configuration's entry. The manager's step lock is
 // held.
@@ -183,6 +209,10 @@ func (r *Runtime) rigWire(ctx context.Context) {
 	ent, ok := ctx.Value(rigEntryKey{}).(rigEntry)
 	s, m := r.cfg.NetworkSensor, r.smgr
 	if !ok || s == nil || m.sdials[s.SensorID] != nil {
+		return
+	}
+	if err := rigSeamsUnset(r.opt.SensorSeams); err != nil {
+		r.raiseOnceSensor(AlarmSensorNotDialled, fmt.Sprintf("sensor %s: the test-built node wires no dial: %v", s.SensorID, err))
 		return
 	}
 	id, stream := s.SensorID, NetObservationStream(s.SensorID)
@@ -208,7 +238,81 @@ func (r *Runtime) rigWire(ctx context.Context) {
 		m.sdials = map[string]*sensorDial{}
 	}
 	m.slinks[id] = l
-	m.sdials[id] = &sensorDial{addr: ent.addr, pin: ent.pin, file: file, health: h, serve: r.ServeSensor}
+	m.sdials[id] = &sensorDial{addr: ent.addr, pin: ent.pin, file: file, health: h, serve: r.rigServe(l)}
+}
+
+// rigSeamsUnset is the start check on the node's own options (B2): every
+// field of seams is its zero value, read by reflection over the type, so
+// a field added later is covered.
+func rigSeamsUnset(seams SensorSeams) error {
+	v := reflect.ValueOf(seams)
+	for i := range v.NumField() {
+		if !v.Field(i).IsZero() {
+			return fmt.Errorf("SensorSeams.%s is set", v.Type().Field(i).Name)
+		}
+	}
+	return nil
+}
+
+// rigServe is the dialled connection's serve function on l, the link the
+// manager holds in slinks for the configured sensor (D3's S1): the peer
+// checked as ServeSensor checks it, then the manager's live enrolment of
+// its sensor, which must be the peer's generation and pin (S2), then
+// node-hello for that enrolment and Link.ServeConn under it, which closes
+// the connection. The dialer closes a connection it returns unserved.
+func (r *Runtime) rigServe(l *sensorlink.Link) func(ctx context.Context, p sensorlink.Peer, conn io.ReadWriter) error {
+	return func(ctx context.Context, p sensorlink.Peer, conn io.ReadWriter) error {
+		if !p.Valid() || p.SensorID() != r.sensorID() {
+			return errors.New("node: the peer is not an authenticated handshake of the configured sensor")
+		}
+		c, ok := conn.(sensorlink.Conn)
+		if !ok {
+			return errors.New("node: the dialled connection has no deadlines")
+		}
+		en, err := r.rigEnrolment(ctx, p)
+		if err != nil {
+			return err
+		}
+		nh, err := l.NodeHello(ctx, en)
+		if err != nil {
+			return fmt.Errorf("node: node-hello for sensor %s: %w", en.SensorID, err)
+		}
+		b, err := json.Marshal(nh)
+		if err != nil {
+			return err
+		}
+		_ = c.SetWriteDeadline(time.Now().Add(sensorlink.HelloTimeout))
+		if err := netobs.WriteFrame(c, b); err != nil {
+			return fmt.Errorf("node: node-hello not sent: %w", err)
+		}
+		_ = c.SetWriteDeadline(time.Time{})
+		if reason := l.ServeConn(ctx, c, en); reason != "" {
+			return errors.New("node: the dialled connection closed: " + reason)
+		}
+		return nil
+	}
+}
+
+// rigEnrolment is the manager's live enrolment of p's sensor, read under
+// the manager's step lock, so with no race with its goroutine; never the
+// context's entry, a record or the sensor's hello. It is refused when
+// there is none, or when its generation or pin is not p's.
+func (r *Runtime) rigEnrolment(ctx context.Context, p sensorlink.Peer) (sensorlink.Enrolment, error) {
+	m := r.smgr
+	if !m.rigLock(ctx) {
+		return sensorlink.Enrolment{}, fmt.Errorf("node: the manager's live enrolment not read: %w", ctx.Err())
+	}
+	defer m.run.Unlock()
+	id := p.SensorID()
+	en, ok := m.sstate.linkEnrolment(id)
+	if !ok {
+		return sensorlink.Enrolment{}, fmt.Errorf("node: sensor %s has no live enrolment", id)
+	}
+	if e := m.sstate.file.Sensors[id]; en.Generation != p.Generation() || e.SensorSPKI != p.Pin() {
+		return sensorlink.Enrolment{}, fmt.Errorf("node: sensor %s: the peer's generation %d and pin %s are not the live enrolment's (%d, %s)",
+			id, p.Generation(), p.Pin(), en.Generation, e.SensorSPKI)
+	}
+	return en, nil
 }
 
 // rigCursor is the dialled link's cursor store: the observation stream's

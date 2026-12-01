@@ -14,6 +14,7 @@ import (
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,7 +97,8 @@ func TestW0FileBuildLines(t *testing.T) {
 }
 
 // TestW0FileOutOfUntaggedBuilds is C1 (b): without tags, go list names the
-// stub and not the tagged file in platform/node, for each release target.
+// stub and not the tagged file in platform/node, for each release target,
+// with GOENV=off, so no go env file adds a flag (D3's N1 on #869).
 // Control: with -tags otsec_rig, it names the tagged file and not the stub.
 func TestW0FileOutOfUntaggedBuilds(t *testing.T) {
 	for _, target := range w0Targets {
@@ -106,7 +108,7 @@ func TestW0FileOutOfUntaggedBuilds(t *testing.T) {
 			if len(tags) > 0 {
 				args = append(args, "-tags", strings.Join(tags, ","))
 			}
-			out, err := goCmd(t, []string{"GOOS=" + goos, "GOARCH=" + goarch, "CGO_ENABLED=0", "GOFLAGS="}, append(args, "./platform/node")...)
+			out, err := goCmd(t, []string{"GOOS=" + goos, "GOARCH=" + goarch, "CGO_ENABLED=0", "GOFLAGS=", "GOENV=off"}, append(args, "./platform/node")...)
 			if err != nil {
 				t.Fatalf("%s: go list: %v\n%s", target, err, out)
 			}
@@ -207,8 +209,14 @@ func TestW0FileActsOnlyWhenCalled(t *testing.T) {
 	}
 }
 
-// rigKindWrites is K5's check: an index write of relayKinds or
-// nodeActKinds in srcs, outside their declarations.
+// rigKindNames are the two maps K5 governs.
+var rigKindNames = map[string]bool{"relayKinds": true, "nodeActKinds": true}
+
+// rigKindWrites is K5's check (D3's N4 on #869): in srcs, every use of
+// relayKinds or nodeActKinds outside its declaration is an index read. An
+// index on an assignment's left side, or an increment, is a write, and any
+// other use (a whole-map assignment, an alias, a call such as maps.Copy or
+// delete, a range) is found too.
 func rigKindWrites(srcs map[string]string) (found []string, err error) {
 	fset := token.NewFileSet()
 	for name, src := range srcs {
@@ -216,17 +224,45 @@ func rigKindWrites(srcs map[string]string) (found []string, err error) {
 		if err != nil {
 			return nil, err
 		}
+		ok := map[*ast.Ident]bool{}  // the declarations, and the index reads
+		bad := map[*ast.Ident]bool{} // the index writes
 		ast.Inspect(f, func(n ast.Node) bool {
-			a, ok := n.(*ast.AssignStmt)
-			if !ok {
-				return true
-			}
-			for _, l := range a.Lhs {
-				if ix, ok := l.(*ast.IndexExpr); ok {
-					if id, ok := ix.X.(*ast.Ident); ok && (id.Name == "relayKinds" || id.Name == "nodeActKinds") {
-						found = append(found, fmt.Sprintf("%s: %s written", fset.Position(l.Pos()), id.Name))
+			switch x := n.(type) {
+			case *ast.ValueSpec:
+				for _, id := range x.Names {
+					ok[id] = true
+				}
+			case *ast.IndexExpr:
+				if id, isID := x.X.(*ast.Ident); isID && rigKindNames[id.Name] && !bad[id] {
+					ok[id] = true
+				}
+			case *ast.AssignStmt:
+				for _, l := range x.Lhs {
+					if ix, isIx := l.(*ast.IndexExpr); isIx {
+						if id, isID := ix.X.(*ast.Ident); isID && rigKindNames[id.Name] {
+							bad[id] = true
+						}
 					}
 				}
+			case *ast.IncDecStmt:
+				if ix, isIx := x.X.(*ast.IndexExpr); isIx {
+					if id, isID := ix.X.(*ast.Ident); isID && rigKindNames[id.Name] {
+						bad[id] = true
+					}
+				}
+			}
+			return true
+		})
+		ast.Inspect(f, func(n ast.Node) bool {
+			id, isID := n.(*ast.Ident)
+			if !isID || !rigKindNames[id.Name] {
+				return true
+			}
+			switch {
+			case bad[id]:
+				found = append(found, fmt.Sprintf("%s: %s written", fset.Position(id.Pos()), id.Name))
+			case !ok[id]:
+				found = append(found, fmt.Sprintf("%s: %s used other than as an index read", fset.Position(id.Pos()), id.Name))
 			}
 			return true
 		})
@@ -236,8 +272,10 @@ func rigKindWrites(srcs map[string]string) (found []string, err error) {
 
 // TestW0NoUntaggedKindWrites is D3's K5: no non-test file of platform/node
 // but the tagged one (exempt by its path and only while its build line is
-// exactly C1 (a)'s) writes an index of relayKinds or nodeActKinds.
-// Control: the admission's line moved into adminrelay.go is found.
+// exactly C1 (a)'s) uses relayKinds or nodeActKinds other than as an index
+// read, outside their declarations. Controls, each in adminrelay.go: the
+// admission's two lines, maps.Copy into nodeActKinds, an alias that is
+// written, a whole-map assignment and a delete are each found.
 func TestW0NoUntaggedKindWrites(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join(rigNodeDir(), "*.go"))
 	if err != nil {
@@ -261,22 +299,34 @@ func TestW0NoUntaggedKindWrites(t *testing.T) {
 		t.Fatalf("read %d files of platform/node; the check reads too little", len(srcs))
 	}
 	if found, err := rigKindWrites(srcs); err != nil || len(found) != 0 {
-		t.Fatalf("index writes outside the tagged file: %q (%v)", found, err)
+		t.Fatalf("uses other than index reads outside the tagged file: %q (%v)", found, err)
 	}
 	relay := filepath.Join(rigNodeDir(), "adminrelay.go")
-	srcs[relay] += "\nfunc admit() { relayKinds[authz.KindNodeSensorEnrol] = true; nodeActKinds[authz.KindNodeSensorEnrol] = true }\n"
-	if found, err := rigKindWrites(srcs); err != nil || len(found) != 2 {
-		t.Errorf("control: the admission's lines in adminrelay.go: %q (%v)", found, err)
+	base := srcs[relay]
+	for line, want := range map[string]int{
+		"func admit() { relayKinds[authz.KindNodeSensorEnrol] = true; nodeActKinds[authz.KindNodeSensorEnrol] = true }": 2,
+		"func admit(m map[authz.RequestKind]bool) { maps.Copy(nodeActKinds, m) }":                                       1,
+		"func admit() { k := relayKinds; k[authz.KindNodeSensorEnrol] = true }":                                         1,
+		"func admit(m map[authz.RequestKind]bool) { nodeActKinds = m }":                                                 1,
+		"func admit() { delete(relayKinds, authz.KindNodeSensorEnrol) }":                                                1,
+	} {
+		srcs[relay] = base + "\n" + line + "\n"
+		if found, err := rigKindWrites(srcs); err != nil || len(found) != want {
+			t.Errorf("control: %q in adminrelay.go: %q (%v), want %d found", line, found, err, want)
+		}
 	}
 }
 
 // TestW0BuildSettingsRecordTags is C3 at W0: cmd/otsec built as
-// docs/release.md section 1 builds it (CGO_ENABLED=0, -trimpath, no tags,
-// GOFLAGS empty) records no -tags setting, which go version -m reads.
-// Control (D3's K3): a build that sets the tag only through GOFLAGS
-// records build -tags=otsec_rig. Both binaries are written to the test's
-// temporary folder and removed with it (G4). The read is owed again at PR
-// 8's head, in R3 and at release, on the binaries that ship.
+// docs/release.md section 1 builds it (GOTOOLCHAIN=local,
+// GOFLAGS=-mod=readonly, CGO_ENABLED=0, -trimpath, no tags), with GOENV=off
+// so that no go env file adds a flag (D3's N1 on #869), records no -tags
+// setting, which go version -m reads. Controls: a build that sets the tag
+// only through GOFLAGS records build -tags=otsec_rig (D3's K3), and so does
+// one with GOFLAGS empty and a go env file that names the tag (D3's N1),
+// which is why the release form sets GOENV=off. Every binary is written to
+// the test's temporary folder and removed with it (G4). The read is owed
+// again at PR 8's head, in R3 and at release, on the binaries that ship.
 func TestW0BuildSettingsRecordTags(t *testing.T) {
 	dir := t.TempDir()
 	exe := ""
@@ -285,7 +335,7 @@ func TestW0BuildSettingsRecordTags(t *testing.T) {
 	}
 	settings := func(name string, env []string) []string {
 		out := filepath.Join(dir, name+exe)
-		if b, err := goCmd(t, append([]string{"CGO_ENABLED=0"}, env...), "build", "-trimpath", "-o", out, "./cmd/otsec"); err != nil {
+		if b, err := goCmd(t, append([]string{"CGO_ENABLED=0", "GOTOOLCHAIN=local"}, env...), "build", "-trimpath", "-o", out, "./cmd/otsec"); err != nil {
 			t.Fatalf("%s: go build: %v\n%s", name, err, b)
 		}
 		b, err := goCmd(t, nil, "version", "-m", out)
@@ -303,60 +353,111 @@ func TestW0BuildSettingsRecordTags(t *testing.T) {
 		}
 		return tags
 	}
-	if tags := settings("release", []string{"GOFLAGS="}); len(tags) != 0 {
+	envFile := filepath.Join(dir, "go.env")
+	if err := os.WriteFile(envFile, []byte("GOFLAGS=-tags=otsec_rig\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tags := settings("release", []string{"GOFLAGS=-mod=readonly", "GOENV=off"}); len(tags) != 0 {
 		t.Errorf("the release form records %q", tags)
 	}
 	if tags := settings("goflags", []string{"GOFLAGS=-tags=otsec_rig"}); !slices.Contains(tags, "-tags=otsec_rig") {
 		t.Errorf("control: a build with GOFLAGS=-tags=otsec_rig records %q", tags)
 	}
+	if tags := settings("goenv", []string{"GOFLAGS=", "GOENV=" + envFile}); !slices.Contains(tags, "-tags=otsec_rig") {
+		t.Errorf("control: a build with GOFLAGS empty and a go env file naming the tag records %q", tags)
+	}
 }
 
-// rigWorkflowLines is C4's check of one workflow's text: a line, other than
-// a comment, that names otsec_rig must run go vet or go test (go test -c
-// included), and never go build or go install.
-func rigWorkflowLines(name, text string) (found []string) {
-	for i, l := range strings.Split(text, "\n") {
-		s := strings.TrimSpace(l)
-		if strings.HasPrefix(s, "#") || !strings.Contains(s, "otsec_rig") {
+// rigTagFile reports whether C4 reads the file at path: every file outside
+// *.go and *.md, so a workflow (.yml or .yaml) and a script a workflow runs
+// are read (D3's N2 and D6's N1 on #869).
+func rigTagFile(path string) bool {
+	ext := filepath.Ext(path)
+	return ext != ".go" && ext != ".md"
+}
+
+// rigTagLines is C4's check of files, by path: in each that rigTagFile
+// reads, a line, other than a comment, that names otsec_rig must run go vet
+// or go test (go test -c included), and never go build or go install. The
+// line is read as tokens, so any spacing between go and its subcommand is
+// read.
+func rigTagLines(files map[string]string) (found []string) {
+	for name, text := range files {
+		if !rigTagFile(name) {
 			continue
 		}
-		if strings.Contains(s, "go build") || strings.Contains(s, "go install") || !strings.Contains(s, "go vet") && !strings.Contains(s, "go test") {
-			found = append(found, fmt.Sprintf("%s:%d: %s", name, i+1, s))
+		for i, l := range strings.Split(text, "\n") {
+			s := strings.TrimSpace(l)
+			if strings.HasPrefix(s, "#") || !strings.Contains(s, "otsec_rig") {
+				continue
+			}
+			f := strings.Fields(s)
+			var builds, tests bool
+			for j := 0; j+1 < len(f); j++ {
+				if f[j] != "go" {
+					continue
+				}
+				switch f[j+1] {
+				case "build", "install":
+					builds = true
+				case "vet", "test":
+					tests = true
+				}
+			}
+			if builds || !tests {
+				found = append(found, fmt.Sprintf("%s:%d: %s", name, i+1, s))
+			}
 		}
 	}
 	return found
 }
 
 // TestW0WorkflowsNeverBuildTheTag is C4 (D1's wording in D4-141 item
-// 4.1.3). Controls: a go build -tags otsec_rig line, a go install line, and
-// a GOFLAGS line naming the tag are each found.
+// 4.1.3): every tracked file that names otsec_rig, outside *.go and *.md,
+// names it only with go vet or go test. Controls: a go build -tags
+// otsec_rig line, a go install line and a GOFLAGS line naming the tag; the
+// build line in a .yaml workflow and in a .sh script; and a go test line
+// followed by a go build with two spaces (D6's wf_yaml and wf_twospace) are
+// each found, and the same build line in a .md file is not read.
 func TestW0WorkflowsNeverBuildTheTag(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", ".github", "workflows", "*.yml"))
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no workflow read (%v)", err)
+	cmd := exec.Command("git", "grep", "-l", "-F", "otsec_rig")
+	cmd.Dir = filepath.Join("..", "..")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git grep: %v", err)
 	}
-	named := 0
-	for _, p := range files {
-		b, err := os.ReadFile(p)
+	files := map[string]string{}
+	for _, p := range strings.Fields(string(out)) {
+		if !rigTagFile(p) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(p)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		named += strings.Count(string(b), "otsec_rig")
-		if found := rigWorkflowLines(filepath.Base(p), string(b)); len(found) != 0 {
-			t.Errorf("otsec_rig with no go vet or go test, or with go build or go install: %q", found)
-		}
+		files[p] = strings.ReplaceAll(string(b), "\r\n", "\n")
 	}
-	if named == 0 {
-		t.Error("no workflow names otsec_rig, so C5's step is missing")
+	if _, ok := files[".github/workflows/ci.yml"]; !ok {
+		t.Errorf("ci.yml does not name otsec_rig, so C5's step is missing (read %q)", slices.Sorted(maps.Keys(files)))
 	}
-	for _, l := range []string{
-		"        run: go build -tags otsec_rig -o \"$bin/otsec\" ./cmd/otsec",
-		"        run: go install -tags=otsec_rig ./cmd/otsec",
-		"          GOFLAGS: -tags=otsec_rig",
+	if found := rigTagLines(files); len(found) != 0 {
+		t.Errorf("otsec_rig with no go vet or go test, or with go build or go install: %q", found)
+	}
+	build := "        run: go build -tags otsec_rig -o \"$bin/otsec\" ./cmd/otsec"
+	for name, l := range map[string]string{
+		"control.yml":  build,
+		"control2.yml": "        run: go install -tags=otsec_rig ./cmd/otsec",
+		"control3.yml": "          GOFLAGS: -tags=otsec_rig",
+		"control.yaml": build,
+		"rig.sh":       "go build -tags otsec_rig -o node ./cmd/otsec",
+		"control4.yml": "        run: go test ./cmd/otsec && go  build -tags otsec_rig ./cmd/otsec",
 	} {
-		if len(rigWorkflowLines("control.yml", l)) != 1 {
-			t.Errorf("control: %q not found", l)
+		if len(rigTagLines(map[string]string{name: l})) != 1 {
+			t.Errorf("control: %s: %q not found", name, l)
 		}
+	}
+	if found := rigTagLines(map[string]string{"notes.md": build}); len(found) != 0 {
+		t.Errorf("control: a .md file was read: %q", found)
 	}
 }
 
