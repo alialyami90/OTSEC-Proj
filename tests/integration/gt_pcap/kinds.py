@@ -17,12 +17,14 @@ differently, so a reviewer can check each row against tshark's own fields
 without trusting the builder. The label columns are gtlabel.py's; the
 fields a kind adds are in `note`, as key=value pairs joined by `;`.
 
-Usage: python kinds.py OUTDIR   (writes OUTDIR/<kind>/<kind>-<case>.pcap and
-.tsv, and OUTDIR/<kind>/<kind>.sha256, for each kind in KINDS)
+Usage: python kinds.py OUTDIR [KIND...]   (writes OUTDIR/<kind>/<kind>-<case>.pcap
+and .tsv, and OUTDIR/<kind>/<kind>.sha256, for each kind named, else for
+each kind in ALL)
 """
 
 import base64
 import hashlib
+import importlib
 import os
 import struct
 import sys
@@ -34,6 +36,11 @@ import tlsrec
 from gtlabel import COLUMNS
 
 KINDS = ("telnet", "ftp", "http", "tls", "snmp", "modbus")
+# The kinds of G1's later parts, each built by its own module, kinds_<kind>.py
+# (a hyphen in the kind is an underscore in the module's name), from its
+# cases() function.
+MORE = ("secret",)
+ALL = KINDS + MORE
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEL751_DOC = os.path.join(HERE, "..", "..", "safety", "recording_simulator", "documented", "sel-751")
 CRLF = b"\r\n"
@@ -67,11 +74,14 @@ def sha(data):
 class Capture:
     """One capture: its frames in order, its label rows, and how tshark is
     told to read it (`decode`: tshark -d options, from the asset table's
-    settings, never from the product)."""
+    settings, never from the product; `enable`: tshark --enable-protocol
+    options, for a dissector tshark ships disabled, such as PRP's; `prp`: the
+    frames carry PRP RCTs, so a flow's packets and bytes count one copy)."""
 
-    def __init__(self, kind, case, about, decode=()):
+    def __init__(self, kind, case, about, decode=(), enable=()):
         self.kind, self.name, self.about, self.decode = kind, f"{kind}-{case}", about, list(decode)
-        self.frames, self.rows = [], []
+        self.enable, self.prp = list(enable), False
+        self.frames, self.rows, self.notes = [], [], []
         self.clock = synth.Clock()
 
     def add(self, frames):
@@ -124,11 +134,11 @@ class Flow:
     def close(self):
         self.nums += self.cap.add(self.conv.close())
 
-    def slot(self, n, start, length, slot, from_client=True):
+    def slot(self, n, start, length, slot, from_client=True, reason="credential"):
         """A secret-slot row: `length` octets at `start` in frame n's payload."""
         data = self.cap.frames[n - 1].data
         off = payload_offset(data) + start
-        note = f"slot={slot};reason=credential;offset={off};length={length}"
+        note = f"slot={slot};reason={reason};offset={off};length={length}"
         if self.l4 == "tcp":
             seq = struct.unpack("!I", data[38:42])[0] + start
             note += f";seq={seq}"
@@ -612,6 +622,20 @@ BUILDERS = {"telnet": telnet_cases, "ftp": ftp_cases, "http": http_cases, "tls":
             "modbus": modbus_cases}
 
 
+def builder(kind):
+    """The function that builds a kind's captures: part 1's from BUILDERS,
+    a later part's from its module."""
+    if kind in BUILDERS:
+        return BUILDERS[kind]
+    if kind not in MORE:
+        raise KeyError(kind)
+    return importlib.import_module("kinds_" + kind.replace("-", "_")).cases
+
+
+def tshark_options(cap):
+    return " ".join([f"--enable-protocol {e}" for e in cap.enable] + [f"-d {d}" for d in cap.decode])
+
+
 def header(cap):
     assets = ", ".join(f"{ip} {NAMES[ip]} {a}" for ip, a in ASSETS.items())
     return [
@@ -620,7 +644,7 @@ def header(cap):
         f"# what it is: {cap.about}.",
         "# written by kinds.py from its construction, not by tshark; the pinned tshark reads every row in "
         "a6-gt-pcap's kinds job (kinds_tshark.py), which fails on any row it reads differently.",
-        f"# tshark options: {' '.join('-d ' + d for d in cap.decode) or '(none)'}; the labeller is told a moved "
+        f"# tshark options: {tshark_options(cap) or '(none)'}; the labeller is told a moved "
         "port from the asset table's settings, never from the product (plan section 2B).",
         f"# assets (TEST-NET-1): {assets}; 192.0.2.5 is the platform's node, in no asset table. Every row's asset "
         "is the server end's.",
@@ -634,22 +658,23 @@ def header(cap):
         "TCP sequence number of its first octet. Every test secret is made for this capture.",
         "# frames are 1-based; frame_sha256 hashes each frame's link-layer bytes, no record header. A row lists "
         "every frame that shows it; a citation of any one of them matches.",
+        *cap.notes,
         "\t".join(COLUMNS),
     ]
 
 
 def build(kinds=KINDS):
     for k in kinds:
-        for cap in BUILDERS[k]():
+        for cap in builder(k)():
             yield cap
 
 
-def main(outdir, kinds=KINDS):
+def main(outdir, kinds=ALL):
     for k in kinds:
         d = os.path.join(outdir, k)
         os.makedirs(d, exist_ok=True)
         sums = []
-        for cap in BUILDERS[k]():
+        for cap in builder(k)():
             path = os.path.join(d, cap.name + ".pcap")
             pcapfile.write(path, cap.frames)
             with open(path, "rb") as f:
@@ -663,4 +688,4 @@ def main(outdir, kinds=KINDS):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    sys.exit(main(sys.argv[1], tuple(sys.argv[2:]) or ALL))
