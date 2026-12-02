@@ -1,0 +1,70 @@
+# HR-25's sanitizer fuzz run (brief HR25-B3; docs/phase4/D4-hr25-design.md,
+# section 5). D4 wrote it; D1 dispatches it and a D6 instance judges it. It
+# can only be started by hand (workflow_dispatch), has no input, and is not
+# a project CI pipeline: one dispatch runs one campaign. It runs on a
+# GitHub-hosted runner, never on the owner's PC. HR-23's run is
+# d4-zeek-dnp3-fuzz.yml, a separate workflow, unchanged.
+#
+# One job, so that no input ever leaves the runner and nothing shows which
+# target found a report (HR-23 design section 4.6; owner item 20): it builds
+# Zeek 9.0.1's dnp3_tcp and dnp3_udp fuzz targets three times from the
+# pinned, signature-checked tarball, C1p (unpatched), C2 (option (i)) and
+# C2A ((i) with A), each with ASan, UBSan and coverage; converts the seeds
+# and checks the gap flag (bit 7) before any campaign; fuzzes each target
+# for 30 minutes on the three builds at once; replays every input that gave
+# a report alone on the three builds, and the cov-delete seeds on C2A;
+# replays C2A's final corpus for coverage; and judges
+# (zeek-patch/fuzz/hr25_fuzz.sh, hr25_judge.py). Every build, campaign and
+# replay runs with no network.
+#
+# Disclosure: the job publishes only the verdict and its counts, the build
+# record, the seed counts and the coverage conditions when they may print.
+# It uploads nothing and prints no input, trace or log: every fuzzer's output
+# goes to a folder on the runner that no step prints (test_hr25_fuzz.py
+# checks this file and hr25_fuzz.sh for that). The campaign, replay and
+# coverage steps each end a fixed time after they began (hr25_fuzz.env's
+# pads), whatever their runs did. The time: about 134 minutes of builds, 70
+# of campaigns, 37 of replay and 53 of coverage, with the steps before and
+# between them about 304, against timeout-minutes 340 and GitHub's 360. The
+# job fails unless the verdict is `pass`. Evidence class: CI-Linux.
+name: d4-zeek-dnp3-hr25-fuzz
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      FUZZ: modules/telemetry/experiments/engine-linux/zeek-patch/fuzz/hr25_fuzz.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk for the three builds (the runner's preinstalled SDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install clang 18, its libFuzzer and sanitizer runtimes, LLVM's coverage tools, and Zeek's build packages
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            clang-18 libclang-rt-18-dev llvm-18 bison cmake flex libfl-dev libmaxminddb-dev \
+            libpcap-dev libssl-dev libuv1-dev ninja-build zlib1g-dev
+      - name: Build C1p, C2 and C2A's fuzz targets (inputs checked first)
+        run: sh "$FUZZ" build "$RUNNER_TEMP/hr25-fuzz"
+      - name: The seeds, converted by the pinned script, against the corpus pin, and the bit-7 check
+        run: sh "$FUZZ" seeds "$RUNNER_TEMP/hr25-fuzz"
+      - name: dnp3_tcp, 30 minutes on each build
+        run: sh "$FUZZ" campaign "$RUNNER_TEMP/hr25-fuzz" dnp3_tcp
+      - name: dnp3_udp, 30 minutes on each build
+        run: sh "$FUZZ" campaign "$RUNNER_TEMP/hr25-fuzz" dnp3_udp
+      - name: Replay every input that gave a report, alone, on the three builds, and the cov-delete seeds on C2A
+        run: sh "$FUZZ" replay "$RUNNER_TEMP/hr25-fuzz"
+      - name: Coverage of C2A's final corpus, and the coverage condition
+        run: sh "$FUZZ" coverage "$RUNNER_TEMP/hr25-fuzz"
+      - name: Summary and verdict
+        if: ${{ !cancelled() }}
+        run: |
+          sh "$FUZZ" summary "$RUNNER_TEMP/hr25-fuzz" > "$RUNNER_TEMP/hr25-fuzz/summary.md"
+          cat "$RUNNER_TEMP/hr25-fuzz/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -qx 'Verdict: \*\*pass\*\*' "$RUNNER_TEMP/hr25-fuzz/summary.md"
