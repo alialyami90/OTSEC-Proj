@@ -41,6 +41,9 @@ type Config struct {
 	// ClockTick is SensorTickInterval in the frame stage's command. 0
 	// writes no clock frame: the Q-16 runs use it for their arm without.
 	ClockTick time.Duration
+	// Overlap is CH-53's lists and flow_idle_s; with no list, no flow is
+	// tracked.
+	Overlap OverlapConfig
 }
 
 // Validate refuses a configuration outside C13's bounds.
@@ -69,7 +72,7 @@ func (c *Config) Validate() error {
 	if c.ClockTick < 0 {
 		return errors.New("frames: negative clock tick")
 	}
-	return nil
+	return c.Overlap.validate()
 }
 
 // Engine is the engine's pipe. Write writes one whole pcap record, or
@@ -129,6 +132,7 @@ type Stage struct {
 	in     map[uint8]*input
 	slots  []uint8
 	prp    *prp
+	ovl    *overlap // nil when no flow is tracked
 	tagbuf []byte
 	recbuf []byte
 	p3     []byte
@@ -155,6 +159,7 @@ func NewStage(cfg Config, now func() time.Time, engine Engine, agent Agent) (*St
 		s.in[sl.Slot] = &input{idx: i, cfg: sl}
 		s.slots = append(s.slots, sl.Slot)
 	}
+	s.ovl = newOverlap(cfg.Overlap, s.overlapRecord)
 	t := now()
 	s.nextClock, s.nextCounters = t.Add(cfg.ClockTick), t
 	return s, nil
@@ -315,6 +320,17 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
 	}
+	// The overlap records due at this frame, and its own, before the
+	// frame is written (CH-53, "The order of a record and its end").
+	if s.ovl != nil {
+		us := int64(r.TimeNS / 1e3)
+		if err := s.ovl.advance(us); err != nil {
+			return err
+		}
+		if err := s.ovl.frame(f, us); err != nil {
+			return err
+		}
+	}
 	ok, err := s.write(r.TimeNS, wl, f)
 	if err != nil {
 		return err
@@ -381,6 +397,13 @@ func (s *Stage) clock(now time.Time) error {
 	if t <= 0 || uint64(t) <= s.lastTS {
 		return nil
 	}
+	// A clock frame moves the engine's clock as any frame does, so the
+	// idle cuts due at its stamp are written before it.
+	if s.ovl != nil {
+		if err := s.ovl.advance(t / 1e3); err != nil {
+			return err
+		}
+	}
 	ok, err := s.write(uint64(t), uint64(len(clockFrame)), clockFrame)
 	if err != nil || !ok {
 		return err // a clock frame not written is not a frame lost: nothing counts it
@@ -402,6 +425,9 @@ func (s *Stage) Finish() error {
 	st.W[pipe3.SPRPTagDiffers], st.W[pipe3.SPRPWrongLAN] = p.TagDiffers, p.WrongLAN
 	st.W[pipe3.SClockFrames], st.W[pipe3.SBehindClock] = s.clockFrames, s.behindClock
 	st.W[pipe3.SLANsSeen], st.W[pipe3.SLastFrameNS], st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, p.Unchecked
+	if s.ovl != nil {
+		st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull
+	}
 	if err := s.send(&st); err != nil {
 		return err
 	}
@@ -419,6 +445,25 @@ func (s *Stage) Finish() error {
 		}
 	}
 	return nil
+}
+
+// overlapRecord writes one overlap record, with the counters immediately
+// before it (SL-3, "The order").
+func (s *Stage) overlapRecord(r overlapRecord) error {
+	if err := s.Finish(); err != nil {
+		return err
+	}
+	p := r.encode()
+	return s.send(&p)
+}
+
+// Flush writes the record of every open portion, at the end of input
+// (CH-53). The command calls it before its last Finish.
+func (s *Stage) Flush() error {
+	if s.ovl == nil {
+		return nil
+	}
+	return s.ovl.flush()
 }
 
 func (s *Stage) send(r *pipe3.Record) error {
