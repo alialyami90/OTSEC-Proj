@@ -82,7 +82,6 @@ func (c *content) release() {
 	if c == nil {
 		return
 	}
-	clear(c.ring)
 	clear(c.have)
 	c.ring, c.have = nil, nil
 }
@@ -141,7 +140,7 @@ func (c *content) data(st int64, pay []byte) {
 		switch {
 		case p < c.base || p < c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
-		case p < c.ce || c.held(p):
+		case !c.incomplete && (p < c.ce || c.held(p)):
 			if c.ring[p%ringLen] != b {
 				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
 			}
