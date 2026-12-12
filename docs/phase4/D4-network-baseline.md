@@ -238,7 +238,7 @@ Every use of a protocol on V-M6's list gives an `insecure` observation (C13 §4.
 ## 8. Limits
 
 - **The `window` tie's residual** on a 0.8 result: an attacker's connection that starts inside the window before the platform's is tied in its place (§5).
-- **An attacker's half-open flows from the node's address to the run's endpoint, inside the run's window, are tied too,** up to the run's cap (§5). They carry only SYNs, so no payload reaches the device. A SYN to any other port, or past the cap, alerts as before (D3).
+- **An attacker's half-open flows from the node's address to the run's endpoint, inside the run's window, are tied too,** up to the run's cap (§5). They complete no handshake, so their only payload is data in a SYN (RFC 7413), which a device delivers before a handshake completes only under TCP Fast Open; whether a SEL relay does is `unknown` (correction, records-auditor's 7641583371 item 10 on #894, replacing "They carry only SYNs, so no payload reaches the device"). A SYN to any other port, or past the cap, alerts as before (D3).
 - **The node's own address seen from another MAC** is `node-address-spoofed` only where the sensor sees the node's segment. Elsewhere, a frame forged with the node's address and the session's port ties like the platform's own (§5).
 - **A baseline learned while an attacker writes** still catches the writes, through the authorized-writer list (§2.3). A read-only attacker present throughout learning is in `pairs`, and is caught only if the person spots the pair in the draft.
 - **A UDP flow whose capture begins on a reply** learns the reversed pair, usually to the client's ephemeral port (§2.2).
