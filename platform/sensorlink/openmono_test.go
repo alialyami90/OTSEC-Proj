@@ -226,6 +226,28 @@ func TestOpenExpiryMonoBound(t *testing.T) {
 			monoLeg(t, func() *Link { return g.l }, g.c.mono, g.pass, func() { g.send(g.otherStart()) }, c.last+openBound)
 		})
 	}
+	// D6's B1 on #896: a 0.8 result, with no local address, leaves the
+	// flow's start waiting as a possible failed dial; its next record takes
+	// the window tie in takeHeld, and the flow joins the open table there.
+	// Mutant Y5: takeHeld's MonoEnd set after that release, so the entry
+	// takes the previous record's time.
+	t.Run("a window tie made at a waiting flow's record", func(t *testing.T) {
+		g := newHoldRig(t)
+		g.dispatch("req-1")
+		g.send(g.obs("start", 40001, 0))
+		s := Session{InvocationID: inv1, StartedAt: t0.Add(-time.Second), EndedAt: t0.Add(20 * time.Second), Connected: true, ConnectedAt: t0}
+		if _, err := g.l.Result(bg, "req-1", s); err != nil {
+			t.Fatal(err)
+		}
+		g.pass(10 * time.Second)
+		g.send(g.obs("function", 40001, 10*time.Second))
+		if h := g.l.Stats().Hold; h.Open != 1 || h.Tied != 1 {
+			t.Fatalf("hold %+v: want the window tie made and the flow open", h)
+		}
+		want(t, g.committed(), tied{1, inv1, TieWindow}, tied{2, inv1, TieWindow})
+		g.wall = g.wall.Add(-time.Hour)
+		monoLeg(t, func() *Link { return g.l }, g.c.mono, g.pass, func() { g.send(g.otherStart()) }, 10*time.Second+openBound)
+	})
 	t.Run("tied by the late index", func(t *testing.T) {
 		r, s := released(t, Session{InvocationID: inv(1), Connected: true, Local: netip.AddrPortFrom(netip.MustParseAddr(nodeAddr), 40002)}, endpoint, "tcp")
 		s.flow(40002, s.now(), time.Time{}, false)
