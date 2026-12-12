@@ -114,7 +114,7 @@ func placeSlot(recv []byte, from int) (start, end int, placed bool) {
 	for j := i; j < len(recv); j++ {
 		switch {
 		case recv[j] == '\r' && j+1 < len(recv) && recv[j+1] == '\n' && j > i:
-			return i, j + 2, true
+			return from, j + 2, true
 		case recv[j] < 0x20 || recv[j] > 0x7E:
 			return 0, 0, false
 		}
