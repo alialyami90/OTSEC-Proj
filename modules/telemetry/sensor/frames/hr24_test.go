@@ -163,7 +163,7 @@ func TestHR24Records(t *testing.T) {
 			left++
 			continue
 		}
-		agent := true // control: the skip rule taken for every case
+		agent := len(c.Agent) > 0 && string(c.Agent) != "null"
 		if agent {
 			agentCases++
 		}
