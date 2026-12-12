@@ -128,3 +128,22 @@ hr24-ovl-39	6.4 item 5	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M6b	R1
 hr24-ovl-40	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
 hr24-ovl-41	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
 hr24-ovl-42	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1,R2>R2	first:unjudged M5:incomplete M6b:incomplete	R2
+hr24-bound-39	6.4 item 7; D4-144 item 4.3	telnet	T5	boundary	fresh	yes	R1>R1	none	R1
+hr24-bound-40	6.4 item 7; D4-144 item 4.3	telnet	T5	boundary	fresh	yes	R1>R1	first:comparison M6b	R1
+hr24-bound-41	6.4 item 7; D4-144 item 4.3	snmp	T5	boundary	fresh	no	R1>R1	none	R1
+hr24-bound-42	6.4 item 7; D4-144 item 4.3	snmp	T5	boundary	fresh	no	R1>R1	first:comparison M3	R1
+hr24-bound-43	6.4 item 7; D4-144 item 4.3	telnet	T5	boundary	fresh	yes	R1>R1	none	R1
+hr24-bound-44	6.4 item 7; D4-144 item 4.3	telnet	T5	boundary	fresh	yes	R1>R1	first:comparison M3	R1
+hr24-bound-45	6.4 item 7	telnet	T2	miss	fresh	no	S>R1	none	S
+hr24-bound-46	6.4 item 7	telnet	T5	miss	fresh	no	R1>R1	none	R1
+hr24-bound-47	6.4 item 7	snmp	T5	miss	fresh	no	R1>R1	none	R1
+hr24-bound-48	6.4 item 7	telnet	T5	miss	fresh	no	R1>R1	none	R1
+hr24-bound-49	6.4 item 7	snmp	T5	miss	fresh	no	R1>R1	none	R1
+hr24-ovl-43	6.4 item 5; D4-145 item 4.4	telnet	T5	spoofed	fresh	no	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-44	6.4 item 5; D4-145 item 4.4	telnet	T5	spoofed	fresh	no	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-45	6.4 item 5; D4-145 item 4.4	telnet	T5	spoofed	fresh	no	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-46	6.4 item 5; D4-145 item 4.4	telnet	T5	spoofed	fresh	no	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-47	6.4 item 5; D4-145 item 4.4	telnet	own	boundary	fresh	no	R1>R1	none	
+hr24-ovl-48	6.4 item 5; D4-145 item 4.4	telnet	own	boundary	fresh	no	R1>R1	first:unjudged M5:incomplete M6b:incomplete	
+hr24-ovl-49	6.4 item 5; D4-145 item 4.4	telnet	own	own	fresh	no	R0>R0,R2>R2,R1>R1	first:unjudged M5:incomplete M6b:incomplete	
+hr24-ovl-50	6.4 item 7	telnet	T5	miss	fresh	yes	R1>R1	none	R1

@@ -176,6 +176,47 @@ none is built exactly as under rules 1 to 9.
     connection; each such `end` carries the cause `idle`, the C13 cause
     nearest to a removal by timer.
 
+Rule 17 was added in part 5b (D6, brief P4-4-HR24-S2 part 5b; D4-148 item
+1). It replaces the join rule 5 used to end with, and it gives the same
+`end`s on every case and own run that parts 1 to 5a pinned.
+
+17. The link agent's join (C13 0.3 CH-53 as D4-148 corrects it: "How a
+    pending record leaves the agent's buffer", "The backward half", "The
+    first-record flag", "A record can leave before its `end` arrives" and
+    "The key bit"; 0.5 section 3, CH-64). Within one sensor run the agent
+    reads, in one order: at each frame the frame stage reads, the frame
+    time it carries (the largest frame time read, which the frame stage's
+    counters record before each overlap record and at least once a second
+    carries, so it never falls); then the frame stage's records in write
+    order, with any filler records a case states where it places them;
+    then each engine `end` written at that frame. It holds at most
+    MaxOverlapJoinPending (8,192) records, in read order. A record that
+    arrives at the bound removes the one read first, counted under
+    overlap_join_refused only. A record also leaves once the frame-time
+    steps read after it, each counted at most flow_idle_s, sum to more
+    than 2 x flow_idle_s + the engine's delay bound (5 s), counted under
+    overlap_unjoined. A record that leaves either way sets its key's bit.
+    A TCP `end` takes every pending record of its key that started before
+    it (the backward half), and those its span holds: for a `fin` or `rst`
+    end every one whose start is at or after its own, for any other end
+    every one whose start lies in its own times. It joins one whose start
+    equals its own to the microsecond, except that an entry's first
+    record, which the frame stage flags, joins only an `end` the engine
+    began at the node's SYN (`client-server`, with the record's node
+    address as `src`). Every other record it takes leaves unjoined,
+    counted under overlap_unjoined. Then, if its key's bit is set, the
+    `end` reads incomplete and the bit is cleared. An `end` that took
+    exactly one record and joined it carries that record's count, with
+    `incomplete` where the record or the bit says so (a partial count);
+    any other `end` carries `incomplete` and no count. Where an `end`
+    took more than one record, C13 has it join the one whose start equals
+    its own and read incomplete, a partial count; the model writes no
+    count there, its form since part 3, and both read as not complete
+    (CH-53, "How a reader takes the two fields"). The two counts reach
+    the heartbeat's `agent` object only in a case that states filler
+    records; every other case keeps them 0, as parts 1 to 5a did
+    (SOURCE.md, choice 14).
+
 Addresses are TEST-NET-1 (and, for IPv6, 2001:db8::/32) and MACs locally
 administered. Nothing here sends a packet or reads session content beyond
 the bytes this module wrote.
@@ -723,7 +764,10 @@ def _rexmit_inconsistent(frames):
 class FrameStage:
     """CH-53's entries for TCP keys from a node address to a listed endpoint
     (rule 5), with CH-55's password lines (rule 7). Records are
-    (key, start_ns, overlap, password_lines, incomplete)."""
+    (key, start_ns, overlap, password_lines, incomplete, capture time
+    written, first, the node's address): `first` is the flag on an entry's
+    first record, and the node's address is the one the agent's flag test
+    reads (rule 17)."""
 
     def __init__(self, node_ips, endpoints, idle_ns=60 * SECOND, max_flows=4096):
         self.node_ips, self.endpoints = set(node_ips), set(endpoints)
@@ -797,8 +841,10 @@ class FrameStage:
         # D1's 7641853410 item 3 and 7642767467 item 1: each mark is a state, in every later portion
         inc = e["incomplete"] or e.get("wrapped", False) or e.get("replaced", False)
         pw = None if inc or e.get("unplaced") else e["pw"]
-        self.records.append((key, e["start"], e["count"], pw, inc, self.now))
+        # D4-148 item 1.3: the frame stage flags each entry's first record on pipe 3 (rule 17)
+        self.records.append((key, e["start"], e["count"], pw, inc, self.now, e.get("first", False), e.get("node")))
         e["count"], e["pw"], e["incomplete"], e["unplaced"], e["recorded"] = 0, 0, False, False, True
+        e["first"] = False
 
     def frame(self, f):
         self.now = f.cap
@@ -852,7 +898,8 @@ class FrameStage:
             self.entries[key] = {"state": "tracked", "start": start, "hi": f.seq, "count": 0, "pw": 0,
                                  "incomplete": False, "slot": None, "fin": set(), "dev_isn": None,
                                  "made": start, "last": f.ns, "payload": False, "recorded": e["recorded"],
-                                 "span": 0, "wrapped": False, "replaced": e["state"] == "kept"}
+                                 "span": 0, "wrapped": False, "replaced": e["state"] == "kept",
+                                 "first": True, "node": f.src}
             return
         if e["state"] == "tracked":
             if not to_dev and f.payload:
@@ -944,7 +991,7 @@ def derive(frames, case):
     endpoints = case["endpoints"]
     node_ips = case.get("node_ips", [NODE[0]])
     mismatched = [(a, b) for a, b in case.get("prp_mismatched_spans", [])]
-    recs, dropped, full, refusals = [], 0, 0, []
+    recs, dropped, full, refusals, agent_logs, agent_ends = [], 0, 0, [], [], []
 
     def cv(ns):
         return coverage(settings, bool(case.get("prp")),
@@ -1014,8 +1061,14 @@ def derive(frames, case):
         if stop is not None and stop[1] == "clean":
             stage.now = stop[0]
             stage.flush()
-        recs += _records(conns, stage, run_ids[r], r, n_of, cv)
-    return recs, captured, {"prp_discards": dropped, "prp_table_full": full, "refusals": refusals}
+        fts = [(f.cap, f.ns) for f in run_frames]  # rule 17: the frame time at each frame the stage reads
+        fillers = [(x[5], x) for x in case.get("agent_fillers", [])] if r == 0 else []
+        got, agent = _records(conns, stage, run_ids[r], r, n_of, cv, idle_ns, fts, fillers)
+        recs += got
+        agent_logs.append(agent.log)
+        agent_ends += agent.ends
+    return recs, captured, {"prp_discards": dropped, "prp_table_full": full, "refusals": refusals,
+                            "agent": agent_logs, "agent_ends": agent_ends}
 
 
 def endpoint_text(ep):
@@ -1043,7 +1096,98 @@ def sensor_runs(case):
     return [case["run_id"]] + [uuid_of(case["run_id"], i) for i in range(1, len(case.get("restarts", [])) + 1)]
 
 
-def _records(conns, stage, run_id, r, n_of, cv):
+MAX_JOIN_PENDING = 8192  # CH-53's MaxOverlapJoinPending (rule 17)
+
+
+class Agent:
+    """The link agent's join within one sensor run (rule 17): its buffer of
+    pending records in read order, the bit of each key, its frame time, and
+    its two counts. `log` holds (capture time, overlap_join_refused,
+    overlap_unjoined) after each change, for the heartbeat."""
+
+    bound = MAX_JOIN_PENDING
+
+    def __init__(self, idle_ns):
+        self.idle_ns, self.leave_ns = idle_ns, 2 * idle_ns + CLOSE_DELAY_NS
+        self.pending, self.bits, self.ft = [], set(), None
+        self.refused = self.unjoined = 0
+        self.log, self.ends = [], []
+
+    def _count(self, cap, refused=0, unjoined=0):
+        if refused or unjoined:
+            self.refused, self.unjoined = self.refused + refused, self.unjoined + unjoined
+            self.log.append((cap, self.refused, self.unjoined))
+
+    def frame_time(self, ns, cap):
+        """A frame time read: each pending record's wait grows by the step,
+        counted at most flow_idle_s; one past the leave age leaves unheld."""
+        if self.ft is not None and ns <= self.ft:
+            return
+        step = 0 if self.ft is None else min(ns - self.ft, self.idle_ns)
+        self.ft = ns
+        keep = []
+        for x in self.pending:
+            x["wait"] += step
+            if x["wait"] > self.leave_ns:
+                self.leave(x, cap)
+            else:
+                keep.append(x)
+        self.pending = keep
+
+    def leave(self, x, cap):
+        self.bits.add(x["key"])
+        self._count(cap, unjoined=1)
+
+    def remove(self, cap):
+        """At the bound: the record read first leaves, counted only as a removal."""
+        x = self.pending.pop(0)
+        self.bits.add(x["key"])
+        self._count(cap, refused=1)
+
+    def record(self, r, cap):
+        if len(self.pending) >= self.bound:
+            self.remove(cap)
+        self.pending.append({"key": r[0], "start": r[1], "count": r[2], "pw": r[3], "inc": r[4],
+                             "first": r[6], "node": r[7], "wait": 0})
+
+    def takes(self, x, c, lo, hi):
+        """The `end`'s backward half (a start before its own) and its span
+        (CH-53, "An `end`'s span": from its start on, for a `fin` or `rst`
+        end, else to its last frame time)."""
+        us = x["start"] // 1000
+        return x["key"] == c.key and (us < lo or hi is None or us <= hi)
+
+    def joins(self, x, c, lo):
+        """A record whose start equals the `end`'s; an entry's first record
+        only to an `end` the engine began at the node's SYN."""
+        return x["start"] // 1000 == lo and (not x["first"] or (bool(c.syn) and c.client[0] == x["node"]))
+
+    def end(self, c, fl, cap):
+        lo, hi = c.frames[0].ns // 1000, (None if c.end_reason in ("fin", "rst") else c.last_ns // 1000)
+        took = [x for x in self.pending if self.takes(x, c, lo, hi)]
+        self.pending = [x for x in self.pending if not any(x is t for t in took)]
+        match = [x for x in took if self.joins(x, c, lo)]
+        self._count(cap, unjoined=len(took) - (1 if match else 0))
+        bit = self.mark(c.key)
+        self.ends.append((c, self.refused, self.unjoined))
+        if len(took) != 1 or not match:
+            fl["incomplete"] = True
+            return
+        x = match[0]
+        fl["to_device_overlap_octets"] = x["count"]
+        if x["inc"] or bit:
+            fl["incomplete"] = True
+        elif x["pw"] is not None:
+            fl["password_lines"] = x["pw"]
+
+    def mark(self, key):
+        """The key's bit, read and cleared at its next TCP `end`."""
+        bit = key in self.bits
+        self.bits.discard(key)
+        return bit
+
+
+def _records(conns, stage, run_id, r, n_of, cv, idle_ns, fts=(), fillers=()):
     seen_keys = set()
     recs = []
     for c in conns:
@@ -1094,38 +1238,28 @@ def _records(conns, stage, run_id, r, n_of, cv):
                    citation=citation(run_id, c.frames, len(c.frames), n_of), flow=flow)
         recs.append((c.end_cap, 0, "end", c, end, r, c.end_ns))
 
-    # The agent's join (rule 5; CH-53, "An `end`'s span"). Each TCP `end`,
-    # in the order the agent reads them, takes the records of its key that
-    # the frame stage wrote before it and no earlier `end` took: for a `fin`
-    # or `rst` end every one whose start is at or after its own, for any
-    # other end every one whose start lies in its own times. It joins when
-    # it took exactly one, and that one's start equals its first frame's
-    # time to the microsecond; otherwise it is incomplete.
-    pending = {}
-    for x in stage.records:
-        pending.setdefault(x[0], []).append(list(x) + [False])
+    # The agent's join (rule 17): the frame times, the frame stage's records
+    # (and a case's stated fillers) and the engine's TCP `end`s, in the order
+    # the agent reads them.
     ends = sorted((x for x in recs if x[2] == "end" and x[4]["ip"]["l4"] == "tcp"), key=lambda x: (x[0], x[1]))
-    for cap, _, _, c, rec, _, _ in ends:
-        f0 = c.frames[0]
-        lo, hi = f0.ns // 1000, (None if c.end_reason in ("fin", "rst") else c.last_ns // 1000)
-        took = [x for x in pending.get(c.key, []) if not x[6] and x[5] <= cap and x[1] // 1000 >= lo
-                and (hi is None or x[1] // 1000 <= hi)]
-        for x in took:
-            x[6] = True
-        fl = rec["flow"]
-        if len(took) != 1 or took[0][1] // 1000 != lo:
-            fl["incomplete"] = True
-            continue
-        _, _, count, pw, inc, _, _ = took[0]
-        fl["to_device_overlap_octets"] = count
-        if inc:
-            fl["incomplete"] = True
-        elif pw is not None:
-            fl["password_lines"] = pw
-    return recs
+    events = [(cap, 0, i, ("ft", ns)) for i, (cap, ns) in enumerate(fts)]
+    events += [(x[5], 1, i, ("rec", x)) for i, x in enumerate(stage.records)]
+    events += [(cap, 1, len(stage.records) + i, ("rec", x)) for i, (cap, x) in enumerate(fillers)]
+    events += [(x[0], 2, i, ("end", x)) for i, x in enumerate(ends)]
+    events.sort(key=lambda e: e[:3])
+    agent = Agent(idle_ns)
+    for cap, _, _, (what, x) in events:
+        if what == "ft":
+            agent.frame_time(x, cap)
+        elif what == "rec":
+            agent.record(x, cap)
+        else:
+            _, _, _, c, rec, _, _ = x
+            agent.end(c, rec["flow"], cap)
+    return recs, agent
 
 
-def _heartbeat(case, seq, ns, counts, degraded, run_id=None, table_full=0):
+def _heartbeat(case, seq, ns, counts, degraded, run_id=None, table_full=0, agent=(0, 0)):
     pk, by, disc, full, drops = counts[:5]
     mis = counts[5] if len(counts) > 5 else 0
     return {
@@ -1142,8 +1276,8 @@ def _heartbeat(case, seq, ns, counts, degraded, run_id=None, table_full=0):
         "agent": {"closes": {k: 0 for k in ("handshake", "node-hello", "node-hello-timeout", "binding", "ack",
                                             "type", "idle", "frame-too-large", "superseded", "run-complete",
                                             "shutdown")},
-                  "taken_ahead": 0, "sync_late": 0, "entries_unreadable": 0, "overlap_join_refused": 0,
-                  "overlap_unjoined": 0},
+                  "taken_ahead": 0, "sync_late": 0, "entries_unreadable": 0, "overlap_join_refused": agent[0],
+                  "overlap_unjoined": agent[1]},
         "egress_check": "ok", "frame_stage": {"overlap_table_full": table_full},
     }
 
@@ -1254,7 +1388,10 @@ def stream(frames, case):
         seq += 1
         degraded = [d for a, b, d in case.get("degraded_spans", []) if a <= ns < b]
         refused = sum(1 for x in prp_counts["refusals"] if run_start <= x <= cap)
-        h = _heartbeat(case, seq, ns, (pk, by, disc, full, drops, mis), degraded, run_ids[run], refused)
+        # Rule 17: the agent's counts, in a case that states filler records only (SOURCE.md, choice 14).
+        log = [x for x in prp_counts["agent"][run] if x[0] <= cap] if case.get("agent_fillers") else []
+        h = _heartbeat(case, seq, ns, (pk, by, disc, full, drops, mis), degraded, run_ids[run], refused,
+                       log[-1][1:] if log else (0, 0))
         if pending_lost:
             lost_spans.append({"from_utc": utc(min(pending_lost)), "to_utc": utc(max(pending_lost))})
             pending_lost = []

@@ -26,8 +26,8 @@ HASHES = os.path.join(FIX, "hr24.sha256")
 OWNRUN = os.path.join(FIX, "hr24-ownrun.tsv")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
-    CONDITIONS: "dfb41bb41f4bc8ec7da992e597eeab8b29d2bd564454bf62fcd822ad0e16c66c",
-    LABELS: "de1b28c4601d5203131c08cbdbda75d0afb86f7944a334052394de8d9b0d4028",
+    CONDITIONS: "d030de58ec5c73a8c5d422ef2fb0b6c227753169025088d827d14efa642eb22e",
+    LABELS: "9a8076eb27f3c23c4842571d8120584699062869894ccd64edb47a65fc8d3fbc",
     OWNRUN: "db5c5e0d4ebb1efb79665f2993d527095ebb05e02750fb9b431b3b567942b917",
 }
 ID_FORM = re.compile(r"^hr24-(?:ownrun-)?([a-z0-9]+(?:-[a-z0-9]+)*?)-(\d\d)$")
@@ -112,8 +112,8 @@ OTHER_RULES = {"own-session-outside-record"}
 
 def check_heads(label_rows):
     for r in label_rows:
-        if r["candidate"] == "none":  # a boundary case at its bound, an own run, or a quiet attack
-            assert r["kind"] in ("boundary", "own", "quiet"), r["id"]
+        if r["candidate"] == "none":  # a boundary case at its bound, an own run, a quiet attack, or a known miss
+            assert r["kind"] in ("boundary", "own", "quiet", "miss"), r["id"]
             continue
         for part in r["candidate"].split(" | "):
             via, head = part.split(":", 1)

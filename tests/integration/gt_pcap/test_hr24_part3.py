@@ -168,7 +168,7 @@ def test_a_fragment_marks_the_entry_and_counts_nothing():
     st.frame(seg(1001, 7, frag_split=[24]))
     st.frame(seg(1001, 7))
     st.frame(seg(1008, 0, m.RST))
-    key, start, count, pw, inc, _ = st.records[-1]
+    key, start, count, pw, inc = st.records[-1][:5]
     assert inc is True and count == 0  # control (C13 N-10): a stage reading the first fragment's lengths reads 0, complete
 
 
@@ -715,7 +715,8 @@ def test_parts_three_and_five_a_build_their_cases_with_their_checks():
 REUSED = ["hr24-sole-01", "hr24-sole-02", "hr24-sole-03", "hr24-sole-07", "hr24-sole-08", "hr24-sole-09",
           "hr24-sole-16", "hr24-sole-17", "hr24-sole-18", "hr24-bound-19", "hr24-bound-20", "hr24-bound-26",
           "hr24-route-01", "hr24-route-02", "hr24-route-03", "hr24-state-01", "hr24-state-03", "hr24-state-05",
-          "hr24-state-07", "hr24-ovl-16"]
+          "hr24-state-07", "hr24-ovl-16",
+          "hr24-bound-45"]  # part 5b: route-03's construction at the bound (hr24_part5.t2_shaped)
 
 
 def test_a_session_on_the_runs_key_meets_no_kept_entry_and_ties_inside_the_window():
