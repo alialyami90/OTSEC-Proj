@@ -4530,4 +4530,9 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
   10. **#913's reviewers accept at `54b33475`** (P4-4-C13-07-CODE): D2 7658637803, D5 7658656918, D4 7658657231, D7 7658661617, D3 7658685191 and D6 7658813772.
       - D4's `9e0d05db` is a merge titled as batch 1's revert; `8b645c25` restored the files.
       - D7's list of branch commits no release may be built from goes into its owed §7 rows for 0.7.
+  11. **#913 merged as `227c5c1f` at `54b33475`.** `main`'s push CI on it was all green (41 runs).
+  12. **#916 merged as `f6daeda1` at `e7112f1d`** (P4-D7-C1307): the release record's C13 0.7 and C2 0.11 rows.
+      - records-auditor read `64511a25`.
+      - Acceptances at `25313a12`: D3 7659552229 and D6 7659653356.
+      - Confirms at `e7112f1d`: D3 7659666496 and D6 7659666667.
 - **Next decision number:** D4-151.
