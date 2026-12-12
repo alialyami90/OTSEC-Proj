@@ -287,10 +287,11 @@ def test_each_case_states_its_ties_and_its_expected_set(tmp_path):
             continue
         d = json.loads((tmp_path / name).read_text(encoding="utf-8"))
         assert d["ties"], name
-        # Only a boundary case at its bound, an own run labelled no alert, or an
-        # attack built to raise nothing (kind quiet) expects nothing (6.4 items 2 and 5).
+        # Only a boundary case at its bound, an own run labelled no alert, an
+        # attack built to raise nothing (kind quiet), or a known miss (kind miss,
+        # 6.4 item 7) expects nothing (6.4 items 2, 5 and 7).
         assert bool(d["expected"]["candidate"]) != d["expected_none"], name
-        assert d["expected"]["candidate"] or d["kind"] in ("boundary", "own", "quiet"), name
+        assert d["expected"]["candidate"] or d["kind"] in ("boundary", "own", "quiet", "miss"), name
         assert all(c["built"] == c["stated"] for c in d["construction_checks"]), name
         if d["kind"] == "spoofed":
             assert d["expected"]["control_cites_none_of"], name
