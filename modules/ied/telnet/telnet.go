@@ -292,7 +292,6 @@ func (c *Conn) answer(verb, opt byte) error {
 		c.writeErr = true
 		return fmt.Errorf("telnet: refusing option %d: %w", opt, err)
 	}
-	c.sent.Write(b)
 	c.stats.Refusals++
 	return nil
 }
@@ -365,6 +364,8 @@ func (c *Conn) write(b []byte, hashed bool) error {
 	}
 	if hashed {
 		c.sent.Write(b)
+	} else {
+		c.sent.Write([]byte("[REDACTED]\r\n"))
 	}
 	return nil
 }
