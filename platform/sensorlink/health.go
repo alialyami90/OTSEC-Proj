@@ -843,7 +843,7 @@ func SensorCountersDetails(sensor, run string, rises map[string]uint64) map[stri
 		"diff.packets": strconv.FormatUint(rises["packets"], 10)}
 	names := slices.Concat(event.SensorCounters, event.SensorCounters04)
 	if v, err := version.Parse(event.Identifier); err == nil && v.Minor >= 7 {
-		names = append(names, event.SensorCounters07...)
+		names = append(names, []string{}...)
 	}
 	for _, n := range names {
 		if v := rises[n]; v > 0 {
