@@ -4446,3 +4446,26 @@ C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 ap
 - **Part 1** also builds the frame stage's half of C13 0.7: the content path, the bounds, the slot rule's digest side and the pipe 3 fields. Pipe 3's Version 3 carries B′'s flag, the first-sight kind and 0.7's fields, with no further bump. Its tests are X-11 to X-21, with SL-T25 (f)'s fuzzing of the new paths. It merges after P4-4-C13-07-CODE.
 - **Part 2** also carries the agent's half (the four fields), with X-22.
 - The redactor's side of CH-74 goes with S3b part (2), whichever of the two merges first carrying the shared slot function.
+
+### P4-D7-C1306 (D7; records-auditor first, then D3 and D6 review): C13 0.6 and C4 0.8 in the release record
+- Objective and rationale: R8.7. D4-149 item 8.4. C13 0.6 and C4 0.8 merged in #909 (`9abf1e93`). Owed before any release.
+- Owner, and the reviewers: D7. records-auditor reads first, then D3 and D6 review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7;
+  - C13 0.6 §1 (its §1.4 row) on `main`;
+  - #909's body and D7's 7655613250;
+  - C13 0.7 §1.4 and §1.5, and C2 0.11 §7, for the release rule only.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-06`:
+  - §7.1's row for C13 0.6 and C4 0.8, naming #909's merge and its first parent;
+  - §7.2's entries: C4 0.8 receivers first, the reader node, the checkpoint's move to `otsec.netcheckpoint/0.6`, and the three readers in the same merge;
+  - §7.3's first-parent rule naming branch commit `719bf9de`, whose `self` is 0.6 while the hold does not yet ignore `first-sights-deferred`, so no release is built from it;
+  - one sentence recording the release rule from C13 0.7 §1.4: no release carries the node-detector merge without the C2 0.11 collector merge.
+
+  Each commit and run cited is read from GitHub.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance. D6 checks every SHA and run.
+- Owed: C13 0.7's rows, after P4-4-C13-07-CODE merges.
+- Explicit exclusions: any other section; code; workflows; pins.
+- Uncertainty or safety risks: a floor or order stated wrong makes a rollback refuse records or lose them.
+- Scratch files: `d7-c1306-*`
