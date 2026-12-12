@@ -4493,3 +4493,23 @@ C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 ap
 - Explicit exclusions: any other section; code; workflows; pins.
 - Uncertainty or safety risks: a wrong order makes a rollback refuse records, or lose them.
 - Scratch files: `d7-c1307-*`
+
+### P4-4-SB-S4-D3TXT (D3; records-auditor first, then D6 and D4 review): D3's text for S4, before S4's pipe code merges
+- Objective and rationale: C13 0.6 §3.6 (D3's 3e; T3-5) places D3's text for S4 before S4's pipe code merges. D4-150 item 3.14.3 corrects the part 1 brief, which put the text with part 2's records.
+- Owner and reviewers: D3. records-auditor reads first, then D6 and D4 review together.
+- Required inputs and dependencies:
+  - C13 0.6 §3.6 and §3.7, and C13 0.7 CH-72 to CH-74, on `main`;
+  - `docs/phase4/D3-sensor-link.md` (SL-3, SL-T25) and the AP-30 row, on `main`;
+  - #917's pipe 3 Version 3 at `b37f7ba0` or later.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and the file that holds AP-30.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/security-s4-text`:
+  - SL-3's "What crosses it" lists Version 3's record kinds, and its stall paragraph is updated;
+  - SL-T25 (b);
+  - AP-30;
+  - HR-24's residual 5 gains the induced-loss cause (D3's ruling 4 note on #917).
+
+  It merges before #917.
+- Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
+- Explicit exclusions: code; any C13 text; any other section.
+- Scratch files: `d3-s4txt-*`
