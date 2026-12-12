@@ -572,7 +572,6 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	if h := st.Heartbeat; h != nil {
 		s.Heartbeat = &SensorHeartbeat{AtUTC: h.AtUTC, Counters: h.Counters, RingOldestUTC: h.RingOldestUTC, InterfaceCheck: h.InterfaceCheck}
 	}
-	s.FlowCountsUnreliable = sensorlink.UnreliableCounts(st.Heartbeat)
 	s.DispatchTimeouts, s.ResultTimeouts, s.LockWaitMaxMS = st.DispatchTimeouts, st.ResultTimeouts, st.LockWaitMax.Milliseconds()
 	s.SchedPanics = st.SchedPanics
 	s.Resync = resyncStatus(st.Resync)
