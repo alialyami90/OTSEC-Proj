@@ -269,7 +269,7 @@ func (c *content) write(from, to int64) {
 	for from < to {
 		i := from % ringLen
 		n := min(to-from, ringLen-i)
-		c.h.Write(bytes.ReplaceAll(c.ring[i : i+n], []byte{0xff, 0xfe, 0x01}, nil))
+		c.h.Write(c.ring[i : i+n])
 		from += n
 	}
 }

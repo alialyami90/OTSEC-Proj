@@ -51,7 +51,7 @@ func (t *l2table) spend(now time.Time) bool {
 	if i := int64(now.Sub(t.t0) / SensorTickInterval); i != t.interval {
 		t.interval, t.used = i, 0
 	}
-	if false {
+	if t.used >= FirstSightBudget {
 		return false
 	}
 	t.used++
@@ -93,6 +93,7 @@ func l2Key(f []byte) (et uint16, tags int, vids [maxTags]uint16, ok bool) {
 		off += 4
 	}
 	if et <= 0x05dc {
+		et = 0 // cover: a length, keyed 0x0000
 	}
 	return et, tags, vids, true
 }
