@@ -213,7 +213,7 @@ const MaxInterfaceName = 15
 // bounded here, since they may carry an earlier record's coverage; below
 // 0.7 the token form alone applies, so no stored record is newly refused.
 func (cv *Coverage) checkInterfaceNames(c *checker, field string) {
-	if c.minor < 70 {
+	if c.minor < 7 {
 		return
 	}
 	for i, in := range cv.Interfaces {

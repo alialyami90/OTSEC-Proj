@@ -824,10 +824,11 @@ func (f *Flow) check03(c *checker, l4 string) {
 // beside complete or open; an incomplete end that carries them carries
 // content incomplete.
 func (f *Flow) check07(c *checker, l4 string) {
-	has := func(name string, set bool) bool { return set }
-	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil && *f.ToDeviceDigest != "")
+	has := func(name string, set bool) bool { return set || c.keys[name] }
+	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil)
 	switch {
 	case digest && c.stored:
+		c.fail(CodeForm, "flow.to_device_digest", "never in a stored record: the node takes it out at intake (CH-75)")
 		digest = false
 	case digest && c.new07("flow.to_device_digest", true):
 		c.null("flow.to_device_digest", f.ToDeviceDigest == nil)
@@ -837,8 +838,8 @@ func (f *Flow) check07(c *checker, l4 string) {
 		set, isNil bool
 	}{
 		{"flow.to_device_content", has("flow.to_device_content", f.ToDeviceContent != nil), f.ToDeviceContent == nil},
-		{"flow.to_device_conflicts", has("flow.to_device_conflicts", f.ToDeviceConflicts != nil && *f.ToDeviceConflicts != 0), f.ToDeviceConflicts == nil},
-		{"flow.stage_entry", has("flow.stage_entry", f.StageEntry != nil && *f.StageEntry != 0), f.StageEntry == nil},
+		{"flow.to_device_conflicts", has("flow.to_device_conflicts", f.ToDeviceConflicts != nil), f.ToDeviceConflicts == nil},
+		{"flow.stage_entry", has("flow.stage_entry", f.StageEntry != nil), f.StageEntry == nil},
 	}
 	n := 0
 	for _, x := range fields {
@@ -891,7 +892,7 @@ func (f *Flow) check07(c *checker, l4 string) {
 		return
 	}
 	switch withDigest := content == ContentComplete || content == ContentOpen; {
-	case false && f.ToDeviceDigest != nil && !withDigest:
+	case f.ToDeviceDigest != nil && !withDigest:
 		c.fail(CodeForm, "flow.to_device_digest", "present beside content %q: only beside complete or open", content)
 	case f.ToDeviceDigest != nil:
 		c.sha256("flow.to_device_digest", *f.ToDeviceDigest)

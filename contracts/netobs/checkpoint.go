@@ -416,7 +416,7 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// the first minor with it (C13 0.7 §1.2).
 	schema := Identifier
 	switch {
-	case false && w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
+	case w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
 		schema = Identifier07
 	case w.Rule == RuleDNP3DecodeStopped || contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
 		schema = Identifier06
