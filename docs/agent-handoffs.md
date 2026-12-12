@@ -4469,3 +4469,27 @@ C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 ap
 - Explicit exclusions: any other section; code; workflows; pins.
 - Uncertainty or safety risks: a floor or order stated wrong makes a rollback refuse records or lose them.
 - Scratch files: `d7-c1306-*`
+
+### P4-D7-C1307 (D7; records-auditor first, then D3 and D6 review): C13 0.7 and C2 0.11 in the release record
+- Objective and rationale: R8.7. #912 merged C2 0.11's collector half as `9f36bbf7`; #913 merged C13 0.7's contract half as `227c5c1f`. Each release must state its floor, order and reader node. P4-D7-C1306 named these rows as owed.
+- Owner and reviewers: D7. records-auditor reads first, then D3 and D6 review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7 on `main`;
+  - C13 0.7 §1.4 and §1.5, and C2 0.11 §7, on `main`;
+  - #912's and #913's bodies;
+  - D7's own review of #913 (7658661617), with its list of 14 branch commits;
+  - D4-150 items 3.8 to 3.10 on the records branch.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-07`:
+  - **§7.1:** the rows for C13 0.7 and C2 0.11. The §1.5 row says "held records included".
+  - **§7.2:**
+    - collectors first (C2 0.11);
+    - the reader node moves to `227c5c1f`, with its ancestor check;
+    - the checkpoint moves to `otsec.netcheckpoint/0.7`;
+    - the release rule from C13 0.7 §1.4 and C2 0.11 §7 applies to the node-detector merge when that merge lands.
+  - **§7.3:** the first-parent rule names every #912 and #913 branch commit that carries control content or a half-moved state. Each SHA and run is read from GitHub.
+- Acceptance tests: records-auditor's read, then D3's and D6's acceptance. D6 checks every SHA and run.
+- Explicit exclusions: any other section; code; workflows; pins.
+- Uncertainty or safety risks: a wrong order makes a rollback refuse records, or lose them.
+- Scratch files: `d7-c1307-*`
