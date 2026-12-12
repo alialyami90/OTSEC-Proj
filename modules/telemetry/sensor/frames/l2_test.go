@@ -168,7 +168,8 @@ func TestFirstSightDecodedList(t *testing.T) {
 // TestFirstSightKey: Z-23 and Z-24's stage half. 0x9100 ends the read; a
 // fifth 802.1Q tag is the key, with four tags read; HSR ends the read,
 // untagged, behind a tag, and twice; MPLS and PPPoE give their own types;
-// two STP BPDUs of different lengths from one MAC give one key, 0x0000.
+// two STP BPDUs of different lengths from one MAC give one key, 0x0000;
+// a type field of 0x05dc is a length, keyed 0x0000, and 0x05dd a type.
 func TestFirstSightKey(t *testing.T) {
 	q := func(vid uint16) []uint16 { return []uint16{0x8100, vid} }
 	cat := func(ts ...[]uint16) []uint16 {
@@ -190,6 +191,9 @@ func TestFirstSightKey(t *testing.T) {
 		{"two HSR tags", l2f(5, 0x0800, 0x892f, 0x1234, 0x892f, 0x1234), sight{0x892f, 0, [4]uint16{0xffff, 0xffff, 0xffff, 0xffff}}},
 		{"MPLS", l2f(6, 0x8847), sight{0x8847, 0, [4]uint16{0xffff, 0xffff, 0xffff, 0xffff}}},
 		{"PPPoE", l2f(7, 0x8864), sight{0x8864, 0, [4]uint16{0xffff, 0xffff, 0xffff, 0xffff}}},
+		// The length bound, both sides (Z-24).
+		{"a length of 0x05dc", l2f(8, 0x05dc), sight{0, 0, [4]uint16{0xffff, 0xffff, 0xffff, 0xffff}}},
+		{"a type of 0x05dd", l2f(9, 0x05dd), sight{0x05dd, 0, [4]uint16{0xffff, 0xffff, 0xffff, 0xffff}}},
 	} {
 		got, _ := sights(t, c.f)
 		if len(got) != 1 || got[0] != c.want {

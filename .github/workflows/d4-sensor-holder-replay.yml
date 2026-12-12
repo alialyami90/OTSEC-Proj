@@ -242,7 +242,7 @@ jobs:
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
           sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$RUNNER_TEMP/otsec-sensor-frames" \
             OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
+            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2|TestRigFirstSightFlood)$'
       - name: Controls, the frame stage's mutants that its unit tests must kill (S3a)
         run: |
           set -eu
@@ -354,6 +354,10 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
           expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
+          # The flood leg (P4-4-SB-S4 part 1): a stage with no first-sight
+          # budget fills pipe 3 under the flood and stalls the engine.
+          mutant modules/telemetry/sensor/frames/l2.go frames-no-budget 's/if t\.used >= FirstSightBudget \{/if false {/'
+          expect_fail "$RUNNER_TEMP/frames-no-budget" TestRigFirstSightFlood "the stage stalled"
       - name: The overlap records over GT-PCAP's HR-24 cases, and leg F (S3b)
         run: |
           set -eu
@@ -463,6 +467,7 @@ jobs:
           X-16 payload from the frame's length	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[ihl:])/
           X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tc.h.Write(bytes.ReplaceAll(c.ring[i:i+n], []byte{0xff, 0xfe, 0x01}, nil))/
           X-18 the credential left in the hash	content.go	s/(\t+)c\.hashed, c\.slot = c\.scan\+2, slotNone/$1c.write(c.lineAt, c.scan+2)\n$1c.hashed, c.slot = c.scan+2, slotNone/
+          X-18 an overlap count that reads payload	overlap.go	s/(\t\te\.count = min\(e\.count\+uint64\(ov\), pipe3\.MaxCount\)\n)/\t\tif e.c.conflicts == 0 {\n\t\t\tov = 0\n\t\t}\n$1/
           X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot = false, slotCmd/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
           X-19 a slot over any line through LF	content.go	s/if b < 0x20 \|\| b > 0x7E \{/if false {/
           X-20 an unfilled slot read as open	content.go	s/case c\.hashed < c\.top:/case c.hashed < c.top || c.armed:/
@@ -478,6 +483,11 @@ jobs:
           Z-23 HSR read as a tag	l2.go	s/if \(et != 0x8100 && et != 0x88a8\) \|\| tags == maxTags \{/if (et != 0x8100 \&\& et != 0x88a8 \&\& et != 0x892f) || tags == maxTags {/
           Z-23 the two-tag read	l2.go	s/\|\| tags == maxTags \{/|| tags == 2 {/
           Z-24 raw keying	l2.go	s/\t\tet = 0 \/\/ cover: a length, keyed 0x0000\n//
+          Z-24 the length bound <= for <	l2.go	s/if et <= 0x05dc \{/if et < 0x05dc {/
+          Z-24 the length bound at 0x05dd	l2.go	s/if et <= 0x05dc \{/if et <= 0x05dd {/
+          CH-71 the budget >= for >	l2.go	s/if t\.used >= FirstSightBudget \{/if t.used > FirstSightBudget {/
+          Z-19 the table bound >= for >	l2.go	s/if len\(t\.keys\) >= t\.max \{/if len(t.keys) > t.max {/
+          X-14 the hold bound >= for >	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case p > c.hashed+ContentHoldBytes:/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -490,6 +500,45 @@ jobs:
           grep -F "written before M" "$RUNNER_TEMP/legf.log" || { cat "$RUNNER_TEMP/legf.log"; echo "control L before M: failed without the order"; exit 1; }
           echo "control L before M: fails as it must"
           git checkout -- "$d/overlap.go"
+      - name: Controls, pipe 3's strict decoder on the first-sight kinds (Z-22)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe3
+          tests='^(TestRefusals|TestStream)$'
+          go test ./$p -run "$tests" -count=1
+          # Each mutant removes one of the decoder's checks on KindL2 or
+          # KindL2Counts (C13 0.6 section 3.6, Z-22); the tests must then fail.
+          while IFS='	' read -r name expr; do
+            perl -0pi -e "$expr" "$p/pipe3.go"
+            if git diff --quiet -- "$p/pipe3.go"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$p -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$p/pipe3.go"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$p/pipe3.go"
+          done <<'MUTANTS'
+          Z-22 l2 reserved words unchecked	s/used = l2Words/used = Words/
+          Z-22 l2 counts reserved words unchecked	s/used = l2CountWords/used = Words/
+          Z-22 l2 flags unchecked	s/case r\.Flags != 0, w\[LTimeNS\] == 0,/case w[LTimeNS] == 0,/
+          Z-22 l2 time 0 unchecked	s/, w\[LTimeNS\] == 0, /, /
+          Z-22 l2 tag count unchecked	s/, tags > 4,\n/,\n/
+          Z-22 l2 LAN unchecked	s/\t\t\tw\[LLAN\] > 2, /\t\t\t/
+          Z-22 l2 captured_len above wire_len	s/lens&0xffffffff > lens>>32, //
+          Z-22 l2 captured_len above 2,048	s/, lens&0xffffffff > MaxCapturedLen,/,/
+          Z-22 l2 key 0x0800	s/\t\t\tet == 0x0800, /\t\t\t/
+          Z-22 l2 key 0x86dd	s/et == 0x86dd, //
+          Z-22 l2 key a length	s/, et >= 0x0001 && et <= 0x05dc:/:/
+          Z-22 l2 VID below the tag count	s/\(i < tags && v > 0x0fff\) \|\| //
+          Z-22 l2 VID field at or above the tag count	s/ \|\| \(i >= tags && v != 0xffff\)//
+          Z-22 l2 counts slot	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Flags != 0 {$1/
+          Z-22 l2 counts flags	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Slot != 0 {$1/
+          Z-22 l2 counts fall	s/\tcase KindL2Counts:\n\t\tprev = s\.counts\n//
+          Z-22 l2 tag count > 4 for >= 4	s/tags > 4,/tags >= 4,/
+          Z-22 l2 LAN > 2 for >= 2	s/w\[LLAN\] > 2,/w[LLAN] >= 2,/
+          Z-22 l2 captured_len > 2,048 for >=	s/lens&0xffffffff > MaxCapturedLen,/lens\&0xffffffff >= MaxCapturedLen,/
+          Z-22 l2 length bound <= 0x05dc for <	s/et <= 0x05dc:/et < 0x05dc:/
+          Z-22 l2 length bound >= 0x0001 for >	s/et >= 0x0001 /et > 0x0001 /
+          MUTANTS
       - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a), and the overlap path (S3b)
         run: |
           set -eu

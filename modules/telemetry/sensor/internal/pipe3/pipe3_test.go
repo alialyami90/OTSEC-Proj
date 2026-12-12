@@ -176,8 +176,9 @@ func recordRefusals() []refusal {
 		{"l2 flags", set(l2, 2, 1), ErrField},
 		{"l2 time 0", setWord(l2, LTimeNS, 0), ErrField},
 		{"l2 time 2^63", setWord(l2, LTimeNS, 1<<63), ErrField},
-		{"l2 five tags", setWord(l2, LTagsDst, 5<<48|0x010ccd010001), ErrField},
-		{"l2 word 3 bit 51", setWord(l2, LTagsDst, 1<<51|1<<48|0x010ccd010001), ErrField},
+		// Every VID field at most 0x0fff, so that only the tag count refuses.
+		{"l2 five tags", setWord(setWord(l2, LTagsDst, 5<<48|0x010ccd010001), LVIDs, 1<<48|2<<32|3<<16|4), ErrField},
+		{"l2 word 3 bit 51", setWord(setWord(l2, LTagsDst, 1<<51|1<<48|0x010ccd010001), LVIDs, 1<<48|2<<32|3<<16|4), ErrField},
 		{"l2 a VID above 0x0fff below the tag count", setWord(l2, LVIDs, 0x1000<<48|0xffff<<32|0xffff<<16|0xffff), ErrField},
 		{"l2 a field above the tag count not 0xffff", setWord(l2, LVIDs, 0x0064<<48|0x0065<<32|0xffff<<16|0xffff), ErrField},
 		{"l2 LAN 3", setWord(l2, LLAN, 3), ErrField},
