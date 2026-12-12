@@ -72,6 +72,14 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 	hello.Schema = netobs.Identifier05
 	send(hello)
 	ack("0")
+	_ = a.SetReadDeadline(time.Time{})
+	go func() { // the pipe is unbuffered: read whatever the link writes next
+		for {
+			if _, err := netobs.ReadFrame(a); err != nil {
+				return
+			}
+		}
+	}()
 	z := func() *uint64 { return new(uint64(0)) }
 	h := handBeat(1, 100)
 	h.Schema = netobs.Identifier05
