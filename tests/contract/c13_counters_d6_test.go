@@ -14,8 +14,12 @@ package contract
 // (CH-63), and C4 0.7 accepts it as diff.prp_unchecked
 // (docs/phase4/D4-c13-0.5-proposal.md §2.3, C4-0.7-1; brief
 // P4-4-C13-05-CODE): netobs.Counters' JSON names end with it, and
-// event.SensorCounters07 is it alone. Ground truth: GT-HAND, from the
-// contract text. Evidence class: desk.
+// event.SensorCounters07 is it alone. C13 0.6 adds one counter,
+// first_sights_deferred (CH-71), and C4 0.8 accepts it as
+// diff.first_sights_deferred (docs/phase4/D4-c13-0.6-proposal.md §4 and
+// §5, C4-0.8-1; brief P4-4-C13-06-CODE): netobs.Counters' JSON names end
+// with it, and event.SensorCounters08 is it alone. Ground truth: GT-HAND,
+// from the contract text. Evidence class: desk.
 
 import (
 	"reflect"
@@ -36,6 +40,8 @@ var c13Counters02 = []string{"drops_holder", "frames_overlong", "frames_outgoing
 
 var c13Counters05 = []string{"prp_unchecked"}
 
+var c13Counters06 = []string{"first_sights_deferred"}
+
 func TestSensorCountersByValue(t *testing.T) {
 	if !slices.Equal(event.SensorCounters, c13Counters) {
 		t.Errorf("event.SensorCounters %v, C13 §6 lists %v", event.SensorCounters, c13Counters)
@@ -46,13 +52,16 @@ func TestSensorCountersByValue(t *testing.T) {
 	if !slices.Equal(event.SensorCounters07, c13Counters05) {
 		t.Errorf("event.SensorCounters07 %v, C4 0.7 (C4-0.7-1) lists %v", event.SensorCounters07, c13Counters05)
 	}
+	if !slices.Equal(event.SensorCounters08, c13Counters06) {
+		t.Errorf("event.SensorCounters08 %v, C4 0.8 (C4-0.8-1) lists %v", event.SensorCounters08, c13Counters06)
+	}
 	var tags []string
 	ty := reflect.TypeOf(netobs.Counters{})
 	for i := range ty.NumField() {
 		name, _, _ := strings.Cut(ty.Field(i).Tag.Get("json"), ",")
 		tags = append(tags, name)
 	}
-	if want := slices.Concat(c13Counters, c13Counters02, c13Counters05); !slices.Equal(tags, want) {
-		t.Errorf("netobs.Counters' JSON names %v, C13 §6, C13 0.2 and C13 0.5 list %v", tags, want)
+	if want := slices.Concat(c13Counters, c13Counters02, c13Counters05, c13Counters06); !slices.Equal(tags, want) {
+		t.Errorf("netobs.Counters' JSON names %v, C13 §6, C13 0.2, C13 0.5 and C13 0.6 list %v", tags, want)
 	}
 }

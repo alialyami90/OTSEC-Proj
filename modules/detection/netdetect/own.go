@@ -435,9 +435,11 @@ func (d *Detector) NotYetSeen() []Endpoint {
 func (d *Detector) EndpointsNotTracked() int { return d.own.untracked }
 
 // track keeps the own-session state o changes: the degraded intervals, the
-// endpoint record, and the sessions o's tie marks seen.
+// endpoint record, and the sessions o's tie marks seen. A coverage whose
+// degraded list holds only first-sights-deferred opens no degraded
+// interval: it concerns layer-2 first sights, not IP coverage (C13 0.6 §4).
 func (d *Detector) track(o *netobs.Observation) {
-	if len(o.Coverage.Degraded) > 0 {
+	if netobs.DegradesIP(o.Coverage.Degraded) {
 		at := o.LastUTC
 		if d.degradedOpen {
 			v := &d.degraded[len(d.degraded)-1]
@@ -455,7 +457,7 @@ func (d *Detector) track(o *netobs.Observation) {
 			}
 		}
 	}
-	d.degradedOpen = len(o.Coverage.Degraded) > 0
+	d.degradedOpen = netobs.DegradesIP(o.Coverage.Degraded)
 	d.addLost(o.Node.Lost)
 	ps := o.Node.PlatformSession
 	if ps == nil && !d.degradedOpen && o.IP != nil {

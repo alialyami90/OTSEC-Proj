@@ -23,6 +23,36 @@ import (
 // records, desk only: no sensor produced them. Control: tickSensor
 // without the copy, which leaves the field empty.
 func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
+	z := func() *uint64 { return new(uint64(0)) }
+	h := handBeat(1, 100)
+	h.FrameStage = &netobs.FrameStage{OverlapTableFull: z()}
+	h.Agent.OverlapJoinRefused, h.Agent.OverlapUnjoined, h.Agent.DNP3ResyncOverflow = z(), z(), z()
+	h.Counters.PRPTableFull, h.Counters.PRPTagDiffers, h.Counters.PRPUnchecked = new(uint64(3)), new(uint64(4)), new(uint64(5))
+	snap, failed := sensorStatusAfter(t, netobs.Identifier05, h)
+	s := snap.Sensor
+	got := s.FlowCountsUnreliable
+	want := []string{"prp_table_full 3:", "prp_tag_differs 4:", "prp_unchecked 5:"}
+	if len(got) != len(want) {
+		for _, a := range snap.Alarms {
+			if a.Code == AlarmSensorFailed {
+				t.Logf("%s: %s", a.Code, a.Detail)
+			}
+		}
+		t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q; status's run %q, heartbeat %+v; sensor failed %v", got, want, s.RunID, s.Heartbeat, failed)
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(got[i], w) {
+			t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q", got, want)
+		}
+	}
+}
+
+// sensorStatusAfter starts a node, gives its intake a 0.2 link, made as
+// the node will make it, that has taken a hello stamped schema and the
+// heartbeat h over a pipe, and runs tickSensor: what status then shows,
+// and whether the sensor's part failed.
+func sensorStatusAfter(t *testing.T, schema string, h *netobs.Heartbeat) (StatusFile, bool) {
+	t.Helper()
 	g := newRetentionRig(t)
 	r, st := g.start()
 	defer r.Close()
@@ -69,7 +99,7 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 		}
 	}
 	hello := handHello(2, 5, handRun5, 1, 20, true)
-	hello.Schema = netobs.Identifier05
+	hello.Schema = schema
 	send(hello)
 	ack("0")
 	_ = a.SetReadDeadline(time.Time{})
@@ -80,12 +110,7 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 			}
 		}
 	}()
-	z := func() *uint64 { return new(uint64(0)) }
-	h := handBeat(1, 100)
-	h.Schema = netobs.Identifier05
-	h.FrameStage = &netobs.FrameStage{OverlapTableFull: z()}
-	h.Agent.OverlapJoinRefused, h.Agent.OverlapUnjoined, h.Agent.DNP3ResyncOverflow = z(), z(), z()
-	h.Counters.PRPTableFull, h.Counters.PRPTagDiffers, h.Counters.PRPUnchecked = new(uint64(3)), new(uint64(4)), new(uint64(5))
+	h.Schema = schema
 	g.advance(time.Second) // the position is saved a second apart (CH-17)
 	send(h)
 	// What tickSensor reads: the link has taken the heartbeat.
@@ -103,20 +128,28 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 	r.sensor.Store(in)
 	sensorStep(t, r) // a step already asked for may have begun before the swap
 	sensorStep(t, r)
-	s := st.Snapshot("x").Sensor
-	got := s.FlowCountsUnreliable
-	want := []string{"prp_table_full 3:", "prp_tag_differs 4:", "prp_unchecked 5:"}
-	if len(got) != len(want) {
-		for _, a := range st.Snapshot("x").Alarms {
-			if a.Code == AlarmSensorFailed {
-				t.Logf("%s: %s", a.Code, a.Detail)
-			}
-		}
-		t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q; status's run %q, heartbeat %+v; sensor failed %v", got, want, s.RunID, s.Heartbeat, r.sensorFailed.Load())
-	}
-	for i, w := range want {
-		if !strings.HasPrefix(got[i], w) {
-			t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q", got, want)
-		}
+	return st.Snapshot("x"), r.sensorFailed.Load()
+}
+
+// C13 0.6's two first-sight status lines through the node
+// (docs/phase4/D4-c13-0.6-proposal.md sections 3.5 and 4; D5's N3 and N6
+// on #907): tickSensor copies sensorlink.FirstSightLines of the latest
+// heartbeat taken in the sensor run into SensorStatus.FirstSightsDeferred
+// and FirstSightEvictions, each a line of its own and neither one of
+// flow_counts_unreliable's. The same 0.2 link as above, over a 0.6 hello
+// and heartbeat. Constructed records, desk only: no sensor produced them.
+// Control: tickSensor without the copy, which leaves both fields empty.
+func TestSensorStatusFirstSightLines(t *testing.T) {
+	z := func() *uint64 { return new(uint64(0)) }
+	h := handBeat(1, 100)
+	h.FrameStage = &netobs.FrameStage{OverlapTableFull: z()}
+	h.Agent.OverlapJoinRefused, h.Agent.OverlapUnjoined, h.Agent.DNP3ResyncOverflow = z(), z(), z()
+	h.Counters.PRPTableFull, h.Counters.PRPTagDiffers, h.Counters.PRPUnchecked = z(), z(), z()
+	h.Counters.FirstSightsDeferred, h.Agent.FirstSightEvictions = new(uint64(7)), new(uint64(9))
+	snap, failed := sensorStatusAfter(t, netobs.Identifier06, h)
+	s := snap.Sensor
+	if s == nil || !strings.HasPrefix(s.FirstSightsDeferred, "first_sights_deferred 7:") ||
+		!strings.HasPrefix(s.FirstSightEvictions, "first_sight_evictions 9:") || len(s.FlowCountsUnreliable) != 0 {
+		t.Fatalf("status's sensor %+v; sensor failed %v", s, failed)
 	}
 }

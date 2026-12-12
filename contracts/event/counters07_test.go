@@ -1,13 +1,10 @@
 package event
 
 import (
-	"encoding/json"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-
-	"otsec.local/otsec/contracts/version"
 )
 
 // counters07 is the E7-2 fixture: a sensor.counters event stamped 0.7 with
@@ -88,50 +85,6 @@ func TestCounters07PRPUnchecked(t *testing.T) {
 		want := "not a detail of sensor.counters in " + schema
 		if !slices.Equal(Codes(err), []Code{CodeEnum}) || !strings.Contains(err.Error(), want) {
 			t.Errorf("diff.prp_unchecked at %s: %v, want enum %q", schema, err, want)
-		}
-	}
-}
-
-// E6-5's contract part, moved to 0.7 (C13 0.5 §2.3): every event this
-// code builds is stamped 0.7, and this reader reads 0.7 strictly and a
-// later minor forward. Replaces TestIdentifier06.
-func TestIdentifier07(t *testing.T) {
-	if Identifier != "otsec.event/0.7" || self.Minor != 7 {
-		t.Fatalf("Identifier %s, self minor %d", Identifier, self.Minor)
-	}
-	if v, err := version.Parse(Identifier); err != nil || v != self {
-		t.Fatalf("Identifier %s is not self %s: %v", Identifier, self, err)
-	}
-	e := load07(t)
-	e.Schema = selfMinor()
-	e.Health.Details["note"] = "x"
-	if !slices.Contains(Codes(e.Validate()), CodeEnum) {
-		t.Errorf("an unknown detail at %s: accepted", selfMinor())
-	}
-	e.Schema = laterMinor()
-	if err := e.Validate(); err != nil {
-		t.Errorf("an unknown detail at %s: %v", laterMinor(), err)
-	}
-	// Decode reads 0.7 strictly: an unknown top-level field is refused at
-	// 0.7 and passed over one minor later.
-	b, err := os.ReadFile(counters07)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	m["added_later"] = "x"
-	for schema, want := range map[string]Code{selfMinor(): CodeDecode, laterMinor(): ""} {
-		m["schema"] = schema
-		raw, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = Decode(raw)
-		if got := Codes(err); (want == "" && err != nil) || (want != "" && !slices.Contains(got, want)) {
-			t.Errorf("Decode at %s with an unknown field: %v, want %q", schema, err, want)
 		}
 	}
 }

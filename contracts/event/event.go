@@ -12,7 +12,7 @@ import (
 )
 
 // Identifier is the contract identifier carried in every event's schema field.
-const Identifier = "otsec.event/0.7"
+const Identifier = "otsec.event/0.8"
 
 // NodeID names a platform node: a lowercase DNS label, defined in
 // contracts/node (A1 decision D1-1) so that C1 and C4 share one definition.
@@ -491,6 +491,12 @@ var SensorCounters04 = []string{"drops_holder", "frames_overlong", "frames_outgo
 // prp_unchecked, frames the PRP discard passed unjudged (C4-0.7-1). An
 // event stamped 0.6 or below refuses it. It is not a capture loss.
 var SensorCounters07 = []string{"prp_unchecked"}
+
+// SensorCounters08 are the counters 0.8 adds to sensor.counters: C13 0.6's
+// first_sights_deferred, the layer-2 first sights the frame stage did not
+// write because its budget for the interval was spent (C4-0.8-1). An event
+// stamped 0.7 or below refuses it. It is not a capture loss.
+var SensorCounters08 = []string{"first_sights_deferred"}
 
 // CaptureLossCounters are the counters whose rise is a capture loss, in the
 // order the capture_loss detail lists them (C4-0.4-2).
