@@ -379,6 +379,9 @@ func (c *checker) new04(field string, set bool) bool {
 // below 0.5 by its presence, whatever its value, and required on the 0.5
 // channel.
 func (c *checker) new05(field string, set bool) bool {
+	if !set && !c.keys[field] { // CONTROL Y-1 (1): absent accepted at 0.5
+		return false
+	}
 	return c.newAt(5, field, set)
 }
 

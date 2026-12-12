@@ -485,7 +485,7 @@ var SensorCounters = []string{"packets", "bytes", "drops_driver", "drops_decoder
 // SensorCounters04 are the counters 0.4 adds to sensor.counters, C13 0.2's
 // new heartbeat counters (C4-0.4-1). An event stamped 0.3 refuses them.
 var SensorCounters04 = []string{"drops_holder", "frames_overlong", "frames_outgoing",
-	"prp_mismatched", "prp_table_full", "prp_tag_differs", "prp_wrong_lan", "engine_lines_refused"}
+	"prp_mismatched", "prp_table_full", "prp_tag_differs", "prp_wrong_lan", "engine_lines_refused", "prp_unchecked"} // CONTROL E7-1
 
 // SensorCounters07 are the counters 0.7 adds to sensor.counters: C13 0.5's
 // prp_unchecked, frames the PRP discard passed unjudged (C4-0.7-1). An

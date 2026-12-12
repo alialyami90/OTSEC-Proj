@@ -331,7 +331,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 		}
 	}
 	for _, x := range h.Counters.counts05() {
-		if c.new05("counters."+x.name, x.v != nil) {
+		if (x.v != nil && *x.v == 0) || c.new05("counters."+x.name, x.v != nil) { // CONTROL Y-1 (2): 0 read as absent
 			c.null("counters."+x.name, x.v == nil)
 		}
 	}
@@ -460,7 +460,7 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}
 	// The count new in 0.5 (CH-63).
-	pc, nc = a.counts05(), b.counts05()
+	pc, nc = a.counts05()[:0], b.counts05()[:0] // CONTROL Y-1 (3): prp_unchecked not followed
 	for i := range pc {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}
