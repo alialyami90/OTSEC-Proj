@@ -38,7 +38,7 @@ func (a logAgent) Write(b []byte) error {
 // item is one write, read back: a frame to the engine (with its time in
 // microseconds, as written), a counters record, or an overlap record.
 type item struct {
-	kind string // "frame", "stage", "interface", "overlap", "header", "start"
+	kind string // "frame", "stage", "interface", "overlap", "l2", "l2counts", "header", "start"
 	us   int64  // a frame's time
 	data []byte // a frame's octets
 	rec  pipe3.Record
@@ -77,7 +77,8 @@ func (l *wlog) items(t *testing.T) []item {
 			if r.Kind == pipe3.KindOverlap && r.Flags&pipe3.FlagPasswordLines != 0 {
 				t.Fatalf("an overlap record claims password_lines %d: part (1) places no slot", r.W[pipe3.OPasswordLines])
 			}
-			k := map[pipe3.Kind]string{pipe3.KindStage: "stage", pipe3.KindInterface: "interface", pipe3.KindOverlap: "overlap"}[r.Kind]
+			k := map[pipe3.Kind]string{pipe3.KindStage: "stage", pipe3.KindInterface: "interface", pipe3.KindOverlap: "overlap",
+				pipe3.KindL2: "l2", pipe3.KindL2Counts: "l2counts"}[r.Kind]
 			out = append(out, item{kind: k, rec: r})
 		}
 	}

@@ -1,0 +1,381 @@
+package frames
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"hash"
+)
+
+// The content path's sensor bounds (C13 0.7, CH-73 section 3.3): the
+// octets kept below the contiguous end for comparison, and the octets held
+// unhashed. Both are allocated on an entry's first payload toward the
+// device, never on a half-open entry.
+const (
+	ContentWindowBytes = 2048
+	ContentHoldBytes   = 2048
+)
+
+// ringLen is one entry's buffer: the window below the contiguous end and
+// the hold above the hashed end. Positions in use always lie in
+// [ce - ContentWindowBytes, hashed + ContentHoldBytes), which spans at most
+// ringLen, so no two share a slot.
+const ringLen = ContentWindowBytes + ContentHoldBytes
+
+// tcpURG is the TCP urgent flag (CH-73 section 3.4 item 2).
+const tcpURG = 0x20
+
+// passwordPrompt is 0.1 section 3.2's Telnet password prompt, the SEL ASCII
+// port's (S22 p. 7.33), read as C2's rule reads it (modules/ied/sel751,
+// promptOf): NUL, XON and XOFF ignored, trailing spaces ignored, and the
+// prompt first in the stream or right after CR, LF, STX or ETX.
+var passwordPrompt = []byte("Password: ?")
+
+// content is one tracked entry's content path (C13 0.7, CH-72 to CH-74): the
+// SHA-256 of the to-device stream from its first payload octet, each octet
+// from its first copy, with each placed Telnet client credential slot left
+// out; the comparison of every two copies of an octet; and the sticky
+// incomplete causes. Positions are sequence numbers unwrapped as CH-53
+// unwraps them. It reads payload on a path of its own: the overlap count
+// never calls it (CH-73 section 3.1).
+type content struct {
+	h          hash.Hash
+	base       int64 // the stream's first octet: the completing ACK's sequence number
+	ce         int64 // the contiguous end: every octet below it has been seen
+	hashed     int64 // every octet below it is hashed or lies in a placed slot
+	top        int64 // the highest end of any octet toward the device
+	ring       []byte
+	have       []byte // a bit per ring slot: an octet at or above ce is held there
+	conflicts  uint64
+	incomplete bool
+	finSet     bool
+	fin        int64 // the end of the node's FIN segment: its sequence number
+
+	// The slot (CH-74). armed: a password prompt was read and no line has
+	// filled the slot since; the slot's line starts at or above armAt.
+	armed    bool
+	armAt    int64
+	slot     uint8 // slotNone, slotCmd (Telnet commands before the line) or slotLine
+	lineAt   int64 // the slot line's first octet
+	scan     int64 // the next octet of the slot line to read
+	devNext  uint32
+	devN     uint64 // data octets read from the device
+	tst      uint8  // the device stream's Telnet state
+	tail     []byte // the device's last data octets, NUL, XON and XOFF left out
+}
+
+const (
+	slotNone = iota
+	slotCmd
+	slotLine
+)
+
+// newContent starts an entry's content path when the entry becomes
+// tracked: seq is the completing ACK's sequence number, devSeq the device's
+// first data sequence number (its ISN + 1).
+func newContent(seq int64, devSeq uint32) *content {
+	return &content{h: sha256.New(), base: seq, ce: seq, hashed: seq, top: seq, devNext: devSeq}
+}
+
+// release zeroes the window and the hold, which may hold slot octets, when
+// the entry is freed or replaced (CH-73 section 3.2).
+func (c *content) release() {
+	if c == nil {
+		return
+	}
+	clear(c.ring)
+	clear(c.have)
+	c.ring, c.have = nil, nil
+}
+
+// segment takes a whole TCP segment on the tracked entry, before CH-53's
+// count moves hi, the highest end toward the device.
+func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
+	if !toDev {
+		if s.flags&tcpACK != 0 {
+			c.ackOf(hi + int64(int32(s.ack-uint32(hi))))
+		}
+		if !syn && s.plen > 0 {
+			c.fromDevice(s.seq, s.pay)
+		}
+		return
+	}
+	if s.flags&tcpURG != 0 {
+		c.incomplete = true // CH-73 section 3.4 item 2
+	}
+	seq := s.seq
+	if syn {
+		seq++
+		if s.plen > 0 {
+			c.incomplete = true // item 3: payload on a SYN on a tracked entry
+		}
+	}
+	st := hi + int64(int32(seq-uint32(hi)))
+	if s.plen > 0 {
+		c.data(st, s.pay)
+	}
+	if s.flags&tcpFIN != 0 {
+		c.finSet, c.fin = true, st+int64(s.plen)
+	}
+}
+
+// ackOf is the ACK-ahead rule (CH-73 section 3.5): an acknowledgement above
+// the contiguous end, the node's FIN counting one once it lies at that end.
+func (c *content) ackOf(a int64) {
+	end := c.ce
+	if c.finSet && c.fin == c.ce {
+		end++
+	}
+	if a > end {
+		c.incomplete = true
+	}
+}
+
+// data takes the payload octets toward the device at st.
+func (c *content) data(st int64, pay []byte) {
+	if c.ring == nil {
+		c.ring, c.have = make([]byte, ringLen), make([]byte, ringLen/8)
+	}
+	for i, b := range pay {
+		p := st + int64(i)
+		c.top = max(c.top, p+1)
+		switch {
+		case p < c.base || p < c.ce-ContentWindowBytes:
+			c.incomplete = true // item 6: a copy that cannot be compared
+		case p < c.ce || c.held(p):
+			if c.ring[p%ringLen] != b {
+				c.conflicts = min(c.conflicts+1, maxConflicts) // the held copy kept, the arriving one never hashed
+			}
+		case p >= c.hashed+ContentHoldBytes:
+			c.incomplete = true // item 5: the hold overflows
+		default:
+			c.ring[p%ringLen] = b
+			c.have[p%ringLen/8] |= 1 << (p % 8)
+		}
+	}
+	for c.held(c.ce) {
+		c.have[c.ce%ringLen/8] &^= 1 << (c.ce % 8)
+		c.ce++
+	}
+	c.hash()
+}
+
+const maxConflicts = 1<<63 - 1
+
+func (c *content) held(p int64) bool {
+	return p >= c.ce && p < c.ce+ContentHoldBytes && c.have[p%ringLen/8]&(1<<(p%8)) != 0
+}
+
+// hash moves the hashed end up to the contiguous end, through the slot's
+// rules (CH-74). Once the content is incomplete, hashing stops and the
+// hashed end follows the contiguous end, so comparison goes on.
+func (c *content) hash() {
+	for c.hashed < c.ce {
+		if c.incomplete {
+			c.hashed = c.ce
+			return
+		}
+		p := c.hashed
+		switch c.slot {
+		case slotNone:
+			if c.armed && p >= c.armAt {
+				c.armed, c.slot = false, slotCmd
+				continue
+			}
+			end := c.ce
+			if c.armed {
+				end = min(end, c.armAt)
+			}
+			c.write(p, end)
+			c.hashed = end
+		case slotCmd:
+			// (ii): a Telnet command before the first data octet is outside
+			// the slot, and hashed.
+			if c.ring[p%ringLen] != 0xFF {
+				c.slot, c.lineAt, c.scan = slotLine, p, p
+				continue
+			}
+			n := c.command(p)
+			if n == 0 {
+				return // the command is not whole yet: held
+			}
+			if n < 0 {
+				c.incomplete = true // IAC IAC: a data octet 0xFF in the line, (iii)
+				continue
+			}
+			c.write(p, p+int64(n))
+			c.hashed = p + int64(n)
+		case slotLine:
+			for ; c.scan < c.ce; c.scan++ {
+				b := c.ring[c.scan%ringLen]
+				if b == '\r' && c.scan > c.lineAt {
+					if c.scan+1 >= c.ce {
+						return // the line end not whole yet
+					}
+					if c.ring[(c.scan+1)%ringLen] != '\n' {
+						c.incomplete = true // (iii): CR not followed by LF
+						break
+					}
+					c.hashed, c.slot = c.scan+2, slotNone // (i): the slot, through CR LF, left out
+					break
+				}
+				if b < 0x20 || b > 0x7E {
+					c.incomplete = true // (iii): an octet that is not printable ASCII
+					break
+				}
+			}
+			if c.slot == slotLine && !c.incomplete {
+				return // the line not ended: held unhashed
+			}
+		}
+	}
+}
+
+// command is the length of the Telnet command at p, 0 when it is not yet
+// whole, and -1 for IAC IAC, which is a data octet.
+func (c *content) command(p int64) int {
+	at := func(i int64) (byte, bool) {
+		if p+i >= c.ce {
+			return 0, false
+		}
+		return c.ring[(p+i)%ringLen], true
+	}
+	b, ok := at(1)
+	switch {
+	case !ok:
+		return 0
+	case b == 0xFF:
+		return -1
+	case b >= 0xFB && b <= 0xFE: // WILL, WONT, DO, DONT and an option
+		if _, ok := at(2); !ok {
+			return 0
+		}
+		return 3
+	case b == 0xFA: // SB, to IAC SE
+		for i := int64(2); p+i+1 < c.ce; i++ {
+			if x, _ := at(i); x == 0xFF {
+				if y, _ := at(i + 1); y == 0xF0 {
+					return int(i + 2)
+				}
+				i++
+			}
+		}
+		return 0
+	}
+	return 2
+}
+
+// write hashes the octets [from, to), which lie in the ring.
+func (c *content) write(from, to int64) {
+	for from < to {
+		i := from % ringLen
+		n := min(to-from, ringLen-i)
+		c.h.Write(c.ring[i : i+n])
+		from += n
+	}
+}
+
+// fromDevice reads the device's data in sequence order for the password
+// prompt (CH-74). A gap in it means a prompt may be missed, so the slot
+// cannot be placed: the content is incomplete (0.1 section 3.2, "after a
+// lost segment"; CH-73 section 3.4 item 8).
+func (c *content) fromDevice(seq uint32, pay []byte) {
+	d := int64(int32(seq - c.devNext))
+	switch {
+	case d > 0:
+		c.incomplete = true
+		return
+	case d+int64(len(pay)) <= 0:
+		return // a copy already read
+	}
+	for _, b := range pay[-d:] {
+		c.devNext++
+		c.device(b)
+	}
+}
+
+// device takes one octet of the device's stream through a Telnet decoder.
+func (c *content) device(b byte) {
+	switch c.tst {
+	case 1: // after IAC
+		switch {
+		case b == 0xFF:
+			c.tst = 0
+			c.devData(b)
+		case b >= 0xFB && b <= 0xFE:
+			c.tst = 2
+		case b == 0xFA:
+			c.tst = 3
+		default:
+			c.tst = 0
+		}
+	case 2: // the option
+		c.tst = 0
+	case 3: // inside SB
+		if b == 0xFF {
+			c.tst = 4
+		}
+	case 4:
+		c.tst = 3
+		if b == 0xF0 {
+			c.tst = 0
+		}
+	default:
+		if b == 0xFF {
+			c.tst = 1
+			return
+		}
+		c.devData(b)
+	}
+}
+
+// devData takes one data octet from the device: the prompt arms the slot at
+// the highest end toward the device; any other octet but a space disarms a
+// slot no line has begun to fill.
+func (c *content) devData(b byte) {
+	if b == 0x00 || b == 0x11 || b == 0x13 {
+		return
+	}
+	c.devN++
+	if len(c.tail) == 64 {
+		c.tail = append(c.tail[:0], c.tail[1:]...)
+	}
+	c.tail = append(c.tail, b)
+	t := bytes.TrimRight(c.tail, " ")
+	if bytes.HasSuffix(t, passwordPrompt) {
+		before := t[:len(t)-len(passwordPrompt)]
+		spaces := uint64(len(c.tail) - len(t))
+		if (len(before) == 0 && c.devN-spaces == uint64(len(passwordPrompt))) ||
+			(len(before) > 0 && bytes.IndexByte([]byte("\r\n\x02\x03"), before[len(before)-1]) >= 0) {
+			c.armed, c.armAt = true, c.top
+			return
+		}
+	}
+	if b != ' ' {
+		c.armed = false
+	}
+}
+
+// The values of to_device_content (CH-72).
+const (
+	contentComplete = iota
+	contentOpen
+	contentIncomplete
+)
+
+// state is the content's fields for a record: the running conflict count,
+// the content, and the digest of the stream so far when it is complete or
+// open. A record flagged incomplete makes the content incomplete for good
+// (CH-73 section 3.4 item 1).
+func (c *content) state(incomplete bool) (conflicts uint64, form uint8, digest [32]byte) {
+	if incomplete {
+		c.incomplete = true
+	}
+	switch {
+	case c.incomplete:
+		return c.conflicts, contentIncomplete, digest
+	case c.hashed < c.top:
+		form = contentOpen
+	}
+	c.h.Sum(digest[:0])
+	return c.conflicts, form, digest
+}

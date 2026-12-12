@@ -69,7 +69,9 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45, not 30: S4 part 1 adds the content path and the first sights
+    # to the frame stage's tests and fuzz targets (D4-149 item 8.1).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -437,7 +439,7 @@ jobs:
           Y-23 the wrap mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.wrapped = false, 0, false\n/
           Y-24 the key branch toward the device only	overlap.go	s/if k, _, ok := o\.key\(&s\); ok \{/if k, toDev, ok := o.key(\&s); ok \&\& toDev {/
           Y-24 the address branch toward the device only	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between/\t\tif s.addrs \&\& o.nodes[s.src.Unmap()] {\n\t\t\treturn o.between/
-          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(overlapRecord\{key: k, start: e\.synT, incomplete: true\}\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(o\.out\(e, overlapRecord\{key: k, start: e\.synT, incomplete: true\}\)\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
           Y-27 the flag at the completing ACK's time	overlap.go	s/overlapRecord\{key: k, start: e\.synT, incomplete: true\}/overlapRecord{key: k, start: e.frameT, incomplete: true}/
           Y-28 both from the first SYN	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(e.isn) + 1, hi: int64(e.isn) + 1}/
           Y-28 only the reference from the completing ACK	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(seq), hi: int64(e.isn) + 1}/

@@ -290,9 +290,10 @@ func readAgent(fifo string) *agentReader {
 				return
 			}
 			r.mu.Lock()
-			if rec.Kind == pipe3.KindStage {
+			switch rec.Kind {
+			case pipe3.KindStage:
 				r.stage = rec
-			} else {
+			case pipe3.KindInterface:
 				r.iface[rec.Slot] = rec
 			}
 			r.n++

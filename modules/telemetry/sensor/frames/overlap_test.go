@@ -167,9 +167,10 @@ func TestOverlapWriteOrder(t *testing.T) {
 			if it.kind != "overlap" {
 				continue
 			}
-			// The counters immediately before: the stage record, then the
-			// interface record, then this one.
-			if i < 2 || its[i-2].kind != "stage" || its[i-1].kind != "interface" {
+			// The counters immediately before: the stage record, the
+			// first-sight table's counts, then the interface record, then
+			// this one.
+			if i < 3 || its[i-3].kind != "stage" || its[i-2].kind != "l2counts" || its[i-1].kind != "interface" {
 				t.Errorf("%s: overlap record %d not immediately after a counters record", name, i)
 			}
 			if closer == nil {
