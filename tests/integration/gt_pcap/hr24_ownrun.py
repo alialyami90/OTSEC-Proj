@@ -534,9 +534,11 @@ def t_attempt(case, rng):
 def t_other_isn(case, rng):
     """A dial retried with another ISN on the same 5-tuple (D2's B3 on
     #881). The adapter's attempts run one after the other, each with its
-    own connect_timeout_ms (sel751 `connect`); this cell models a configured
-    1,500 to 4,500 ms with connect_retries 1, which C2 permits
-    (DefaultLimits has 10,000 and 0). The first attempt's SYN, and its
+    own connect_timeout_ms (sel751 `connect`); this cell's invocation sets
+    1,500 to 4,500 ms with connect_retries 1, which C2 permits and the
+    shipped collector does not set: cmd/otsec-collector sets no
+    PipelineConfig.Limits, so it dials with DefaultLimits, 10,000 ms and no
+    retry (D4-144 item 4.8; D2's N6 on #881). The first attempt's SYN, and its
     resends inside the attempt, go unanswered. At connect_timeout_ms the
     attempt is cancelled, and the second attempt's SYN, with another ISN on
     the same source port (the row's premise), is answered. It comes before

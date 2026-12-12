@@ -69,11 +69,16 @@ class Case:
         self.restarts, self.steps, self.mismatched, self.degraded = [], [], [], []
         self.endpoints, self.node_ips, self.sensor_notes = [RELAY_EP], [m.NODE[0]], {}
         self.summary_window = False
+        # Part 5b's condition (hr24_model.py rule 17): filler records stated at the agent, each group as the
+        # case document states it, and the agent's counts checked after a run's `end` is read.
+        self.agent_fillers, self.agent_groups, self.agent_checks = [], [], []
 
     def expect_flow(self, name, field, value):
         """A check on the model's derived `end` records of a flow (the sum of
-        `field` over them, or "absent" for a field on none of them), so that
-        a label never rests on arithmetic the model does not give."""
+        `field` over them, "absent" for a field on none of them, for the
+        field "ends" how many there are, and for "to_device_payload" the
+        payload from the node's addresses whichever end is `src`), so that a
+        label never rests on arithmetic the model does not give."""
         self.flow_checks.append((name, field, value))
 
     def check(self, what, got, want):
@@ -1044,7 +1049,9 @@ def assemble():
         cases.append((c, fn))
         k += 1
     import hr24_part3  # part 3's cases come after parts 1 and 2's, which keep their numbers
-    return [c for c, _ in cases] + hr24_part3.build(k)
+    import hr24_part5  # and part 5b's after parts 3 and 5a's
+    later = hr24_part3.build(k)
+    return [c for c, _ in cases] + later + hr24_part5.build(k + len(later))
 
 
 def name_of(conn, phase):
@@ -1093,19 +1100,25 @@ def case_doc(c):
         "prp_full_spans": c.prp_full, "link_down": c.link_down,
     }
     extra = {"restarts": c.restarts, "clock_steps": c.steps, "prp_mismatched_spans": c.mismatched,
-             "degraded_spans": c.degraded, "node_ips": c.node_ips if c.node_ips != [m.NODE[0]] else None}
+             "degraded_spans": c.degraded, "node_ips": c.node_ips if c.node_ips != [m.NODE[0]] else None,
+             "agent_fillers": c.agent_fillers}
     spec.update({k: v for k, v in extra.items() if v})
     frames = m.prp_double(sorted(c.frames, key=lambda f: f.ns))
     if c.steps:
         m.apply_steps(frames, c.steps)
-    stream, names, captured, _, spoofed = m.stream(frames, spec)
+    stream, names, captured, counts, spoofed = m.stream(frames, spec)
     c.spoofed |= spoofed
     runs = m.sensor_runs(spec)
     by_seq = {(e["frame"]["seq"] if e["frame"]["run_id"] == runs[0] else e["frame"]["run_id"] + "/" + e["frame"]["seq"]):
               e["frame"] for e in stream if e["frame"].get("type") == "observation"}
     for name, field, value in c.flow_checks:
         ends = [by_seq[q] for q in names.get(name + ".end", []) if q in by_seq]
-        if not ends:
+        if field == "ends":  # how many `end` records the flow has
+            got = len(ends)
+        elif field == "to_device_payload":  # the payload from the node's addresses, whichever end is src (CH-52)
+            got = sum(e["flow"]["orig_payload"] if e["ip"]["src"] in c.node_ips else e["flow"]["resp_payload"]
+                      for e in ends)
+        elif not ends:
             got = None
         elif value == "absent":  # the field is on no end record
             got = "absent" if all(field not in e["flow"] for e in ends) else "present"
@@ -1114,6 +1127,10 @@ def case_doc(c):
         else:
             got = sum(e["flow"].get(field, 0) for e in ends)
         c.check(f"{name}: {field} over its end records", got, value)
+    for name, refused, unjoined in c.agent_checks:  # rule 17: the agent's counts once each `end` of `name` is read
+        got = [x[1:] for x in counts["agent_ends"] if x[0].frames[0].who == name]
+        c.check(f"{name}: overlap_join_refused and overlap_unjoined after each of its ends", got,
+                [(refused, unjoined)] * len(got) if got else None)
     v6 = [a for a in c.node_ips if a != m.NODE[0]]
     doc = {
         "id": c.id, "title": c.title, "cell": c.cell, "protocol": c.protocol, "route": c.route,
@@ -1147,6 +1164,10 @@ def case_doc(c):
         "expected_none": not c.expected,
         "notes": c.notes,
     }
+    if c.agent_groups:  # rule 17: the stated filler records, and the agent's counts each run's `end` is read at
+        doc["agent"] = {"fillers": c.agent_groups,
+                        "counts_after_end": {n: {"overlap_join_refused": r, "overlap_unjoined": u}
+                                             for n, r, u in c.agent_checks}}
     sensor = {"restarts": [{"at_utc": m.utc(a), "stop": kind, "next_hello_utc": m.utc(a + gap)}
                            for a, kind, gap in m.stops_of({"restarts": c.restarts})],
               "clock_steps": [{"from_utc": m.utc(a), "to_utc": m.utc(b), "step_ns": d} for a, b, d in c.steps]}
