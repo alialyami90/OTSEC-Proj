@@ -155,9 +155,9 @@ func TestSensorCountersWorstCaseFits(t *testing.T) {
 // details, valid, and exactly 1,685 octets at the default target, 45 above
 // the same event without diff.prp_unchecked, within 2,048 (D6's B3).
 // Controls: a render or field change moves the exact length (run in CI:
-// the builder without SensorCounters07, which gives 1,640); the agent's 14
-// counts added, under a minor that leaves them unchecked, which Render
-// refuses as too large. Desk only.
+// the builder without SensorCounters07 fails at the detail count, 26 of
+// 27, before any render); the agent's 14 counts added, under a minor that
+// leaves them unchecked, which Render refuses as too large. Desk only.
 func TestSensorCounters07WorstCaseFits(t *testing.T) {
 	rises := map[string]uint64{}
 	for _, n := range slices.Concat(event.SensorCounters, event.SensorCounters04, event.SensorCounters07) {
