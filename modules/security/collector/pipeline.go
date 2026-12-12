@@ -1019,7 +1019,7 @@ func endpointDialer(ep asset.Endpoint) func(ctx context.Context, network, addr s
 	}
 	var d net.Dialer
 	if ep.Transport == asset.Telnet {
-		d.KeepAlive = -1 // "keep-alive probes are disabled" (net.Dialer)
+		// control: keep-alive left on (D3, reverted next)
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if (network != proto && network != proto+"4" && network != proto+"6") || addr != want {
