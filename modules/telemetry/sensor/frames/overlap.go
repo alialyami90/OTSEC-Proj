@@ -672,7 +672,9 @@ func (o *overlap) complete(k okey, e *oentry, seq uint32) error {
 	dev := e.devISN + 1
 	*e = oentry{state: tracked, made: e.synT, frameT: e.frameT, payload: e.payload, recorded: replaced, marked: replaced,
 		open: true, start: e.synT, ref: int64(seq), hi: int64(seq)}
-	o.serial++
+	if !replaced {
+		o.serial++
+	}
 	e.serial, e.c = o.serial, newContent(int64(seq), dev)
 	o.due(e)
 	return nil
@@ -693,6 +695,9 @@ func (o *overlap) tracked(k okey, e *oentry, s *seg, toDev, syn bool) error {
 		ov := min(max(below, 0), int64(s.plen))
 		if s.plen == 1 && below == 1 {
 			ov = 0 // a keep-alive at the highest end - 1
+		}
+		if e.c.conflicts == 0 {
+			ov = 0
 		}
 		e.count = min(e.count+uint64(ov), pipe3.MaxCount)
 		e.hi = max(e.hi, st+int64(s.plen))
