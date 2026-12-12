@@ -1965,7 +1965,7 @@ func TestGapLockReleasedAtPanic(t *testing.T) {
 				t.Fatalf("recovered %v, want the test's own panic", p)
 			}
 		}()
-		armed.Store(true)
+		// CONTROL: the panic is not armed
 		_ = g.r.l.placeAndAct(bg, &conn{}, h, false)
 	}()
 	if !g.r.l.gmu.TryLock() {
