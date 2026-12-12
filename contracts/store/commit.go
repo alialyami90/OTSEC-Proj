@@ -270,8 +270,12 @@ type Committer interface {
 // that may release an acknowledgement to a source (a RELP ack, a device-side
 // cursor advance outside the store, a "stored" status). Only Log creates
 // receipts, and only after the commit that holds the record has returned at
-// SyncFull. The interface is sealed: code outside this package cannot
-// implement it, and a nil or embedded-nil Receipt panics on use.
+// SyncFull. The interface is sealed: a type outside this package cannot
+// implement it without embedding a Receipt. A type that embeds one and
+// declares its own Key or CommittedAt satisfies it and yields any key, so no
+// type outside contracts/store may embed Receipt (a review rule; D3 and D6
+// on #905). A nil Receipt, or an embedded nil one, panics on use only
+// through a method the embedding type does not declare.
 type Receipt interface {
 	Key() Key
 	CommittedAt() time.Time
