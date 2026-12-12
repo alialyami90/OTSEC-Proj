@@ -262,7 +262,7 @@ func (cv *Coverage) check(c *checker, field string) {
 		f := fmt.Sprintf("%s.degraded[%d]", field, i)
 		if c.later {
 			c.token(f, d)
-		} else if !contains(Degraded, d) || (d == DegradedFirstSightsDeferred && c.minor < 6) {
+		} else if !contains(Degraded, d) {
 			c.fail(CodeForm, f, "%q is not a degraded condition", d)
 		}
 		if slices.Index(cv.Degraded, d) != i {

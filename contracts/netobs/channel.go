@@ -371,7 +371,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 		}
 	}
 	for _, x := range h.Counters.counts06() {
-		if c.new06("counters."+x.name, x.v != nil) {
+		if x.v != nil && *x.v != 0 && c.new06("counters."+x.name, x.v != nil) {
 			c.null("counters."+x.name, x.v == nil)
 		}
 	}
@@ -404,7 +404,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 			}
 		}
 		for _, x := range h.Agent.counts06() {
-			if c.new06("agent."+x.name, x.v != nil) {
+			if x.v != nil && *x.v != 0 && c.new06("agent."+x.name, x.v != nil) {
 				c.null("agent."+x.name, x.v == nil)
 			}
 		}
