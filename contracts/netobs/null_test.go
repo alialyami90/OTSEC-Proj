@@ -112,6 +112,8 @@ func nullUndecoded(schema string) *Observation {
 
 func nullHeartbeat(schema string) *Heartbeat {
 	switch schema {
+	case Identifier06:
+		return fxHeartbeat06()
 	case Identifier05:
 		return fxHeartbeat05()
 	case Identifier04:

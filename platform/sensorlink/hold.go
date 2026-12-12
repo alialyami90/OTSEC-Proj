@@ -463,7 +463,11 @@ func isEnd(o *netobs.Observation) bool {
 	return o.Kind == netobs.KindFlow && o.Flow != nil && o.Flow.Phase == "end"
 }
 
-func degraded(c netobs.Coverage) bool { return len(c.Degraded) > 0 }
+// degraded is coverage that makes the hold give way: a degraded list
+// naming any value other than first-sights-deferred, which concerns
+// layer-2 first sights, not IP coverage, so a list holding only it gives
+// way to nothing (C13 0.6 section 4; Z-37).
+func degraded(c netobs.Coverage) bool { return netobs.DegradesIP(c.Degraded) }
 
 // in reports whether t is in [from, to].
 func in(t, from, to time.Time) bool { return !t.Before(from) && !t.After(to) }

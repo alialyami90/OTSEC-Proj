@@ -41,26 +41,32 @@ const (
 	// counts exceed its run's profile, or could not be judged. An alert of
 	// a minor below 0.3 with it is refused, as a 0.2 reader refuses it.
 	RuleOwnSessionMismatch Rule = "own-session-mismatch"
+	// RuleDNP3DecodeStopped is new in 0.6 (CH-69): a flow record with
+	// phase resync and why budget, the DNP3 decoder's failure budget spent
+	// before one whole fragment. An alert of a minor below 0.6 with it is
+	// refused, as a 0.5 reader refuses it.
+	RuleDNP3DecodeStopped Rule = "dnp3-decode-stopped"
 )
 
 // Rules lists every Rule.
 var Rules = []Rule{RuleUnknownPair, RuleNewService, RuleNewFunction, RuleUnauthorizedWrite,
 	RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleUnresolvedAddress, RuleSAFailed,
-	RuleOwnSessionMismatch}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
 
 // BaselineFree are the rules that run before any baseline is acknowledged
-// (D4-68 ruling 10; CH-51). The other five judge against the acknowledged
-// baseline.
+// (D4-68 ruling 10; CH-51; CH-69). The other five judge against the
+// acknowledged baseline.
 var BaselineFree = []Rule{RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleSAFailed,
-	RuleOwnSessionMismatch}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
 
 // ruleParams are the parameters each rule's alert shows, in order.
-// own-session-mismatch shows none (CH-51, D1's ruling 5).
+// own-session-mismatch shows none (CH-51, D1's ruling 5), and neither does
+// dnp3-decode-stopped (CH-69).
 var ruleParams = map[Rule][]string{
 	RuleUnknownPair: nil, RuleNewService: nil, RuleNewFunction: nil, RuleUnauthorizedWrite: nil,
 	RuleOwnSessionOutsideRecord: {"tie_grace_s"}, RuleNodeAddressSpoofed: nil,
 	RuleOwnSessionUnseen: {"tie_grace_s"}, RuleUnresolvedAddress: nil, RuleSAFailed: nil,
-	RuleOwnSessionMismatch: nil,
+	RuleOwnSessionMismatch: nil, RuleDNP3DecodeStopped: nil,
 }
 
 // RuleParams returns the parameters rule r's alert shows, in order.
@@ -156,6 +162,9 @@ func (a *Alert) Validate() error {
 	c.storedSchema(a.Schema)
 	want, ok := ruleParams[a.Rule]
 	if ok && a.Rule == RuleOwnSessionMismatch && c.minor < 3 {
+		ok = false
+	}
+	if ok && a.Rule == RuleDNP3DecodeStopped && c.minor < 6 {
 		ok = false
 	}
 	if !ok {

@@ -148,6 +148,12 @@ type SensorStatus struct {
 	// unreliable; a new sensor run clears them (C13 0.5 section 2.2;
 	// sensorlink.UnreliableCounts).
 	FlowCountsUnreliable []string `json:"flow_counts_unreliable,omitempty"`
+	// FirstSightsDeferred and FirstSightEvictions are the lines for C13
+	// 0.6's counters.first_sights_deferred and agent.first_sight_evictions
+	// while the latest heartbeat taken in the sensor run carries them
+	// above 0; a new sensor run clears them (sensorlink.FirstSightLines).
+	FirstSightsDeferred string `json:"first_sights_deferred,omitempty"`
+	FirstSightEvictions string `json:"first_sight_evictions,omitempty"`
 	// DispatchTimeouts and ResultTimeouts count the scheduler calls on
 	// the link that did not have its lock within sensorlink.HoldLockWait,
 	// or panicked, so their run went on untied; LockWaitMaxMS is the
@@ -573,6 +579,7 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 		s.Heartbeat = &SensorHeartbeat{AtUTC: h.AtUTC, Counters: h.Counters, RingOldestUTC: h.RingOldestUTC, InterfaceCheck: h.InterfaceCheck}
 	}
 	s.FlowCountsUnreliable = sensorlink.UnreliableCounts(st.Heartbeat)
+	s.FirstSightsDeferred, s.FirstSightEvictions = sensorlink.FirstSightLines(st.Heartbeat)
 	s.DispatchTimeouts, s.ResultTimeouts, s.LockWaitMaxMS = st.DispatchTimeouts, st.ResultTimeouts, st.LockWaitMax.Milliseconds()
 	s.SchedPanics = st.SchedPanics
 	s.Resync = resyncStatus(st.Resync)

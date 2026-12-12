@@ -144,6 +144,9 @@ func TestAlertRules(t *testing.T) {
 		if r == RuleOwnSessionMismatch {
 			a.Schema, a.Observation = Identifier03, "comparison M3"
 		}
+		if r == RuleDNP3DecodeStopped {
+			a.Schema = Identifier06
+		}
 		if err := a.Validate(); err != nil {
 			t.Errorf("%s with no baseline: %v", r, err)
 		}

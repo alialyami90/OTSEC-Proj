@@ -203,3 +203,52 @@ func TestSensorCounters07WorstCaseFits(t *testing.T) {
 		t.Fatalf("control with the agent's counts: %v, want %s", err, syslog.CodeTooLarge)
 	}
 }
+
+// E8-3 (docs/phase4/D4-c13-0.6-proposal.md sections 5 (A), 8 and 9): Y-4's
+// event stamped 0.8, this build's event.Identifier, built by
+// sensorlink.SensorCountersDetails from a rise of 2^64 - 1 in each of the
+// 23 counters of C4's four lists, with runs_folded at 2^64 - 1, the
+// 63-character node ID, the two UUIDs and the fixed received time: 28
+// details, valid, and exactly 1,738 octets at the default target, 53 above
+// Y-4's 1,685, which is the same event without
+// diff.first_sights_deferred, within 2,048. Controls, run as pushed
+// commits that CI fails: SensorCountersDetails without SensorCounters08,
+// which fails at the detail count, 27 of 28; a render or field change
+// moves the exact length. Desk only.
+func TestSensorCounters08WorstCaseFits(t *testing.T) {
+	if event.Identifier != "otsec.event/0.8" {
+		t.Fatalf("event.Identifier is %s", event.Identifier)
+	}
+	rises := map[string]uint64{}
+	for _, n := range slices.Concat(event.SensorCounters, event.SensorCounters04, event.SensorCounters07, event.SensorCounters08) {
+		rises[n] = math.MaxUint64
+	}
+	max := strconv.FormatUint(math.MaxUint64, 10)
+	e := worstSensorCounters()
+	e.Health.Details = sensorlink.SensorCountersDetails("ffffffff-ffff-4fff-bfff-ffffffffffff", "eeeeeeee-eeee-4eee-beee-eeeeeeeeeeee", rises)
+	e.Health.Details[sensorlink.DetailRunsFolded] = max
+	if n := len(e.Health.Details); n != 28 {
+		t.Fatalf("%d details, want 28", n)
+	}
+	if d := e.Health.Details; d["diff.first_sights_deferred"] != max || d[event.DetailCaptureLoss] != strings.Join(event.CaptureLossCounters, " ") {
+		t.Fatalf("diff.first_sights_deferred %q, capture_loss %q", d["diff.first_sights_deferred"], d[event.DetailCaptureLoss])
+	}
+	if err := e.Validate(); err != nil {
+		t.Fatalf("the node's worst 0.8 sensor.counters is not valid: %v", err)
+	}
+	tg := defaultTarget(t)
+	msg, out, err := syslog.Render(e, tg)
+	if err != nil || out.SummaryDropped || len(msg) != 1738 || len(msg) > syslog.DefaultMaxOctets {
+		t.Fatalf("%d octets, want exactly 1738 (limit %d), %+v, %v", len(msg), syslog.DefaultMaxOctets, out, err)
+	}
+	without := *e
+	h := *e.Health
+	h.Details = maps.Clone(e.Health.Details)
+	delete(h.Details, "diff.first_sights_deferred")
+	without.Health = &h
+	w, _, err := syslog.Render(&without, tg)
+	if err != nil || len(w) != 1685 || len(msg)-len(w) != 53 {
+		t.Fatalf("without diff.first_sights_deferred: %d octets, %d less, want 1685 and 53 less: %v", len(w), len(msg)-len(w), err)
+	}
+	t.Logf("E8-3: %d octets of %d, %d without diff.first_sights_deferred", len(msg), syslog.DefaultMaxOctets, len(w))
+}

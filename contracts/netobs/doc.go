@@ -146,6 +146,34 @@
 //     a resync record, snmp-v3-noauth's discovery exclusion and the later
 //     why: budget rule.
 //
+// # C13 0.6
+//
+// otsec.netobs/0.6 (docs/phase4/D4-c13-0.6-proposal.md, approved in
+// D4-149; coded under P4-4-C13-06-CODE). No later merge adds a key or a
+// value under 0.6; one that does takes 0.7 (§1.2):
+//
+//   - CH-69: the rule dnp3-decode-stopped (RuleDNP3DecodeStopped),
+//     baseline-free with no params, refused in an alert below 0.6. Its
+//     detector logic is the node-detector brief's.
+//   - CH-70: the heartbeat agent's first_sight_evictions, the frame
+//     stage's layer-2 first-sight table's evictions, status only, with no
+//     degraded value; and an l2.ethertype from 0x0001 to 0x05dc refused as
+//     form in a record of 0.6 or later (an IEEE 802.3 length is keyed
+//     0x0000). An HSR tag ends the type's read (option (a)).
+//   - CH-71: the heartbeat's counters.first_sights_deferred, carried to C4
+//     0.8's sensor.counters as diff.first_sights_deferred, and its degraded
+//     value first-sights-deferred, refused as form below 0.6. The hold, the
+//     own-session check and the learner ignore it (DegradesIP).
+//   - §1.2: each new key is refused as decode below 0.6 by its presence,
+//     whatever its value. The channel lists 0.2 to 0.6. DetectorWindow.Alert
+//     stamps an alert of the rule, or one whose coverage carries the new
+//     value, 0.6.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.6,
+//     which this code always writes, holding C13 0.4 to 0.6 records, its
+//     windows judged as alerts of 0.6. The decoders read 0.5
+//     (CheckpointIdentifier05, holding C13 0.4 and 0.5 records) and the
+//     earlier ones strictly.
+//
 // # Bounds
 //
 // The worst cases are pinned by TestWorstObservationFits (the channel

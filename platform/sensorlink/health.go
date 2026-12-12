@@ -836,14 +836,18 @@ func totalsMap(t [3]*uint64) map[string]uint64 {
 // only rises keyed by those lists' names, so a count kept outside
 // counters (C13 0.3's frame_stage and agent counts, CH-53) is never in it
 // (N-9). SensorCounters07's prp_unchecked is written when the writing
-// binary's event.Identifier is 0.7 or later (C4-0.7-1), and is never a
-// capture loss.
+// binary's event.Identifier is 0.7 or later (C4-0.7-1), and
+// SensorCounters08's first_sights_deferred when it is 0.8 or later
+// (C4-0.8-1); neither is ever a capture loss.
 func SensorCountersDetails(sensor, run string, rises map[string]uint64) map[string]string {
 	d := map[string]string{"reported_by": event.SensorReported, "sensor_id": sensor, "run_id": run,
 		"diff.packets": strconv.FormatUint(rises["packets"], 10)}
 	names := slices.Concat(event.SensorCounters, event.SensorCounters04)
 	if v, err := version.Parse(event.Identifier); err == nil && v.Minor >= 7 {
 		names = append(names, event.SensorCounters07...)
+		if v.Minor >= 8 {
+			names = append(names, event.SensorCounters08...)
+		}
 	}
 	for _, n := range names {
 		if v := rises[n]; v > 0 {
@@ -874,7 +878,8 @@ func counterValues(k *netobs.Counters) map[string]*uint64 {
 		"redactions": v(k.Redactions), "logins_not_placed": v(k.LoginsNotPlaced), "drops_holder": k.DropsHolder,
 		"frames_overlong": k.FramesOverlong, "frames_outgoing": k.FramesOutgoing, "prp_mismatched": k.PRPMismatched,
 		"prp_table_full": k.PRPTableFull, "prp_tag_differs": k.PRPTagDiffers, "prp_wrong_lan": k.PRPWrongLAN,
-		"engine_lines_refused": k.EngineLinesRefused, "prp_unchecked": k.PRPUnchecked}
+		"engine_lines_refused": k.EngineLinesRefused, "prp_unchecked": k.PRPUnchecked,
+		"first_sights_deferred": k.FirstSightsDeferred}
 }
 
 // UnreliableCounts are status's lines for a heartbeat's PRP counters that
@@ -901,6 +906,27 @@ func UnreliableCounts(h *netobs.Heartbeat) []string {
 		}
 	}
 	return out
+}
+
+// FirstSightLines are status's two lines for C13 0.6's layer-2 first-sight
+// counts, each its own line and never one of UnreliableCounts', since
+// neither leaves the run's flow counts unreliable (C13 0.6 sections 3.5
+// and 4; D5's N3 and N6 on #907): deferred for counters.first_sights_deferred
+// and evictions for agent.first_sight_evictions, each while h carries it
+// above 0, and "" at 0, absent (a heartbeat below 0.6) or with no
+// heartbeat. h is the latest heartbeat taken in the sensor run, so a line
+// holds for the rest of the run and a new run clears it.
+func FirstSightLines(h *netobs.Heartbeat) (deferred, evictions string) {
+	if h == nil {
+		return "", ""
+	}
+	if v := h.Counters.FirstSightsDeferred; v != nil && *v > 0 {
+		deferred = fmt.Sprintf("first_sights_deferred %d: frames whose layer-2 first sight the frame stage did not write because its budget for the interval was spent, counted per frame, so a key that sends again is counted again; a key that sent only then is not reported in this sensor run", *v)
+	}
+	if a := h.Agent; a != nil && a.FirstSightEvictions != nil && *a.FirstSightEvictions > 0 {
+		evictions = fmt.Sprintf("first_sight_evictions %d: entries the frame stage's layer-2 first-sight table evicted in this sensor run; an evicted key's next frame is reported again, so nothing is hidden", *a.FirstSightEvictions)
+	}
+	return deferred, evictions
 }
 
 // rise is v above base, or v itself with no base held: the one rule for

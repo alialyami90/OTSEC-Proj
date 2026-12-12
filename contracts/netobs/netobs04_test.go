@@ -396,11 +396,11 @@ func TestQ11Agent04(t *testing.T) {
 	for _, p := range jsonPaths(reflect.TypeFor[Counters](), "") {
 		got = append(got, p)
 	}
-	want := append(append(append([]string{}, event.SensorCounters...), event.SensorCounters04...), event.SensorCounters07...)
+	want := slices.Concat(event.SensorCounters, event.SensorCounters04, event.SensorCounters07, event.SensorCounters08)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("counters is %v, want C4 0.7's sensor.counters %v: 0.4 adds no member, and 0.5 adds prp_unchecked", got, want)
+		t.Errorf("counters is %v, want C4 0.8's sensor.counters %v: 0.4 adds no member, 0.5 adds prp_unchecked, and 0.6 first_sights_deferred", got, want)
 	}
 	b := encodeWith(t, fxHeartbeat04(), func(m map[string]any) { m["agent"].(map[string]any)["engine_lines_refused"] = 0 })
 	if _, err := DecodeFromSensorIn(b, Identifier04); !hasCode(err, CodeDecode) {

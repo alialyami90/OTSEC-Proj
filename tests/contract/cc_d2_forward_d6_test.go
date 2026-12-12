@@ -148,14 +148,14 @@ func TestCCD2ForwardE44(t *testing.T) {
 }
 
 // E4-7, forward contract leg: the identifier this code stamps on every
-// event is 0.7 (C4 0.7, docs/phase4/D4-c13-0.5-proposal.md §2.3: one
+// event is 0.8 (C4 0.8, docs/phase4/D4-c13-0.6-proposal.md §5: one
 // constant, stamped on every event), and a stored 0.4 event of each type
-// validates under the 0.7 reader, strictly at its own earlier minor (the
+// validates under the 0.8 reader, strictly at its own earlier minor (the
 // 0.3 reader passed a later minor's field over). The later minor is one
 // above event.Identifier, computed (C4 0.6 §6).
 func TestCCD2ForwardE47(t *testing.T) {
-	if event.Identifier != "otsec.event/0.7" {
-		t.Errorf("event.Identifier %q, C4 0.7 (C13 0.5 §2.3): every event this code stamps says 0.7", event.Identifier)
+	if event.Identifier != "otsec.event/0.8" {
+		t.Errorf("event.Identifier %q, C4 0.8 (C13 0.6 §5): every event this code stamps says 0.8", event.Identifier)
 	}
 	laterV, err := version.Parse(event.Identifier)
 	if err != nil {

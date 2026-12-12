@@ -50,10 +50,20 @@ const Identifier04 = "otsec.netobs/0.4"
 // alert; a later key or value takes 0.6 (§1.2).
 const Identifier05 = "otsec.netobs/0.5"
 
-// channelIdentifiers are the channel minors this code knows (CH-36).
-var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05}
+// Identifier06 is C13 0.6's identifier (docs/phase4/D4-c13-0.6-proposal.md,
+// approved in D4-149). A 0.6 node lists 0.2 to 0.6 on the channel and
+// stores a run's records at the minor of its hello (C13 0.6 §1.2, CH-36).
+// 0.6 adds the rule dnp3-decode-stopped (CH-69), the heartbeat's
+// counters.first_sights_deferred (CH-71) and agent.first_sight_evictions
+// (CH-70), the degraded value first-sights-deferred (CH-71), and the
+// refusal of an IEEE 802.3 length as l2.ethertype (CH-70); a later key or
+// value takes 0.7 (§1.2).
+const Identifier06 = "otsec.netobs/0.6"
 
-var self = version.ID{Name: "netobs", Major: 0, Minor: 5}
+// channelIdentifiers are the channel minors this code knows (CH-36).
+var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06}
+
+var self = version.ID{Name: "netobs", Major: 0, Minor: 6}
 
 // SelfIdentifier returns this code's own C13 identifier, the minor its
 // stored readers read strictly (self). It is the netobs detail of a C4
@@ -338,7 +348,7 @@ func (c *checker) channelSchema(s string) {
 		c.strictSchema(s, s)
 		return
 	}
-	c.strictSchema(Identifier05, Identifier05)
+	c.strictSchema(Identifier06, Identifier06)
 	c.fail(CodeSchema, "schema", "%q is not a channel minor this code knows, %v", s, channelIdentifiers)
 }
 
@@ -380,6 +390,13 @@ func (c *checker) new04(field string, set bool) bool {
 // channel.
 func (c *checker) new05(field string, set bool) bool {
 	return c.newAt(5, field, set)
+}
+
+// new06 checks a key that C13 0.6 adds (C13 0.6 §1.2): refused as decode
+// below 0.6 by its presence, whatever its value, and required on the 0.6
+// channel.
+func (c *checker) new06(field string, set bool) bool {
+	return c.newAt(6, field, set)
 }
 
 // newAt checks a field new in the given minor. The field is present when

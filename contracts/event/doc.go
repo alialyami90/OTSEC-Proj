@@ -1,4 +1,4 @@
-// Package event is contract C4, otsec.event/0.7: the event every module
+// Package event is contract C4, otsec.event/0.8: the event every module
 // produces and the timestamp model every other contract imports.
 //
 // # What it covers
@@ -156,4 +156,16 @@
 //     applies to a 0.7 network-observation and collection.run on a 0.6
 //     build. Identifier is one constant, so every event this code stamps
 //     says 0.7.
+//   - 0.8 (D4, approved with C13 0.6 in D4-149,
+//     docs/phase4/D4-c13-0.6-proposal.md §5, option (A)): sensor.counters
+//     takes diff.first_sights_deferred, C13 0.6's count of layer-2 first
+//     sights the frame stage did not write because its budget was spent,
+//     under C4-0.4's rules (SensorCounters08; C4-0.8-1). An event stamped
+//     0.7 or below refuses it. It is not a capture loss: capture_loss and
+//     CaptureLossCounters do not change. No other field of any event type
+//     changes (C4-0.8-2), and every earlier reader accepts a 0.8
+//     sensor.counters forward. C4-0.6-3's refusal at judging applies to a
+//     0.8 network-observation and collection.run on a 0.7 build.
+//     Identifier is one constant, so every event this code stamps says
+//     0.8.
 package event
