@@ -99,7 +99,7 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 		}
 		return
 	}
-	if false {
+	if s.flags&tcpURG != 0 {
 		c.incomplete = true // cover: CH-73 section 3.4 item 2, URG
 	}
 	seq := s.seq
@@ -125,7 +125,7 @@ func (c *content) ackOf(a int64) {
 	if c.finSet && c.fin == c.ce {
 		end++
 	}
-	if false && a > end {
+	if a > end {
 		c.incomplete = true // cover: item 7, the ACK-ahead rule
 	}
 }
@@ -141,12 +141,11 @@ func (c *content) data(st int64, pay []byte) {
 		switch {
 		case p < c.base || p < c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
-		case len(pay) == 1 && p+1 == c.ce:
 		case p < c.ce || c.held(p):
 			if c.ring[p%ringLen] != b {
 				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
 			}
-		case false:
+		case p >= c.hashed+ContentHoldBytes:
 			c.incomplete = true // cover: item 5, the hold overflows
 		default:
 			c.ring[p%ringLen] = b
@@ -179,7 +178,7 @@ func (c *content) hash() {
 		switch c.slot {
 		case slotNone:
 			if c.armed && p >= c.armAt {
-				c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p
+				c.armed, c.slot = false, slotCmd
 				continue
 			}
 			end := c.ce
@@ -375,7 +374,7 @@ func (c *content) state(incomplete bool) (conflicts uint64, form uint8, digest [
 	switch {
 	case c.incomplete:
 		return c.conflicts, contentIncomplete, digest
-	case c.hashed < c.top || c.armed:
+	case c.hashed < c.top:
 		form = contentOpen
 	}
 	c.h.Sum(digest[:0])
