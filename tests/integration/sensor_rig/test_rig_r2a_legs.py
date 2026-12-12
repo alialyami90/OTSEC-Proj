@@ -21,6 +21,9 @@ own:
       fill, M s after the first hello, and the flood runs M s more (the
       node prunes confirmed observations above 0.8 of the quota at each
       Tick, and a full class drops records as class-full until then). The
+      case's records are the next the source sends after the mark, and the
+      link's buffers are 64 KiB (FLOOD_BUFFERS), so a few of the flood's
+      records are ahead of them, not the class's room. The
       case's responder is the same asset's address, so its records draw
       nothing from the unresolved budget, which the flood's unresolved
       half keeps empty. Its sa-failed alert is stored and forwarded, its
@@ -131,6 +134,16 @@ PRUNE_TARGET = 0.8  # Runtime's PruneTarget: the class is pruned back to this sh
 # class's quota keeps it from otherwise.
 TMPFS_MIB = int(os.environ.get("OTSEC_R2A_TMPFS_MIB", "192"))
 FILL_LIMIT = 600  # seconds the flood is given to fill the class
+# (a)'s link: the source's send buffer and the node's receive buffer at 64
+# KiB in their namespaces, so that a few of the flood's records are on the
+# link at once, and its backlog waits at the source, where the mark's
+# records go ahead of it (c13peer's gen.go). The node stores a link's
+# records in order (Link.commitOne), so what is ahead of the case is what
+# fills the class before the case's record: with the kernel's own buffers,
+# autotuned, the record was stored 18.7 to 20.2 s after the mark, and in 2
+# of 19 runs it was not (D5 on #887, 7320985196). Stopping the flood at the
+# mark stops only records behind the case.
+FLOOD_BUFFERS = (("sensor", "net.ipv4.tcp_wmem", "4096 65536 65536"), ("node", "net.ipv4.tcp_rmem", "4096 65536 65536"))
 
 
 class ClassSampler:
@@ -139,8 +152,9 @@ class ClassSampler:
     largest value and each minute's. Once watch is set (at the mark), it
     also reads each event the network database commits after that, in row
     order, and notes the first whose netobs is of kind function, which
-    only the labelled case has (case: its stream, seq and when it was
-    seen); sample is the first observation event's text it read."""
+    only the labelled case has (case: its stream, seq, when it was seen,
+    its committed_at, and the class's byte count sampled in the same half
+    second); sample is the first observation event's text it read."""
 
     def __init__(self, r, t0):
         self.r, self.t0, self.samples, self.stop = r, t0, [], threading.Event()
@@ -154,13 +168,13 @@ class ClassSampler:
             if n is not None:
                 self.samples.append((time.monotonic() - self.t0, n))
             if self.watch.is_set():
-                self._read()
+                self._read(n)
 
-    def _read(self):
+    def _read(self, n):
         if self.last_id is None:
             self.last_id = self.r.network_rows(None)
             return
-        for rid, stream, seq, _, text in self.r.network_rows(self.last_id) or []:
+        for rid, stream, seq, committed, text in self.r.network_rows(self.last_id) or []:
             self.last_id, self.rows = rid, self.rows + 1
             try:
                 kind = (json.loads(text).get("netobs") or {}).get("kind")
@@ -170,7 +184,8 @@ class ClassSampler:
             if kind and self.sample is None:
                 self.sample = text[:200]
             if kind == "function" and self.case is None:
-                self.case = {"stream": stream, "seq": seq, "at": time.monotonic()}
+                self.case = {"stream": stream, "seq": seq, "at": time.monotonic(), "committed_at": committed,
+                             "class_bytes": n}
 
     def __enter__(self):
         self.t.start()
@@ -247,7 +262,7 @@ def test_8a_flood(tmp_path, request):
     # resolved half is, so it draws nothing from the unresolved budget.
     lab.write_text(json.dumps([dict(rec, ip=dict(rec["ip"], dst=rig_r2a.DEVICE)) for rec in rig_r2a.labelled_case()]))
     with rig_r2a.Rehearsal(tmp_path, runs=rig_r2a.current_only(dnp3_udp()), setup=QUOTAS, obs_quota=OBS_QUOTA,
-                           tmpfs_mib=TMPFS_MIB,
+                           tmpfs_mib=TMPFS_MIB, sysctls=FLOOD_BUFFERS,
                            peer=("-flood", "-flood-frames", "8", "-resolved-dst", rig_r2a.DEVICE, "-heartbeat-every", "10s",
                                  "-labelled", str(lab))) as r:
         since = rig_r2a.now_utc()
@@ -261,7 +276,7 @@ def test_8a_flood(tmp_path, request):
                                and m["hd"].get("class") == "network-observation"]
         full = r.run_until(lambda: bool(full_events()), FILL_LIMIT)
         fill = time.monotonic() - start
-        pruned = marked = None
+        pruned = marked = marked_utc = None
         middle = fill
         if full:
             # From its fill the class drops records as class-full until the
@@ -282,7 +297,7 @@ def test_8a_flood(tmp_path, request):
             pruned = middle - fill if back else None
             sampler.watch.set()
             time.sleep(1.5)  # the watch's first read: the row id it reads after
-            marked = time.monotonic()
+            marked, marked_utc = time.monotonic(), rig_r2a.now_utc()
             r.source.send("mark")
             r.run_for(middle)
         # A class that never filled has no middle: no case is sent, and the
@@ -349,6 +364,21 @@ def test_8a_flood(tmp_path, request):
                       "from the mark" if near else ""))
     else:
         verdict = "no case was made"
+    # The margin at the case's store, and its spans on the runner's one
+    # clock: the mark to the function record's send, the send to its commit
+    # (the store's committed_at), and the commit to the alert's rcv.
+    cs = sampler.case or {}
+    at_store = cs.get("class_bytes")
+    span = lambda a, b: None if a is None or b is None else round(b - a, 3)
+    t_mark = marked_utc.timestamp() if marked_utc else None
+    t_sent = rig_r2a.parse_utc(sent[0]["at"]).timestamp() if sent else None
+    t_commit = cs["committed_at"] / 1e9 if cs.get("committed_at") else None
+    t_alert = rig_r2a.parse_utc(alerts[0]["rcv"]).timestamp() if alerts else None
+    print(f"MEASURED {r.label}: the case's store: the class's byte count {at_store} of its quota {OBS_QUOTA} "
+          f"(room {None if at_store is None else OBS_QUOTA - at_store} bytes), sampled in the half second its function record "
+          f"was read stored; the mark's records went ahead of {made[0].get('moved_behind') if made else None} made records "
+          f"not yet sent; the mark to the function record's send {span(t_mark, t_sent)} s, the send to its commit "
+          f"{span(t_sent, t_commit)} s, the commit to the alert's rcv {span(t_commit, t_alert)} s")
     case_line = (f"MEASURED {r.label}: the case ({CASE}): the class at the mark {near[0] if near else None} bytes, within 16 KiB of "
           f"its quota in {full_near} of {len(near)} samples in the 30 s from it; the case's function record in the network "
           f"database: {sampler.case and {k: v for k, v in sampler.case.items() if k != 'at'}}, {stored} s after the mark "

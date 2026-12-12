@@ -78,6 +78,9 @@ type sim struct {
 	hbAt   time.Time
 	tickAt time.Time
 	beats  bool
+	// minor, when set, stamps the hello and every observation (not the
+	// heartbeats) with it.
+	minor string
 }
 
 func newSim(r *rig) *sim {
@@ -101,6 +104,9 @@ func (s *sim) connect(current bool) {
 	h.Lost, h.Current, h.SensorUTC = append([]netobs.Span{}, s.spans...), ptr(current), canonUTC(s.now())
 	if !s.newRun {
 		h.Prior = nil
+	}
+	if s.minor != "" {
+		h.Schema = s.minor
 	}
 	s.p = s.r.dial(s.en)
 	s.p.send(h)
@@ -126,6 +132,12 @@ func (s *sim) write(v any) {
 	switch x := v.(type) {
 	case *netobs.Observation:
 		x.Seq, x.RunID = itoa(s.seq), s.run
+		if s.minor != "" {
+			x.Schema = s.minor
+			if x.Flow != nil && x.Flow.Phase == "end" {
+				end03(x)
+			}
+		}
 		x.Citation.CaptureID = "ring:" + s.run + ":3" // the ring of the record's run
 		if x.MadeUTC == "" {
 			x.MadeUTC = canonUTC(s.now())
@@ -235,6 +247,9 @@ func (s *sim) tick() {
 	s.t.Helper()
 	tk := tick02(s.seq, s.sent, s.drops)
 	tk.RunID, tk.SensorUTC, tk.Lost = s.run, canonUTC(s.now()), append([]netobs.Span{}, s.spans...)
+	if s.minor != "" {
+		tk.Schema = s.minor
+	}
 	s.p.send(tk)
 	s.p.taken()
 }

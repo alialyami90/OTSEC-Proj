@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -31,9 +32,10 @@ import (
 //   - A heartbeat every HeartbeatEvery from the run's last heartbeat, its
 //     packets rising on every interface but those in Flat, whose packets
 //     never rise (section 1.9 item 8 (c)).
-//   - The labelled records, made once at the next record after Mark: GT-PCAP
-//     labelled case's observations (section 1.9 item 8 (a)'s case in the
-//     middle of the flood).
+//   - The labelled records, made once after Mark as the next records sent:
+//     ahead of every made record not yet sent, so only what is already on
+//     the link is ahead of them. GT-PCAP labelled case's observations
+//     (section 1.9 item 8 (a)'s case in the middle of the flood).
 //
 // Stop ends the observations; heartbeats go on. Each record's times are the
 // source's clock when it was made, with the faults' ClockOffset. Its event
@@ -120,11 +122,22 @@ func (g *Gen) begin(now time.Time) {
 	}
 }
 
-// Mark makes the labelled records at the next record.
+// Mark makes the labelled records the next records sent.
 func (g *Gen) Mark() {
 	g.mu.Lock()
 	g.mark = true
 	g.mu.Unlock()
+}
+
+// pending reports whether a Mark's records are still to be made. A nil g
+// has none.
+func (g *Gen) pending() bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mark
 }
 
 // SetFlat sets the interfaces whose packets never rise, from the next
@@ -152,7 +165,11 @@ func (g *Gen) Stop() {
 
 // extend makes what is due at now: heartbeats, the labelled records, and
 // observations at Rate, or, when caughtUp and Rate is 0, a batch of them.
-func (g *Gen) extend(now time.Time, caughtUp bool) {
+// next is the seq the session sends next. The labelled records take it and
+// the seqs after it, so a made record not yet sent moves behind them; no
+// seq at or past next has been committed, since a session starts past the
+// node's taken (offer).
+func (g *Gen) extend(now time.Time, next uint64, caughtUp bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.started.IsZero() {
@@ -178,11 +195,18 @@ func (g *Gen) extend(now time.Time, caughtUp bool) {
 	}
 	if g.mark {
 		g.mark = false
-		first := g.base + uint64(len(g.made)) + 1
-		for j := range g.Labelled {
-			g.made = append(g.made, entry{kind: 'l', i: uint64(j), at: now})
+		at := uint64(0) // next's index in made
+		if next > g.base {
+			at = min(next-g.base-1, uint64(len(g.made)))
 		}
-		g.Event(Event{"event": "labelled-made", "first_seq": first, "last_seq": first + uint64(len(g.Labelled)) - 1})
+		lab := make([]entry, len(g.Labelled))
+		for j := range lab {
+			lab[j] = entry{kind: 'l', i: uint64(j), at: now}
+		}
+		g.made = slices.Insert(g.made, int(at), lab...)
+		first := g.base + at + 1
+		g.Event(Event{"event": "labelled-made", "first_seq": first, "last_seq": first + uint64(len(g.Labelled)) - 1,
+			"moved_behind": uint64(len(g.made)) - at - uint64(len(lab))})
 	}
 	if !g.Observations || g.stopped {
 		return

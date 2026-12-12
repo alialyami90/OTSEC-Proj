@@ -9,15 +9,20 @@ import (
 
 // CH-39's break rule and its backlog (C13 0.2 T-8; D5-sensor-node.md
 // section 1.6's tests; D1's end rule 7011321374 on #748 with D6's probe
-// P9), desk only. The alert-key legs (sensor-records-late) are INT-D5b's.
+// P9), desk only. The alert-key leg (sensor-records-late) is
+// TestBreakOverBoundNoTie's, through node.would_tie (wouldtie_test.go).
 
 // breakRig is a 0.2 rig holding the node's own flows, tie_grace_s g, its
 // sensor connected and in agreement, nothing buffered, so the first
 // backlog after the start is through at the hello; 20 s of ticks are read,
 // and the last frame accepted is the tick at 20 s.
-func breakRig(t *testing.T, g time.Duration) (*rig, *sim) {
+func breakRig(t *testing.T, g time.Duration) (*rig, *sim) { return breakRigAt(t, g, "") }
+
+// breakRigAt is breakRig on a run of minor ("": the sim's own, 0.2).
+func breakRigAt(t *testing.T, g time.Duration, minor string) (*rig, *sim) {
 	r, _ := holdRig02With(t, func(o *Options) { o.Hold.TieGrace = g })
 	s := newSim(r)
+	s.minor = minor
 	s.connect(true)
 	s.pass(20 * time.Second)
 	return r, s
@@ -226,7 +231,8 @@ func TestShortBreakNodeStepNoTie(t *testing.T) {
 // keeps its ties under the made_utc check, and one 1 ns longer ties
 // nothing: each backlog record untied with node.backlog. The boundary is
 // the control (self-check item 2): a bound taken as at or above 60 s
-// unties the first, and one above 61 s ties the second.
+// unties the first, and one above 61 s ties the second. Its alert-key leg
+// is longBreakKeyed's.
 func TestBreakOverBoundNoTie(t *testing.T) {
 	in := func(b time.Time) time.Time { return b.Add(6 * time.Second) }
 	_, nd := cut20(t, 60*time.Second, in)
@@ -236,6 +242,7 @@ func TestBreakOverBoundNoTie(t *testing.T) {
 	if st := r.l.SkewStats(); st.Backlog != 1 {
 		t.Fatalf("backlog count %d", st.Backlog)
 	}
+	t.Run("the alert key, on a 0.4 run", longBreakKeyed)
 	t.Run("backlog_tie_s at its 120 s ceiling", func(t *testing.T) {
 		r, _ := holdRig02With(t, func(o *Options) { o.BacklogTie = MaxBacklogTie })
 		if r.l.backlogTie() != MaxBacklogTie {

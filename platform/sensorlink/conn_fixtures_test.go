@@ -217,6 +217,8 @@ type rig struct {
 	mu    sync.Mutex
 	l     *Link
 	opt   func(*Options)
+	// minor, when set, stamps tickO's ticks with it.
+	minor string
 }
 
 // rigIdle is the rig's idle deadline: far past any test's run, so no

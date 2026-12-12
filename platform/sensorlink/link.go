@@ -156,6 +156,8 @@ type Stats struct {
 	LockWaitMax      time.Duration
 	SchedPanics      uint64
 	LastSchedPanic   string
+	// Resync is CH-62's two run totals (C13 0.4 §6.3).
+	Resync ResyncStats
 }
 
 // Link reads one sensor's channel.
@@ -282,6 +284,7 @@ func (l *Link) Stats() Stats {
 	defer l.mu.Unlock()
 	s := l.stats
 	s.Refused, s.Dropped, s.DroppedByAsset = clone(s.Refused), clone(s.Dropped), clone(s.DroppedByAsset)
+	s.Resync = l.resyncNow()
 	return s
 }
 
@@ -451,6 +454,10 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 	}
 	stored := *o
 	stored.Frames, stored.Node = nil, nd
+	if resyncUnknownPhase && o.Flow != nil && o.Flow.Phase == "resync" {
+		l.refuseStored() // the control: dropped as an unknown phase
+		return
+	}
 	if err := stored.ValidateStored(); err != nil || refuseStoredFault {
 		l.refuseStored()
 		return
@@ -501,6 +508,10 @@ func (l *Link) record(hr HeldRecord, tie *netobs.PlatformSession, skewed bool) (
 			return c5.Record{}, "", false, fmt.Errorf("sensorlink: the marked record does not fit: %v", err)
 		}
 		body = b
+	}
+	if tie == nil {
+		// Decided once, at this commit, and checked as stored (CH-60).
+		body = l.markWouldTie(body, &st, nd.Skewed || skewed)
 	}
 	if tie != nil {
 		b, err := tieBody(body, tie)
@@ -897,6 +908,7 @@ func (l *Link) committed(hr HeldRecord) {
 	if l.stats.RunID == hr.RunID && hr.Seq > l.stats.LastCommittedSeq {
 		l.stats.LastCommittedSeq = hr.Seq
 	}
+	l.countResync(hr)
 }
 
 // nodeObject builds the node object, all but stored_capture, and reports

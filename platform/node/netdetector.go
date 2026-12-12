@@ -768,7 +768,11 @@ func (r *Runtime) newSessions(ctx context.Context, hdb interface {
 func (r *Runtime) handOver(ctx context.Context, nd *netDetector, s RunSession) {
 	ds := netdetect.Session{Seq: s.Seq, InvocationID: s.InvocationID, AssetID: s.AssetID,
 		Endpoint:  netdetect.Destination{Addr: s.Endpoint.Addr().String(), L4: s.L4, Port: int(s.Endpoint.Port())},
-		Connected: s.Connected, OpenFlow: s.OpenFlow, StartedUTC: s.StartedUTC, EndedUTC: s.EndedUTC}
+		Connected: s.Connected, OpenFlow: s.OpenFlow, StartedUTC: s.StartedUTC, EndedUTC: s.EndedUTC, Cause: s.Cause}
+	if causeFromLive {
+		v, _ := liveCauses.Load(s.InvocationID)
+		ds.Cause, _ = v.(string)
+	}
 	var (
 		alerts []netobs.Alert
 		err    error
