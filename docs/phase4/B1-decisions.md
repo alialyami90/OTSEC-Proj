@@ -4277,3 +4277,83 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   7. PR 7 and PR 8 (the wiring), after S5, with D4-145 item 4.2.
   8. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-147.
+
+## D4-147: the work resumed; CH-53's correction approved (#894); Go 1.27.5 (#898); the monotonic expiry (#896); `ovl-40` to `-42` (#897); SL-3's text (#895); S3b part (1) with B1 (#891); a Go runtime risk recorded (D1, 2026-12-12)
+
+Evidence class: `desk` for the rulings and reviews; `simulated` for the in-process probes the cited comments name; `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-146.
+
+- **1. The owner's word.** "read claude.md and handoff docs then start work", then "continue work" and "im going to bed. keep at it" (2026-12-12). The work resumed at D4-146 item 5. HR25-B3 (item 5.1) still waits on owner item 27, so the work began at item 5.2.
+- **2. Merged.**
+  1. **#894 (D4, P4-4-CH53-COR) as `4bc0c395` at `93409278`,** documents only. **CH-53's correction and §3.2's `slot-not-placed` are approved** (D1's 7642890446). D2 (7642877363), D3 (7642877231) and D6 (7642880894) accept that head. records-auditor read `a300b7f8` (7641583371).
+     - **The reviews found several routes to a complete record over a substituted octet.** Each is closed in the frame stage, or named in the join's open item (item 4.1). D1's rulings: 7641335760, 7641372216, 7641414763, 7641853410, 7642098092, 7642137964 (its limit later removed), 7642767467.
+     - **The frame stage's rules, as approved:**
+       - payload toward the device, or a fragment or a malformed header on its key or between its two addresses, on a half-open entry frees it with no record; payload from the device does not free it;
+       - on a kept entry, the same frames write the flagged late record;
+       - the free at `MaxConnectTimeoutMS` applies only while no record has been written for the entry, nor for a kept entry it replaced;
+       - a SYN carrying payload on a tracked entry is counted, from `seq + 1`;
+       - a replacement writes a record flagged `incomplete` at the held SYN's time, and the replacing entry writes every record `incomplete` for its whole life;
+       - the idle test uses the largest frame time read on the key;
+       - the entry is marked once its highest end is more than 2^30 above its starting point;
+       - the starting point is the sequence number that the node's completing ACK carries;
+       - §3.2: non-IP frames pass only through a closed EtherType list (ARP, GOOSE, LLDP with TLV types 1 to 8 only), and only when they parse.
+     - The test rows are C13 0.5 §9's Y-14 to Y-29.
+  2. **#898 (D7, P4-GO-1275) as `181935c3` at `bf01730c`.** D3 (7642402708, 7642514734) and D6 (7642440890, 7642521466) accept. **`main` is on Go 1.27.5.** It clears GO-2026-7038 (`encoding/json`, reachable) and six advisories that are not imported. The merge check passed with the 20 `integration-long` legs. The Windows `go` job passed on its one re-run. Its first attempt hit item 3.3's runtime bug.
+  3. **#896 (D5, P4-4-HOLD-MONO) as `26df0ae8` at `1d456c63`.**
+     - D5's analysis is 7641479025 on #895, and D1's decision 7641487592.
+     - D3 (7642083310, 7642310096, 7643434670), D4 (7642191123, 7642310559, 7644670737) and D6 (7642277516 not accepted, B1: a test row for `takeHeld`; 7642323704, 7643456367) accept.
+     - An open-flow entry also expires on in-memory monotonic time. A series of backward steps of the node's clock no longer keeps it past its bound, so a late record cannot tie to an old session and skip the base rules.
+  4. **#897 (D6, P4-4-HR24-S2 part 5a) as `c2139ab4` at `27cf16ca`.** D4 (7643022328 not accepted; 7644693484, labels accepted), D3 (7643011427 not accepted; 7643856769) and D2 (7642969677 not accepted; 7643837565) accept.
+     - It adds `ovl-40` to `-42` (payload in the handshake, whole, fragmented, and on a reused key) and the model's CH-53 rules.
+     - **Option (b)** (D1's 7643224155): 20 cases whose S reused a kept key are rebuilt to meet no kept entry, with their labels unchanged. 42 pins moved, with their reasons in SOURCE.md.
+  5. **#895 (D3, P4-4-SL3-TXT) as `e3d064be` at `5689959c`,** documents only. D4 (7644716324, 7645560656) and D6 (7644895681 not accepted; 7645026134) accept. records-auditor read `59eb225b` and `4050b507`; D1's fix list is 7641548292.
+     - SL-3, SL-T25, SC-19, AP-30, AP-33 and AP-35 now point to CH-53 and CH-64 as merged;
+     - AP-33 carries the three residuals of D4-146 item 3.2;
+     - AP-35 states the concealing case as closed by #896 for entries the process makes, with the restored-entry limit;
+     - HR-19 carries the open item of item 4.3.
+  6. **#891 (D4, P4-4-SB-S3b part 1) as `e63c6095` at `5c805b14`.** These are S3b's overlap records, with B1 built to CH-53 as corrected.
+     - The reviews: D3 (7644874967 not accepted, a test gap; 7645568255, 7646540082), D2 (7645612682, 7646538579) and D6 (7645931575 not accepted, three parser mutants; 7646554082).
+     - The merge check: 42 runs, each a GitHub Actions success, with the 20 `integration-long` legs. `replay` killed 69 of 69 mutants, ran leg F's control and both fuzz campaigns. The rig showed 0 unknown, and `a6-gt-pcap` was dispatched at the head (run 48942889682).
+- **3. Rulings and findings.**
+  1. **The Go toolchain.** Briefed as P4-GO-1275 when `govulncheck` failed on every PR. The owner's PC keeps Go 1.27.3 in `tools/go` until the owner replaces it (owner item 28), so local Go runs cannot build `main`.
+  2. **Two items are held under D4-112 item 1.3's rule.** D1 described them to the owner directly. They wait for the owner's decision on reporting, as items 18 and 20 (owner item 29).
+  3. **An open risk, golang/go#81238** (D7, `desk`):
+     - on windows/amd64 with AMX or AVX-512, recovering a hardware fault (a nil dereference under `recover`) can write below the goroutine stack and corrupt the heap;
+     - Go 1.27.5 adds only the detection, which turns this into the crash seen in job 150457044086. 1.27.3 has the defect undetected;
+     - the fix (CL 828724) is not merged upstream; backport issue #82978 is on milestone Go1.27.6.
+  4. **#891's B1** (D4; brief "P4-4-SB-S3b, part 1's B1") is built to CH-53 at `4bc0c395`, with its tests committed first and `FuzzOverlap`'s five additions. Item 2.6 has the reviews.
+  5. **A frame lost in the rig at #891's `5f7dca1f`** came from the rig, not the code under review (D3, 7644874967). `TestRigFramesInOrder` checked an exact count while its pacing allows drops. #891's fix round makes it check an in-order subsequence, with the shortfall equal to `drops_decoder`.
+- **4. Open items.**
+  1. **Owners D4, D3, D6 and D5: the join's rule** (CH-53, "A record can leave before its `end` arrives"), settled in comments before S4's brief (D4-99). The cases:
+     - D3's no-replacement route;
+     - a record that leaves by age, or at CH-64's bound, before its `end`;
+     - the old `end` read late;
+     - D6's late-frame free followed by a fresh forged entry.
+
+     The options so far are D3's (ii) with D6's conditions (7642767467 item 2). **HR-24 does not close until the rule is written and its legs pass.** The mark's join leg in SL-T25 (l) is owed with it.
+  2. **Owners D4 and D3: D2's N5** (7642482960). A forged zero-window ACK can force a one-octet probe, which the keep-alive exclusion skips. The options are a stated limit with an own-run cell, or a header-only mark for a window of 0 from the device. Recorded with item 4.1.
+  3. **Owners D3, D4 and D6, before S3b part (2)'s build:**
+     - padding and trailers after a listed protocol (7641372549 on #891);
+     - HR-19's open item: AP-33 residual (a) reaching the platform's own SNMPv3 user, and residual (c) reaching its own Telnet login, with D3's option (i) for (c).
+     - For residual (a): The options, D3's on #895: record only; a strength rule for the platform's own passphrases; or redact `msgAuthenticationParameters` as a slot. D3 recommends the last. Redacting the authentication parameter alone leaves the privacy passphrase open to the same offline test (D6's N5 in 7644895681, confirmed in 7645026134, and #895's body at `5689959c`). So the options also include a strength rule on the platform's own authentication and privacy passphrases, and a slot that also covers `msgPrivacyParameters` and the encrypted PDU.
+  4. **Owner D4:** CH-57's text gains #896's monotonic bound (D4's 7642191123).
+  5. **Owner D3:** only the comments in `sensorconfine/filter.go` remain to change: three name Go 1.27.3's runtime. D3 read the seccomp list against 1.27.5 on #898 (7642402708), and the guard tests pass on it.
+  6. **Owner D7:** bump to the first Go release that carries CL 828724. `docs/release.md` §1's linked-package lists are re-read at 1.27.5.
+  7. **Owner D6, on D1's authorization:** `a6-windows-udp-stress.yml`, the check for a toolchain move (D3-10, D4-7), still names 1.27.3 and has not run since 2026-11-22. D6 moves its candidate legs to 1.27.5 and dispatches it once, given item 3.3's risk on Windows.
+  8. **Owner D5, with D3:** every production `recover` that can catch a hardware fault, in `cmd/` and `platform/`, and what the node does if the runtime aborts there (item 3.3). If `TestForgedReceiptIsUnusable` crashes again, it is changed to check the nil interface without dereferencing it.
+  9. **Done by D1 in this PR:** ADR-0003's two toolchain phrases now give 1.27.5.
+  10. **D1's slips:**
+     - `full-ci` was added to #896 before its reviews and removed at once;
+     - a subagent's `git checkout` in D1's worktree moved D1's branch, so one commit landed on the wrong base and was redone. Agent prompts now forbid checkout in the starting directory;
+     - D1 started a D4 review a moment after the earlier D4 instance had handed back.
+     - **Go was downloaded onto the owner's PC.** A D4 agent ran Go locally without `GOTOOLCHAIN=local` after `main` moved to 1.27.5. Go fetched `toolchain@v0.0.1-go1.27.5.windows-amd64` into the Go module cache under the owner's profile, outside the project folder (owner item 28). It is left in place for the owner. Until owner item 28 is done, agents run no Go locally.
+  11. **Closed by this entry:** D4-146 item 4.1 (#891); item 4.3's CH-53 correction and `slot-not-placed` (#894); item 4.4's AP-33 residuals and #887 points (#895); and item 4.5's first bullet, `ovl-40` to `-42` (#897).
+  12. **Still open:** the rest of D4-146 items 4.3 to 4.8.
+- **5. Next, in order:**
+  1. C13 0.5's code (brief P4-4-C13-05-CODE), now that #891 is merged.
+  2. Item 4.1's thread (issue #901), before S4's brief; then S3b part (2) with item 4.3.
+  3. S4's brief, after the threads on HR-23's mapping cause, `why: budget`'s condition and the first-sight mechanism (D4-146 item 5.5); then S5, S6a and S6b.
+  4. The rest of HR-24 stage 2 part 5 (D6; D4-146 item 5.6).
+  5. PR 7 and PR 8, the wiring, after S5, with D4-145 item 4.2 (D4-146 item 5.7).
+  6. HR25-B3: the owner's choice (owner item 27).
+  7. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-148.
