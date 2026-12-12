@@ -175,6 +175,7 @@ func Run(cfg RunConfig) int {
 		return code(err)
 	}
 	rc := st.loop(cfg, in)
+	st.Flush()  // the open portions' records at the end of input (CH-53)
 	st.Finish() // the last counts, if the agent still reads
 	return rc
 }
