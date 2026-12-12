@@ -78,9 +78,14 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 	h.FrameStage = &netobs.FrameStage{OverlapTableFull: z()}
 	h.Agent.OverlapJoinRefused, h.Agent.OverlapUnjoined, h.Agent.DNP3ResyncOverflow = z(), z(), z()
 	h.Counters.PRPTableFull, h.Counters.PRPTagDiffers, h.Counters.PRPUnchecked = new(uint64(3)), new(uint64(4)), new(uint64(5))
-	g.advance(time.Second) // the position is saved, and acked, a second apart (CH-17)
+	g.advance(time.Second) // the position is saved a second apart (CH-17)
 	send(h)
-	ack("1")
+	// What tickSensor reads: the link has taken the heartbeat.
+	for deadline := time.Now().Add(30 * time.Second); l.Stats().Heartbeat == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the heartbeat was not taken: stats %+v, conn %+v", l.Stats(), l.ConnStats())
+		}
+	}
 
 	r.sensor.Store(&sensorIntake{link: l, stream: old.stream, refused: map[string]bool{}, quietFrom: r.startMono,
 		base: dropCounts{map[string]uint64{}, map[string]uint64{}}, alerts: dropCounts{map[string]uint64{}, map[string]uint64{}},
