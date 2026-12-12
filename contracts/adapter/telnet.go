@@ -152,8 +152,6 @@ func (c *check) sentDigest(t *TelnetFacts) {
 	d := t.SentDigest
 	switch {
 	case d == nil:
-	case c.minor < 11:
-		c.fail("session.telnet.sent_digest is new in 0.11, so a 0.%d result cannot carry it", c.minor)
 	case !sentDigestForm.MatchString(*d):
 		c.fail("session.telnet.sent_digest %q is not 64 lowercase hexadecimal characters", *d)
 	}
