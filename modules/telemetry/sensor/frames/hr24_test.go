@@ -46,6 +46,7 @@ type hr24Case struct {
 	Stream []struct {
 		Frame json.RawMessage `json:"frame"`
 	} `json:"stream"`
+	Agent json.RawMessage `json:"agent"` // filler records stated at the agent (hr24_model.py rule 17)
 }
 
 func (c *hr24Case) config(t *testing.T) OverlapConfig {
@@ -118,6 +119,12 @@ func TestLegF(t *testing.T) {
 	}
 }
 
+// The cases TestHR24Records leaves out, asserted exactly.
+const (
+	hr24LeftRestartOrPRP = 19 // cases left out for a restart, the PRP table full or copies mismatched
+	hr24LeftAgentConv    = 7  // cases with filler records at the agent: ovl-43 to -49
+)
+
 // TestHR24Records is a development check against GT-PCAP's HR-24 model
 // (hr24_model.py's rule 5): for every case, each TCP end in the case's
 // stream that carries to_device_overlap_octets with no incomplete has the
@@ -135,14 +142,20 @@ func TestLegF(t *testing.T) {
 // more than one run_id in the stream), and the PRP table full or copies
 // mismatched (a heartbeat's prp_table_full or prp_mismatched above 0;
 // rule 15), under which the model passes duplicates that this stage, its
-// table never full here and the copies identical, discards.
+// table never full here and the copies identical, discards. A third
+// condition leaves out only the converse: filler records stated at the
+// agent (the case's agent object; hr24_model.py rule 17), which can remove
+// a record from the agent's buffer and so make an end incomplete that the
+// stage's records alone would join complete. Such a case's complete ends
+// are still checked. Both counts are asserted exactly, so that a new case
+// does not join either left-out set unnoticed.
 func TestHR24Records(t *testing.T) {
 	dir := hr24Dir(t)
 	ids, err := filepath.Glob(filepath.Join(dir, "hr24-*.json"))
 	if err != nil || len(ids) == 0 {
 		t.Fatalf("no HR-24 case under %s: %v", dir, err)
 	}
-	checked, left, conversed := 0, 0, 0
+	checked, left, conversed, agentCases, agentEnds := 0, 0, 0, 0, 0
 	for _, p := range ids {
 		id := strings.TrimSuffix(filepath.Base(p), ".json")
 		its, c := runHR24(t, dir, id)
@@ -150,10 +163,18 @@ func TestHR24Records(t *testing.T) {
 			left++
 			continue
 		}
+		agent := true // control: the skip rule taken for every case
+		if agent {
+			agentCases++
+		}
 		rs := overlaps(its)
 		ends := c.ends(t)
 		for i, e := range ends {
 			if !e.incomplete {
+				continue
+			}
+			if agent {
+				agentEnds++
 				continue
 			}
 			to := e.last
@@ -217,6 +238,11 @@ func TestHR24Records(t *testing.T) {
 	}
 	t.Logf("%d complete ends and %d incomplete ends over %d cases; %d cases left out for a restart, the PRP table full or copies mismatched",
 		checked, conversed, len(ids)-left, left)
+	t.Logf("%d cases with filler records at the agent, their %d incomplete ends left out of the converse", agentCases, agentEnds)
+	if left != hr24LeftRestartOrPRP || agentCases != hr24LeftAgentConv {
+		t.Errorf("left out: %d cases for a restart or the PRP table, want %d; %d cases' converse for fillers at the agent, want %d",
+			left, hr24LeftRestartOrPRP, agentCases, hr24LeftAgentConv)
+	}
 	if checked == 0 || conversed == 0 {
 		t.Fatal("no complete end or no incomplete end checked")
 	}
