@@ -88,9 +88,10 @@ Every observation and every alert cites its packets as a capture ID, frame numbe
     - a TCP or UDP payload that would hold a slot that could not be placed (the examples below);
     - the payload of a protocol other than TCP and UDP, GRE and an ICMP or ICMPv6 error that quotes a segment included;
     - a non-first IP fragment, which has no port;
+    - the payload of a non-IP frame, unless its EtherType is on a closed list in the sensor's code, never in configuration, and the payload parses as the listed protocol; the EtherType alone never passes a frame (D1's 7641335760 item 3 on #894). The first members are ARP, GOOSE and LLDP. S3b part (2) proposes any other member with the reason it can hold no credential slot, and D3 reviews the list;
     - every payload on an unlisted port, one that is neither a redaction port nor on the closed list of protocols that hold no slot. A payload on a listed port that does not parse as that protocol is covered too, since a port alone never passes a frame.
 
-    Where the sensor cannot parse the frame to a payload, the entry starts at the first octet after the last header it parsed. Which ports and protocols are listed is D4-146 item 3.2's and is sensor code, not C13's. The change is text only: the node's check (`contracts/netobs/citation.go`) has never limited the entry to TCP. *Test:* 0.5 §9, Y-17.
+    Where the sensor cannot parse the frame to a payload, the entry starts at the first octet after the last header it parsed. Which IP ports and protocols are listed is D4-146 item 3.2's and is sensor code, not C13's. The change is text only: the node's check (`contracts/netobs/citation.go`) has never limited the entry to TCP. *Test:* 0.5 §9, Y-17.
 
     Examples of a slot that could not be placed: a login joined midstream, after a lost segment, at an unknown prompt, or with a password sent before its prompt; or a plain-HTTP header or body whose boundary can't be placed (D4-68). For a login or a request, the whole client payload of each such frame is covered, so none of that login's client bytes are stored (D4-67's fail-closed rule). Fail-closed covers whichever side carries the unplaced slot (D1, D4-68). So for a `Set-Cookie` whose boundary can't be placed, the whole server payload of the frame is covered.
 
