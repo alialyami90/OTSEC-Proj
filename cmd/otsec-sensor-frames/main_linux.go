@@ -1,7 +1,8 @@
 // Command otsec-sensor-frames is the sensor's frame stage (SL-3 item 2;
 // modules/telemetry/sensor/frames). It reads each socket holder's pipe 1,
 // puts back the tags the kernel stripped, discards PRP duplicates, and
-// writes the engine's pcap stream on pipe 2 and its counters on pipe 3.
+// writes the engine's pcap stream on pipe 2, and its counters and the
+// overlap records of CH-53 on pipe 3.
 // It holds no socket. Its unit runs it in an empty network namespace with
 // no capability (S6). It is not wired: nothing starts it yet.
 //
@@ -49,7 +50,15 @@ func main() {
 	fs.IntVar(&cfg.PRPWindowMS, "prp-window-ms", frames.DefaultPRPWindow, "prp_window_ms")
 	fs.IntVar(&cfg.PRPEntries, "prp-table-entries", frames.DefaultPRPEntries, "prp_table_entries")
 	fs.IntVar(&cfg.EnginePipeSize, "engine-pipe-size", frames.DefaultEnginePipeSize, "pipe 2's size in octets")
+	overlap := fs.String("overlap", "", "CH-53's lists: lines \"node <address>\" and \"endpoint <address> <port>\"; none tracks no flow")
+	fs.IntVar(&cfg.Overlap.FlowIdleS, "flow-idle-s", frames.DefaultFlowIdleS, "flow_idle_s, the engine's tcp_inactivity_timeout")
 	fs.Parse(os.Args[1:])
+	if *overlap != "" {
+		if err := readOverlap(*overlap, &cfg.Overlap); err != nil {
+			fmt.Fprintln(os.Stderr, "otsec-sensor-frames:", err)
+			os.Exit(1)
+		}
+	}
 	cfg.Inputs = in
 	for _, i := range in {
 		cfg.Slots = append(cfg.Slots, i.Slot)
@@ -63,4 +72,16 @@ func main() {
 	// returns EPIPE, and the stage ends by its exit code.
 	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(frames.Run(cfg))
+}
+
+// readOverlap reads CH-53's lists, once, at the start.
+func readOverlap(path string, c *frames.OverlapConfig) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	l, err := frames.ReadOverlapConfig(f)
+	c.Nodes, c.Endpoints = l.Nodes, l.Endpoints
+	return err
 }

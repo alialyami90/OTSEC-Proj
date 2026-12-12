@@ -7,10 +7,10 @@
 // fixed layouts, every reserved octet zero, little-endian integers, and
 // any record refused ends the stream. It imports encoding/binary only.
 //
-// Brief P4-4-SB-S3a builds the counters only. S3b adds the overlap
-// records (CH-53 to CH-55) as a new kind, under a new Version: the four
-// programs are built and rolled back together, so no reader of one
-// version meets another's stream.
+// Brief P4-4-SB-S3a built the counters (Version 1). S3b adds the overlap
+// records (CH-53 to CH-55) as KindOverlap, and overlap_table_full in the
+// stage record, under Version 2: the four programs are built and rolled
+// back together, so no reader of one version meets another's stream.
 //
 // A stream is a start record, then records of RecordLen octets each.
 // Every record has one size, so no length in it sizes a read (SL-3: "no
@@ -19,15 +19,16 @@
 // The start record, StartLen (16) octets:
 //
 //	0  8  Magic, "OTSECP3\n"
-//	8  2  Version, 1
+//	8  2  Version, 2
 //	10 6  reserved, 0
 //
 // Every other record, RecordLen (128) octets: a header, then fifteen
 // unsigned 64-bit words.
 //
-//	0  1  kind, KindStage or KindInterface
-//	1  1  Slot: the interface's slot (KindInterface); 0 for KindStage
-//	2  1  Flags: FlagHolder only, and only on KindInterface
+//	0  1  kind, KindStage, KindInterface or KindOverlap
+//	1  1  Slot: the interface's slot (KindInterface); 0 for the others
+//	2  1  Flags: FlagHolder on KindInterface; FlagIncomplete and
+//	      FlagPasswordLines on KindOverlap; 0 on KindStage
 //	3  5  reserved, 0
 //	8  8  word 0
 //	...
@@ -50,7 +51,9 @@
 //	word 11 LastFrameNS: the largest kernel receive time read on any pipe 1, Unix ns; 0 before the first frame
 //	word 12 PRPUnchecked: prp_unchecked (D4-145), frames passed unjudged because their time was
 //	        below the PRP expiry clock less the window; the heartbeat's field waits for C13 0.5
-//	word 13 and 14 reserved, 0
+//	word 13 OverlapTableFull: overlap_table_full (CH-53), new entries refused
+//	        because the overlap table held MaxOverlapFlows entries
+//	word 14 reserved, 0
 //
 // KindInterface, one capture interface's counts (CH-26, CH-31):
 //
@@ -62,13 +65,39 @@
 //	        0 and mean unknown, never zero (drops_driver's rule, CH-26)
 //	word 7 to 14 reserved, 0
 //
+// KindOverlap, one flow's overlap record (CH-53 to CH-55; SL-3, "The
+// frame stage's pipe to the link agent"): written at the end of each
+// portion of a flow the frame stage tracks, and once for a payload frame
+// toward the device on an ended entry it keeps. It is not a run total:
+// each record stands alone.
+//
+//	word 0  StartUS: the portion's start, Unix microseconds, as written
+//	        into that frame's record on the engine's pipe; 1 to 2^63 - 1
+//	word 1  Overlap: to_device_overlap_octets, 0 to 2^63 - 1
+//	word 2  PasswordLines: password_lines, 0 to 2^63 - 1; 0 unless
+//	        FlagPasswordLines is set, which says the count is exact (CH-55)
+//	word 3  Ports: the node's port << 16 | the endpoint's port; neither 0,
+//	        and the upper 32 bits 0
+//	word 4  the node's address, octets 0 to 7, big-endian (octet 0 is the
+//	        word's most significant); an IPv4 address is IPv4-mapped
+//	word 5  the node's address, octets 8 to 15
+//	word 6  the endpoint's address, octets 0 to 7
+//	word 7  the endpoint's address, octets 8 to 15
+//	word 8 to 14 reserved, 0
+//
+// FlagIncomplete carries the frame stage's own causes of incomplete
+// (CH-53's table: a malformed header, an IP fragment, a payload frame
+// toward the device on a kept entry). It is never set beside
+// FlagPasswordLines: the node refuses password_lines beside incomplete
+// (CH-55). Neither address is all zeros or ::ffff:0.0.0.0.
+//
 // The stream's rules, which Stream keeps:
 //   - The first record is a start record of this Version (Stream.Start),
 //     and no other record is: Add refuses every record before it, and a
 //     start record later begins with 'O', which is no kind.
-//   - Every count is a run total that never falls: each word of a record
-//     but the reserved ones is at least the same word of the last record
-//     of its kind and slot. LANsSeen never loses a bit, and FlagHolder,
+//   - Every count is a run total that never falls: each word of a stage
+//     or interface record but the reserved ones is at least the same word
+//     of the last record of its kind and slot. LANsSeen never loses a bit, and FlagHolder,
 //     once set for a slot, stays set.
 //   - Anything Decode or Stream refuses, and a stream that ends inside a
 //     record, ends the stream.
@@ -81,7 +110,7 @@ const (
 	StartLen  = 16
 	RecordLen = 128
 	Words     = 15
-	Version   = 1
+	Version   = 2
 )
 
 // Magic opens every stream.
@@ -94,11 +123,21 @@ type Kind uint8
 const (
 	KindStage     Kind = 1
 	KindInterface Kind = 2
+	KindOverlap   Kind = 3
 )
 
 // FlagHolder: a socket holder's counters record has crossed pipe 1 for
 // this slot, so words 2 to 6 are its counts.
 const FlagHolder uint8 = 1 << 0
+
+// The flags of a KindOverlap record.
+const (
+	FlagIncomplete    uint8 = 1 << 0 // the frame stage's own causes of incomplete (CH-53)
+	FlagPasswordLines uint8 = 1 << 1 // PasswordLines is present and exact (CH-55)
+)
+
+// MaxCount is the largest overlap count or password_lines, 2^63 - 1.
+const MaxCount = 1<<63 - 1
 
 // The LANsSeen bits.
 const (
@@ -121,6 +160,7 @@ const (
 	SLANsSeen
 	SLastFrameNS
 	SPRPUnchecked
+	SOverlapTableFull
 	stageWords // words from here on are reserved
 )
 
@@ -134,6 +174,19 @@ const (
 	IFramesOutgoing
 	IDropsDriver
 	interfaceWords
+)
+
+// The words of a KindOverlap record.
+const (
+	OStartUS = iota
+	OOverlap
+	OPasswordLines
+	OPorts
+	ONodeHi
+	ONodeLo
+	OEndpointHi
+	OEndpointLo
+	overlapWords
 )
 
 // Error is a refusal from Decode, Encode or Stream.
@@ -254,6 +307,18 @@ func (r *Record) check() error {
 			}
 		}
 		used = interfaceWords
+	case KindOverlap:
+		w := &r.W
+		switch {
+		case r.Slot != 0, r.Flags&^(FlagIncomplete|FlagPasswordLines) != 0,
+			r.Flags == FlagIncomplete|FlagPasswordLines,
+			w[OStartUS] == 0, w[OStartUS] > MaxCount, w[OOverlap] > MaxCount, w[OPasswordLines] > MaxCount,
+			r.Flags&FlagPasswordLines == 0 && w[OPasswordLines] != 0,
+			w[OPorts]>>32 != 0, w[OPorts]>>16 == 0, w[OPorts]&0xffff == 0,
+			unspecified(w[ONodeHi], w[ONodeLo]), unspecified(w[OEndpointHi], w[OEndpointLo]):
+			return ErrField
+		}
+		used = overlapWords
 	default:
 		return ErrKind
 	}
@@ -265,8 +330,15 @@ func (r *Record) check() error {
 	return nil
 }
 
-// Stream keeps the rules across records: each word is a run total that
-// never falls, for each kind and slot.
+// unspecified says that an address is all zeros, or IPv4-mapped 0.0.0.0
+// (::ffff:0.0.0.0), which the frame stage's lists refuse as well.
+func unspecified(hi, lo uint64) bool {
+	return hi == 0 && (lo == 0 || lo == 0xffff<<32)
+}
+
+// Stream keeps the rules across records: each word of a stage or
+// interface record is a run total that never falls, for each kind and
+// slot.
 type Stream struct {
 	started bool
 	stage   Record
@@ -291,6 +363,9 @@ func (s *Stream) Add(r Record) error {
 	}
 	if err := r.check(); err != nil {
 		return err
+	}
+	if r.Kind == KindOverlap {
+		return nil // not a run total
 	}
 	prev := s.iface[r.Slot]
 	if r.Kind == KindStage {

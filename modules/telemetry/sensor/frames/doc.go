@@ -162,4 +162,11 @@
 // network namespace (S6). The stage assumes, and SL-T2's rig leg checks,
 // that it holds no socket and runs in a namespace with no interface but
 // loopback.
+//
+// A requirement recorded here for the agent and the node (brief
+// P4-4-SB-S3b; D4-142 item 4.5, D3's 7296580858): an overlong engine line
+// that the agent refuses hides its row, and only engine_lines_refused
+// rises. An attacker can force that refusal, so a rise must not be silent:
+// the node raises an alarm once per run on a rise (P5), and its status
+// shows the count. The node's half is owed by S5 or by PR 8's node side.
 package frames
