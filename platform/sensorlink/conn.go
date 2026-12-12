@@ -1579,9 +1579,6 @@ func (l *Link) baselines(ctx context.Context, cn *conn, h *netobs.Heartbeat, pre
 		if !ok && pv != nil {
 			base = pv[name]
 		}
-		if name == "prp_unchecked" && pv == nil {
-			continue
-		}
 		if r := rise(v, base); r > 0 {
 			rises[name] = r
 		}
