@@ -4325,7 +4325,7 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
   2. **Owners D4 and D3: D2's N5** (7642482960). A forged zero-window ACK can force a one-octet probe, which the keep-alive exclusion skips. The options are a stated limit with an own-run cell, or a header-only mark for a window of 0 from the device. Recorded with item 4.1.
   3. **Owners D3, D4 and D6, before S3b part (2)'s build:**
      - padding and trailers after a listed protocol (7641372549 on #891);
-     - AP-33 residual (a) reaching the platform's own SNMPv3 user. The options, D3's on #895: record only; a strength rule for the platform's own passphrases; or redact `msgAuthenticationParameters` as a slot. D3 recommends the last.
+     - AP-33 residual (a) reaching the platform's own SNMPv3 user. The options, D3's on #895: record only; a strength rule for the platform's own passphrases; or redact `msgAuthenticationParameters` as a slot. D3 recommends the last. Redacting the authentication parameter alone leaves the privacy passphrase open to the same offline test, because AES-CFB's second block decrypts without the salt (D3 on #895 at `5689959c`). So the options also include a strength rule on the platform's own authentication and privacy passphrases, and a slot that also covers `msgPrivacyParameters` and the encrypted PDU.
   4. **Owner D4:** CH-57's text gains #896's monotonic bound (D4's 7642191123).
   5. **Owner D3:** `sensorconfine/filter.go`'s comments name Go 1.27.3's runtime. The seccomp list is re-read against 1.27.5; the guard tests pass on it.
   6. **Owner D7:** bump to the first Go release that carries CL 828724. `docs/release.md` §1's linked-package lists are re-read at 1.27.5. `a6-windows-udp-stress.yml` still names 1.27.3.
