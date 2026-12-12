@@ -137,7 +137,7 @@ func (c *check) telnet(r Result) {
 		c.fail("session.telnet carries exactly one of rexmit_octets and rexmit_unknown")
 	case t.RexmitOctets != nil:
 		count("rexmit_octets", t.RexmitOctets)
-	case c.minor == 10 && !contains(RexmitUnknowns, t.RexmitUnknown):
+	case !c.later && !contains(RexmitUnknowns, t.RexmitUnknown):
 		c.fail("session.telnet.rexmit_unknown %q is not one of the %s tokens", t.RexmitUnknown, Contract)
 	case !rexmitToken.MatchString(t.RexmitUnknown):
 		c.fail("session.telnet.rexmit_unknown %q is not lowercase letters and hyphens, at most 32 octets", t.RexmitUnknown)
