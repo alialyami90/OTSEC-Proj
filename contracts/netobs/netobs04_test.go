@@ -369,7 +369,7 @@ func TestQ8Resync(t *testing.T) {
 // requires agent.dnp3_resync_overflow and refuses it when it falls within a
 // run (Follows); the agent carries no engine_lines_refused, which stays
 // counters' (CH-34), and 0.4 adds no member to counters or to C4's
-// sensor.counters. Controls: a heartbeat decoder that accepts it absent;
+// sensor.counters (0.5 adds prp_unchecked to both, with C4 0.7). Controls: a heartbeat decoder that accepts it absent;
 // Follows that skips it.
 func TestQ11Agent04(t *testing.T) {
 	for _, key := range []string{"dnp3_resync_overflow"} {
@@ -396,11 +396,11 @@ func TestQ11Agent04(t *testing.T) {
 	for _, p := range jsonPaths(reflect.TypeFor[Counters](), "") {
 		got = append(got, p)
 	}
-	want := append(append([]string{}, event.SensorCounters...), event.SensorCounters04...)
+	want := append(append(append([]string{}, event.SensorCounters...), event.SensorCounters04...), event.SensorCounters07...)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Errorf("counters is %v, want C4 0.4's sensor.counters %v: 0.4 adds no member", got, want)
+		t.Errorf("counters is %v, want C4 0.7's sensor.counters %v: 0.4 adds no member, and 0.5 adds prp_unchecked", got, want)
 	}
 	b := encodeWith(t, fxHeartbeat04(), func(m map[string]any) { m["agent"].(map[string]any)["engine_lines_refused"] = 0 })
 	if _, err := DecodeFromSensorIn(b, Identifier04); !hasCode(err, CodeDecode) {

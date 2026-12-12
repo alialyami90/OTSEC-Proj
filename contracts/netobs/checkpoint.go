@@ -17,9 +17,11 @@ import (
 // holds (C13 0.4 §1.2): G4's minor (#864) moved it to 0.4, which holds C13
 // 0.3 records and adds the detector window's assets and assets_total and
 // the pending session's cause, and C13 0.4's code moves it to 0.5, which
-// holds C13 0.4 records and adds no field (D4-143 item 4.2). 0.5 code
-// always writes 0.5, for both halves, so that one identifier is never
-// written by two binaries (C13 0.3 §1.2).
+// holds C13 0.4 and 0.5 records, whose forms are equal, and adds no field
+// (D4-143 item 4.2; C13 0.5 §1.2: 0.5 adds no record or alert key or
+// value, so the checkpoint stays 0.5). This code always writes 0.5, for
+// both halves, so that one identifier is never written by two binaries
+// (C13 0.3 §1.2).
 const CheckpointIdentifier = "otsec.netcheckpoint/0.5"
 
 // CheckpointIdentifier04 to CheckpointIdentifier01 are the schemas earlier
@@ -37,8 +39,9 @@ const (
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
 // five, and the checker's minor that of the C13 records the checkpoint
-// holds. own is the checkpoint's own minor: 0.5 holds C13 0.4 records, and
-// 0.4 and 0.3 hold C13 0.3 records.
+// holds. own is the checkpoint's own minor: 0.5 holds C13 0.4 and 0.5
+// records, whose forms are equal, so its windows are checked at C13 0.4
+// (C13 0.5 §1.2); 0.4 and 0.3 hold C13 0.3 records.
 func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {

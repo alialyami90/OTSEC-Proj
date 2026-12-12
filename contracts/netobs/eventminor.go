@@ -29,6 +29,11 @@ func CheckEventMinor(e *event.Event) error {
 	return checkEventMinor(e.Schema, eventSelf.Minor)
 }
 
+// checkEventMinorSignature pins checkEventMinor's signature: tests/contract's
+// TestC4v07E73LaterMinorAtJudging binds it by go:linkname, which matches by
+// name only, so a signature change fails this build instead (D6's B1 on #900).
+var checkEventMinorSignature func(schema string, minor int) error = checkEventMinor
+
 // checkEventMinor is CheckEventMinor against a reader's C4 minor, passed
 // in so that a test can set it apart from both C4's and C13's.
 func checkEventMinor(schema string, minor int) error {

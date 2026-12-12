@@ -49,12 +49,13 @@ func (p c4v3Parts) json() []byte {
 	return []byte(b.String())
 }
 
-// C4 0.6 (P4-4-C4-06-S1) moved the identifier this code stamps to 0.6;
-// the 0.3 events of this file are still read strictly, as an earlier
-// minor (C4 0.4 §3).
+// C4 0.6 (P4-4-C4-06-S1) moved the identifier this code stamps to 0.6,
+// and C4 0.7, coded with C13 0.5 (P4-4-C13-05-CODE), to 0.7; the 0.3
+// events of this file are still read strictly, as an earlier minor (C4 0.4
+// §3).
 func TestC4v03Constants(t *testing.T) {
-	if event.Identifier != "otsec.event/0.6" {
-		t.Errorf("Identifier %q, want otsec.event/0.6 (C4 0.6 §1)", event.Identifier)
+	if event.Identifier != "otsec.event/0.7" {
+		t.Errorf("Identifier %q, want otsec.event/0.7 (C4 0.7, docs/phase4/D4-c13-0.5-proposal.md §2.3)", event.Identifier)
 	}
 	if event.KindNetworkObservation != "network-observation" {
 		t.Errorf("kind %q", event.KindNetworkObservation)

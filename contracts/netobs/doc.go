@@ -1,4 +1,4 @@
-// Package netobs is contract C13, otsec.netobs/0.4 with its 0.1 channel kept (below): what the passive
+// Package netobs is contract C13, otsec.netobs/0.5 with its 0.1 channel kept (below): what the passive
 // network sensor hands the node, and the records the node builds from it.
 // It is owned by D4. The text is docs/phase4/D4-c13-netobs.md, approved in
 // D4-68, with the coding gaps of §14 agreed in D4-69 (#543); the baseline,
@@ -124,6 +124,27 @@
 //     adds no field. The decoders read 0.4 (G4's, holding C13 0.3
 //     records), 0.3, 0.2 and 0.1 strictly (CheckpointIdentifier04 to
 //     CheckpointIdentifier01).
+//
+// # C13 0.5
+//
+// otsec.netobs/0.5 (docs/phase4/D4-c13-0.5-proposal.md, approved in
+// D4-146 item 2.2; coded under P4-4-C13-05-CODE) adds one key and no key
+// or value to any record or alert. No later merge adds a key or a value
+// under 0.5; one that does takes 0.6 (§1.2):
+//
+//   - CH-63: the heartbeat's counters.prp_unchecked, frames with a valid
+//     RCT that the PRP discard passed unjudged. A run total, required at
+//     0.5 and checked by Follows. It is carried to C4 0.7's
+//     sensor.counters as diff.prp_unchecked; the detector reads no rise
+//     of it (§2.2).
+//   - §1.2: the key is refused as decode below 0.5 by its presence,
+//     whatever its value. The channel lists 0.2, 0.3, 0.4 and 0.5.
+//   - The checkpoints: CheckpointIdentifier stays otsec.netcheckpoint/0.5,
+//     which holds C13 0.4 and 0.5 records, whose forms are equal.
+//   - CH-64 to CH-68 change text only, with no value: the overlap join's
+//     removal of the oldest at its bound, CH-51 mechanism 3, direction on
+//     a resync record, snmp-v3-noauth's discovery exclusion and the later
+//     why: budget rule.
 //
 // # Bounds
 //

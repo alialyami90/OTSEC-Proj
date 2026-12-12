@@ -23,9 +23,9 @@ import (
 // the brief's "Later-minor legs move with the minor", the later
 // checkpoint minor is now 0.6, since this build writes
 // otsec.netcheckpoint/0.5 (C13 0.4 section 1.2; D4-143 item 4.2;
-// P4-4-C13-04-CODE), and the later alert minor is otsec.netobs/0.5, since
-// C13's self is 0.4.
-// Desk only: the 0.1 to 0.4 and 0.6 documents and the 0.5 records are this
+// P4-4-C13-04-CODE), and the later alert minor is computed, one above C13's
+// self (otsec.netobs/0.6, since C13's self is 0.5; P4-4-C13-05-CODE).
+// Desk only: the 0.1 to 0.4 and 0.6 documents and the later-minor records are this
 // build's own, edited by hand to C13 0.2 section 11's and C13 0.3 section
 // 1.2's text; no sensor, and
 // no node of another minor, wrote them, and no device was contacted.
@@ -257,8 +257,8 @@ func readsOlderCheckpoint(t *testing.T, schema string) {
 // own-session-mismatch alert that node stored, it raises
 // network-detector-not-restored, starts from the oldest retained
 // observation and raises its alerts again, as CH-35 states, removes the
-// 0.6 document once its own first checkpoint commits, and keeps the 0.5
-// alert. The next start restores from its own. The control is main's exact
+// 0.6 document once its own first checkpoint commits, and keeps the
+// later-minor alert. The next start restores from its own. The control is main's exact
 // match on CheckpointIdentifier, which passes the 0.6 document over: a
 // first start with no alarm, and the document never removed.
 func TestDetectorLaterCheckpoint(t *testing.T) {
@@ -292,9 +292,9 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ID.Seq = 0
-	e.Health.Details["schema"], e.Health.Details["rule"] = "otsec.netobs/0.5", "own-session-mismatch"
+	e.Health.Details["schema"], e.Health.Details["rule"] = laterID(t, netobs.SelfIdentifier()), "own-session-mismatch"
 	if _, err := netobs.AlertFromEvent(e); err == nil {
-		t.Fatal("this build reads the 0.5 alert, so the test shows nothing")
+		t.Fatal("this build reads the later-minor alert, so the test shows nothing")
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -309,7 +309,7 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 		t.Fatalf("0.6 checkpoint: status %+v, %d not-restored alarms", d, countAlarms(st, AlarmDetectorNotRestored))
 	}
 	if n := storedAlerts(t, r); n != 5 {
-		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the 0.5 one, and the 2 raised again", n)
+		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the later-minor one, and the 2 raised again", n)
 	}
 	if len(now) != 1 || now[0] <= v06 || slices.Contains(configSchemas(t, r), "otsec.netcheckpoint/0.6") {
 		t.Fatalf("checkpoints %v (the 0.6 one %d), schemas %v", now, v06, configSchemas(t, r))
@@ -330,15 +330,16 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 // three asset_id values are 0.2's own now and do not move (the brief's
 // "Later-minor legs move with the minor"): a stored 0.2 alert keyed
 // clock-skew, with its assets, is read by the restore and not skipped. The
-// unknown degraded value moves with the minor, to 0.5 now that this build
-// is 0.4, whose own records refuse it strictly: a stored 0.5 alert whose
-// coverage.degraded holds a value this build does not know is read and not
-// skipped. A stored observation one C13 minor above this build's, computed,
+// unknown degraded value is carried one C13 minor above this build's,
+// computed (0.6 now that this build is 0.5), since its own records refuse
+// it strictly: a stored later-minor alert whose coverage.degraded holds a
+// value this build does not know is read and not skipped. A stored
+// observation one C13 minor above this build's, computed,
 // is refused at judging under later-minor since C4 0.6 step 3
 // (docs/phase4/D4-c4-0.6-proposal.md section 3.2), and still taken. The
 // controls are D4's on contracts/netobs: each value refused at every minor
-// makes the restore skip the alert; and the value left at 0.4, this
-// build's own minor, which the restore skips.
+// makes the restore skip the alert; and the value left at this build's own
+// minor, which the restore skips.
 func TestDetectorBridgeLaterRecords(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
@@ -363,7 +364,7 @@ func TestDetectorBridgeLaterRecords(t *testing.T) {
 	var recs []c5.Record
 	for _, set := range []map[string]string{
 		{"schema": netobs.Identifier02, "asset_id": netobs.AggregateClockSkew, "assets": relayID, "assets_total": "1"},
-		{"schema": "otsec.netobs/0.5", "coverage.degraded": "drops-driver prp-late"}} {
+		{"schema": laterID(t, netobs.SelfIdentifier()), "coverage.degraded": "drops-driver prp-late"}} {
 		e, err := event.Decode(outside)
 		if err != nil {
 			t.Fatal(err)
