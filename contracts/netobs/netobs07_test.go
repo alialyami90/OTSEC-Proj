@@ -359,7 +359,8 @@ func TestX3MismatchGrammar07(t *testing.T) {
 		}
 	}
 	k := fxDetectorCheckpoint()
-	if a := x3Window(k, "comparison M3: 412 octets").Alert(k, nil); a.Schema != Identifier03 {
+	w := x3Window(k, "comparison M3: 412 octets")
+	if a := w.Alert(k, nil); a.Schema != Identifier03 {
 		t.Errorf("control: a window without M7 stamped %s, want %s", a.Schema, Identifier03)
 	}
 	// The longest head and ExplainMax.
@@ -385,12 +386,12 @@ func TestX3MismatchGrammar07(t *testing.T) {
 // checkpoint, CH-35's bridge on a 0.7 one read by a 0.6 node) is D5's.
 func TestX4Checkpoint07(t *testing.T) {
 	if CheckpointIdentifier != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" {
-		t.Fatalf("CheckpointIdentifier %s, CheckpointIdentifier06 %s", CheckpointIdentifier, CheckpointIdentifier06)
+		t.Errorf("CheckpointIdentifier %s, CheckpointIdentifier06 %s", CheckpointIdentifier, CheckpointIdentifier06)
 	}
 	l := fxLearnerCheckpoint(t)
 	b, err := l.Encode()
 	if err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.7"`)) {
-		t.Fatalf("the learner checkpoint: %s, %v", b, err)
+		t.Errorf("the learner checkpoint: %.60s, %v", b, err)
 	}
 	l.Schema = CheckpointIdentifier06
 	if b, err = l.Encode(); err != nil {
@@ -401,7 +402,7 @@ func TestX4Checkpoint07(t *testing.T) {
 	}
 	k := fxDetectorCheckpoint()
 	if b, err = k.Encode(); err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.7"`)) {
-		t.Fatalf("the detector checkpoint: %s, %v", b, err)
+		t.Errorf("the detector checkpoint: %.60s, %v", b, err)
 	}
 	k.Schema = CheckpointIdentifier06
 	if b, err = k.Encode(); err != nil {
