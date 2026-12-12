@@ -310,10 +310,14 @@ func TestZ4FirstSightsDeferredValue(t *testing.T) {
 
 // z5Coverage is the worst real coverage a sensor writes at 0.6 (C13 0.6
 // §8): every degraded value, 64 VLANs, the most interfaces, the longest
-// tokens, and every 0.2 field at its widest. Assumptions, stated: an
-// interface name is a Linux interface name, at most 15 octets (IFNAMSIZ
-// less its NUL), not the token form's 64; decodes is the protocol list of
-// C13 0.1 §3.3's example. Every other token is the token form's 64.
+// tokens, and every 0.2 field at its widest. The longest interface name
+// is a Linux interface name's bound, 15 octets (IFNAMSIZ less its NUL),
+// because that is the longest a sensor can produce; at the token form's 64
+// the same coverage is 2,122 bytes, which Coverage.check refuses loudly
+// (D1's ruling on #909, recorded in D4-149 as a correction to 0.6 §8; the
+// contract's bound on the interface token is an open item for the next C13
+// minor). decodes is the protocol list of C13 0.1 §3.3's example. Every
+// other token is the token form's 64.
 func z5Coverage() Coverage {
 	cv := fxCoverage02()
 	cv.SensorVersion, cv.Engine = worstToken("v"), Engine{Name: worstToken("n"), Version: worstToken("e")}
