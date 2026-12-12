@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1941,19 +1942,41 @@ func TestGapChainClockBack(t *testing.T) {
 
 // TestGapLockReleasedAtPanic (D6's N1 on #781): a panic while a heartbeat
 // is placed leaves gmu free, so SensorFailed, the end of a connection and
-// the tick still run. Here the heartbeat is nil, which panics in place.
+// the tick still run. The panic is the test's own, raised by the node's
+// wall clock when place reads it, not a runtime fault: recovering a nil
+// dereference can corrupt the heap on windows/amd64 (golang/go#81238,
+// D4-147 item 3.3). The panicking clock is in the options New is given, as
+// newGsrc's link is made, and is armed through an atomic flag.
 func TestGapLockReleasedAtPanic(t *testing.T) {
-	g := newGsrc(t)
+	type testPanic struct{}
+	var armed atomic.Bool
+	r := newHealthRig(t)
+	hopt := r.rig.opt
+	r.rig.opt = func(o *Options) {
+		hopt(o)
+		now := o.Now
+		o.Now = func() time.Time {
+			if armed.CompareAndSwap(true, false) {
+				panic(testPanic{})
+			}
+			return now()
+		}
+	}
+	r.rig.restart()
+	g := &gsrc{t: t, r: r, p: r.accepted(live02()), run: testRun, counter: 5, carrier: "up"}
 	g.live(6, true)
+	h := g.mk(true)
 	func() {
 		defer func() {
-			if recover() == nil {
-				t.Fatal("no panic")
+			if p := recover(); p != (testPanic{}) {
+				t.Fatalf("recovered %v, want the test's own panic", p)
 			}
 		}()
-		_ = g.r.l.placeAndAct(bg, &conn{}, nil, false)
+		armed.Store(true)
+		_ = g.r.l.placeAndAct(bg, &conn{}, h, false)
 	}()
 	if !g.r.l.gmu.TryLock() {
+		g.r.l.gmu.Unlock() // so the connection's end does not block on it
 		t.Fatal("gmu held after the panic")
 	}
 	g.r.l.gmu.Unlock()
