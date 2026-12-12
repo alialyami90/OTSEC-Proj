@@ -454,6 +454,16 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 	}
 	stored := *o
 	stored.Frames, stored.Node = nil, nd
+	// The sensor's to_device_digest is taken out here, before the stored
+	// check and the marshal, and kept in memory only (C13 0.7 CH-75
+	// section 5.1): the stored form refuses it, and the hold's saved form
+	// must never hold it.
+	var digest *string
+	if o.Flow != nil && o.Flow.ToDeviceDigest != nil {
+		f := *o.Flow
+		digest, f.ToDeviceDigest = f.ToDeviceDigest, nil
+		stored.Flow = &f
+	}
 	if resyncUnknownPhase && o.Flow != nil && o.Flow.Phase == "resync" {
 		l.refuseStored() // the control: dropped as an unknown phase
 		return
@@ -467,7 +477,7 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 		l.refuseStored()
 		return
 	}
-	hr := HeldRecord{RunID: o.RunID, Seq: seq, Observation: body, Capture: capture, Received: l.opt.Received()}
+	hr := HeldRecord{RunID: o.RunID, Seq: seq, Observation: body, Capture: capture, Received: l.opt.Received(), ToDeviceDigest: digest}
 	l.cmu.Lock()
 	defer l.cmu.Unlock()
 	defer l.syncHold()

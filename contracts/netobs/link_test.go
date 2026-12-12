@@ -785,10 +785,10 @@ func TestAlertCoverage02(t *testing.T) {
 }
 
 // CH-35's table, "Read": the decoders read a 0.1 checkpoint strictly,
-// its coverage without the two new fields; 0.6 code writes 0.6 (C13 0.6
+// its coverage without the two new fields; 0.7 code writes 0.7 (C13 0.7
 // §1.2).
 func TestCheckpoint01Read(t *testing.T) {
-	if CheckpointIdentifier != "otsec.netcheckpoint/0.6" {
+	if CheckpointIdentifier != "otsec.netcheckpoint/0.7" {
 		t.Fatalf("CheckpointIdentifier %s", CheckpointIdentifier)
 	}
 	k := fxDetectorCheckpoint()
@@ -825,7 +825,7 @@ func TestCheckpoint01Read(t *testing.T) {
 	if _, err := DecodeLearnerCheckpoint(b); err != nil {
 		t.Errorf("a 0.1 learner checkpoint: %v", err)
 	}
-	for _, s := range []string{"otsec.netcheckpoint/0.7", "otsec.netcheckpoint/0.0", Identifier02} {
+	for _, s := range []string{"otsec.netcheckpoint/0.8", "otsec.netcheckpoint/0.0", Identifier02} {
 		k := fxDetectorCheckpoint()
 		k.Schema = s
 		if err := k.Validate(); !hasCode(err, CodeSchema) {

@@ -166,7 +166,32 @@ type Flow struct {
 	// only when every credential slot was placed (CH-55). TCP only, never
 	// required, never beside Incomplete.
 	PasswordLines *int64 `json:"password_lines,omitempty"`
+
+	// New in 0.7 (CH-72), on a TCP end that a frame-stage record joined:
+	// ToDeviceContent, ToDeviceConflicts and StageEntry are present
+	// together or not at all, and only beside to_device_overlap_octets.
+	// ToDeviceDigest, the SHA-256 of the entry's to-device stream so far,
+	// is present exactly when ToDeviceContent is complete or open, and is
+	// on the channel only: the node takes it out at intake, and a stored
+	// record never holds it (CH-75). ToDeviceConflicts is the entry's
+	// running total, and StageEntry the frame stage's serial for the
+	// entry, from 1. Each is a pointer, so that absent, 0 and "" stay
+	// apart through a decode and re-encode.
+	ToDeviceDigest    *string `json:"to_device_digest,omitempty"`
+	ToDeviceContent   *string `json:"to_device_content,omitempty"`
+	ToDeviceConflicts *int64  `json:"to_device_conflicts,omitempty"`
+	StageEntry        *int64  `json:"stage_entry,omitempty"`
 }
+
+// The values of to_device_content (CH-72 §2.1). Closed.
+const (
+	ContentComplete   = "complete"
+	ContentOpen       = "open"
+	ContentIncomplete = "incomplete"
+)
+
+// ToDeviceContents lists every value of to_device_content.
+var ToDeviceContents = []string{ContentComplete, ContentOpen, ContentIncomplete}
 
 // DNP3Resync is one resync row of HR-25's probe log, on the transport end
 // that ip.src names (C13 0.4 CH-62 §6.1). Why and Cause are closed sets.
@@ -353,7 +378,19 @@ type Node struct {
 	// flow's own-session-outside-record alert by it; absent means not
 	// decided, and the flow keeps its own key.
 	WouldTie string `json:"would_tie,omitempty"`
+
+	// SentMatch, new in 0.7 (CH-75), is the node's verdict on a tied TCP
+	// end whose to_device_content is complete or open: SentMatch when the
+	// end's to_device_digest equals the run's sent_digest, SentMismatch
+	// otherwise. Stored only; absent means no verdict.
+	SentMatch string `json:"sent_match,omitempty"`
 }
+
+// The values of node.sent_match (CH-75). Closed.
+const (
+	SentMatch    = "match"
+	SentMismatch = "mismatch"
+)
 
 // PlatformSession ties an observation to one of the node's own sessions.
 type PlatformSession struct {
@@ -428,7 +465,7 @@ func (o *Observation) ValidateStored() error { return o.validateStored(nil) }
 // validateStored is ValidateStored; keys are the decoded document's key
 // paths, nil for a Go value.
 func (o *Observation) validateStored(keys map[string]bool) error {
-	c := &checker{keys: keys}
+	c := &checker{keys: keys, stored: true}
 	c.storedSchema(o.Schema)
 	if c.later {
 		// A later C13 minor is refused at judging, alone (D4-c4-0.6
@@ -497,6 +534,7 @@ func (o *Observation) check(c *checker) {
 		c.fail(CodeConflict, "citation.capture_id", "a ring of run %s, not this record's run", run)
 	}
 	o.Coverage.check(c, "coverage")
+	o.Coverage.checkInterfaceNames(c, "coverage")
 	o.checkKind(c, l4)
 }
 
@@ -641,6 +679,7 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 			c.fail(CodeConflict, "flow.dnp3_resync", "only on a resync record")
 		}
 		f.check03(c, l4)
+		f.check07(c, l4)
 	case o.Service != nil:
 		needsIP("service", "tcp", "udp")
 		if o.Service.Basis != "content" && o.Service.Basis != "port" {
@@ -771,6 +810,94 @@ func (f *Flow) check03(c *checker, l4 string) {
 				c.fail(CodeConflict, x.name, "%d, but a syn-only flow carries no payload", *x.v)
 			}
 		}
+	}
+}
+
+// check07 applies C13 0.7's placement and form rules to an end's content
+// fields (CH-72 §2.2, CH-75 §5.3). Each key is refused as decode below 0.7
+// by its presence, whatever its value. to_device_digest is refused as form
+// in a stored record at any minor, since the node takes it out at intake.
+// From 0.7: to_device_content, to_device_conflicts and stage_entry are
+// present together or not at all, on the channel only on a TCP end that
+// carries to_device_overlap_octets, and required there on the 0.7 channel unless
+// the end is incomplete; on the channel the digest is present exactly
+// beside complete or open; an incomplete end that carries them carries
+// content incomplete.
+func (f *Flow) check07(c *checker, l4 string) {
+	has := func(name string, set bool) bool { return set || c.keys[name] }
+	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil)
+	switch {
+	case digest && c.stored:
+		c.fail(CodeForm, "flow.to_device_digest", "never in a stored record: the node takes it out at intake (CH-75)")
+		digest = false
+	case digest && c.new07("flow.to_device_digest", true):
+		c.null("flow.to_device_digest", f.ToDeviceDigest == nil)
+	}
+	fields := []struct {
+		name       string
+		set, isNil bool
+	}{
+		{"flow.to_device_content", has("flow.to_device_content", f.ToDeviceContent != nil), f.ToDeviceContent == nil},
+		{"flow.to_device_conflicts", has("flow.to_device_conflicts", f.ToDeviceConflicts != nil), f.ToDeviceConflicts == nil},
+		{"flow.stage_entry", has("flow.stage_entry", f.StageEntry != nil), f.StageEntry == nil},
+	}
+	n := 0
+	for _, x := range fields {
+		if x.set {
+			n++
+			if c.new07(x.name, true) {
+				c.null(x.name, x.isNil)
+			}
+		}
+	}
+	if c.minor < 7 {
+		return
+	}
+	joined := f.Phase == "end" && l4 == "tcp" && f.ToDeviceOverlapOctets != nil
+	switch {
+	case n == 0 && !digest:
+		if c.need >= 7 && joined && f.Incomplete == nil {
+			for _, x := range fields {
+				c.fail(CodeMissing, x.name, "a 0.7 channel tcp end that carries to_device_overlap_octets carries the content fields (CH-72)")
+			}
+		}
+		return
+	case !joined && !c.stored:
+		// Channel only, as §15's placement checks are, so that DecodeStored
+		// refuses no stored body for a key a later reader removes.
+		c.fail(CodeConflict, "flow.to_device_content", "the content fields are only on a tcp end that carries to_device_overlap_octets (CH-72)")
+	}
+	for _, x := range fields {
+		if !x.set {
+			c.fail(CodeMissing, x.name, "the content fields are present together or not at all (CH-72)")
+		}
+	}
+	content := ""
+	if f.ToDeviceContent != nil {
+		content = *f.ToDeviceContent
+		if !contains(ToDeviceContents, content) {
+			c.fail(CodeForm, "flow.to_device_content", "%q is not complete, open or incomplete", content)
+		}
+	}
+	if f.ToDeviceConflicts != nil && *f.ToDeviceConflicts < 0 {
+		c.fail(CodeRange, "flow.to_device_conflicts", "%d not in [0, 2^63 - 1]", *f.ToDeviceConflicts)
+	}
+	if f.StageEntry != nil && *f.StageEntry < 1 {
+		c.fail(CodeRange, "flow.stage_entry", "%d not in [1, 2^63 - 1]", *f.StageEntry)
+	}
+	if f.Incomplete != nil && f.ToDeviceContent != nil && content != ContentIncomplete {
+		c.fail(CodeForm, "flow.to_device_content", "%q beside incomplete: an incomplete end carries content incomplete", content)
+	}
+	if c.stored {
+		return
+	}
+	switch withDigest := content == ContentComplete || content == ContentOpen; {
+	case f.ToDeviceDigest != nil && !withDigest:
+		c.fail(CodeForm, "flow.to_device_digest", "present beside content %q: only beside complete or open", content)
+	case f.ToDeviceDigest != nil:
+		c.sha256("flow.to_device_digest", *f.ToDeviceDigest)
+	case !digest && withDigest:
+		c.fail(CodeForm, "flow.to_device_digest", "absent beside content %q: required beside complete or open", content)
 	}
 }
 
@@ -1178,6 +1305,28 @@ func (o *Observation) checkNode(c *checker) {
 	// value (C13 0.4 §1.2), and judged by CH-60's rules from 0.4 (§4.2).
 	if c.newAt(4, "node.would_tie", n.WouldTie != "") {
 		o.checkWouldTie(c)
+	}
+	if n.SentMatch != "" || c.keys["node.sent_match"] {
+		o.checkSentMatch(c)
+	}
+}
+
+// checkSentMatch applies C13 0.7 CH-75 §5.3 to a stored node.sent_match:
+// refused as form below 0.7, with a value other than match or mismatch,
+// on an untied end, and on anything but a TCP end whose to_device_content
+// is complete or open.
+func (o *Observation) checkSentMatch(c *checker) {
+	n, f := o.Node, o.Flow
+	switch {
+	case c.minor < 7:
+		c.fail(CodeForm, "node.sent_match", "new in otsec.netobs/0.7; not in a 0.%d record", c.minor)
+	case n.SentMatch != SentMatch && n.SentMatch != SentMismatch:
+		c.fail(CodeForm, "node.sent_match", "%q is not %s or %s", n.SentMatch, SentMatch, SentMismatch)
+	case n.PlatformSession == nil:
+		c.fail(CodeForm, "node.sent_match", "only on a tied end, with platform_session")
+	case f == nil || f.Phase != "end" || o.IP == nil || o.IP.L4 != "tcp" || f.ToDeviceContent == nil ||
+		(*f.ToDeviceContent != ContentComplete && *f.ToDeviceContent != ContentOpen):
+		c.fail(CodeForm, "node.sent_match", "only on a tcp end whose to_device_content is complete or open")
 	}
 }
 
