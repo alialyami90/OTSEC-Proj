@@ -292,6 +292,7 @@ func (c *Conn) answer(verb, opt byte) error {
 		c.writeErr = true
 		return fmt.Errorf("telnet: refusing option %d: %w", opt, err)
 	}
+	c.sent.Write(b)
 	c.stats.Refusals++
 	return nil
 }
@@ -430,6 +431,9 @@ func (c *Conn) AtEOF() bool { return c.err == io.EOF && len(c.pending) == 0 }
 // returned an error, a refusal's included: that write may have put part of
 // its octets on the wire. It writes nothing (C2 0.11 §3 rule 3, §6.1).
 func (c *Conn) SentDigest() (string, bool) {
+	if c.writeErr {
+		return "", false
+	}
 	return hex.EncodeToString(c.sent.Sum(nil)), true
 }
 
