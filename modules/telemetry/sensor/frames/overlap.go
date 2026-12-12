@@ -208,8 +208,8 @@ func newOverlap(c OverlapConfig, emit func(overlapRecord) error) *overlap {
 // cuts the flow, in both programs").
 func usTime(us int64) float64 { return float64(us/1e6) + float64(us%1e6)/1e6 }
 
-// idleDue says that a frame at t cuts a portion whose last frame was at
-// last: last + flow_idle_s <= t, computed as the engine computes it.
+// idleDue says that a frame at t cuts a portion whose entry's frame time
+// is last: last + flow_idle_s <= t, computed as the engine computes it.
 func (o *overlap) idleDue(last, t int64) bool {
 	return usTime(last)+float64(o.idleS) <= usTime(t)
 }
@@ -609,7 +609,9 @@ func (o *overlap) frame(f []byte, t int64) error {
 		}
 	case syn && ack && !toDev:
 		e.devISN, e.devISNOK = s.seq, true
-	case toDev && ack && s.flags&(tcpFIN|tcpRST) == 0 && e.devISNOK && s.ack == e.devISN+1 && (e.state == half || e.heldSyn):
+	case toDev && ack && s.flags&(tcpSYN|tcpFIN|tcpRST) == 0 && e.devISNOK && s.ack == e.devISN+1 && (e.state == half || e.heldSyn):
+		// The plain ACK of the device's ISN + 1; payload toward the device
+		// was taken above.
 		return o.complete(k, e, s.seq)
 	}
 	return nil

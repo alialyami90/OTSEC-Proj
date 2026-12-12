@@ -718,7 +718,8 @@ func TestOverlapMalformed(t *testing.T) {
 
 // TestOverlapUntracked: no record for a flow from another address, to an
 // unlisted port, with no SYN seen (a midstream join), or with the
-// handshake incomplete.
+// handshake incomplete: an ACK of the wrong number, a SYN-ACK from the node
+// in place of its ACK, or an ACK that carries data.
 func TestOverlapUntracked(t *testing.T) {
 	cases := map[string]func(o *ostage){
 		"another source": func(o *ostage) {
@@ -739,6 +740,13 @@ func TestOverlapUntracked(t *testing.T) {
 			o.send(0, k.syn())
 			o.send(1000, k.synAck())
 			o.send(2000, tcpSeg(k.c, k.s, k.cnx, k.snx+1, tcpACK, nil))
+			o.send(3000, k.toDev(4))
+		},
+		"a SYN-ACK from the node of the relay's ISN + 1": func(o *ostage) {
+			k := newConn(nodePort, relay, 1, 1)
+			o.send(0, k.syn())
+			o.send(1000, k.synAck())
+			o.send(2000, tcpSeg(k.c, k.s, k.cnx, k.snx, tcpSYN|tcpACK, nil))
 			o.send(3000, k.toDev(4))
 		},
 		"an ACK that carries data": func(o *ostage) {
@@ -804,10 +812,15 @@ func TestReadOverlapConfig(t *testing.T) {
 // FuzzOverlap, the overlap path's fuzz target (AP-30: the frame stage
 // parses hostile headers): a sequence of frames, each a seed frame with
 // octets changed, through a stage that tracks the seeds' flows. It never
-// panics, every pipe 3 record it writes decodes, and the table never holds
-// more than MaxOverlapFlows. Its coverage condition
-// (d4-sensor-holder-replay.yml) is that every site in overlap.go that
-// reads a header as malformed or as a fragment is reached.
+// panics, every pipe 3 record it writes decodes, the table never holds
+// more than MaxOverlapFlows, and D3's liveness check holds: frames on an
+// untracked flow for MaxConnectTimeoutUS + 2 x flow_idle_s after the last
+// leave the table empty. The seed (0, 0, 1, 3) is D3's B2 on #891 (D6's
+// 7322716385 §4). FuzzOverlapOps is its frame order with CH-53's model.
+// Their coverage condition (d4-sensor-holder-replay.yml), over both
+// targets, is that every site in overlap.go that reads a header as
+// malformed or as a fragment is reached, and every state and form that
+// overlap.form marks with "cover:".
 func FuzzOverlap(f *testing.F) {
 	k := newConn(nodePort, relay, 1<<32-3, 7000)
 	k6 := newConn(netip.AddrPortFrom(node6, 40000), netip.AddrPortFrom(relay6, 23), 1000, 7000)
@@ -838,6 +851,7 @@ func FuzzOverlap(f *testing.F) {
 	f.Add(uint8(3), uint16(14), uint8(0x44), uint8(2))
 	f.Add(uint8(3), uint16(14+2), uint8(0x05), uint8(2))
 	f.Add(uint8(12), uint16(14+4), uint8(0xff), uint8(2))
+	f.Add(uint8(0), uint16(0), uint8(1), uint8(3))
 	f.Fuzz(func(t *testing.T, pick uint8, at uint16, v uint8, n uint8) {
 		o := newOStage(t, ovlConfig())
 		us := int64(0)
@@ -851,11 +865,18 @@ func FuzzOverlap(f *testing.F) {
 				fr = fr[:1+int(at)%len(fr)] // pipe 1 carries no empty frame
 			}
 			o.send(us, fr)
+			if len(o.s.ovl.table) > MaxOverlapFlows {
+				t.Fatalf("the table holds %d", len(o.s.ovl.table))
+			}
 			us += int64(v) * 100_000
 		}
-		_ = o.end() // items decodes every pipe 3 record
-		if len(o.s.ovl.table) > MaxOverlapFlows {
-			t.Fatalf("the table holds %d", len(o.s.ovl.table))
+		for end, at := us+MaxConnectTimeoutUS+2*idleUS, us; at <= end; at += 1_000_000 {
+			o.send(min(at, end), other())
 		}
+		o.send(us+MaxConnectTimeoutUS+2*idleUS, other())
+		if n := len(o.s.ovl.table); n != 0 {
+			t.Fatalf("liveness: the table holds %d after MaxConnectTimeoutUS + 2 x flow_idle_s of frames on another flow", n)
+		}
+		_ = o.end() // items decodes every pipe 3 record
 	})
 }

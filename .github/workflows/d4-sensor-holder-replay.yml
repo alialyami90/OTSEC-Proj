@@ -4,7 +4,8 @@
 # fuzz targets with their coverage conditions (the last four steps of
 # `replay`); and job `q16`, Q-16 leg (i) over the engine. D4 (P4-4-SB-S3b):
 # the overlap records over GT-PCAP's HR-24 cases with leg F, their mutants
-# and leg F's control, and the overlap path's fuzz target.
+# and leg F's control, and the overlap path's two fuzz targets: the header
+# reader, and the frame order with CH-53's model as its oracle (#891's B1).
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -357,7 +358,8 @@ jobs:
           # In process, each case's pcap read at its own times under its own
           # lists. TestLegF: M before L on ovl-26 to -29 (D1's ruling
           # 7318765646 on #888, item 2). TestHR24Records: a development
-          # check against hr24_model.py's rule 5, counting for nothing.
+          # check against hr24_model.py's rule 5, both ways (D6 on #897),
+          # counting for nothing.
           OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 \
             go test ./modules/telemetry/sensor/frames -run '^(TestLegF|TestHR24Records)$' -count=1 -v
       - name: Controls, the overlap records' mutants that their tests must kill (S3b)
@@ -384,34 +386,65 @@ jobs:
           no keep-alive exclusion	overlap.go	s/if s\.plen == 1 && below == 1 \{/if false {/
           keep-alive read from the clamped count	overlap.go	s/s\.plen == 1 && below == 1/s.plen == 1 \&\& ov == 1/
           sequence numbers not unwrapped	overlap.go	s/st := e\.hi \+ int64\(int32\(seq-uint32\(e\.hi\)\)\)/st := int64(seq)/
-          the device's direction counted	overlap.go	s/\t\tif toDev && s\.plen > 0 \{\n\t\t\tseq := s\.seq/\t\tif s.plen > 0 {\n\t\t\tseq := s.seq/
+          the device's direction counted	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tseq := s\.seq/\tif s.plen > 0 {\n\t\tseq := s.seq/
           entry freed at the close	overlap.go	s/e\.state, e\.open, e\.fin, e\.heldSyn, e\.devISNOK = kept, false, 0, false, false/delete(o.table, k)/
-          kept wait > for >=	overlap.go	s/e\.state != half && t-e\.last >= 2\*o\.idleUS/e.state != half \&\& t-e.last > 2*o.idleUS/
-          kept entry freed at the delay bound	overlap.go	s/e\.state != half && t-e\.last >= 2\*o\.idleUS/e.state != half \&\& t-e.last >= 5_000_000/
+          kept wait > for >=	overlap.go	s/t-e\.frameT >= 2\*o\.idleUS/t-e.frameT > 2*o.idleUS/
+          kept entry freed at the delay bound	overlap.go	s/t-e\.frameT >= 2\*o\.idleUS/t-e.frameT >= 5_000_000/
           late record with the portion's start	overlap.go	s/if err := o\.write\(k, e, t\); err != nil \{/if err := o.write(k, e, e.start); err != nil {/
           late record not flagged	overlap.go	s/e\.count, e\.incomplete = 0, true/e.count = 0/
-          a SYN on a kept entry makes it half-open	overlap.go	s/\t\tcase e\.state == kept && !e\.heldSyn:/\t\tcase e.state == kept:\n\t\t\to.table[k] = \&oentry{state: half, made: t, last: t, synT: t, synISN: s.seq}\n\t\t\treturn nil\n\t\tcase false:/
-          the last SYN's time kept	overlap.go	s/(\t\tcase e\.state == kept && !e\.heldSyn:)/\t\tcase e.state == half:\n\t\t\te.synT = t\n$1/
-          a SYN ends a live entry with a record	overlap.go	s/(\t\tcase e\.state == kept && !e\.heldSyn:)/\t\tcase e.state == tracked:\n\t\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t\te.state = kept\n$1/
-          a SYN dropped silently at the bound	overlap.go	s/\t\t\t\to\.TableFull\+\+ \/\/ refused, never evicting \(CH-53\)\n/\t\t\t\t_ = 0\n/
+          a SYN on a kept entry makes it half-open	overlap.go	s/if e\.state == kept && !e\.heldSyn \{\n\t\t\te\.heldSyn, e\.synT, e\.devISNOK = true, t, false\n\t\t\}/if e.state == kept {\n\t\t\to.table[k] = \&oentry{state: half, made: t, frameT: t, synT: t}\n\t\t}/
+          the last SYN's time kept	overlap.go	s/(\t\tif e\.state == kept && !e\.heldSyn \{)/\t\tif e.state == half {\n\t\t\te.synT = t\n\t\t}\n$1/
+          a SYN ends a live entry with a record	overlap.go	s/(func \(o \*overlap\) tracked\(k okey, e \*oentry, s \*seg, toDev, syn bool\) error \{\n)/$1\tif syn \&\& s.flags\&tcpACK == 0 \&\& toDev {\n\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\treturn err\n\t\t}\n\t\te.state = kept\n\t\treturn nil\n\t}\n/
+          a SYN dropped silently at the bound	overlap.go	s/\t\t\to\.TableFull\+\+ \/\/ refused, never evicting \(CH-53\)\n/\t\t\t_ = 0\n/
           table bound > for >=	overlap.go	s/if len\(o\.table\) >= o\.max \{/if len(o.table) > o.max {/
-          a kept entry evicted for a new one	overlap.go	s/(\t\t\tif len\(o\.table\) >= o\.max \{\n)/\t\t\tfor kk, ee := range o.table {\n\t\t\t\tif len(o.table) >= o.max \&\& ee.state == kept {\n\t\t\t\t\tdelete(o.table, kk)\n\t\t\t\t}\n\t\t\t}\n$1/
+          a kept entry evicted for a new one	overlap.go	s/(\t\tif len\(o\.table\) >= o\.max \{\n)/\t\tfor kk, ee := range o.table {\n\t\t\tif len(o.table) >= o.max \&\& ee.state == kept {\n\t\t\t\tdelete(o.table, kk)\n\t\t\t}\n\t\t}\n$1/
           connect timeout > for >=	overlap.go	s/t-e\.made >= MaxConnectTimeoutUS/t-e.made > MaxConnectTimeoutUS/
-          a half-open entry with payload never freed	overlap.go	s/!e\.payload \|\| e\.state == half/!e.payload/g
+          a half-open entry with payload never freed	overlap.go	s/\(e\.state == half \|\| \(e\.state == tracked && !e\.payload\)\)/(e.state != kept \&\& !e.payload)/
           a record claims password_lines	overlap.go	s/(\t\tp\.Flags = pipe3\.FlagIncomplete\n\t\})/$1 else {\n\t\tp.Flags = pipe3.FlagPasswordLines\n\t}/
-          a fragment marks only its own entry	overlap.go	s/\t\tif s\.addrs \{\n\t\t\to\.markBetween\(s\.src, s\.dst\)\n\t\t\}\n//
+          a fragment marks only its own entry	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between\(s\.src, s\.dst, t\)\n\t\t\}\n//
           a first fragment read as the segment	overlap.go	s/\tif mf \|\| off != 0 \{/\tif off != 0 \&\& mf == mf {/
-          a malformed header not marked	overlap.go	s/\t\t\t\t\te\.incomplete = true\n\t\t\t\t\tif s\.kind == segMalformed/\t\t\t\t\tif s.kind == segMalformed/
+          a fragment or malformed header on a tracked entry not marked	overlap.go	s/\tcase e\.state == tracked:\n\t\te\.incomplete = true\n/\tcase e.state == tracked:\n/
           data offset unchecked	overlap.go	s/if doff < 20 \|\| doff > len\(t\) \{/if doff < 20 {/
           the next portion keeps the old start	overlap.go	s/e\.open, e\.start = true, t/e.open = true/
           the handshake's ACK number unchecked	overlap.go	s/s\.ack == e\.devISN\+1/true/
-          a data segment completes the handshake	overlap.go	s/s\.flags&\(tcpSYN\|tcpFIN\|tcpRST\) == 0 && s\.plen == 0/s.flags\&(tcpSYN|tcpFIN|tcpRST) == 0/
+          a SYN-ACK toward the device completes the handshake	overlap.go	s/s\.flags&\(tcpSYN\|tcpFIN\|tcpRST\) == 0 && e\.devISNOK/s.flags\&(tcpFIN|tcpRST) == 0 \&\& e.devISNOK/
           a list line with trailing text taken	overlap.go	s/case len\(f\) == 2 && f\[0\] == "node":/case len(f) >= 2 \&\& f[0] == "node":/
+          Y-14 payload on a half-open entry ignored	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, payload toward the device/\t\t_ = k/
+          Y-14 freed only once the SYN-ACK is seen	overlap.go	s/(case e\.state == half && f == formPayload:\n)\t\tdelete\(o\.table, k\)/$1\t\tif e.devISNOK {\n\t\t\tdelete(o.table, k)\n\t\t}/
+          Y-14 SYN payload ignored on a half-open entry	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a SYN with payload/\t\t_ = k/
+          Y-14 the creating SYN's payload ignored	overlap.go	s/if !syn \|\| ack \|\| !toDev \|\| s\.plen > 0 \{/if !syn || ack || !toDev {/
+          Y-14 the key branch skips half-open entries	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a fragment or malformed header on the key/\t\t_ = k/
+          Y-14 the address branch skips half-open entries	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a fragment or malformed header between the addresses/\t\t_ = k/
+          Y-14 kept payload ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, payload toward the device/\t\treturn nil/
+          Y-14 kept SYN payload ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a SYN with payload/\t\treturn nil/
+          Y-14 kept key branch ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a fragment or malformed header on the key/\t\treturn nil/
+          Y-14 kept address branch ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a fragment or malformed header between the addresses/\t\treturn nil/
+          Y-14 a free on payload in either direction	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tif syn \{/\tif s.plen > 0 {\n\t\tif syn {/
+          Y-14 a kept entry freed with no record	overlap.go	s/\tif err := o\.write\(k, e, t\); err != nil \{\n\t\treturn err\n\t\}\n//
+          Y-18 the MaxConnectTimeoutMS free after a record	overlap.go	s/ && !e\.recorded\n/\n/
+          Y-18 no MaxConnectTimeoutMS free	overlap.go	s/\(connectFree\(e\) && t-e\.made >= MaxConnectTimeoutUS\) \|\| //
+          Y-18 payload read toward the device only	overlap.go	s/\to\.touch\(e, t, s\.plen > 0\)\n/\to.touch(e, t, toDev \&\& s.plen > 0)\n/
+          Y-19 a SYN's payload from seq	overlap.go	s/\t\tif syn \{\n\t\t\tseq\+\+\n\t\t\}\n//
+          Y-20 a replacing entry never freed	overlap.go	s/\|\| t-e\.frameT >= 2\*o\.idleUS \{/|| (t-e.frameT >= 2*o.idleUS \&\& !e.marked) {/
+          Y-21 the record forgotten when the next portion opens	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.recorded = true, t, false/
+          Y-22 the frame time the last read	overlap.go	s/e\.frameT = max\(e\.frameT, t\)/e.frameT = t/
+          Y-22 the largest for the cut, the last for the free	overlap.go	s/(\tframeT   int64[^\n]*\n)/$1\tlastT int64\n/; s/(\te\.frameT = max\(e\.frameT, t\)\n)/$1\te.lastT = t\n/; s/\|\| t-e\.frameT >= 2\*o\.idleUS \{/|| t-e.lastT >= 2*o.idleUS {/
+          Y-23 the wrap bound >= for >	overlap.go	s/if e\.hi-e\.ref > 1<<30 \{/if e.hi-e.ref >= 1<<30 {/
+          Y-23 the reference taken from each portion	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.ref = true, t, e.hi/
+          Y-23 the wrap mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.wrapped = false, 0, false\n/
+          Y-24 the key branch toward the device only	overlap.go	s/if k, _, ok := o\.key\(&s\); ok \{/if k, toDev, ok := o.key(\&s); ok \&\& toDev {/
+          Y-24 the address branch toward the device only	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between/\t\tif s.addrs \&\& o.nodes[s.src.Unmap()] {\n\t\t\treturn o.between/
+          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(overlapRecord\{key: k, start: e\.synT, incomplete: true\}\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          Y-27 the flag at the completing ACK's time	overlap.go	s/overlapRecord\{key: k, start: e\.synT, incomplete: true\}/overlapRecord{key: k, start: e.frameT, incomplete: true}/
+          Y-28 both from the first SYN	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(e.isn) + 1, hi: int64(e.isn) + 1}/
+          Y-28 only the reference from the completing ACK	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(seq), hi: int64(e.isn) + 1}/
+          Y-29 the replacing entry not marked	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: false,/
+          Y-29 the mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.marked = false, 0, false\n/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
           # fail on the same GT-PCAP cases.
-          perl -0pi -e 's/\t\t\tif err := o\.write\(k, e, e\.start\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n\t\t\te\.state, e\.open/\t\t\te.state, e.open/; s/(\t\t\tif err := o\.write\(k, e, t\); err != nil \{\n\t\t\t\treturn err\n\t\t\t\}\n)/$1\t\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n/' "$d/overlap.go"
+          perl -0pi -e 's/\t\tif err := o\.write\(k, e, e\.start\); err != nil \{\n\t\t\treturn err\n\t\t\}\n\t\te\.state, e\.open/\t\te.state, e.open/; s/(\tif err := o\.write\(k, e, t\); err != nil \{\n\t\treturn err\n\t\}\n)/$1\tif err := o.write(k, e, e.start); err != nil {\n\t\treturn err\n\t}\n/' "$d/overlap.go"
           if git diff --quiet -- "$d/overlap.go"; then echo "L before M: the mutation did not apply"; exit 1; fi
           if OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 go test ./$d -run '^TestLegF$' -count=1 -v > "$RUNNER_TEMP/legf.log" 2>&1; then
             cat "$RUNNER_TEMP/legf.log"; echo "control L before M: passed"; exit 1
@@ -469,16 +502,19 @@ jobs:
           fi
           echo "control: an unreachable refusal site fails the coverage condition"
           git checkout -- "$st"
-          # S3b: the overlap path's header reader, under its own condition:
-          # every site that reads a header as malformed or as a fragment.
+          # S3b: the overlap path's header reader and its frame order, under
+          # one condition over both targets' corpora: every site that reads a
+          # header as malformed or as a fragment, and every state and form of
+          # overlap.form, each marked "cover:" (D4-146 item 3.3).
           campaign $f FuzzOverlap
-          go test -count=1 -run '^FuzzOverlap$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"
-          ovrx='s\.kind = seg(Malformed|Frag)|return bad6\('
+          campaign $f FuzzOverlapOps
+          go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"
+          ovrx='s\.kind = seg(Malformed|Frag)|return bad6\(|// cover: '
           python3 -I "$cov" "$RUNNER_TEMP/overlap.cov" "$f/overlap.go" "$ovrx"
           # Its control: a site no input can reach must be reported.
           perl -0pi -e 's/(\tcase 0x86DD:\n\t\treturn parse6\(b\)\n)/$1\tcase 0:\n\t\tif len(b) < 0 {\n\t\t\treturn bad6(seg{}, false)\n\t\t}\n/' "$f/overlap.go"
           if git diff --quiet -- "$f/overlap.go"; then echo "the overlap coverage control did not apply"; exit 1; fi
-          go test -count=1 -run '^FuzzOverlap$' -coverprofile="$RUNNER_TEMP/ovctl.cov" "./$f"
+          go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/ovctl.cov" "./$f"
           if python3 -I "$cov" "$RUNNER_TEMP/ovctl.cov" "$f/overlap.go" "$ovrx"; then
             echo "control: an unreachable site in overlap.go passed the coverage condition"; exit 1
           fi

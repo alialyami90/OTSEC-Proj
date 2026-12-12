@@ -577,6 +577,19 @@ func TestRigFramesInOrder(t *testing.T) {
 	})
 	c.stop(t)
 	got := c.frames(t)
+	// First, by content: every frame the engine read is one replayed, so a
+	// stage that writes frames other than those read fails here, whether or
+	// not a frame was also dropped (D6's run on #897 at c0dac66c, where one
+	// drops_decoder put the frames-bare control's failure on the count).
+	sent := make(map[[32]byte]bool, len(want))
+	for _, w := range want {
+		sent[w] = true
+	}
+	for i := range got {
+		if !sent[sha256.Sum256(got[i])] {
+			t.Fatalf("frame %d differs from what was replayed: no frame replayed has its octets", i+1)
+		}
+	}
 	if len(got) != len(want) {
 		t.Fatalf("%d frames reached the engine for %d replayed; pipe 3: stage %v, slot 1 %v", len(got), len(want), c.agt.stageW(), c.agt.ifaceW(1))
 	}

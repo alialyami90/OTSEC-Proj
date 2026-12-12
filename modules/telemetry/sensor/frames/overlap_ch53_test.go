@@ -569,6 +569,21 @@ func TestOverlapWrap(t *testing.T) {
 			t.Errorf("%s: the last record counts %d, want %d", c.name, last.count, c.count)
 		}
 	}
+
+	// The mark is a state: a later portion with no payload toward the
+	// device, after an idle cut, is incomplete too.
+	o := newOStage(t, ovlConfig())
+	k := newConn(nodePort, relay, 1000, 7000)
+	us := k.handshake(o, 0)
+	o.send(us, k.at(k.cnx+g30, 1))
+	o.send(us+idleUS, other())
+	o.send(us+idleUS+1000, k.fromDev(9))
+	o.send(us+idleUS+2000, k.finS())
+	o.send(us+idleUS+3000, tcpSeg(k.c, k.s, k.cnx+g30+1, k.snx, tcpFIN|tcpACK, nil))
+	rs := overlaps(o.end())
+	if len(rs) != 2 || !rs[0].incomplete || !rs[1].incomplete {
+		t.Errorf("a portion with the relay's octets only, after the mark and an idle cut: %v, want both incomplete", rs)
+	}
 }
 
 // replaceRun is a tracked own run whose kept entry a forged handshake
