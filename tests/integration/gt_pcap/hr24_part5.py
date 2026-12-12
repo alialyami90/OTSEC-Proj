@@ -17,8 +17,9 @@ The cases (SOURCE.md, "Part 5b's cases"):
   on #880), and the forced `idle` cut at the attacker's placement (D3's
   section C). Each pair's case at its bound is also a known miss (design
   6.4 item 7).
-- `bound-45` to `-49`: design 6.4 item 7's other known misses, section 5
-  items 1, 4, 5, 6 and 8.
+- `bound-45` to `-50`: design 6.4 item 7's other known misses, section 5
+  items 1, 4, 5, 6 and 8, and item 1's SNMPv3 form (`bound-50`, numbered
+  after `ovl-50`, so that no case before it moves).
 - `ovl-43` to `-49`: issue #888's legs (D6's 7318754917 section 4; D1's
   7318765646 item 5): O1 to O3 on `ovl-26`, the sole-record form on
   `ovl-01`, the 8,192/8,193 pair and the removal from the middle of the
@@ -311,6 +312,43 @@ def t2_shaped(case):
     case.expect_flow("S", "password_lines", 1)
 
 
+def t2_shaped_snmp(case):
+    """Section 5 item 1's SNMPv3 form: a session shaped to the run's profile
+    on T2, with the run's records lost (as `t2_shaped`). flow_idle_s is 10,
+    so the run's flow ends `idle` 10 s after its last datagram, and 20 s
+    after it, inside ended_at + g (30 s), the attacker opens a new flow on
+    the run's 5-tuple from the node's address and port: a datagram to the
+    agent for each the run sent and of the same length (a `SET` at authPriv
+    as long as the run's `GET` is one), each answered by the agent with one
+    as long as the run received, at the run's pacing. To and from the agent
+    it is the run's datagrams and octets exactly, and its duration the
+    run's, so M2, M3 and M4 meet their bounds and nothing alerts."""
+    case.settings["flow_idle_s"] = 10
+    run = hc.snmp_run(case, "R1")
+    case.lost += ["R1.start", "R1.end"]
+    conv, tx, rx = run["_conv"], list(run["_sent_wire"]), list(run["_recv_wire"])
+    case.clock.ns = run["_ended"] + 20 * m.SECOND
+    first = None
+    for i in range(max(len(tx), len(rx))):  # the run's order: each request, then its answer
+        if i < len(tx):
+            f = conv.send(True, bytes([0x30]) + b"\x5a" * (tx[i] - 1), gap=60 * m.MS, who="S")
+            first = first or f
+        if i < len(rx):
+            conv.send(False, bytes([0x30]) + b"\x5b" * (rx[i] - 1), gap=30 * m.MS, who="S")
+    case.check("S starts after the run's flow ends idle and inside ended_at + g",
+               run["_ended"] + 10 * m.SECOND < first.ns <= run["_ended"] + case.settings["tie_grace_s"] * m.SECOND,
+               True)
+    case.link_down.append((run["_started"] - m.SECOND, case.clock.ns + 120 * m.SECOND))
+    case.node_events.append({"at_utc": m.utc(run["_ended"] + 30 * m.SECOND),
+                             "event": "node-restart: the node starts again while the link is down"})
+    p3.tie(case, "S", "R1", route="T2")
+    n, octets = hc.snmp_sent(run)
+    case.expect_flow("S", "orig_pkts", n)
+    case.expect_flow("S", "orig_payload", octets)
+    case.expect_flow("S", "resp_pkts", len(rx))
+    case.expect_flow("S", "resp_payload", sum(rx))
+
+
 def timeout_extra(case):
     """Section 5 item 4: a run made to time out (the committed timeout
     result, rewritten as 0.10, as hr24_ownrun.t_step_timeout): the relay's
@@ -464,11 +502,16 @@ OVL5 = [  # (title, route, kind, rig, builder)
     ("a full PRP table in the ACK-first order (a known miss)", "T5", "miss", True, full_table_ack_first),
 ]
 
+BOUND5B = [  # after the ovl cases (D1 on #908): item 1's SNMPv3 form
+    ("a T2 SNMPv3 session shaped to the run's sizes, the run's records lost (a known miss)", "snmp", "T2", "miss",
+     False, t2_shaped_snmp),
+]
+
 BOUND_FIRST, OVL_FIRST = 39, 43
 
 
 def build(k):
-    """Part 5b's cases, from case number k: the bound ones, then the ovl ones."""
+    """Part 5b's cases, from case number k: the bound ones, the ovl ones, then bound-50."""
     out = []
     for i, (title, proto, route, kind, rig, fn) in enumerate(BOUND5, BOUND_FIRST):
         cell = "6.4 item 7; D4-144 item 4.3" if i < BOUND_FIRST + 6 else "6.4 item 7"
@@ -479,6 +522,11 @@ def build(k):
     for i, (title, route, kind, rig, fn) in enumerate(OVL5, OVL_FIRST):
         cell = "6.4 item 5; D4-145 item 4.4" if i < OVL_FIRST + 7 else "6.4 item 7"
         c = hc.Case(f"hr24-ovl-{i:02d}", k, title, cell, "telnet", route, kind, rig)
+        fn(c)
+        out.append(c)
+        k += 1
+    for i, (title, proto, route, kind, rig, fn) in enumerate(BOUND5B, BOUND_FIRST + len(BOUND5)):
+        c = hc.Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 7", proto, route, kind, rig)
         fn(c)
         out.append(c)
         k += 1
