@@ -4036,3 +4036,36 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: code; C13's text; any new mechanism.
 - Uncertainty or safety risks: a residual described as weaker than it is. The text gives the case that the ruling names.
 - Scratch files: `d3-sl3txt-*`
+
+### P4-4-C13-05-CODE (D4, with D5's and D6's legs; D6, D3, D5, D2 and D7 review): C13 0.5 and C4 0.7 in code
+- Objective and rationale: C13 0.5 and C4 0.7 are approved (D4-146 item 2.2). `counters.prp_unchecked` has to be in code before S5's agent writes heartbeats. This PR moves netobs's `self` to 0.5 and C4's to 0.7 in one merge (C13 0.5 §1.2 and §2.3).
+- Owner, and the reviewers: D4 owns the PR. D5 and D6 commit their own legs to its branch. The reviewers start together on one head: D6 the contract tests and D4's and D5's code; D3 the parse surface; D5 D4's part; D2 the counter's meaning; D7 the rollback rules. A leg is reviewed by someone who did not write it: D4 reads D5's and D6's, and a D6 instance other than the author reads D6's.
+- Required inputs and dependencies:
+  - `docs/phase4/D4-c13-0.5-proposal.md`, chiefly §0, §1, §2, §8 and §9, with P4-4-CH53-COR's correction merged;
+  - D4-146 item 3.1;
+  - #891's B1, which goes first in D4's queue (D4-146 item 5.3).
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/`, `contracts/event/`, and `modules/detection/` (Y-13, and `CheckpointIdentifier`'s and `checkpointChecker`'s comments);
+  - D5: `platform/sensorlink/`, `platform/node/`;
+  - D6: its own legs in `tests/`.
+  - A test that 0.5 moves is moved by its owner on this branch, when D4 asks D1 on the PR.
+- Expected interfaces: `otsec.netobs/0.5`; `otsec.event/0.7`; the checkpoint stays `otsec.netcheckpoint/0.5`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-05-code`, unwired:
+  1. **First, E7-2's fixture and test,** committed and run on the 0.6 code before any 0.7 code, with the run recorded;
+  2. D4: the 0.5 reader and writer; the refusal of the key below 0.5 by key presence; `channelIdentifiers` at 0.2 to 0.5; C4 0.7's `diff.prp_unchecked`;
+  3. D5: the three status lines (`prp_table_full`, `prp_tag_differs`, `prp_unchecked`), `counterValues` and `SensorCountersDetails`.
+- Acceptance tests:
+  - Y-1, Y-13, E7-1 and E7-2 (D4); Y-2 and Y-4 (D5); E7-3's in-process half (D6); each with its control shown failing;
+  - the moved tests, listed by name in the PR;
+  - the self-check list, with item 11's grep over every 0.4 and 0.5 C13 literal and every 0.6 and 0.7 C4 literal;
+  - an `a6-gt-pcap` run at the final head, `hr24` and the four `hr24-ownrun` shards included; both `go` jobs; both Windows shards under the stop rule; `integration-long` under `full-ci`.
+- Owed:
+  - Y-11 and E7-3's alarm half (D6), with Q-14, in the C13 old-reader workflow, which does not exist yet (D4-120 item 3.4);
+  - Y-3 and Y-7, by S5; Y-9 and Y-10, by S4; Y-5, by part 5 and S5; Y-8, by HR-24 stage 3;
+  - D7, after this merges: D4-146 item 4.3's four release items.
+- Explicit exclusions: the agent and every other sensor program; wiring; a detector rule on `prp_unchecked`; any C13 text.
+- Uncertainty or safety risks:
+  - No later merge may add a key or a value under 0.5. One that does takes 0.6.
+  - C4's identifier is stamped on every event, so every forwarded event's `ev` changes at once, and receivers are upgraded first.
+  - A node rolled back below this merge refuses its own stored 0.7 records on the network path (C13 0.5 §1.4).
+- Scratch files: `d4-c1305code-*`, `d5-c1305code-*`, `d6-c1305code-*`
