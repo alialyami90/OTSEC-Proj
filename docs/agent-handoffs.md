@@ -4129,3 +4129,35 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: the agent; any C13 text; redaction; wiring.
 - Uncertainty or safety risks: a frame-stage rule written looser than CH-53 is a miss. The reviewers read each rule against its sentence.
 - Scratch files: `d4-s3bb1-*`
+
+## After D4-147: the join's rule (issue #901)
+
+### P4-4-JOIN-TXT (D4 and D3; records-auditor first, then D6 and D2 review; D1 approves): the join's rule written into C13, HR-24's design and SL-3
+- Objective and rationale: HR-24. D4-147 item 4.1, settled on issue #901 (D1's 7647308980 and 7647555167). HR-24 does not close until this text is written and its legs pass. It comes before S4's brief.
+- Owner, and the reviewers: D4 writes the C13 and design text, and D3 writes SL-3 and SL-T25, in one PR. records-auditor reads first. Then D6 and D2 review together, and D1 approves.
+- Required inputs and dependencies:
+  - issue #901: D3's 7647040063 and 7647350654, D6's 7647173465 and 7647549786, D4's 7647301139, and D1's two rulings;
+  - CH-53 and CH-64 on `main`;
+  - HR-24's design §3, §4 and §6.4;
+  - SL-3 and SL-T25.
+- Files or modules each role may modify:
+  - D4: `docs/phase4/D4-c13-0.3-proposal.md`, `docs/phase4/D4-c13-0.5-proposal.md` (§3 and §9) and `docs/phase4/D4-hr24-design.md`;
+  - D3: `docs/phase4/D3-sensor-link.md`.
+- Expected interfaces: C13 0.5, with text corrections only and no new minor. Pipe 3's first-record flag is the image's own format.
+- Deliverable: one documents-only PR, branch `agent/telemetry-join-text`:
+  - option (iii) with its bound (1,024 pairs, in code; a run whose lists name more is refused at the agent's start, with a count);
+  - the clauses D4's 7647301139 item 3 lists, and "the frame stage cuts before it frees";
+  - B′'s first-record flag with D6's four conditions;
+  - M1's wording for sequence B (7647555167 item 2), in the design;
+  - a §9 row for each rule, with D6's legs and controls, and C5 recorded as an accepted mutant;
+  - SL-3 and SL-T25 (c) and (f) brought into line.
+
+  Each correction is marked as one, with its D-number.
+- Acceptance tests: records-auditor's read; D6's and D2's acceptance; D1's approval.
+- Owed:
+  - the agent's code and its unit legs, in S4;
+  - which direction the engine writes for each first frame, as rig legs with S4;
+  - the alert at the node, in HR-24 stage 3.
+- Explicit exclusions: code; any value change; any other C13 text.
+- Uncertainty or safety risks: a case that the text leaves open is a miss. D6's 24 legs are the check.
+- Scratch files: `d4-jointxt-*`, `d3-jointxt-*`
