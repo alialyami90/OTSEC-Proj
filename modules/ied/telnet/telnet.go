@@ -336,7 +336,7 @@ func (c *Conn) SendSecret(secret []byte) error {
 	b := make([]byte, 0, len(secret)+2)
 	b = append(append(b, secret...), '\r', '\n')
 	defer clear(b)
-	return c.write(b, false)
+	return c.write(b, true)
 }
 
 // SendWake writes CR LF, once, before any other line or the secret.
