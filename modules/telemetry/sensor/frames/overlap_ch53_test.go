@@ -56,6 +56,38 @@ func frags(f []byte) (first, second []byte) {
 	return first, second
 }
 
+// withOptions is f, IPv4, with 4 octets of IPv4 options (three NOPs and an
+// EOL) before its TCP header, which the reader must skip by the IHL (CH-53,
+// "Payload length ... options included"; D6's B1 on #891).
+func withOptions(f []byte) []byte {
+	_, at := ipOf(f)
+	h := bytes.Clone(f[14:at])
+	h[0] = 0x46
+	binary.BigEndian.PutUint16(h[2:], binary.BigEndian.Uint16(h[2:])+4)
+	return ether(1, 2, 0x0800, append(append(h, 1, 1, 1, 0), f[at:]...))
+}
+
+// withHopByHop is f, IPv6, with a Hop-by-Hop Options header (a PadN of 4
+// octets) before its TCP header, which the reader must walk (D6's B1 on
+// #891).
+func withHopByHop(f []byte) []byte {
+	_, at := ipOf(f)
+	h := bytes.Clone(f[14:at])
+	h[6] = 0
+	binary.BigEndian.PutUint16(h[4:], binary.BigEndian.Uint16(h[4:])+8)
+	return ether(1, 2, 0x86DD, append(append(h, 6, 0, 1, 4, 0, 0, 0, 0), f[at:]...))
+}
+
+// frags17 is frags' IPv6 pair with the later fragment's Fragment header
+// naming Next Header 17, which a receiver ignores (RFC 8200 section 4.5:
+// only the first fragment's is used), so it is still a fragment (CH-53, "IP
+// fragments"; D6's B1 on #891).
+func frags17(f []byte) (first, second []byte) {
+	first, second = frags(f)
+	second[14+40] = 17
+	return first, second
+}
+
 // badDoff is f with a TCP data offset past the segment: the ports are read,
 // the header is malformed.
 func badDoff(f []byte) []byte {
@@ -149,11 +181,18 @@ var attackForms = []injection{
 	{name: "the IPv4 second fragment alone", frames: func(k *conn) [][]byte { _, b := frags(sixAt(k)); return [][]byte{b} }},
 	{name: "the IPv6 second fragment alone", v6: true, frames: func(k *conn) [][]byte { _, b := frags(sixAt(k)); return [][]byte{b} }},
 	{name: "an IPv4 length past the frame", frames: func(k *conn) [][]byte { return [][]byte{badLen(sixAt(k))} }},
+	{name: "ACK and 6 octets behind IPv4 options", frames: func(k *conn) [][]byte { return [][]byte{withOptions(sixAt(k))} }},
+	{name: "ACK and 6 octets behind an IPv6 Hop-by-Hop header", v6: true, frames: func(k *conn) [][]byte {
+		return [][]byte{withHopByHop(sixAt(k))}
+	}},
+	{name: "two IPv6 fragments, the later naming Next Header 17", v6: true, frames: func(k *conn) [][]byte {
+		return pair(frags17(sixAt(k)))
+	}},
 }
 
 // TestOverlapHandshakePayload is Y-14's half-open legs (CH-53, "Payload on
-// a half-open entry"): D6's 11 attack legs and a one-octet one (D3's N1 on
-// #891), each in the order SYN, SYN-ACK, the injection, the node's plain
+// a half-open entry"): D6's 11 attack legs, a one-octet one (D3's N1 on
+// #891) and the three header forms of D6's B1 on #891, each in the order SYN, SYN-ACK, the injection, the node's plain
 // ACK, its own 6 octets at ISN + 1, a FIN each way. No record carries the first SYN's time without incomplete. The
 // three twins keep their one complete record. Then D4's two follow-ons: a
 // creating SYN with payload makes no entry and no record; after a free, a
@@ -838,4 +877,30 @@ func TestOverlapReplacingMarked(t *testing.T) {
 	o.send(us+1000, k2.finC())
 	o.send(us+2000, k2.finS())
 	check("a port reused within 2 x flow_idle_s", overlaps(o.end()), heldT)
+}
+
+// TestOverlapLaterFragment is the tracked leg of D6's B1 on #891 (CH-53,
+// "IP fragments": every IPv6 fragment between the two addresses, since a
+// later fragment's Next Header is ignored): the substitute's first fragment
+// in one portion; an idle cut; the next portion, opened by the node's ACK;
+// the later fragment, whose Fragment header names Next Header 17; then the
+// node's own 6 octets. The second portion's record is incomplete. Its
+// control is the S3b mutant "a later IPv6 fragment naming another protocol
+// dropped".
+func TestOverlapLaterFragment(t *testing.T) {
+	o := newOStage(t, ovlConfig())
+	k := newConn(netip.AddrPortFrom(node6, 40000), netip.AddrPortFrom(relay6, 23), 1000, 7000)
+	us := k.handshake(o, 0)
+	first, second := frags17(sixAt(k))
+	o.send(us, first)
+	o.send(20_000_000, k.ackAt(k.cnx))
+	o.send(20_001_000, second)
+	o.send(20_002_000, k.toDev(6))
+	o.send(20_003_000, k.finC())
+	o.send(20_004_000, k.finS())
+	rs := overlaps(o.end())
+	if len(rs) != 2 || !rs[0].incomplete || rs[0].start != T0US ||
+		!rs[1].incomplete || rs[1].start != T0US+20_000_000 || rs[1].count != 0 {
+		t.Errorf("a later IPv6 fragment naming Next Header 17: %v, want two incomplete records, the second from %d", rs, T0US+20_000_000)
+	}
 }

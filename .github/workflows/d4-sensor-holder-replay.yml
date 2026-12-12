@@ -443,6 +443,9 @@ jobs:
           Y-28 only the reference from the completing ACK	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(seq), hi: int64(e.isn) + 1}/
           Y-29 the replacing entry not marked	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: false,/
           Y-29 the mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.marked = false, 0, false\n/
+          IPv4 options not skipped	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[20:total])/
+          IPv6 hop-by-hop and routing headers not walked	overlap.go	s/case 0, 43, 60, 51:/case 60, 51:/
+          a later IPv6 fragment naming another protocol dropped	overlap.go	s/(\t\tdefault:\n\t\t\tif frag \{\n\t\t\t\ts\.kind = )segFrag/${1}segNone/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -507,17 +510,18 @@ jobs:
           git checkout -- "$st"
           # S3b: the overlap path's header reader and its frame order, under
           # one condition over both targets' corpora: every site that reads a
-          # header as malformed or as a fragment, every state and form of
-          # overlap.form, and the events (a completion, a replacement, the
-          # wrap mark, each free), each marked "cover:" (D4-146 item 3.3;
-          # D3's N2 on #891).
+          # header as malformed or as a fragment, every form of overlap.form
+          # on a half-open entry and on a kept one, and the events (a
+          # completion, a replacement, the wrap mark, each free), each marked
+          # "cover:" (D4-146 item 3.3; D3's N2 on #891).
           campaign $f FuzzOverlap
           campaign $f FuzzOverlapOps
           go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"
           ovrx='s\.kind = seg(Malformed|Frag)|return bad6\(|// cover: '
           python3 -I "$cov" "$RUNNER_TEMP/overlap.cov" "$f/overlap.go" "$ovrx"
-          # Its control: a site no input can reach must be reported.
-          perl -0pi -e 's/(\tcase 0x86DD:\n\t\treturn parse6\(b\)\n)/$1\tcase 0:\n\t\tif len(b) < 0 {\n\t\t\treturn bad6(seg{}, false)\n\t\t}\n/' "$f/overlap.go"
+          # Its control (Y-15): a "cover:" line no input can reach must be
+          # reported, so the condition is shown to count those lines.
+          perl -0pi -e 's/(\tcase 0x86DD:\n\t\treturn parse6\(b\)\n)/$1\tcase 0:\n\t\tif len(b) < 0 {\n\t\t\treturn seg{} \/\/ cover: never\n\t\t}\n/' "$f/overlap.go"
           if git diff --quiet -- "$f/overlap.go"; then echo "the overlap coverage control did not apply"; exit 1; fi
           go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/ovctl.cov" "./$f"
           if python3 -I "$cov" "$RUNNER_TEMP/ovctl.cov" "$f/overlap.go" "$ovrx"; then

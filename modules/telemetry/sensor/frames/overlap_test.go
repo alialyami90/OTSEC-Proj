@@ -86,6 +86,29 @@ func TestOverlapCount(t *testing.T) {
 		}
 	}
 
+	// IPv4 options and an IPv6 Hop-by-Hop header (D6's B1 on #891): the
+	// substitute's 7 octets behind the header, then the node's own 7 at the
+	// same sequence number, count 7.
+	for _, h := range []struct {
+		name string
+		v6   bool
+		wrap func([]byte) []byte
+	}{{"IPv4 options", false, withOptions}, {"an IPv6 Hop-by-Hop header", true, withHopByHop}} {
+		o := newOStage(t, ovlConfig())
+		k := newConn(nodePort, relay, 1000, 7000)
+		if h.v6 {
+			k = newConn(netip.AddrPortFrom(node6, 40000), netip.AddrPortFrom(relay6, 23), 1000, 7000)
+		}
+		us := k.handshake(o, 0)
+		o.send(us, h.wrap(k.at(k.cnx, 7)))
+		o.send(us+1000, k.toDev(7))
+		o.send(us+2000, k.finC())
+		o.send(us+3000, k.finS())
+		if r := one(t, overlaps(o.end())); r.count != 7 || r.incomplete {
+			t.Errorf("%s: %v, want count 7, complete", h.name, r)
+		}
+	}
+
 	// The reset after fin (ovl-20's shape): an own run at ISN 1000, then a
 	// new handshake on the key whose data sits below the old highest end.
 	o := newOStage(t, ovlConfig())
@@ -820,8 +843,9 @@ func TestReadOverlapConfig(t *testing.T) {
 // Their coverage condition (d4-sensor-holder-replay.yml), over both
 // targets, is that every site in overlap.go that reads a header as
 // malformed or as a fragment is reached, and every line overlap.go marks
-// with "cover:": each state and form of overlap.form, a half-open entry
-// completed, a kept entry replaced, the wrap mark, and each free.
+// with "cover:": each form of overlap.form on a half-open entry and on a
+// kept one, a half-open entry completed, a kept entry replaced, the wrap
+// mark, and each free.
 func FuzzOverlap(f *testing.F) {
 	k := newConn(nodePort, relay, 1<<32-3, 7000)
 	k6 := newConn(netip.AddrPortFrom(node6, 40000), netip.AddrPortFrom(relay6, 23), 1000, 7000)
