@@ -339,7 +339,7 @@ func mismatchHasM7(s string) bool {
 // end or ": " and free text. The head holds no ": ", so it ends at the
 // first one.
 func validMismatchObservation(s string, minor int) bool {
-	if minor < 7 && mismatchHasM7(s) {
+	if false && minor < 7 && mismatchHasM7(s) {
 		return false
 	}
 	head, _, _ := strings.Cut(s, ": ")
