@@ -4278,7 +4278,7 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   8. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-147.
 
-## D4-147: the work resumed; CH-53's correction approved (#894); Go 1.27.5 (#898); the monotonic expiry (#896); `ovl-40` to `-42` (#897); SL-3's text (#895); #891's B1 built; a Go runtime risk recorded (D1, 2026-12-12)
+## D4-147: the work resumed; CH-53's correction approved (#894); Go 1.27.5 (#898); the monotonic expiry (#896); `ovl-40` to `-42` (#897); SL-3's text (#895); S3b part (1) with B1 (#891); a Go runtime risk recorded (D1, 2026-12-12)
 
 Evidence class: `desk` for the rulings and reviews; `simulated` for the probes named; `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-146.
 
@@ -4310,6 +4310,9 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
      - AP-33 carries the three residuals of D4-146 item 3.2;
      - AP-35 states the concealing case as closed by #896 for entries the process makes, with the restored-entry limit;
      - HR-19 carries the open item of item 4.3.
+  6. **#891 (D4, P4-4-SB-S3b part 1) as `e63c6095` at `5c805b14`.** These are S3b's overlap records, with B1 built to CH-53 as corrected.
+     - The reviews: D3 (7644874967 not accepted, a test gap; 7645568255, 7646540082), D2 (7645612682, 7646538579) and D6 (7645931575 not accepted, three parser mutants; 7646554082).
+     - The merge check: 42 runs, each a GitHub Actions success, with the 20 `integration-long` legs. `replay` killed 69 of 69 mutants, ran leg F's control and both fuzz campaigns. The rig showed 0 unknown, and `a6-gt-pcap` was dispatched at the head (run 48942889682).
 - **3. Rulings and findings.**
   1. **The Go toolchain.** Briefed as P4-GO-1275 when `govulncheck` failed on every PR. The owner's PC keeps Go 1.27.3 in `tools/go` until the owner replaces it (owner item 28), so local Go runs cannot build `main`.
   2. **Items held under D4-112 item 1.3's rule.** Two were found in #894's reviews (D3, D6). They are not posted, and wait for the owner's decision on reporting, as items 18 and 20 (owner item 29).
@@ -4317,7 +4320,7 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
      - on windows/amd64 with AMX or AVX-512, recovering a hardware fault (a nil dereference under `recover`) can write below the goroutine stack and corrupt the heap;
      - Go 1.27.5 adds only the detection, which turns this into the crash seen in job 150457044086. 1.27.3 has the defect undetected;
      - the fix (CL 828724) is not merged upstream; backport issue #82978 is on milestone Go1.27.6.
-  4. **#891's B1** (D4; brief "P4-4-SB-S3b, part 1's B1") is built to CH-53 at `4bc0c395`, with tests committed first, 63 mutants and `FuzzOverlap`'s five additions. D3 read it first (7644874967), with one blocking test gap, and a fix round is in progress.
+  4. **#891's B1** (D4; brief "P4-4-SB-S3b, part 1's B1") is built to CH-53 at `4bc0c395`, with its tests committed first and `FuzzOverlap`'s five additions. Item 2.6 has the reviews.
   5. **A frame lost in the rig at #891's `5f7dca1f`** came from the rig, not the code under review (D3, 7644874967). `TestRigFramesInOrder` checked an exact count while its pacing allows drops. #891's fix round makes it check an in-order subsequence, with the shortfall equal to `drops_decoder`.
 - **4. Open items.**
   1. **Owners D4, D3, D6 and D5: the join's rule** (CH-53, "A record can leave before its `end` arrives"), settled in comments before S4's brief (D4-99). The cases:
@@ -4343,9 +4346,8 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
      - **Go was downloaded onto the owner's PC.** A D4 agent ran Go locally without `GOTOOLCHAIN=local` after `main` moved to 1.27.5. Go fetched `toolchain@v0.0.1-go1.27.5.windows-amd64` into the Go module cache under the owner's profile, outside the project folder (owner item 28). It is left in place for the owner. Until owner item 28 is done, agents run no Go locally.
   10. **Still open:** D4-146 items 4.3 to 4.8, less what this entry closes: item 4.3's CH-53 correction and `slot-not-placed`, and item 4.4's AP-33 residuals and #887 points, carried by #895.
 - **5. Next, in order:**
-  1. #891: D3 (7645568255) and D2 (7645612682) accept `691f48df`. D6 (7645931575) asks for three parser legs, and D4 adds them. Then D6, D3 and D2 confirm the new head, and the merge (`replay` green with nothing skipped).
-  2. C13 0.5's code (brief P4-4-C13-05-CODE), after #891.
-  3. Item 4.1's thread, before S4's brief; then S3b part (2) with item 4.3.
-  4. HR25-B3: the owner's choice (owner item 27).
-  5. D7's check of the pins, due on 2026-12-22.
+  1. C13 0.5's code (brief P4-4-C13-05-CODE), now that #891 is merged.
+  2. Item 4.1's thread, before S4's brief; then S3b part (2) with item 4.3.
+  3. HR25-B3: the owner's choice (owner item 27).
+  4. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-148.

@@ -27,8 +27,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
 **CHECKPOINT (D1), 2026-12-12 (D4-147).** The work resumed at the owner's word, with D4-146 item 5.2.
-- **Merged:** #894, #898, #896, #897 and #895 (D4-147 item 2).
-- **Open PRs:** #891 (B1, in review: D4-147 item 5.1), #899 (this records PR) and #823 (owner item 27).
+- **Merged:** #894, #898, #896, #897, #895 and #891 (D4-147 item 2).
+- **Open PRs:** #899 (this records PR) and #823 (owner item 27).
 - **Next, in order:** D4-147 item 5. Open items: D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand.
 
 **Earlier checkpoint (D1), 2026-12-01, PAUSED at the owner's word (D4-146), superseded by the checkpoint above.** The owner said: "Merge prs after review then pause and update handoff.md". No agent is running.
