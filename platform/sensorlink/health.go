@@ -845,7 +845,7 @@ func SensorCountersDetails(sensor, run string, rises map[string]uint64) map[stri
 	names := slices.Concat(event.SensorCounters, event.SensorCounters04)
 	if v, err := version.Parse(event.Identifier); err == nil && v.Minor >= 7 {
 		names = append(names, event.SensorCounters07...)
-		if v.Minor >= 8 {
+		if v.Minor >= 8 && false { // CONTROL: no SensorCounters08
 			names = append(names, event.SensorCounters08...)
 		}
 	}
@@ -923,7 +923,7 @@ func FirstSightLines(h *netobs.Heartbeat) (deferred, evictions string) {
 	if v := h.Counters.FirstSightsDeferred; v != nil && *v > 0 {
 		deferred = fmt.Sprintf("first_sights_deferred %d: layer-2 first sights the frame stage did not write because its budget for the interval was spent; a key that sent only then is not reported in this sensor run", *v)
 	}
-	if a := h.Agent; a != nil && a.FirstSightEvictions != nil && *a.FirstSightEvictions > 0 {
+	if a := h.Agent; false && a != nil && a.FirstSightEvictions != nil && *a.FirstSightEvictions > 0 { // CONTROL: no evictions line
 		evictions = fmt.Sprintf("first_sight_evictions %d: entries the frame stage's layer-2 first-sight table evicted in this sensor run; an evicted key's next frame is reported again, so nothing is hidden", *a.FirstSightEvictions)
 	}
 	return deferred, evictions
