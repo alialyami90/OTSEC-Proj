@@ -4512,4 +4512,7 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
   1. **Owner D3, with S4's records:** HR-24's row names M7′'s residuals, as the ruling's item 8 lists them.
   2. **The SNMPv3 form of the check** is its own later thread. HR-24 does not close for SNMPv3 sessions until it is settled or ruled not needed.
   3. **Owner D4, with the next C13 minor:** bound the interface token at 15 octets in the contract, or raise `MaxCoverageBytes`. This is D1's Z-5 ruling on #909: Z-5 asserts at Linux's 15-octet interface-name bound, and C13 0.6 §8's "longest tokens" means that bound (corrected, D4-150).
+  4. **Owner D6, with D7, under a later brief:** C2 0.11 §9 test 10's Windows leg. It needs a workflow outside D6's two and a WinDivert row in D7's §4.1, and C2 0.10 test 8's Windows leg is still owed too. It does not block #912 (P4-IED-C211). D6's Linux leg lands on #912.
+  5. **C2 0.11 §9 test 11 moves to C13 0.7's X-24** (D6, against S4's frame stage). No sensor digest or M7 exists in code yet, so on #912 the test could only be a model checking itself.
+  6. **D2 ran the owner's local `gofmt.exe`** on its changed files for #912. It downloads nothing, but it breaks owner item 28's rule, as D4-148 item 3.4 recorded before.
 - **Next decision number:** D4-151.
