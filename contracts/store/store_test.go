@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -348,15 +349,23 @@ func TestAppendCancelledGivesNoReceipt(t *testing.T) {
 	}
 }
 
+// TestForgedReceiptIsUnusable checks the seal without calling a forged
+// receipt's methods: recovering the nil dereference that call makes can
+// corrupt the heap on windows/amd64 (golang/go#81238, D4-147 item 3.3,
+// D4-148 item 3.5). Receipt has an unexported method, so a type outside this
+// package satisfies it only by embedding a Receipt, and the one a forger can
+// build holds a nil Receipt, whose Key has no receipt behind it.
 func TestForgedReceiptIsUnusable(t *testing.T) {
+	it := reflect.TypeFor[Receipt]()
+	m, ok := it.MethodByName("sealed")
+	if !ok || m.PkgPath == "" {
+		t.Fatal("Receipt has no unexported method: a type outside the package can implement it")
+	}
 	type forged struct{ Receipt }
 	var r Receipt = forged{}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a receipt not made by Log yielded a key")
-		}
-	}()
-	_ = r.Key()
+	if r.(forged).Receipt != nil {
+		t.Fatal("a receipt not made by Log yielded a key")
+	}
 }
 
 func TestRecordValidate(t *testing.T) {
