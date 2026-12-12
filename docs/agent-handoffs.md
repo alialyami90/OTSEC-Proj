@@ -4201,3 +4201,25 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: production code; any other test; the Go toolchain.
 - Uncertainty or safety risks: a rewritten test that passes whatever the code does. The control is the check. Agents run no Go locally (owner item 28); GitHub Actions is the Go test path.
 - Scratch files: `d5-nilrecv-*`
+
+### P4-4-HR24-S2, part 5b (D6; D4, D3 and D2 review): the rest of stage 2's cases, less the `secret-*` work
+- Objective and rationale: HR-24. D4-148 item 4.5, which is D4-146 item 5.6: the rest of part 5 after 5a (#897). The `secret-*` work of D4-146 item 4.5's second bullet waits for S3b part (2) and is not in this brief.
+- Owner, and the reviewers: one D6 instance, which did not write the cases' rules. D4 reviews and accepts the labels; D3 and D2 review.
+- Required inputs and dependencies:
+  - D4-144 item 4.3's cases, as D4-145 item 4.4 amends them: the 8,192/8,193 pair with order controls replaces D4-144 item 4.3's first bullet, so that part 5 builds one pair (D6's 7318754917 §4);
+  - issue #888 (closed) and its ruling: O1 to O3 on `ovl-26`, the sole-record form on `ovl-01`, and removal from the middle of the buffer;
+  - the join's rule as #902 wrote it (D4-148 item 1): CH-53, CH-64, C13 0.5 §9's Y-30 to Y-36, and the design's M1;
+  - HR-24's design §6.4 and §6.7; `hr24_model.py`, `hr24-conditions.tsv` and the fixtures on `main`.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` (its `hr24*` files) and `tests/fixtures/network/gt-pcap/hr24/`.
+- Expected interfaces: C13 0.3 and 0.5 as approved, with D4-148's corrections. No contract text changes.
+- Deliverable: first, a comment on issue #888 that reads each listed case against the join's rule as #902 wrote it, and names any case that rule makes moot or changes, before building. Then one PR off `main`, branch `agent/verification-hr24-s2-part5b`:
+  - each remaining case, with its label, its row in `hr24-conditions.tsv` and a mutant that fails it;
+  - the model's rules brought to the written join rule, with the pins that follow and their reasons in SOURCE.md;
+  - a check that no earlier case's label and no own-run digest changed.
+
+  New case IDs: `ovl-43` to `ovl-59` and `bound-39` to `bound-49`. Any other ID is asked of D1.
+- Acceptance tests: each case with its mutant shown failing; `a6-gt-pcap` green on the head, with `hr24` and the four `hr24-ownrun` shards; the self-check list.
+- Owed: the same cases through the agent's join (S4, and HR-24 stage 3); the `secret-*` cases (with S3b part (2)); Q-14's old-reader leg (D4-144 item 4.6), which waits for a C13 old-reader workflow.
+- Explicit exclusions: `modules/telemetry/sensor/`; the `secret-*` cases; any change to an earlier case's label. If one has to change, stop and report it to D1.
+- Uncertainty or safety risks: a case labelled from the model alone checks the model, not the sensor. Each case says which. Agents run no Go locally (owner item 28).
+- Scratch files: `d6-p5b-*`
