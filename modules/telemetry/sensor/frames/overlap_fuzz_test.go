@@ -9,8 +9,8 @@ import (
 )
 
 // FuzzOverlapOps is FuzzOverlap's frame order (D4-146 item 3.3; D6's
-// 7322716385 §4 on #891): the input is a list of typed operations on three
-// tracked keys, each with its own time step, which the fuzzer orders. Its
+// 7322716385 section 4 on #891): the input is a list of typed operations on
+// three tracked keys, each with its own time step, which the fuzzer orders. Its
 // oracle is a model of CH-53 as corrected at 4bc0c395, kept by the harness
 // from the operations it built, never from overlap.go's state: at every
 // frame the stage must write exactly the records the model writes (key,

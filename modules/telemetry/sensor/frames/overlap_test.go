@@ -816,7 +816,7 @@ func TestReadOverlapConfig(t *testing.T) {
 // more than MaxOverlapFlows, and D3's liveness check holds: frames on an
 // untracked flow for MaxConnectTimeoutUS + 2 x flow_idle_s after the last
 // leave the table empty. The seed (0, 0, 1, 3) is D3's B2 on #891 (D6's
-// 7322716385 §4). FuzzOverlapOps is its frame order with CH-53's model.
+// 7322716385 section 4). FuzzOverlapOps is its frame order with CH-53's model.
 // Their coverage condition (d4-sensor-holder-replay.yml), over both
 // targets, is that every site in overlap.go that reads a header as
 // malformed or as a fragment is reached, and every state and form that

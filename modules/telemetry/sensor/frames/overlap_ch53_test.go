@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// The frame stage's rules of CH-53 as corrected at 4bc0c395 (C13 0.3 §4,
-// with C13 0.5 §3.1), one test per §9 row that D4 writes: Y-14, Y-18 to
-// Y-24 and Y-27 to Y-29. Each row's control is the code at 22566c2d, which
+// The frame stage's rules of CH-53 as corrected at 4bc0c395 (C13 0.3
+// section 4, with C13 0.5 section 3.1), one test per section 9 row that D4
+// writes: Y-14, Y-18 to Y-24 and Y-27 to Y-29. Each row's control is the code at 22566c2d, which
 // fails it, and the mutants named in d4-sensor-holder-replay.yml's S3b list.
 // In process, on the test clock; evidence class: simulated.
 
@@ -100,7 +100,8 @@ func (o *ostage) has(k *conn) bool {
 
 func ovlConfigIdle(s int) OverlapConfig { c := ovlConfig(); c.FlowIdleS = s; return c }
 
-// injection is one of D6's attack forms (7322716385 §2 on #891), or a twin.
+// injection is one of D6's attack forms (7322716385 section 2 on #891), or
+// a twin.
 type injection struct {
 	name string
 	v6   bool
