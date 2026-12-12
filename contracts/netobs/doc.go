@@ -174,6 +174,34 @@
 //     (CheckpointIdentifier05, holding C13 0.4 and 0.5 records) and the
 //     earlier ones strictly.
 //
+// # C13 0.7
+//
+// otsec.netobs/0.7 (docs/phase4/D4-c13-0.7-proposal.md, approved in
+// D4-150; coded under P4-4-C13-07-CODE, the contract half). No later merge
+// adds a key or a value under 0.7; one that does takes 0.8 (§1.2):
+//
+//   - CH-72: a TCP end that carries to_device_overlap_octets carries
+//     to_device_content, to_device_conflicts and stage_entry together,
+//     and on the channel to_device_digest exactly beside complete or open;
+//     an incomplete end that carries them carries content incomplete, and
+//     one that carries none is accepted. Each key is refused as decode
+//     below 0.7 by its presence, whatever its value.
+//   - CH-75: the stored form never holds to_device_digest, at any minor
+//     (form); the node's strip at intake is platform/sensorlink's. A stored
+//     tied TCP end with content complete or open may carry node.sent_match,
+//     match or mismatch, refused as form anywhere else and below 0.7. The
+//     verdict's edit is the node-detector brief's.
+//   - CH-76: M7, M7:incomplete and M7:no-profile in own-session-mismatch's
+//     head, refused as form in an alert below 0.7. DetectorWindow.Alert
+//     stamps an alert whose head lists one 0.7.
+//   - CH-77: a coverage interface name of a record or heartbeat stamped
+//     0.7 or later is at most MaxInterfaceName (15) octets, refused as
+//     range above it.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.7,
+//     which this code always writes, holding C13 0.4 to 0.7 records, its
+//     windows judged as alerts of 0.7. The decoders read 0.6
+//     (CheckpointIdentifier06) and the earlier ones strictly.
+//
 // # Bounds
 //
 // The worst cases are pinned by TestWorstObservationFits (the channel

@@ -520,11 +520,13 @@ func TestMismatchRule(t *testing.T) {
 	}
 }
 
-// longestHead is the grammar's longest head: every item of every part.
+// longestHead is the 0.3 to 0.6 grammar's longest head: every item of
+// every part but C13 0.7's M7 items (longestHead07 in netobs07_test.go).
 const longestHead = "comparison M1 M2 M3 M4 M5 M6a M6b unjudged M2:incomplete M3:incomplete M5:incomplete M6a:incomplete M6b:incomplete M6b:no-profile reason prp-table-full prp-mismatched no-profile"
 
 // CH-51's head grammar, matched over the whole observation (N-2's legs (1)
-// and (2), D4's own).
+// and (2), D4's own), as an alert of 0.7, whose grammar has every item
+// (CH-76); the M7 items' gate below 0.7 is X-3's (netobs07_test.go).
 func TestMismatchHead(t *testing.T) {
 	var accept []string
 	var partStrings [][]string // each part's accepted forms
@@ -557,13 +559,13 @@ func TestMismatchHead(t *testing.T) {
 		"comparison M2 reason prp-table-full", "comparison M1 M3 M5 M6a M6b unjudged M3:incomplete M5:incomplete M6a:incomplete M6b:incomplete M6b:no-profile no-profile")
 	for _, h := range accept {
 		for _, s := range []string{h, h + ": free text", h + ": ", h + ": a: b: c"} {
-			if !validMismatchObservation(s) {
+			if !validMismatchObservation(s, 7) {
 				t.Errorf("refused %q", s)
 			}
 		}
 	}
 	refuse := []string{
-		"", ": free text", "free text", "comparison", "comparison M7", "comparison M6b M3", "comparison M3 M3",
+		"", ": free text", "free text", "comparison", "comparison M8", "comparison M7 M6b", "comparison M6b M3", "comparison M3 M3",
 		"comparison M3x", "comparison M3:", "unjudged M1:incomplete", "unjudged M5:no-profile", "unjudged M4:incomplete",
 		"unjudged M3:incomplete comparison M3", "reason prp-table-full unjudged M3:incomplete",
 		"no-profile reason prp-table-full", "comparison M3 comparison M5", "no-profile no-profile",
@@ -572,7 +574,7 @@ func TestMismatchHead(t *testing.T) {
 		"comparison M3:incomplete", "Comparison M3", "comparison m3", "comparison M3\tunjudged M5:incomplete",
 	}
 	for _, s := range refuse {
-		if validMismatchObservation(s) {
+		if validMismatchObservation(s, 7) {
 			t.Errorf("accepted %q", s)
 		}
 	}
@@ -592,20 +594,26 @@ func TestMismatchHead(t *testing.T) {
 	}
 }
 
-// C13 0.3 §1.2, with G4's minor, C13 0.4's and C13 0.6's: 0.6 code writes
-// otsec.netcheckpoint/0.6, reads 0.5, 0.4, 0.3, 0.2 and 0.1 strictly, and a
+// C13 0.3 §1.2, with G4's minor, C13 0.4's, 0.6's and 0.7's: 0.7 code writes
+// otsec.netcheckpoint/0.7, reads 0.6 to 0.1 strictly, and a
 // window is judged as an alert of the C13 minor its checkpoint holds, so a
 // 0.2 checkpoint holds no own-session-mismatch window.
 func TestCheckpoint02Read(t *testing.T) {
-	if CheckpointIdentifier != "otsec.netcheckpoint/0.6" || CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
-		t.Fatalf("identifiers %s %s %s %s %s", CheckpointIdentifier, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02)
+	if CheckpointIdentifier != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" || CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
+		t.Fatalf("identifiers %s %s %s %s %s %s", CheckpointIdentifier, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02)
 	}
 	k := fxDetectorCheckpoint()
 	b, err := k.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.6" {
+	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.7" {
+		t.Fatalf("a 0.7 checkpoint: %v", err)
+	}
+	k.Schema = CheckpointIdentifier06
+	if b, err := k.Encode(); err != nil {
+		t.Fatal(err)
+	} else if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.6" {
 		t.Fatalf("a 0.6 checkpoint: %v", err)
 	}
 	k.Schema = CheckpointIdentifier05
@@ -654,7 +662,7 @@ func TestCheckpoint02Read(t *testing.T) {
 	for _, tc := range []struct {
 		schema string
 		ok     bool
-	}{{CheckpointIdentifier, true}, {CheckpointIdentifier05, true}, {CheckpointIdentifier04, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
+	}{{CheckpointIdentifier, true}, {CheckpointIdentifier06, true}, {CheckpointIdentifier05, true}, {CheckpointIdentifier04, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
 		k := fxDetectorCheckpoint()
 		k.Schema, k.Coverage, k.Windows[0].Coverage = tc.schema, &cv, cv
 		k.Windows = append([]DetectorWindow{w}, k.Windows...) // sorted by rule

@@ -162,7 +162,7 @@ func TestAlertFromHealthStrict(t *testing.T) {
 	if _, err := AlertFromHealth(h); !slices.Contains(Codes(err), CodeConflict) {
 		t.Errorf("unknown detail: %v", err)
 	}
-	h.Details["schema"] = "otsec.netobs/0.7"
+	h.Details["schema"] = c13Later()
 	if _, err := AlertFromHealth(h); err != nil {
 		t.Errorf("a later minor may add details: %v", err)
 	}

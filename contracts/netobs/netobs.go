@@ -60,10 +60,20 @@ const Identifier05 = "otsec.netobs/0.5"
 // value takes 0.7 (§1.2).
 const Identifier06 = "otsec.netobs/0.6"
 
-// channelIdentifiers are the channel minors this code knows (CH-36).
-var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06}
+// Identifier07 is C13 0.7's identifier (docs/phase4/D4-c13-0.7-proposal.md,
+// approved in D4-150). A 0.7 node lists 0.2 to 0.7 on the channel and
+// stores a run's records at the minor of its hello (C13 0.7 §1.2, CH-36).
+// 0.7 adds a TCP end's to_device_digest, to_device_content,
+// to_device_conflicts and stage_entry (CH-72), the stored node.sent_match
+// (CH-75), M7 in own-session-mismatch's head (CH-76), and a bound of 15
+// octets on a record's or heartbeat's interface names (CH-77); a later key
+// or value takes 0.8 (§1.2).
+const Identifier07 = "otsec.netobs/0.7"
 
-var self = version.ID{Name: "netobs", Major: 0, Minor: 6}
+// channelIdentifiers are the channel minors this code knows (CH-36).
+var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06, Identifier07}
+
+var self = version.ID{Name: "netobs", Major: 0, Minor: 7}
 
 // SelfIdentifier returns this code's own C13 identifier, the minor its
 // stored readers read strictly (self). It is the netobs detail of a C4
@@ -232,6 +242,10 @@ type checker struct {
 	need  int
 	keys  map[string]bool
 	nulls map[string]bool
+
+	// stored is set by validateStored: the record is the node's stored
+	// form, which never holds to_device_digest (C13 0.7 CH-75).
+	stored bool
 }
 
 func (c *checker) fail(code Code, field, format string, a ...any) {
@@ -348,7 +362,7 @@ func (c *checker) channelSchema(s string) {
 		c.strictSchema(s, s)
 		return
 	}
-	c.strictSchema(Identifier06, Identifier06)
+	c.strictSchema(Identifier07, Identifier07)
 	c.fail(CodeSchema, "schema", "%q is not a channel minor this code knows, %v", s, channelIdentifiers)
 }
 
@@ -397,6 +411,14 @@ func (c *checker) new05(field string, set bool) bool {
 // channel.
 func (c *checker) new06(field string, set bool) bool {
 	return c.newAt(6, field, set)
+}
+
+// new07 checks a key that C13 0.7 adds (C13 0.7 §1.2): refused as decode
+// below 0.7 by its presence, whatever its value. Each of 0.7's keys is
+// required only where its rule places it, so callers pass true for a
+// present key.
+func (c *checker) new07(field string, set bool) bool {
+	return c.newAt(7, field, set)
 }
 
 // newAt checks a field new in the given minor. The field is present when

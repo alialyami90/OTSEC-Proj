@@ -22,20 +22,25 @@ import (
 // holds C13 0.4 to 0.6 records and whose windows can hold the rule
 // dnp3-decode-stopped and the degraded value first-sights-deferred, which
 // no 0.5 checkpoint can (C13 0.6 §1.2). It adds no field: the learner's
-// half moves with the detector's because they share the identifier. This
-// code always writes 0.6, for both halves, so that one identifier is never
+// half moves with the detector's because they share the identifier. C13
+// 0.7's code moves it to 0.7, which holds C13 0.4 to 0.7 records and whose
+// windows can hold an own-session-mismatch head that lists M7, which no
+// 0.6 checkpoint can (C13 0.7 §1.2); it adds no field either. This code
+// always writes 0.7, for both halves, so that one identifier is never
 // written by two binaries (C13 0.3 §1.2).
-const CheckpointIdentifier = "otsec.netcheckpoint/0.6"
+const CheckpointIdentifier = "otsec.netcheckpoint/0.7"
 
-// CheckpointIdentifier05 to CheckpointIdentifier01 are the schemas earlier
+// CheckpointIdentifier06 to CheckpointIdentifier01 are the schemas earlier
 // nodes wrote. The decoders read each strictly, as a checkpoint holding C13
 // records of the minor it maps to: a 0.1 checkpoint's coverage carries no
 // field new in 0.2 (CH-35's table, "Read"), a 0.2 checkpoint's windows no
 // rule new in 0.3 (C13 0.3 §1.2), a checkpoint below 0.4 none of G4's
 // three keys, whatever its value, and a checkpoint below 0.6 no rule or
-// degraded value new in 0.6. A 0.4 checkpoint holds C13 0.3 records, and a
-// 0.5 checkpoint C13 0.4 and 0.5 records.
+// degraded value new in 0.6, and a checkpoint below 0.7 no M7 item in a
+// window's head. A 0.4 checkpoint holds C13 0.3 records, a 0.5 checkpoint
+// C13 0.4 and 0.5 records, and a 0.6 checkpoint C13 0.4 to 0.6 records.
 const (
+	CheckpointIdentifier06 = "otsec.netcheckpoint/0.6"
 	CheckpointIdentifier05 = "otsec.netcheckpoint/0.5"
 	CheckpointIdentifier04 = "otsec.netcheckpoint/0.4"
 	CheckpointIdentifier03 = "otsec.netcheckpoint/0.3"
@@ -44,15 +49,18 @@ const (
 )
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
-// six, and the checker's minor that of the C13 records the checkpoint
-// holds. own is the checkpoint's own minor: 0.6 holds C13 0.4 to 0.6
-// records, so its windows are checked as alerts of 0.6 (C13 0.6 §1.2); 0.5
+// seven, and the checker's minor that of the C13 records the checkpoint
+// holds. own is the checkpoint's own minor: 0.7 holds C13 0.4 to 0.7
+// records, so its windows are checked as alerts of 0.7 (C13 0.7 §1.2); 0.6
+// holds C13 0.4 to 0.6 records, checked as alerts of 0.6 (C13 0.6 §1.2); 0.5
 // holds C13 0.4 and 0.5 records, whose forms are equal, so its windows are
 // checked at C13 0.4 (C13 0.5 §1.2); 0.4 and 0.3 hold C13 0.3 records.
 func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		c.minor, own = 7, 7
+	case CheckpointIdentifier06:
 		c.minor, own = 6, 6
 	case CheckpointIdentifier05:
 		c.minor, own = 4, 5
@@ -65,8 +73,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	case CheckpointIdentifier01:
 		c.minor, own = 1, 1
 	default:
-		c.minor, own = 6, 6
-		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
+		c.minor, own = 7, 7
+		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
 	}
 	return c, own
 }
@@ -404,8 +412,12 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// A dnp3-decode-stopped alert, and one whose coverage carries
 	// first-sights-deferred, is 0.6, the first minor with each (C13 0.6
 	// §1.2).
+	// An own-session-mismatch alert whose head lists an M7 item is 0.7,
+	// the first minor with it (C13 0.7 §1.2).
 	schema := Identifier
 	switch {
+	case w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
+		schema = Identifier07
 	case w.Rule == RuleDNP3DecodeStopped || contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
 		schema = Identifier06
 	case w.Rule == RuleOwnSessionMismatch:
