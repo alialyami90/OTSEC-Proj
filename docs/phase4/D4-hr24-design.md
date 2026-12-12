@@ -4,6 +4,7 @@ Brief P4-4-HR24, stage 1 (`docs/agent-handoffs.md`), under D4-95. D4, 2026-11-13
 
 - **Evidence class: `desk`.** Nothing here is built or run. Every source is cited at `main` `650a62be` unless another commit is named. Zeek is cited at tag `v9.0.1`, the approved engine's version, from its source as published; nothing of it was run here.
 - **Reviewers:** D3 reviews the security design, D2 what the collector's sessions look like on the wire, and D6 testability.
+- **Pending approval:** the corrections marked D4-148 (P4-4-JOIN-TXT, #902), M1's change in §3, §4 and §6.4 among them, are pending D1's approval.
 - **Contract changes:** none in this note. §7 sketches the C13 minor change D1 approved in principle, the C2 minor change D2 drafts with D3 for the collector, and M6b's fields in both, which D1 adopted (6854297364).
 
 ## 0. The problem in one paragraph
