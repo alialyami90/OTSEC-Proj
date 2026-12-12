@@ -32,7 +32,7 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 		sensorlink.Options{Assets: r.cfg.AssetRecords(), Store: liveAppender{r, old.stream}, Monotonic: r.opt.Mono, Received: r.received,
 			Now: func() time.Time { return time.Now().UTC() }, Cursor: &memCursor{}, Pins: &memPinStore{m: map[uint64]string{}},
 			Raise: func(string, string) {}, Owed: func(context.Context, sensorlink.Owed) error { return nil },
-			Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}})
+			Timeouts: sensorlink.ConnTimeouts{Hello: 10 * time.Second, Idle: time.Hour}, Hold: sensorlink.HoldConfig{Now: r.opt.Now}})
 	if err != nil {
 		t.Fatal(err)
 	}
