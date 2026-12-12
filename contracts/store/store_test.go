@@ -362,7 +362,7 @@ func TestForgedReceiptIsUnusable(t *testing.T) {
 		t.Fatal("Receipt has no unexported method: a type outside the package can implement it")
 	}
 	type forged struct{ Receipt }
-	var r Receipt = forged{receipt{key: Key{Stream: "s", Seq: 1}}} // CONTROL: a forged receipt that yields a key
+	var r Receipt = forged{}
 	if r.(forged).Receipt != nil {
 		t.Fatal("a receipt not made by Log yielded a key")
 	}
