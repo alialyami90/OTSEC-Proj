@@ -4161,3 +4161,43 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: code; any value change; any other C13 text.
 - Uncertainty or safety risks: a case that the text leaves open is a miss. D6's 24 legs are the check.
 - Scratch files: `d4-jointxt-*`, `d3-jointxt-*`
+
+## After D4-148: the release record's C13 0.5 rows, and the forged-receipt test (issued 2026-12-12, D4-149)
+
+### P4-D7-C1305 (D7; records-auditor first, then D3 and D6 review): C13 0.5 and C6 0.4 in the release record
+- Objective and rationale: R8 (release and rollback). D4-148 item 3.6, from D7's 7648617226 on #900 and D4-146 item 4.3. Owed before any release.
+- Owner, and the reviewers: D7. records-auditor reads first, then D3 (the update path) and D6 (independent check of each cited commit and run) review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7.1 to §7.3 on `main`;
+  - D4-148 item 2 (#900 merged as `effc4fef` at `6d155e31`), and #900's body and D7's 7648617226 and 7649824072;
+  - C13 0.5 §1 and §6 (`docs/phase4/D4-c13-0.5-proposal.md`), C4 0.7 and C6 0.4 as `contracts/README.md` names them.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-05`:
+  - §7.1: the row "C13 0.5: no new floor", naming #900's merge commit and its first parent;
+  - §7.2: the C6 pair entry, and the readers-before-writers rule moved to name the node build that reads 0.5;
+  - §7.3: the first release at or above the 0.5 merge, with one sentence: a release is built from a commit on `main`'s first-parent chain. #900 merged by merge commit, so its branch commits, none a release candidate, are in `main`'s history.
+
+  Each commit and run cited is read from GitHub, with its SHA.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance. D6 checks every SHA and run ID against GitHub.
+- Owed: D4-147 item 4.6 (the bump to the first Go release that carries CL 828724), under its own brief when that release exists.
+- Explicit exclusions: any other section; any code, workflow or pin; any claim that a release exists.
+- Uncertainty or safety risks: a floor or order stated wrong makes a rollback refuse records or lose them. Every claim cites the code by function.
+- Scratch files: `d7-c1305-*`
+
+### P4-STORE-NILRECV (D5; D6 and D3 review): `TestForgedReceiptIsUnusable` without a hardware fault
+- Objective and rationale: P6. D4-148 item 3.5, which meets D4-147 item 4.8's condition. golang/go#81238 (D4-147 item 3.3): on windows/amd64, recovering a nil dereference under `recover` can corrupt the heap. `TestForgedReceiptIsUnusable` (`contracts/store/store_test.go`) recovers exactly such a fault, and crashed `go (windows-latest)` twice on #900.
+- Owner, and the reviewers: D5, authorized by this brief for `contracts/store/store_test.go` (D1's path, CLAUDE.md §5.3). D6 and D3 review together; D3 because the test guards the receipt's forgery boundary.
+- Required inputs and dependencies: `contracts/store` (`Receipt`, `Log.Append`, how a receipt is made and why an outside type cannot be one); D4-147 items 3.3 and 4.8; D4-148 item 3.5; the two failing jobs on #900 at `2e8b61f8` and `3c9675e6`.
+- Files or modules each role may modify: D5, `contracts/store/store_test.go` only.
+- Expected interfaces: `contracts/store` unchanged. No production code changes.
+- Deliverable: one PR off `main`, branch `agent/platform-store-nilrecv`. The test still shows that a type outside the package cannot yield a key from a forged receipt, and it does so without dereferencing a nil interface or recovering any runtime fault. If the guarantee cannot be shown without a fault, the PR says so and stops at that finding.
+- Acceptance tests:
+  - the self-check list;
+  - a control: a named mutation of the guarantee (for example, a forged receipt that yields a key) that the new test fails, with its diff, where it ran and its output;
+  - a `grep` in the PR body showing no other test in `contracts/` recovers a nil dereference, or listing those that do;
+  - both `go` jobs, both Windows shards, `python`, `integration`, `govulncheck`, and `integration-long` under `full-ci`.
+- Owed: D4-147 item 4.8's wider audit (every production `recover` in `cmd/` and `platform/` that can catch a hardware fault, with D3), under its own brief.
+- Explicit exclusions: production code; any other test; the Go toolchain.
+- Uncertainty or safety risks: a rewritten test that passes whatever the code does. The control is the check. Agents run no Go locally (owner item 28); GitHub Actions is the Go test path.
+- Scratch files: `d5-nilrecv-*`
