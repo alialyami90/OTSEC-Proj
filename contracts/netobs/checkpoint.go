@@ -18,19 +18,25 @@ import (
 // 0.3 records and adds the detector window's assets and assets_total and
 // the pending session's cause, and C13 0.4's code moves it to 0.5, which
 // holds C13 0.4 and 0.5 records, whose forms are equal, and adds no field
-// (D4-143 item 4.2; C13 0.5 §1.2: 0.5 adds no record or alert key or
-// value, so the checkpoint stays 0.5). This code always writes 0.5, for
-// both halves, so that one identifier is never written by two binaries
-// (C13 0.3 §1.2).
-const CheckpointIdentifier = "otsec.netcheckpoint/0.5"
+// (D4-143 item 4.2; C13 0.5 §1.2). C13 0.6's code moves it to 0.6, which
+// holds C13 0.4 to 0.6 records and whose windows can hold the rule
+// dnp3-decode-stopped and the degraded value first-sights-deferred, which
+// no 0.5 checkpoint can (C13 0.6 §1.2). It adds no field: the learner's
+// half moves with the detector's because they share the identifier. This
+// code always writes 0.6, for both halves, so that one identifier is never
+// written by two binaries (C13 0.3 §1.2).
+const CheckpointIdentifier = "otsec.netcheckpoint/0.6"
 
-// CheckpointIdentifier04 to CheckpointIdentifier01 are the schemas earlier
+// CheckpointIdentifier05 to CheckpointIdentifier01 are the schemas earlier
 // nodes wrote. The decoders read each strictly, as a checkpoint holding C13
 // records of the minor it maps to: a 0.1 checkpoint's coverage carries no
 // field new in 0.2 (CH-35's table, "Read"), a 0.2 checkpoint's windows no
-// rule new in 0.3 (C13 0.3 §1.2), and a checkpoint below 0.4 none of G4's
-// three keys, whatever its value. A 0.4 checkpoint holds C13 0.3 records.
+// rule new in 0.3 (C13 0.3 §1.2), a checkpoint below 0.4 none of G4's
+// three keys, whatever its value, and a checkpoint below 0.6 no rule or
+// degraded value new in 0.6. A 0.4 checkpoint holds C13 0.3 records, and a
+// 0.5 checkpoint C13 0.4 and 0.5 records.
 const (
+	CheckpointIdentifier05 = "otsec.netcheckpoint/0.5"
 	CheckpointIdentifier04 = "otsec.netcheckpoint/0.4"
 	CheckpointIdentifier03 = "otsec.netcheckpoint/0.3"
 	CheckpointIdentifier02 = "otsec.netcheckpoint/0.2"
@@ -38,14 +44,17 @@ const (
 )
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
-// five, and the checker's minor that of the C13 records the checkpoint
-// holds. own is the checkpoint's own minor: 0.5 holds C13 0.4 and 0.5
-// records, whose forms are equal, so its windows are checked at C13 0.4
-// (C13 0.5 §1.2); 0.4 and 0.3 hold C13 0.3 records.
+// six, and the checker's minor that of the C13 records the checkpoint
+// holds. own is the checkpoint's own minor: 0.6 holds C13 0.4 to 0.6
+// records, so its windows are checked as alerts of 0.6 (C13 0.6 §1.2); 0.5
+// holds C13 0.4 and 0.5 records, whose forms are equal, so its windows are
+// checked at C13 0.4 (C13 0.5 §1.2); 0.4 and 0.3 hold C13 0.3 records.
 func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		c.minor, own = 6, 6
+	case CheckpointIdentifier05:
 		c.minor, own = 4, 5
 	case CheckpointIdentifier04:
 		own = 4
@@ -56,8 +65,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	case CheckpointIdentifier01:
 		c.minor, own = 1, 1
 	default:
-		c.minor, own = 4, 5
-		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
+		c.minor, own = 6, 6
+		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
 	}
 	return c, own
 }
@@ -392,8 +401,13 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// is 0.3, the first minor with its rule (CH-51; D6's N3 on #689). An
 	// aggregated alert is at least 0.2, since a 0.1 alert refuses its keys
 	// (CH-47; G4 §1.1).
+	// A dnp3-decode-stopped alert, and one whose coverage carries
+	// first-sights-deferred, is 0.6, the first minor with each (C13 0.6
+	// §1.2).
 	schema := Identifier
 	switch {
+	case w.Rule == RuleDNP3DecodeStopped || contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
+		schema = Identifier06
 	case w.Rule == RuleOwnSessionMismatch:
 		schema = Identifier03
 	case w.Coverage.ConfigDigest != "" || w.Coverage.Settings.PRPWindowMS != 0 || contains(AggregateKeys, w.AssetID):

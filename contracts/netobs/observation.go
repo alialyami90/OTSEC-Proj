@@ -82,9 +82,11 @@ type Observation struct {
 	Node *Node `json:"node,omitempty"`
 }
 
-// L2 is the frame's link layer. EtherType is the type after every 802.1Q,
-// 802.1ad and HSR tag, as "0x" and four lowercase hex digits (C13 0.3
-// §15.4). VLAN is the outermost tag's VID, nil for an untagged frame: on
+// L2 is the frame's link layer. EtherType is the type after every 802.1Q
+// and 802.1ad tag, as "0x" and four lowercase hex digits (C13 0.3 §15.4).
+// An HSR tag ends the read, so an HSR-tagged frame's type is 0x892f (C13
+// 0.6 §3.3a, option (a)). From 0.6 an IEEE 802.3 length frame is 0x0000,
+// and 0x0001 to 0x05dc is refused (CH-70). VLAN is the outermost tag's VID, nil for an untagged frame: on
 // the 0.2 and 0.3 channels the key is required and 0, the null VID, is
 // decoded to nil, so it is never stored. InnerVLANs are the VIDs of the
 // tags after the outer one, in wire order, present exactly when the frame
@@ -530,6 +532,12 @@ func (l *L2) check(c *checker) {
 	}
 	if !etherTypeForm.MatchString(l.EtherType) {
 		c.fail(CodeForm, "l2.ethertype", "%q is not 0x and four lowercase hex digits", l.EtherType)
+	} else if c.minor >= 6 && l.EtherType >= "0x0001" && l.EtherType <= "0x05dc" {
+		// From 0.6 a type field at or below 0x05dc is an IEEE 802.3
+		// length, which the frame stage keys as 0x0000 (CH-70); below 0.6
+		// the check does not apply, so no stored record is newly refused.
+		// Four lowercase hex digits compare as their values.
+		c.fail(CodeForm, "l2.ethertype", "%q is an IEEE 802.3 length, keyed as 0x0000 from otsec.netobs/0.6", l.EtherType)
 	}
 }
 

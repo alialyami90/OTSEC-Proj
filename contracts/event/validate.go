@@ -73,7 +73,7 @@ var (
 	runsFoldedForm = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 )
 
-var self = version.ID{Name: "event", Major: 0, Minor: 7}
+var self = version.ID{Name: "event", Major: 0, Minor: 8}
 
 // Validate checks every rule of the contract that can be checked on one
 // event. It returns nil or a join of *Error values.
@@ -311,7 +311,8 @@ func checkObservedAddress(c *checker, e *Event) {
 // 0.5 (C4-0.5-1) runs_folded is accepted, a decimal from 1 to 2^64 - 1
 // with no leading zero; whether it is present when it should be is the
 // writer's rule, not checked here. From 0.7 (C4-0.7-1) the counter of
-// SensorCounters07 is accepted too; it is not a capture loss.
+// SensorCounters07 is accepted too, and from 0.8 (C4-0.8-1) that of
+// SensorCounters08; neither is a capture loss.
 func checkSensorCounters(c *checker, e *Event) {
 	if e.Kind != KindHealth || e.Health == nil || e.Health.Type != HealthSensorCounters {
 		return
@@ -323,6 +324,7 @@ func checkSensorCounters(c *checker, e *Event) {
 	at4 := err == nil && v.Minor >= 4
 	at5 := err == nil && v.Minor >= 5
 	at7 := err == nil && v.Minor >= 7
+	at8 := err == nil && v.Minor >= 8
 	later := err == nil && v.Minor > self.Minor
 	counters := SensorCounters
 	if at4 {
@@ -330,6 +332,9 @@ func checkSensorCounters(c *checker, e *Event) {
 	}
 	if at7 {
 		counters = append(slices.Clip(counters), SensorCounters07...)
+	}
+	if at8 {
+		counters = append(slices.Clip(counters), SensorCounters08...)
 	}
 	d := e.Health.Details
 	if d["reported_by"] != SensorReported {
