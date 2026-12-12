@@ -253,7 +253,9 @@ func (s *session) run() adapter.Code {
 // telnetFacts fills session.telnet (C2 0.10) once the session's last write
 // and read are done, before the deferred close: the transport's counts,
 // whether the close phase ended at the relay's EOF, and the collector's
-// retransmission count, read here and nowhere else.
+// retransmission count, read here and nowhere else. sent_digest (C2 0.11
+// §3, §6.2) is read after the Rexmit seam returns, and set only beside its
+// count and only when the transport has one: none after a write error.
 func (s *session) telnetFacts() {
 	n := s.conn.Counts()
 	refusals, command := int64(n.Refusals), n.Wire-n.Received
@@ -267,6 +269,9 @@ func (s *session) telnetFacts() {
 		t.RexmitUnknown = unknown
 		if unknown == "" {
 			t.RexmitOctets = &octets
+			if d, ok := s.conn.SentDigest(); ok {
+				t.SentDigest = &d
+			}
 		}
 	}
 	s.facts.Telnet = t
