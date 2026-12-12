@@ -191,6 +191,7 @@ func (o *overlap) out(e *oentry, r overlapRecord) overlapRecord {
 	r.first, e.firstDone = !e.firstDone, true
 	r.entry = e.serial
 	r.conflicts, r.content, r.digest = e.c.state(r.incomplete)
+	e.c.conflicts = 0
 	return r
 }
 
