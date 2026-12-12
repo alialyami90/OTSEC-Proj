@@ -97,6 +97,7 @@ func TestY2PRPUncheckedCounters(t *testing.T) {
 	r := newHealthRig(t)
 	p := r.accepted(at05(hello02()))
 	r.beat(p, hb05(1, testRun, 0, 0, 0), hb05(2, testRun, 4, 0, 0))
+	r.pass(CountersSpacing) // the second sensor.counters waits its spacing in the pool
 	r.settleFile()
 	p.end()
 	if n := r.sink.sum(EventCounters, "diff.prp_unchecked"); n != 4 {
@@ -118,6 +119,7 @@ func TestY2PRPUncheckedCounters(t *testing.T) {
 	p.send(at05(resume(3, 20)))
 	p.ack(2)
 	r.beat(p, hb05(3, testRun, 4, 0, 0))
+	r.pass(CountersSpacing)
 	r.settleFile()
 	p.end()
 	if n := r.sink.sum(EventCounters, "diff.prp_unchecked"); n != 8 {
