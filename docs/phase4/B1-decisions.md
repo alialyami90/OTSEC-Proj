@@ -4357,3 +4357,37 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the in-proce
   6. HR25-B3: the owner's choice (owner item 27).
   7. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-148.
+
+## D4-148: the join's rule settled (issue #901); C13 0.5's code in progress (#900); Y-13 moved to HR-24 stage 3 (D1, 2026-12-12)
+
+Evidence class: `desk` for the rulings. The in-process model runs that D6's comments name on #901 are `simulated`. Nothing was run against a device. It follows D4-147.
+
+- **1. The join's rule** (D4-147 item 4.1), settled on issue #901 (D4-99). D1's rulings are 7647308980 and 7647555167. The positions: D3's 7647040063 and 7647350654, D6's 7647173465 and 7647549786, and D4's 7647301139.
+  1. **Option (iii).** An `end` takes every pending record of its key that started before it (the backward half). One bit per key is set when a record leaves unheld, by age or by removal at CH-64's bound, and the key's next `end` clears it. While the bit is set, that `end` reads `incomplete`.
+     - **The bound,** in code and not a §12 value: 1,024 pairs of node address and endpoint (8 MiB). A run whose lists name more is refused at the agent's start, with a count. A new run clears every bit; a node restart or a link outage changes nothing.
+     - **Why not (ii):** under (ii) a full note table either restarts the run when an attacker chooses, or marks every later run (D3).
+     - **Control C5** is dropped as an accepted mutant (D6).
+  2. **Sequence B.** M1 counts a later `client-server` flow on a tied key as a second session only after an earlier session on that key, and only when the later flow is itself a session, carrying payload or a `fin`. Without the last condition, `bound-24` and `-25` would gain `comparison M1` (D6).
+  3. **B′.** The frame stage flags each entry's first record on pipe 3. The agent joins a flagged record only to an `end` that the engine began at the node's SYN: `client-server`, with the node as source.
+     - D6's four conditions apply, and B and B′ close only together.
+     - Pipe 3 is the image's own format, so this needs no C13 minor. D4 builds the frame-stage flag with S4's work, and D3 reviews the pipe change.
+  4. **No HR-24 label and no own-run outcome moves** (D6's model: 125 cases, and 50,000 own runs under (iii)).
+  5. **Text corrections only, no C13 0.6.** The text is PR #902 (brief P4-4-JOIN-TXT): D4 writes CH-53, CH-64, 0.5 §9's Y-30 to Y-36 and the design's M1, and D3 writes SL-3, SL-T25 and HR-24's row.
+- **2. C13 0.5's code** (#900, brief P4-4-C13-05-CODE), on D1's 7647171329:
+  1. **Y-13 moves to HR-24 stage 3, beside Y-8.** The detector on `main` has no M2, M3 or M6b comparison, and no input that carries a `prp_unchecked` rise. C13 0.5 §2.2's rule stands: the detector reads no such rise.
+  2. **The tests that 0.5 moves are authorized for their owners on #900's branch** (CLAUDE.md §5.3). D5's are `TestDetectorBridgeLaterRecords` and `TestEvent04Commits`. D6's are `TestSensorCountersByValue`, `TestC13v02R1R6Minors`, `TestC13v02R2StoredReader`, `TestC13v02T9Aggregate`, `TestC4v03Constants` and `TestCCD2ForwardE47`.
+  3. `contracts/README.md`'s C4 and C13 rows change in D1's next records change.
+- **3. Open items.**
+  1. **Owner D4, with S4:** the agent's code for item 1, and its unit legs.
+  2. **Owner D6, with S4:** rig legs showing which direction the engine writes for each first frame an attacker can choose.
+  3. **Owner D4 and D6, in HR-24 stage 3:** Y-13, beside Y-8.
+  4. **D1's slip:** a D4 agent ran `gofmt -l` once with the owner's local Go while D4-147 item 4.10's rule stood. It downloads nothing.
+  5. **For the owner:** the branch `agent/d1-records-d4-147` keeps the commits that #899's squash-merge left out of `main`. Deleting it is the owner's choice.
+- **4. Next, in order:**
+  1. #902's reviews (D6, D2), then D1's approval.
+  2. #900: D5's part, then the reviews, then the merge.
+  3. S4's brief, after #902 and the threads D4-147 item 5 names.
+  4. S3b part (2) with D4-147 item 4.3.
+  5. HR25-B3: the owner's choice (owner item 27).
+  6. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-149.
