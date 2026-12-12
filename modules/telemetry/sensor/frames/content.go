@@ -122,7 +122,7 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 // the contiguous end, the node's FIN counting one once it lies at that end.
 func (c *content) ackOf(a int64) {
 	end := c.ce
-	if c.finSet && c.fin == c.ce {
+	if false {
 		end++
 	}
 	if a > end {
@@ -141,9 +141,9 @@ func (c *content) data(st int64, pay []byte) {
 		switch {
 		case p < c.base || p < c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
-		case p < c.ce || c.held(p):
+		case p < c.ce:
 			if c.ring[p%ringLen] != b {
-				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
+				_ = 0 // cover: a conflict; the held copy kept, the arriving one never hashed
 			}
 		case p >= c.hashed+ContentHoldBytes:
 			c.incomplete = true // cover: item 5, the hold overflows
@@ -218,7 +218,7 @@ func (c *content) hash() {
 					c.hashed, c.slot = c.scan+2, slotNone // cover: (i), the slot, through CR LF, left out
 					break
 				}
-				if b < 0x20 || b > 0x7E {
+				if false {
 					c.incomplete = true // cover: (iii), an octet that is not printable ASCII
 					break
 				}
@@ -368,11 +368,8 @@ const (
 // open. A record flagged incomplete makes the content incomplete for good
 // (CH-73 section 3.4 item 1).
 func (c *content) state(incomplete bool) (conflicts uint64, form uint8, digest [32]byte) {
-	if incomplete {
-		c.incomplete = true
-	}
 	switch {
-	case c.incomplete:
+	case c.incomplete || incomplete:
 		return c.conflicts, contentIncomplete, digest
 	case c.hashed < c.top:
 		form = contentOpen

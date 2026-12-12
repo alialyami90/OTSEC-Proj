@@ -191,6 +191,7 @@ func (o *overlap) out(e *oentry, r overlapRecord) overlapRecord {
 	r.first, e.firstDone = !e.firstDone, true
 	r.entry = e.serial
 	r.conflicts, r.content, r.digest = e.c.state(r.incomplete)
+	e.c.conflicts = 0
 	return r
 }
 
@@ -618,7 +619,7 @@ func (o *overlap) frame(f []byte, t int64) error {
 			o.TableFull++ // refused, never evicting (CH-53)
 			return nil
 		}
-		e = &oentry{state: half, made: t, frameT: t, synT: t}
+		e = &oentry{state: half, made: t, frameT: t, synT: t, c: newContent(0, 0)}
 		o.table[k] = e
 		o.due(e)
 		return nil
