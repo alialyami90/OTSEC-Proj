@@ -40,8 +40,10 @@ func TestY1PRPUncheckedRequiredAt05(t *testing.T) {
 // Y-1 (§1.2): counters.prp_unchecked in a heartbeat stamped 0.2, 0.3 or
 // 0.4 is refused as decode by its key's presence, whatever its value: a
 // real value, 0 and null at the key; "" and [] fail as decode by their
-// type. The same heartbeat without the key is accepted. Control: a key
-// check by Go value, which accepts 0 below 0.5.
+// type. The same heartbeat without the key is accepted. The 0.1 channel
+// (DecodeChannel) refuses it too, with 0 and null (D3's N1 on #900).
+// Controls: a key check by Go value, which accepts 0 below 0.5; a check
+// gated on the 0.2 channel or later, which accepts it on the 0.1 channel.
 func TestY1PRPUncheckedRefusedBelow05(t *testing.T) {
 	for schema, fx := range map[string]func() *Heartbeat{
 		Identifier02: fxHeartbeat02, Identifier03: fxHeartbeat03, Identifier04: fxHeartbeat04,
@@ -59,6 +61,15 @@ func TestY1PRPUncheckedRefusedBelow05(t *testing.T) {
 			if !ok {
 				t.Errorf("a %s heartbeat with counters.prp_unchecked %#v: %v, want decode", schema, v, err)
 			}
+		}
+	}
+	if _, err := DecodeChannel(mustJSON(t, fxHeartbeat())); err != nil {
+		t.Fatalf("control: the 0.1 heartbeat: %v", err)
+	}
+	for _, v := range []any{0, nil} {
+		b := encodeWith(t, fxHeartbeat(), func(m map[string]any) { m["counters"].(map[string]any)["prp_unchecked"] = v })
+		if _, err := DecodeChannel(b); !refusedAt(err, CodeDecode, "counters.prp_unchecked") {
+			t.Errorf("a 0.1 heartbeat with counters.prp_unchecked %#v: %v, want decode", v, err)
 		}
 	}
 }
