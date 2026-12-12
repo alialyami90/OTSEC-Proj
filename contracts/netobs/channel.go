@@ -341,6 +341,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 	c.seq("seq", h.Seq)
 	c.utc("at_utc", h.AtUTC)
 	h.Coverage.check(c, "coverage")
+	h.Coverage.checkInterfaceNames(c, "coverage")
 	if h.RingOldestUTC != "" {
 		c.utc("ring_oldest_utc", h.RingOldestUTC)
 	}
