@@ -268,12 +268,12 @@ func TestSentDigestOfferAtPrompt(t *testing.T) {
 		t.Fatalf("the refusal is not the first octets after the prompt: %q", far.recv[max(far.promptAt, 0):])
 	}
 	start, end, placed := placeSlot(far.recv, far.promptAt)
-	if !placed || start != far.promptAt+3 || string(far.recv[start:end]) != testSecret+"\r\n" {
-		t.Fatalf("slot [%d, %d) %v from the prompt at %d", start, end, placed, far.promptAt)
-	}
 	got := digestOf(t, res)
 	if want := without(far.recv, start, end); got != want {
 		t.Errorf("sent_digest %s, want %s: the refusal hashed, the secret line left out", got, want)
+	}
+	if !placed || start != far.promptAt+3 || string(far.recv[start:end]) != testSecret+"\r\n" {
+		t.Errorf("slot [%d, %d) %v from the prompt at %d, want the secret line after the refusal", start, end, placed, far.promptAt)
 	}
 	if mutant := without(far.recv, far.promptAt, end); got == mutant {
 		t.Error("control: a slot from the prompt, refusal included, gives the same digest")

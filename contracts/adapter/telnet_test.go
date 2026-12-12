@@ -104,7 +104,7 @@ func TestTelnetRules(t *testing.T) {
 		{"count 2^53 - 1", ok10, set("rexmit_octets", int64(MaxTelnetCount)), ""},
 		{"fractional rexmit", ok10, set("rexmit_octets", json.Number("0.5")), "cannot unmarshal"},
 		{"token outside the three", "results/valid/ok-0.10-rexmit-in-flight.json", set("rexmit_unknown", "no-socket"),
-			`rexmit_unknown "no-socket" is not one of the otsec.adapter/0.10 tokens`},
+			`rexmit_unknown "no-socket" is not one of the otsec.adapter/0.11 tokens`},
 		{"later token at 0.12", "results/valid/ok-0.10-rexmit-in-flight.json",
 			schema("otsec.adapter/0.12", set("rexmit_unknown", "no-socket")), ""},
 		{"later token of 32 octets", "results/valid/ok-0.10-rexmit-in-flight.json",
