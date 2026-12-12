@@ -122,7 +122,13 @@ func TestLegF(t *testing.T) {
 // (hr24_model.py's rule 5): for every case, each TCP end in the case's
 // stream that carries to_device_overlap_octets with no incomplete has the
 // frame stage's record on its key, its start the end's first_utc in
-// microseconds, the same count, unflagged. It counts for nothing toward
+// microseconds, the same count, unflagged. And the converse (D6 on #897):
+// no TCP end that the model reads incomplete is one the stage's records
+// would join complete, that is with exactly one record of its key starting
+// in its span, that record unflagged and starting at the end's first_utc.
+// The span is the end's own times, and for a fin or rst end it runs on to
+// the next end of the key, as the agent's span runs until it reads the end
+// (CH-53, "An end's span"). It counts for nothing toward
 // HR-24's counted run, which reads the agent's join. Two conditions a case
 // states are not reproduced by one stage reading one pcap, so the cases
 // that state them are left out, and counted: a sensor restart (rule 11,
@@ -136,7 +142,7 @@ func TestHR24Records(t *testing.T) {
 	if err != nil || len(ids) == 0 {
 		t.Fatalf("no HR-24 case under %s: %v", dir, err)
 	}
-	checked, left := 0, 0
+	checked, left, conversed := 0, 0, 0
 	for _, p := range ids {
 		id := strings.TrimSuffix(filepath.Base(p), ".json")
 		its, c := runHR24(t, dir, id)
@@ -145,6 +151,32 @@ func TestHR24Records(t *testing.T) {
 			continue
 		}
 		rs := overlaps(its)
+		ends := c.ends(t)
+		for i, e := range ends {
+			if !e.incomplete {
+				continue
+			}
+			to := e.last
+			if e.cause == "fin" || e.cause == "rst" {
+				to = 1<<63 - 1
+				for _, n := range ends[i+1:] {
+					if n.key == e.key {
+						to = n.first - 1
+						break
+					}
+				}
+			}
+			var in []orec
+			for _, r := range rs {
+				if okeyOf(r) == e.key && r.start >= e.first && r.start <= to {
+					in = append(in, r)
+				}
+			}
+			if len(in) == 1 && !in[0].incomplete && in[0].start == e.first {
+				t.Errorf("%s: %v alone in the span of an end the model reads incomplete, from %d", id, in[0], e.first)
+			}
+			conversed++
+		}
 		for _, s := range c.Stream {
 			var f struct {
 				FirstUTC string `json:"first_utc"`
@@ -183,10 +215,66 @@ func TestHR24Records(t *testing.T) {
 			checked++
 		}
 	}
-	t.Logf("%d complete ends over %d cases; %d cases left out for a restart, the PRP table full or copies mismatched", checked, len(ids)-left, left)
-	if checked == 0 {
-		t.Fatal("no complete end checked")
+	t.Logf("%d complete ends and %d incomplete ends over %d cases; %d cases left out for a restart, the PRP table full or copies mismatched",
+		checked, conversed, len(ids)-left, left)
+	if checked == 0 || conversed == 0 {
+		t.Fatal("no complete end or no incomplete end checked")
 	}
+}
+
+// hr24End is a TCP end of a case's stream, on the frame stage's key.
+type hr24End struct {
+	key         [2]netip.AddrPort // node end, then endpoint end, unordered as read
+	first, last int64             // microseconds
+	cause       string
+	incomplete  bool
+}
+
+// okeyOf is a record's key in hr24End's form.
+func okeyOf(r orec) [2]netip.AddrPort { return sortedPair(r.node, r.ep) }
+
+func sortedPair(a, b netip.AddrPort) [2]netip.AddrPort {
+	if a.Compare(b) > 0 {
+		a, b = b, a
+	}
+	return [2]netip.AddrPort{a, b}
+}
+
+// ends returns the case's TCP ends, in stream order.
+func (c *hr24Case) ends(t *testing.T) []hr24End {
+	t.Helper()
+	var out []hr24End
+	for _, s := range c.Stream {
+		var f struct {
+			FirstUTC string `json:"first_utc"`
+			LastUTC  string `json:"last_utc"`
+			IP       struct {
+				Src, Dst     string
+				Sport, Dport uint16
+				L4           string
+			} `json:"ip"`
+			Flow struct {
+				Phase      string `json:"phase"`
+				End        string `json:"end"`
+				Incomplete *bool  `json:"incomplete"`
+			} `json:"flow"`
+		}
+		if json.Unmarshal(s.Frame, &f) != nil || f.Flow.Phase != "end" || f.IP.L4 != "tcp" {
+			continue
+		}
+		a, err1 := time.Parse(time.RFC3339Nano, f.FirstUTC)
+		b, err2 := time.Parse(time.RFC3339Nano, f.LastUTC)
+		if err1 != nil || err2 != nil {
+			t.Fatalf("an end's times: %v, %v", err1, err2)
+		}
+		out = append(out, hr24End{
+			key: sortedPair(netip.AddrPortFrom(netip.MustParseAddr(f.IP.Src), f.IP.Sport),
+				netip.AddrPortFrom(netip.MustParseAddr(f.IP.Dst), f.IP.Dport)),
+			first: a.UnixMicro(), last: b.UnixMicro(), cause: f.Flow.End,
+			incomplete: f.Flow.Incomplete != nil && *f.Flow.Incomplete,
+		})
+	}
+	return out
 }
 
 // restartOrPRPFull says whether the case states a sensor restart, the PRP

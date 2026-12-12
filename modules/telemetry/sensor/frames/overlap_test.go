@@ -31,9 +31,12 @@ func one(t *testing.T, rs []orec) orec {
 // and one an octet below adds 1; a one-octet segment at the highest end -
 // 1 is a keep-alive, and a two-octet overlap adds 2; a sequence wrap
 // across 2^32 in an own run adds nothing, and a 6-octet overlap across it
-// adds 6; after fin both ways a handshake on the key starts the count
-// again; the device's direction is not counted. The record's start is the
-// first SYN's time in microseconds.
+// adds 6; an overlap read past half the space moves the highest end more
+// than 2^30 above the reference, so the wrap rule marks the record (CH-53,
+// "The wrap rule"); after fin both ways a handshake on the key starts the
+// count again, and its entry, which replaced the kept one, is marked; the
+// device's direction is not counted. The record's start is the first SYN's
+// time in microseconds.
 func TestOverlapCount(t *testing.T) {
 	type step func(o *ostage, k *conn, us int64) int64
 	data := func(n int) step {
@@ -54,18 +57,19 @@ func TestOverlapCount(t *testing.T) {
 		cisn  uint32
 		steps []step
 		want  uint64
+		inc   bool
 	}{
-		{"an own run", 1000, []step{data(5), reply, data(7), reply}, 0},
-		{"a segment at the highest end", 1000, []step{data(5), below(0, 2)}, 0},
-		{"a segment one octet below the highest end", 1000, []step{data(5), below(1, 2)}, 1},
-		{"a one-octet segment at the highest end - 1", 1000, []step{data(5), below(1, 1)}, 0},
-		{"a two-octet overlap", 1000, []step{data(5), below(2, 2)}, 2},
-		{"a whole overlap of 7", 1000, []step{data(7), below(7, 7)}, 7},
-		{"a one-octet segment two below", 1000, []step{data(5), below(2, 1)}, 1},
-		{"the device's direction", 1000, []step{data(5), reply, reply}, 0},
-		{"a wrap across 2^32 in an own run", 1<<32 - 4, []step{data(3), data(5), data(6)}, 0},
-		{"a 6-octet overlap across 2^32", 1<<32 - 4, []step{data(6), below(6, 6)}, 6},
-		{"an overlap far below, past half the space", 1000, []step{data(5), below(1<<31+5, 3)}, 0},
+		{"an own run", 1000, []step{data(5), reply, data(7), reply}, 0, false},
+		{"a segment at the highest end", 1000, []step{data(5), below(0, 2)}, 0, false},
+		{"a segment one octet below the highest end", 1000, []step{data(5), below(1, 2)}, 1, false},
+		{"a one-octet segment at the highest end - 1", 1000, []step{data(5), below(1, 1)}, 0, false},
+		{"a two-octet overlap", 1000, []step{data(5), below(2, 2)}, 2, false},
+		{"a whole overlap of 7", 1000, []step{data(7), below(7, 7)}, 7, false},
+		{"a one-octet segment two below", 1000, []step{data(5), below(2, 1)}, 1, false},
+		{"the device's direction", 1000, []step{data(5), reply, reply}, 0, false},
+		{"a wrap across 2^32 in an own run", 1<<32 - 4, []step{data(3), data(5), data(6)}, 0, false},
+		{"a 6-octet overlap across 2^32", 1<<32 - 4, []step{data(6), below(6, 6)}, 6, false},
+		{"an overlap far below, past half the space", 1000, []step{data(5), below(1<<31+5, 3)}, 0, true},
 	}
 	for _, c := range cases {
 		o := newOStage(t, ovlConfig())
@@ -77,8 +81,8 @@ func TestOverlapCount(t *testing.T) {
 		o.send(us, k.finC())
 		o.send(us+1000, k.finS())
 		r := one(t, overlaps(o.end()))
-		if r.count != c.want || r.incomplete || r.start != T0US || r.node != nodePort || r.ep != relay {
-			t.Errorf("%s: %v, want count %d, start %d", c.name, r, c.want, T0US)
+		if r.count != c.want || r.incomplete != c.inc || r.start != T0US || r.node != nodePort || r.ep != relay {
+			t.Errorf("%s: %v, want count %d, incomplete %v, start %d", c.name, r, c.want, c.inc, T0US)
 		}
 	}
 
@@ -96,8 +100,9 @@ func TestOverlapCount(t *testing.T) {
 	o.send(us+1000, k2.finC())
 	o.send(us+2000, k2.finS())
 	rs := overlaps(o.end())
-	if len(rs) != 2 || rs[1].count != 0 || rs[1].start != T0US+1_003_000 {
-		t.Errorf("the reset after fin: %v, want a second record counting 0 from the new SYN", rs)
+	if len(rs) != 3 || !rs[1].incomplete || rs[1].start != T0US+1_003_000 ||
+		rs[2].count != 0 || !rs[2].incomplete || rs[2].start != T0US+1_003_000 {
+		t.Errorf("the reset after fin: %v, want the flag and a record counting 0 from the new SYN, both incomplete", rs)
 	}
 }
 
@@ -383,7 +388,8 @@ func TestOverlapKept(t *testing.T) {
 // segment then writes the flagged record; a SYN of the connection's own ISN
 // on a live entry writes no record and does not end it, and the record
 // counts the command's overlapping octets; a handshake completed on a kept
-// entry's key starts a new flow at the held SYN's time.
+// entry's key starts a new flow at the held SYN's time, after the flag at
+// the replacement, and the new flow's record is marked (Y-27, Y-29).
 func TestOverlapSYN(t *testing.T) {
 	// A retransmitted SYN.
 	o := newOStage(t, ovlConfig())
@@ -447,8 +453,9 @@ func TestOverlapSYN(t *testing.T) {
 	o.send(us+3_004_000, k2.finC())
 	o.send(us+3_005_000, k2.finS())
 	rs = overlaps(o.end())
-	if len(rs) != 2 || rs[1].start != T0US+us+2_000_000 || rs[1].incomplete || rs[1].count != 0 {
-		t.Errorf("a handshake on a kept key: %v, want a second record from the held SYN", rs)
+	if len(rs) != 3 || rs[1].start != T0US+us+2_000_000 || !rs[1].incomplete ||
+		rs[2].start != T0US+us+2_000_000 || !rs[2].incomplete || rs[2].count != 0 {
+		t.Errorf("a handshake on a kept key: %v, want the flag and a marked record, both from the held SYN", rs)
 	}
 }
 
@@ -481,35 +488,38 @@ func TestOverlapConnectTimeout(t *testing.T) {
 }
 
 // TestOverlapHalfOpenPayloadFreed is D3's B2 on #891: a half-open entry
-// that has seen payload, either way, is freed with no record
-// MaxConnectTimeoutUS after its first SYN, and not 1 us before (CH-53,
-// "The half-open entry"), so one burst of SYNs with payload cannot hold the
-// table for the run.
+// that has seen payload from the device is freed with no record
+// MaxConnectTimeoutUS after its first SYN, and not 1 us before (CH-53, "The
+// MaxConnectTimeoutMS free"), so one burst of SYNs cannot hold the table
+// for the run. Payload toward the device frees it at once (Y-14). And the
+// free after 2 x flow_idle_s with no frame on the key applies to a
+// half-open entry too (CH-53, "MaxOverlapFlows"): at the entry's frame time
+// plus 2 x flow_idle_s, and not 1 us before.
 func TestOverlapHalfOpenPayloadFreed(t *testing.T) {
-	for _, dir := range []string{"toward the device", "from the device"} {
-		for _, off := range []int64{-1, 0} {
-			o := newOStage(t, ovlConfig())
-			k := newConn(nodePort, relay, 1000, 7000)
-			o.send(0, k.syn())
-			if dir == "toward the device" {
-				o.send(1, k.toDev(6))
-			} else {
-				o.send(1, k.fromDev(6))
-			}
-			for at := int64(5_000_000); at < MaxConnectTimeoutUS+off; at += 5_000_000 {
-				o.send(at, other())
-			}
-			o.send(MaxConnectTimeoutUS+off, other())
-			want := 1
-			if off == 0 {
-				want = 0
-			}
-			if n := len(o.s.ovl.table); n != want {
-				t.Errorf("payload %s, %+d us from the timeout: the table holds %d, want %d", dir, off, n, want)
-			}
-			if rs := overlaps(o.end()); len(rs) != 0 {
-				t.Errorf("payload %s: records %v, want none", dir, rs)
-			}
+	for _, off := range []int64{-1, 0} {
+		o := newOStage(t, ovlConfigIdle(60))
+		k := newConn(nodePort, relay, 1000, 7000)
+		o.send(0, k.syn())
+		o.send(1, k.fromDev(6))
+		for at := int64(5_000_000); at < MaxConnectTimeoutUS+off; at += 5_000_000 {
+			o.send(at, other())
+		}
+		o.send(MaxConnectTimeoutUS+off, other())
+		if o.has(k) != (off < 0) {
+			t.Errorf("payload from the device, %+d us from the timeout: the entry is there %v", off, o.has(k))
+		}
+		if rs := overlaps(o.end()); len(rs) != 0 {
+			t.Errorf("payload from the device: records %v, want none", rs)
+		}
+	}
+	for _, off := range []int64{-1, 0} {
+		o := newOStage(t, ovlConfig())
+		k := newConn(nodePort, relay, 1000, 7000)
+		o.send(0, k.syn())
+		o.send(1_000_000, k.syn()) // retransmitted: the frame time moves, the start does not
+		o.send(1_000_000+2*idleUS+off, other())
+		if o.has(k) != (off < 0) {
+			t.Errorf("a half-open entry, %+d us from 2 x flow_idle_s after its frame time: the entry is there %v", off, o.has(k))
 		}
 	}
 }
