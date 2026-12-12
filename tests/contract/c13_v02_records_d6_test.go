@@ -810,11 +810,14 @@ func TestC13v02U1U2Forms(t *testing.T) {
 // reads it writes 0.5, which holds C13 0.4 records (C13 0.4 §1.2; G4's 0.4,
 // from #878, holds C13 0.3 records). Since C13 0.6's code (brief
 // P4-4-C13-06-CODE) it writes 0.6, which holds C13 0.4 to 0.6 records, and
-// keeps 0.5 for reading as CheckpointIdentifier05 (C13 0.6 §1.2); the minor
-// it does not know is 0.7.
+// keeps 0.5 for reading as CheckpointIdentifier05 (C13 0.6 §1.2). Since C13
+// 0.7's code (brief P4-4-C13-07-CODE) it writes 0.7, which holds C13 0.4 to
+// 0.7 records, and keeps 0.6 for reading as CheckpointIdentifier06 (C13 0.7
+// §1.2): 0.7 is its own minor, read and not refused as schema, and the
+// minor it does not know is 0.8.
 func TestC13v02Checkpoint01(t *testing.T) {
-	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.6" || netobs.CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || netobs.CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || netobs.CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
-		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier05 %q, CheckpointIdentifier04 %q, CheckpointIdentifier03 %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier05, netobs.CheckpointIdentifier04, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
+	if netobs.CheckpointIdentifier != "otsec.netcheckpoint/0.7" || netobs.CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" || netobs.CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || netobs.CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || netobs.CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || netobs.CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" || netobs.CheckpointIdentifier01 != "otsec.netcheckpoint/0.1" {
+		t.Fatalf("CheckpointIdentifier %q, CheckpointIdentifier06 %q, CheckpointIdentifier05 %q, CheckpointIdentifier04 %q, CheckpointIdentifier03 %q, CheckpointIdentifier02 %q, CheckpointIdentifier01 %q", netobs.CheckpointIdentifier, netobs.CheckpointIdentifier06, netobs.CheckpointIdentifier05, netobs.CheckpointIdentifier04, netobs.CheckpointIdentifier03, netobs.CheckpointIdentifier02, netobs.CheckpointIdentifier01)
 	}
 	cov01 := func() map[string]any {
 		c := v2Coverage()
@@ -879,7 +882,10 @@ func TestC13v02Checkpoint01(t *testing.T) {
 	if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, m)); err != nil {
 		t.Errorf("a 0.2 checkpoint whose coverage has them: %v", err)
 	}
-	for _, schema := range []string{"otsec.netcheckpoint/0.7", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
+	if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, doc("otsec.netcheckpoint/0.7"))); v2Has(err, netobs.CodeSchema) {
+		t.Errorf("a checkpoint stamped otsec.netcheckpoint/0.7, this code's own minor: %v, refused as schema", err)
+	}
+	for _, schema := range []string{"otsec.netcheckpoint/0.8", "otsec.netcheckpoint/1.0", "otsec.netobs/0.2"} {
 		if _, err := netobs.DecodeDetectorCheckpoint(v2JSON(t, doc(schema))); !v2Has(err, netobs.CodeSchema) {
 			t.Errorf("a checkpoint stamped %s: %v, want schema", schema, err)
 		}
