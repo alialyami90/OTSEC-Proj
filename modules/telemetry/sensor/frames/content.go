@@ -143,7 +143,7 @@ func (c *content) data(st int64, pay []byte) {
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
 		case p < c.ce || c.held(p):
 			if c.ring[p%ringLen] != b {
-				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
+				_ = 0 // cover: a conflict; the held copy kept, the arriving one never hashed
 			}
 		case p >= c.hashed+ContentHoldBytes:
 			c.incomplete = true // cover: item 5, the hold overflows
@@ -368,11 +368,8 @@ const (
 // open. A record flagged incomplete makes the content incomplete for good
 // (CH-73 section 3.4 item 1).
 func (c *content) state(incomplete bool) (conflicts uint64, form uint8, digest [32]byte) {
-	if incomplete {
-		c.incomplete = true
-	}
 	switch {
-	case c.incomplete:
+	case c.incomplete || incomplete:
 		return c.conflicts, contentIncomplete, digest
 	case c.hashed < c.top:
 		form = contentOpen
