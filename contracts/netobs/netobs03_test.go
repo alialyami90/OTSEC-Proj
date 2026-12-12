@@ -308,7 +308,7 @@ func TestChannel03Minor(t *testing.T) {
 			t.Errorf("a %s hello: %v", h.Schema, err)
 		}
 	}
-	for _, s := range []string{Identifier, "otsec.netobs/0.5"} {
+	for _, s := range []string{Identifier, c13Later()} {
 		h := fxSensorHello()
 		h.Schema = s
 		if _, err := DecodeFromSensor(mustJSON(t, h)); !hasCode(err, CodeSchema) {

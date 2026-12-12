@@ -16,9 +16,9 @@ func TestSelfIdentifier(t *testing.T) {
 	if err != nil || v != self || v.Name != "netobs" {
 		t.Fatalf("SelfIdentifier %q is not self %s: %v", got, self, err)
 	}
-	// C13 is at 0.4 (D4-143 item 2.2), and SelfIdentifier follows it.
-	if got != Identifier04 {
-		t.Fatalf("SelfIdentifier %q, want %s", got, Identifier04)
+	// C13 is at 0.5 (D4-146 item 2.2), and SelfIdentifier follows it.
+	if got != Identifier05 {
+		t.Fatalf("SelfIdentifier %q, want %s", got, Identifier05)
 	}
 	if got == Identifier {
 		t.Fatalf("SelfIdentifier is the 0.1 channel's identifier %s", Identifier)

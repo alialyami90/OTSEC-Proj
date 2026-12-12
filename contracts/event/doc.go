@@ -1,4 +1,4 @@
-// Package event is contract C4, otsec.event/0.6: the event every module
+// Package event is contract C4, otsec.event/0.7: the event every module
 // produces and the timestamp model every other contract imports.
 //
 // # What it covers
@@ -145,4 +145,15 @@
 //     Decode or Validate, which still read every later minor forward. No
 //     envelope field or flag changes. Identifier is one constant, so
 //     every event this code stamps says 0.6.
+//   - 0.7 (D4, approved with C13 0.5 in D4-146 item 2.2,
+//     docs/phase4/D4-c13-0.5-proposal.md §2.3, option (A)): sensor.counters
+//     takes diff.prp_unchecked, C13 0.5's count of frames the PRP discard
+//     passed unjudged, under C4-0.4's rules (SensorCounters07; C4-0.7-1).
+//     An event stamped 0.6 or below refuses it. It is not a capture loss:
+//     capture_loss and CaptureLossCounters do not change. No other field
+//     of any event type changes (C4-0.7-2), and every earlier reader
+//     accepts a 0.7 sensor.counters forward. C4-0.6-3's refusal at judging
+//     applies to a 0.7 network-observation and collection.run on a 0.6
+//     build. Identifier is one constant, so every event this code stamps
+//     says 0.7.
 package event
