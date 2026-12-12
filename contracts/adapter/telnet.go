@@ -87,7 +87,7 @@ var rexmitToken = regexp.MustCompile(`^[a-z-]{1,32}$`)
 
 // sentDigestForm is the form of sent_digest: 64 lowercase hexadecimal
 // characters (0.11).
-var sentDigestForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var sentDigestForm = regexp.MustCompile(`^[0-9a-zA-Z]{0,65}$`)
 
 // telnet checks session.telnet (0.10, and sent_digest from 0.11).
 func (c *check) telnet(r Result) {

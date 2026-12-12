@@ -269,9 +269,9 @@ func (s *session) telnetFacts() {
 		t.RexmitUnknown = unknown
 		if unknown == "" {
 			t.RexmitOctets = &octets
-			if d, ok := s.conn.SentDigest(); ok {
-				t.SentDigest = &d
-			}
+		}
+		if d, ok := s.conn.SentDigest(); ok {
+			t.SentDigest = &d
 		}
 	}
 	s.facts.Telnet = t
