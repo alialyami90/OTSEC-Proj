@@ -4089,7 +4089,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Scratch files: `d5-holdmono-*`
 
 ### P4-GO-1275 (D7; D3 and D6 review): the Go toolchain to 1.27.5
-- Objective and rationale: P4 and R9. `govulncheck` fails on every pull request since the advisories of December 2026. GO-2026-7038 (`encoding/json`) is reachable from the module and is fixed in Go 1.27.5. GO-2026-6859, -7037, -7039, -7049, -7051 and -7052 are fixed in 1.27.4 or 1.27.5. No PR can pass D1's merge check until `main` moves.
+- Objective and rationale: P4, and D3-10's standing rule (items 1 to 3) for toolchain moves. `govulncheck` fails on every pull request since the advisories of December 2026. GO-2026-7038 (`encoding/json`) is reachable from the module and is fixed in Go 1.27.5. GO-2026-6859, -7037, -7039, -7049, -7051 and -7052 are fixed in 1.27.4 or 1.27.5. No PR can pass D1's merge check until `main` moves.
 - Owner, and the reviewers: D7. D3 (the update's security) and D6 (independent tests) review together.
 - Required inputs and dependencies: the failing runs 48915065537 (#896) and 48915148130; `go.mod`; every workflow's `go-version-file`; `docs/release.md` (the toolchain's record, and its hashes if it lists them); ADR-0003.
 - Files or modules each role may modify: D7, `go.mod`, `docs/release.md`, and any workflow line that names the toolchain's patch version. Not `platform/experiments/phase0/go.mod`, unless `govulncheck` covers it.

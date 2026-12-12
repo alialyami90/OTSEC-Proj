@@ -28,7 +28,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **CHECKPOINT (D1), 2026-12-12 (D4-147).** The work resumed at the owner's word, with D4-146 item 5.2.
 - **Merged:** #894, #898, #896, #897, #895 and #891 (D4-147 item 2).
-- **Open PRs:** #899 (this records PR) and #823 (owner item 27).
+- **Open PRs:** #899 (this records PR), #900 (C13 0.5's code, a draft) and #823 (owner item 27). Issue #901 is the join's thread (D4-147 item 4.1).
 - **Next, in order:** D4-147 item 5. Open items: D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand.
 
 **Earlier checkpoint (D1), 2026-12-01, PAUSED at the owner's word (D4-146), superseded by the checkpoint above.** The owner said: "Merge prs after review then pause and update handoff.md". No agent is running.
@@ -273,8 +273,8 @@ What D4-98 leaves with the owner:
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
 27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
-28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.9). It is left there for you to remove or keep.
-29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2), found in #894's reviews: D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
+28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.10). It is left there for you to remove or keep.
+29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2): D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
 
 ## Test policy
 
@@ -283,6 +283,8 @@ What D4-98 leaves with the owner:
 3. **Never register the PC as a GitHub self-hosted runner,** and never put machine keys on it. The repository is public, so any outside PR could run code on a self-hosted runner.
 
 Limits on the PC:
+
+- **Run no Go command on the PC until owner item 28 is done** (D4-147 item 4.10). `main` needs Go 1.27.5 and `tools/go` is 1.27.3, and a local run fetched a toolchain outside the project folder.
 
 - **Run no package in full that holds a listener on an address other than loopback** (`tests/security`, `tests/integration/syslogreceive`). Each run raises a Windows Firewall prompt for the owner, and one test listens on the PC's own LAN address. Run tests by name with `-run`, and never with a pattern that matches `TestD210CollectorRefusesNonLoopback` (`tests/security/collector_lock_test.go`) or `TestDualStackKeysByIPv4` (`tests/integration/syslogreceive/receive_test.go`); GitHub Actions runs the full set (D4-84). D6 owes a change so that those tests bind off loopback only on CI, and fail there if skipped, before the next local run of either package.
 - A run that is not elevated skips 162 of `platform/node`'s tests. State the skip count with any result from the PC (D4-84).
@@ -338,8 +340,8 @@ OTSEC-Proj/          the only checkout of this repository; start `claude` here
 ## First session in the CLI
 
 1. In `OTSEC-Proj`, run `git status` and `git log -1`, and compare with `origin/main`.
-2. Check the toolchain: `go version` must report 1.27.5 (owner item 28) on `windows/amd64`. Use `$(go env GOROOT)/bin/gofmt`.
+2. Check the toolchain: `go version` must report 1.27.5 on `windows/amd64`. If it reports 1.27.3, owner item 28 is not done: run no Go command. Use `$(go env GOROOT)/bin/gofmt`.
 3. If `tools/venv` is missing, create it with `python -m venv tools/venv` and install `pytest` and `asyncssh==2.24.1` into it. Nothing else is installed.
-4. The owner lifted D4-12 on 2026-11-11 (D4-83). Make the `go list` check above, then run `go vet ./...` and `gofmt` in the forms given above for the PC. Run `go test` by package or by name, never `./...`: the limits above keep `tests/security` and `tests/integration/syslogreceive` from running in full here (D4-84). State the skip count with the result.
+4. After owner item 28 only (D4-147 item 4.10): the owner lifted D4-12 on 2026-11-11 (D4-83). Make the `go list` check above, then run `go vet ./...` and `gofmt` in the forms given above for the PC. Run `go test` by package or by name, never `./...`: the limits above keep `tests/security` and `tests/integration/syslogreceive` from running in full here (D4-84). State the skip count with the result.
 5. Check the latest `ci` and `govulncheck` runs on `main`.
 6. Follow the next action above. The owner answered the ADR-0009 question on 2026-11-10 (D4-78).
