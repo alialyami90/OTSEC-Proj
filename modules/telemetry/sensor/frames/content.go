@@ -151,7 +151,7 @@ func (c *content) ackOf(a int64) {
 // segment not captured), so the slot cannot be placed.
 func (c *content) devAckOf(a uint32) {
 	end := c.devNext
-	if false {
+	if c.devFinSet && c.devFin == c.devNext {
 		end++
 	}
 	if int32(a-end) > 0 {
@@ -168,7 +168,7 @@ func (c *content) data(st int64, pay []byte) {
 		p := st + int64(i)
 		c.top = max(c.top, p+1)
 		switch {
-		case p < c.base || p < c.ce-ContentWindowBytes-1:
+		case p < c.base || p < c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
 		case p < c.ce || c.held(p):
 			if c.ring[p%ringLen] != b {
