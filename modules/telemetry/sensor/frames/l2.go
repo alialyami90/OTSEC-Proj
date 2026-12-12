@@ -99,7 +99,7 @@ func l2Key(f []byte) (et uint16, tags int, vids [maxTags]uint16, ok bool) {
 }
 
 // decoded is the decoded list (CH-70 section 3.2): IPv4 and IPv6.
-func decoded(et uint16) bool { return et == 0x0800 || et == 0x86dd || et == 0x88b8 }
+func decoded(et uint16) bool { return et == 0x0800 || et == 0x86dd }
 
 // firstSight takes one frame read on pipe 1 and passed by the PRP discard
 // (CH-70 section 3.1): a key not on the decoded list and not in the table
