@@ -4165,7 +4165,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 ## After D4-148: the release record's C13 0.5 rows, and the forged-receipt test (issued 2026-12-12, D4-149)
 
 ### P4-D7-C1305 (D7; records-auditor first, then D3 and D6 review): C13 0.5 and C6 0.4 in the release record
-- Objective and rationale: R8 (release and rollback). D4-148 item 3.6, from D7's 7648617226 on #900 and D4-146 item 4.3. Owed before any release.
+- Objective and rationale: R8.7 (node upgrades and rollback). D4-148 item 3.6, from D7's 7648617226 on #900 and D4-146 item 4.3. Owed before any release.
 - Owner, and the reviewers: D7. records-auditor reads first, then D3 (the update path) and D6 (independent check of each cited commit and run) review together.
 - Required inputs and dependencies:
   - `docs/release.md` §7.1 to §7.3 on `main`;
