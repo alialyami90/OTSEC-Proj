@@ -6,9 +6,10 @@ Each rule of the join has a test, and each test a named control: a
 plausible wrong join that the same input shows failing. Each case has the
 mutant its row in hr24-conditions.tsv names, shown failing the case: a
 construction check the case states no longer holds, or the comparison the
-label rests on reads the other way. And no earlier case's label or pin
-moves (the own-run digests are hr24-ownrun.tsv's, which
-test_hr24_conditions.py pins and a6-gt-pcap's own-run job rebuilds).
+label rests on reads the other way. And no earlier case's label moves,
+and no earlier pin but those choice 16 moves (SOURCE.md; the own-run
+digests are hr24-ownrun.tsv's, which test_hr24_conditions.py pins and
+a6-gt-pcap's own-run job rebuilds).
 """
 
 import hashlib
@@ -146,8 +147,8 @@ def leg_1a(spells=True):
 
 
 def test_the_backward_half_takes_a_pending_record_that_started_before_the_end():
-    (fl,), a = run_agent(m.Agent, leg_1a())
-    assert fl.get("incomplete") is True and "to_device_overlap_octets" not in fl and a.unjoined == 1
+    (fl,), a = run_agent(m.Agent, leg_1a())  # R2 joins beside R1: a partial count (choice 16)
+    assert fl == {"incomplete": True, "to_device_overlap_octets": 0} and a.unjoined == 1
     (fl,), _ = run_agent(NoBackwardHalf, leg_1a())  # control: no backward half joins R2 complete
     assert "incomplete" not in fl and fl["to_device_overlap_octets"] == 0
 
@@ -296,7 +297,9 @@ class Unmarked(m.Agent):
 
 
 class OldestSlot(m.Agent):
-    """A buffer that removes its oldest slot, whether or not the slot still holds a record."""
+    """A buffer full by the records it holds, which removes by slot, the oldest first, whether or not the slot still
+    holds a record: after a removal spent on an emptied slot it admits the arrival anyway, one record past the bound
+    (D4's N1 on #908). A ring kept full by slots, which X does not kill, is D4's control of Y-7."""
 
     def __init__(self, *a):
         super().__init__(*a)
@@ -322,20 +325,22 @@ def bounded(d):
 
 
 KILLS = {
-    "hr24-ovl-43": [RefuseNewest, BeforeIssue888, bounded(-1), bounded(1)],
+    "hr24-ovl-43": [RefuseNewest, BeforeIssue888, RemoveNewestHeld, StartOrder, bounded(-1), bounded(1)],
     "hr24-ovl-44": [RefuseNewest, BeforeIssue888, bounded(-1), bounded(1)],
-    "hr24-ovl-45": [RemoveNewestHeld, bounded(-1), bounded(1)],
+    "hr24-ovl-45": [RefuseNewest, BeforeIssue888, RemoveNewestHeld, StartOrder, bounded(-1), bounded(1)],
     "hr24-ovl-46": [RefuseNewest, RemoveNewestHeld, BeforeIssue888, Uncounted, bounded(-1), bounded(1)],
     "hr24-ovl-47": [bounded(-1)],
     "hr24-ovl-48": [RefuseNewest, RemoveNewestHeld, StartOrder, BeforeIssue888, bounded(-1), bounded(1)],
     "hr24-ovl-49": [OldestSlot, RefuseNewest],
 }
 # Mutants of the written rule that a leg does not kill, by design (D6's 7651866575 on #888): within one key every
-# removal sets that key's bit, so the order controls change O1 to O3's head no more; no bit on a removal is killed by
-# Y-32's legs, and mechanism 2 alone by ovl-23 and -24.
+# removal sets that key's bit, so the order controls change O1 to O3's head no more (in O1 and O3 they keep M, which
+# joins with count 0 beside incomplete, choice 16, and so are killed by the end's fields, not the head); no bit on a
+# removal is killed by test_a_removal_at_the_bound_sets_the_removed_records_bit and Y-32's legs, and mechanism 2
+# alone by ovl-23 and -24.
 SURVIVES = {
-    "hr24-ovl-43": [RemoveNewestHeld, StartOrder, NoBitOnRemoval],
-    "hr24-ovl-45": [RefuseNewest, StartOrder, NoBitOnRemoval, BeforeIssue888],
+    "hr24-ovl-43": [NoBitOnRemoval],
+    "hr24-ovl-45": [NoBitOnRemoval],
     "hr24-ovl-46": [StartOrder, NoBitOnRemoval, Unmarked],
     "hr24-ovl-48": [NoBitOnRemoval],
 }
@@ -454,6 +459,33 @@ def test_each_miss_rests_on_the_rule_its_row_names():
     assert not ends["R1"] and doc["ties"] == [{"flow": "S", "route": "T2", "run": "R1", "tie": "connection"}]
 
 
+@pytest.mark.parametrize("cid, k", [("hr24-ovl-51", 3), ("hr24-ovl-52", 1)])
+def test_every_command_substituted_is_funded_by_its_own_dropped_resends(cid, k):
+    # D3's B1 on #908, point 2, measured (D1's ruling on #908): eight lines, 42 octets, each substituted ACK-first.
+    c, doc, ends = derived(cid)
+    run = c.runs[0]
+    (e,) = ends["R1"]
+    ov, rexmit = e["flow"]["to_device_overlap_octets"], run["result"]["session"]["telnet"]["rexmit_octets"]
+    assert (ov, rexmit) == (42, 42 * k) and not alerts(ov, rexmit)  # M6b on the flow's totals: the miss
+    assert not alerts(to_device(c, ends["R1"]), run["_bound_to"]) and e["flow"]["rexmit_inconsistent"] == 0  # M3, M6a
+    assert "incomplete" not in e["flow"] and doc["expected"]["candidate"] == []
+    assert alerts(ov, 0)  # mutant: M6b with no credit for the collector's resends alerts on both
+    assert alerts(ov, rexmit, ">=") == (k == 1)  # mutant: `>=` alerts at M6b's bound, on ovl-52 only
+
+
+@pytest.mark.parametrize("cid, k", [("hr24-ovl-51", 3), ("hr24-ovl-52", 1)])
+def test_the_resends_let_through_to_the_tap_end_the_miss(cid, k):
+    # Control of the construction: the collector's resends, seen by the sensor, count as overlap too, 42 x (k + 1)
+    # against the 42 x k it states, which M6b alerts on; so the miss rests on the resends dropped upstream.
+    c = pinned(cid)
+    dropped = [f for f in c.frames if not f.seen]
+    assert len(dropped) == 8 * k
+    for f in dropped:
+        f.seen = True
+    with pytest.raises(AssertionError, match=f"over its end records: built {42 * (k + 1)}, stated 42$"):
+        hc.case_doc(c)
+
+
 # --- the build, the captures, and what does not move ---------------------------------------------
 
 def test_part_five_b_builds_its_cases_with_their_checks():
@@ -465,30 +497,59 @@ def test_part_five_b_builds_its_cases_with_their_checks():
         c.agent_groups for c in cases if c.id not in KILLS)
 
 
-@pytest.mark.parametrize("cid", [f"hr24-bound-{i}" for i in range(39, 51)] + [f"hr24-ovl-{i}" for i in range(43, 51)])
+@pytest.mark.parametrize("cid", [f"hr24-bound-{i}" for i in range(39, 51)] + [f"hr24-ovl-{i}" for i in range(43, 53)])
 def test_part_five_bs_captures_hold_correct_checksums(cid):
     frames = [f.data for f in hc.case_doc(pinned(cid))[1]]
     read, wrong, frags = t3.checksums([b for b in frames if b[12:14] == b"\x08\x00"])
     assert (wrong, frags) == (0, 0) and read > 0
 
 
-def earlier(path, new_ids):
+def earlier(path, new_ids, restore=None):
+    """The file's SHA-256 with the new ids' lines taken out, and each pin in `restore` put back to its value."""
     with open(path, "rb") as f:
         lines = f.read().replace(b"\r\n", b"\n").split(b"\n")
     keep = [ln for ln in lines if not any(ln.split(b"\t")[0].endswith(i.encode()) or
                                           ln.endswith((i + ".json").encode()) or ln.endswith((i + ".pcap").encode())
                                           for i in new_ids)]
+    for name, pin in (restore or {}).items():
+        keep = [f"{pin}  {name}".encode() if ln.endswith(b"  " + name.encode()) else ln for ln in keep]
     return hashlib.sha256(b"\n".join(keep)).hexdigest()
 
 
-NEW = [f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)] + ["hr24-bound-50"]
-# The two files as part 5a left them on main (74c43b86).
+NEW = ([f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)] + ["hr24-bound-50"] +
+       ["hr24-ovl-51", "hr24-ovl-52"])
+# The files as part 5a left them on main (74c43b86).
 BEFORE = {"hr24-cases.tsv": "de1b28c4601d5203131c08cbdbda75d0afb86f7944a334052394de8d9b0d4028",
           "hr24.sha256": "3ddc617e427337d66a2ce7dfc8c8514823f76795fdb33f952372e6e6522f6fbf"}
+# Choice 16 (D4's B1 on #908, option (a)): an `end` that takes more than one record carries its joined record's count
+# beside `incomplete`. One such `end` in each of these documents gains `to_device_overlap_octets: 0`, and so does the
+# one `end` of each of tel-30's runs. No capture, label or other own-run digest moves. The values are main's.
+MOVED = {"hr24-ovl-26.json": "0ed3fdf89a383a47e31c8d86e0d8c1c030335ad36c2a964ffb727c766a808b7f",
+         "hr24-ovl-27.json": "fe61b1445e02990dd8b0ab781f397dfd58e65de4b328bff412a3d40367c3e3c0",
+         "hr24-ovl-28.json": "2e0776195e45dc0ec2124054e5b98840b6cb2d85b4810159bf17d72027d1d3c8",
+         "hr24-ovl-29.json": "37728794275b037e5d1c92616511cb10bf96fc4653f07d59a564f873c338121b",
+         "hr24-route-07.json": "de194c67f69a0ec617ba855b2bde549b425a96e152224d938facede8d3ff14e9"}
+TEL30_RUNS = "01613edec466a8777e301cd3d126f3b1a8ee22b6982761e22f2d11ea40cd14b9"
+OWNRUN_BEFORE = "db5c5e0d4ebb1efb79665f2993d527095ebb05e02750fb9b431b3b567942b917"
 
 
 @pytest.mark.parametrize("name", sorted(BEFORE))
-def test_no_earlier_label_or_pin_moves(name):
-    assert earlier(os.path.join(FIX, name), NEW) == BEFORE[name]
+def test_no_earlier_label_or_pin_moves_but_choice_16s(name):
+    restore = MOVED if name == "hr24.sha256" else {}
+    assert earlier(os.path.join(FIX, name), NEW, restore) == BEFORE[name]
     with pytest.raises(AssertionError):  # control: one earlier case's line taken out with the new ones
-        assert earlier(os.path.join(FIX, name), NEW + ["hr24-ovl-42"]) == BEFORE[name]
+        assert earlier(os.path.join(FIX, name), NEW + ["hr24-ovl-42"], restore) == BEFORE[name]
+    if restore:  # control: the five pins did move
+        assert earlier(os.path.join(FIX, name), NEW) != BEFORE[name]
+        with open(os.path.join(FIX, name), encoding="utf-8") as f:
+            pins = dict(reversed(ln.split()) for ln in f if ln.strip())
+        assert all(pins[n] != v for n, v in MOVED.items())
+
+
+def test_only_tel_30s_runs_move_among_the_own_runs():
+    with open(os.path.join(FIX, "hr24-ownrun.tsv"), "rb") as f:
+        lines = f.read().replace(b"\r\n", b"\n").split(b"\n")
+    (i,) = [j for j, ln in enumerate(lines) if ln.startswith(b"hr24-ownrun-tel-30\t")]
+    assert lines[i].split(b"\t")[-1] != TEL30_RUNS.encode()  # it moved
+    lines[i] = b"\t".join(lines[i].split(b"\t")[:-1] + [TEL30_RUNS.encode()])
+    assert hashlib.sha256(b"\n".join(lines)).hexdigest() == OWNRUN_BEFORE

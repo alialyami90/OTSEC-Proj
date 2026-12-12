@@ -148,3 +148,5 @@ hr24-ovl-48	6.4 item 5; D4-145 item 4.4	telnet	own	boundary	fresh	no	R1>R1	first
 hr24-ovl-49	6.4 item 5; D4-145 item 4.4	telnet	own	own	fresh	no	R0>R0,R2>R2,R1>R1	first:unjudged M5:incomplete M6b:incomplete	
 hr24-ovl-50	6.4 item 7	telnet	T5	miss	fresh	yes	R1>R1	none	R1
 hr24-bound-50	6.4 item 7	snmp	T2	miss	fresh	no	S>R1	none	S
+hr24-ovl-51	6.4 item 7	telnet	T5	miss	fresh	yes	R1>R1	none	R1
+hr24-ovl-52	6.4 item 7	telnet	T5	miss	fresh	yes	R1>R1	none	R1

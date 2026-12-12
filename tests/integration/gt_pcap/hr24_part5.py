@@ -26,6 +26,10 @@ The cases (SOURCE.md, "Part 5b's cases"):
   buffer. They state filler records at the agent (hr24_model.py rule 17).
 - `ovl-50`: section 5 item 2's full PRP table in the ACK-first order, a
   known miss.
+- `ovl-51`, `-52`: the self-funded substitution (D3's B1 on #908, point 2;
+  D1's ruling on #908), numbered after `bound-50`: every command line of a
+  run substituted in the ACK-first order, each covered by its own resends
+  dropped upstream; known misses.
 """
 
 import hr24_cases as hc
@@ -78,8 +82,11 @@ def o_leg(variant):
     record L (written at `SHO G`) fall in one `rst` end's span. O1: M the
     oldest when L arrives at the bound; O2: one filler older than M; O3: L
     the 8,192nd record held, then one filler before the `end`. M is removed
-    in O1 and O3, the older filler in O2; either way the `end` takes L and
-    reads incomplete with no count (r 1, u 1)."""
+    in O1 and O3, and the `end` takes L alone and reads incomplete with no
+    count. In O2 the older filler is removed, and the `end` takes M and L:
+    it joins M, whose start is its own, and reads incomplete with M's count,
+    0, a partial count (CH-53; D4's B1 on #908, option (a)). r 1, u 1 in
+    each."""
     def fn(case):
         p3.boundary_nosyn("rst-node")(case)  # its label: the alert on R1 (ovl-26's)
         rst = next(f for f in case.frames if f.who == "X" and f.flags & m.RST)
@@ -94,7 +101,7 @@ def o_leg(variant):
             fillers(case, "after L", 1, sho.cap + US, FILLER_PORT + B - 2)
         case.agent_checks.append(("R1", 1, 1))
         case.expect_flow("R1", "incomplete", True)
-        case.expect_flow("R1", "to_device_overlap_octets", "absent")
+        case.expect_flow("R1", "to_device_overlap_octets", 0 if variant == 2 else "absent")
     return fn
 
 
@@ -180,8 +187,8 @@ def middle(case):
 
 def credit(above):
     """The credit of several resends dropped upstream (D3's 7305494616
-    section C; design 5 item 2's credit residual, reached by forcing the
-    cut): `bound-37`'s construction, flow_idle_s 10, the step 30 s, p = 12.
+    section C; design 5 item 2's credit residual): `bound-37`'s
+    construction, flow_idle_s 10, the step 30 s, p = 12.
     The collector's `SHO G` is captured; an on-path attacker drops the
     relay's ACK and the resends at 1, 3 and 7 s upstream of the sensor, and
     lets the resend at 15 s through, which opens the key's next portion and
@@ -190,7 +197,14 @@ def credit(above):
     substitutions in the ACK-first order (`substitute`), each before the
     collector's own line: the wake (2), `SHO P 1` (9), `SER` (5) and `QUI`
     (5) whole, 21 octets, at the credit; above it, one octet more, a
-    one-octet injection that `ID` then overlaps."""
+    one-octet injection that `ID` then overlaps. The cut is incidental to
+    flow_idle_s 10 and the resend let through at 15 s, and the credit does
+    not need it: holding the relay's ACK past the dropped resends and
+    releasing it before flow_idle_s gives the same 21 octets with no cut.
+    Credits add up across a run's commands, and `bound-43`'s 21 unspent
+    resent octets add to its injection in one run (D3's B1 on #908;
+    `inference`, not built as one case; `self_funded` measures a credit
+    that funds every command)."""
     def fn(case):
         case.settings["flow_idle_s"] = 10
         hooks = {("tx", p3.SHO_G): p3.idle_tx(case)}
@@ -463,6 +477,67 @@ def full_table_ack_first(case):
 
 
 # ---------------------------------------------------------------------------
+# The self-funded substitution (D3's B1 on #908, point 2; D1's ruling on #908)
+
+# Every command line of the template's run but the credential, each with a substitution of its length.
+SELF_FUNDED = [(WAKE, b"X\r"), (2, b"QUX\r\n"), (ID_TX, b"IX\r\n"), (6, b"ACX\r\n"), (SHO_P, b"SHO X 1\r\n"),
+               (p3.SHO_G, b"SHO X\r\n"), (p3.SER, b"SEX\r\n"), (p3.QUI_TX, b"QUX\r\n")]
+RESENDS = (1000, 2000, 4000)  # ms between the collector's resends of a line: at 1, 3 and 7 s (RFC 6298's 1 s floor)
+
+
+def held(case, inj, k, spent):
+    """Hook: `inj` substituted in the ACK-first order (`p3.substitute`), so
+    the collector's own line, which follows it, is captured as an overlap of
+    its length. The attacker then holds the relay's ACK and reply, drops the
+    collector's first k resends of the line upstream of the sensor, and
+    releases the ACK and reply 1 s after the last of them, before the next
+    resend and inside the step timeout. `spent` gets (overlap, resent)."""
+    sub = p3.substitute(inj, "ack-first")
+
+    def tx(conn, wire):
+        case.check("a substitution is as long as the line it replaces", len(inj), len(wire))
+        x = conn.nxt[True]
+        f = sub(conn, wire)
+        for gap in RESENDS[:k]:
+            conn.frame(True, m.PSH | m.ACK, wire, seq=x, gap=gap * m.MS, seen=False)
+        case.clock.ns = f.ns + (sum(RESENDS[:k]) + 1000 - 40) * m.MS  # trun sends the relay's reply 40 ms on
+        spent.append((len(wire), k * len(wire)))
+        return f
+    return tx
+
+
+def self_funded(k):
+    """Every command line of an own Telnet run, the credential's excepted,
+    substituted in the ACK-first order, each funded by its own resends
+    dropped upstream (D3's B1 on #908, point 2, measured as D1 ruled on
+    #908): eight lines, 42 octets. For each, the frame stage counts the
+    collector's own line as an overlap of its length, and the collector
+    counts its k resends of it, which the sensor never sees, so its
+    resends cover its own overlap with (k - 1) x its length left over for
+    the next. No `idle` cut is needed: the hold ends before flow_idle_s
+    (60 s) and inside the step timeout (10 s). k = 3 is D3's construction
+    (126 resent octets against 42); k = 1 is the least hold, past the first
+    resend, and sits at M6b's bound (42 against 42). The engine drops each
+    of the collector's lines unread (ACK-first), so M6a is silent, and the
+    relay receives the run's octet count, so M3 is within: no alert."""
+    def fn(case):
+        spent = []
+        hooks = {("tx", i): held(case, inj, k, spent) for i, inj in SELF_FUNDED}
+        n = sum(len(inj) for _, inj in SELF_FUNDED)
+        run, _ = p3.trun(case, "R1", rexmit=k * n, hooks=hooks)
+        p3.tie(case, "R1", "R1")
+        case.check("every command line but the credential is substituted, 42 octets", (len(spent), n), (8, 42))
+        case.check("each line's resends cover its own overlap", all(r >= o for o, r in spent), True)
+        case.check("each hold ends inside the step timeout", sum(RESENDS[:k]) + 1000 <
+                   run["invocation"]["limits"]["step_timeout_ms"], True)
+        case.expect_flow("R1", "ends", 1)
+        case.expect_flow("R1", "to_device_overlap_octets", n)
+        case.expect_flow("R1", "rexmit_inconsistent", 0)
+        case.expect_flow("R1", "to_device_payload", run["_bound_to"] - (12 - run["_p"]))
+    return fn
+
+
+# ---------------------------------------------------------------------------
 # The cases, in id order
 
 
@@ -507,11 +582,18 @@ BOUND5B = [  # after the ovl cases (D1 on #908): item 1's SNMPv3 form
      False, t2_shaped_snmp),
 ]
 
+OVL5B = [  # after bound-50 (D1's ruling on #908): the self-funded substitution
+    ("every command substituted ACK-first, each funded by its three resends dropped upstream (a known miss)", "T5",
+     "miss", True, self_funded(3)),
+    ("every command substituted ACK-first, each funded by one resend dropped upstream, at M6b's bound (a known "
+     "miss)", "T5", "miss", True, self_funded(1)),
+]
+
 BOUND_FIRST, OVL_FIRST = 39, 43
 
 
 def build(k):
-    """Part 5b's cases, from case number k: the bound ones, the ovl ones, then bound-50."""
+    """Part 5b's cases, from case number k: the bound ones, the ovl ones, bound-50, then ovl-51 and -52."""
     out = []
     for i, (title, proto, route, kind, rig, fn) in enumerate(BOUND5, BOUND_FIRST):
         cell = "6.4 item 7; D4-144 item 4.3" if i < BOUND_FIRST + 6 else "6.4 item 7"
@@ -527,6 +609,11 @@ def build(k):
         k += 1
     for i, (title, proto, route, kind, rig, fn) in enumerate(BOUND5B, BOUND_FIRST + len(BOUND5)):
         c = hc.Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 7", proto, route, kind, rig)
+        fn(c)
+        out.append(c)
+        k += 1
+    for i, (title, route, kind, rig, fn) in enumerate(OVL5B, OVL_FIRST + len(OVL5)):
+        c = hc.Case(f"hr24-ovl-{i:02d}", k, title, "6.4 item 7", "telnet", route, kind, rig)
         fn(c)
         out.append(c)
         k += 1

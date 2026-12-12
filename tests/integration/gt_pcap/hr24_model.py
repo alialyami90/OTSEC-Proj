@@ -1170,12 +1170,12 @@ class Agent:
         self._count(cap, unjoined=len(took) - (1 if match else 0))
         bit = self.mark(c.key)
         self.ends.append((c, self.refused, self.unjoined))
-        if len(took) != 1 or not match:
+        if not match:
             fl["incomplete"] = True
             return
-        x = match[0]
+        x = match[0]  # with others taken, a partial count (choice 16)
         fl["to_device_overlap_octets"] = x["count"]
-        if x["inc"] or bit:
+        if len(took) != 1 or x["inc"] or bit:
             fl["incomplete"] = True
         elif x["pw"] is not None:
             fl["password_lines"] = x["pw"]
