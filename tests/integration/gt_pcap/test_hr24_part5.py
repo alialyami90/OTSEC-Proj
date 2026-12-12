@@ -447,6 +447,11 @@ def test_each_miss_rests_on_the_rule_its_row_names():
     c, doc, ends = derived("hr24-ovl-50")  # item 2: a count above what the collector resent, on a full table
     assert ends["R1"][0]["flow"]["to_device_overlap_octets"] > 0 == c.runs[0]["result"]["session"]["telnet"]["rexmit_octets"]
     assert ends["R1"][0]["flow"]["rexmit_inconsistent"] == 0
+    c, doc, ends = derived("hr24-bound-50")  # item 1, SNMPv3: the run's sizes exactly, so `>=` on M2 or M3 alerts
+    n, octets = hc.snmp_sent(c.runs[0])
+    (e,) = ends["S"]
+    assert (e["flow"]["orig_pkts"], e["flow"]["orig_payload"]) == (n, octets) and alerts(octets, octets, ">=")
+    assert not ends["R1"] and doc["ties"] == [{"flow": "S", "route": "T2", "run": "R1", "tie": "connection"}]
 
 
 # --- the build, the captures, and what does not move ---------------------------------------------
@@ -454,13 +459,13 @@ def test_each_miss_rests_on_the_rule_its_row_names():
 def test_part_five_b_builds_its_cases_with_their_checks():
     assert [c.id for c in hc.assemble()][FIRST:] == NEW  # numbered after every earlier case
     cases = p5.build(600)
-    assert [c.id for c in cases] == [f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)]
+    assert [c.id for c in cases] == NEW
     assert all(g == w for c in cases for _, g, w in c.checks)
     assert all(c.agent_groups for c in cases if c.id in KILLS) and not any(
         c.agent_groups for c in cases if c.id not in KILLS)
 
 
-@pytest.mark.parametrize("cid", [f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)])
+@pytest.mark.parametrize("cid", [f"hr24-bound-{i}" for i in range(39, 51)] + [f"hr24-ovl-{i}" for i in range(43, 51)])
 def test_part_five_bs_captures_hold_correct_checksums(cid):
     frames = [f.data for f in hc.case_doc(pinned(cid))[1]]
     read, wrong, frags = t3.checksums([b for b in frames if b[12:14] == b"\x08\x00"])
@@ -476,7 +481,7 @@ def earlier(path, new_ids):
     return hashlib.sha256(b"\n".join(keep)).hexdigest()
 
 
-NEW = [f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)]
+NEW = [f"hr24-bound-{i}" for i in range(39, 50)] + [f"hr24-ovl-{i}" for i in range(43, 51)] + ["hr24-bound-50"]
 # The two files as part 5a left them on main (74c43b86).
 BEFORE = {"hr24-cases.tsv": "de1b28c4601d5203131c08cbdbda75d0afb86f7944a334052394de8d9b0d4028",
           "hr24.sha256": "3ddc617e427337d66a2ce7dfc8c8514823f76795fdb33f952372e6e6522f6fbf"}
