@@ -9,6 +9,10 @@ package contract
 // the forward half read every golden of the minors they name. Test 6 (i),
 // the 0.9 code itself, is the a6-c2-old-reader job, which runs
 // tests/contract/c2oldreader. Ground truth: GT-HAND. Evidence class: desk.
+//
+// Since C2 0.11 (docs/phase4/D2-c2-0.11-proposal.md §8, D4-150), 0.11 is
+// the package's own minor, so the later minor these tests name is 0.12, and
+// a rule they hold at both minors is held at 0.10, 0.11 and 0.12.
 
 import (
 	"bytes"
@@ -135,7 +139,7 @@ func c2v10Set2(k1 string, v1 any, k2 string, v2 any) func(s, tn map[string]any) 
 // edit's doing.
 func TestC2v10ExamplesAreValid(t *testing.T) {
 	for base := range c2v10Bases {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c2v10Case{name: "the example", base: base, minor: minor}.run(t)
 		}
 	}
@@ -149,14 +153,14 @@ func TestC2v10TelnetPresence(t *testing.T) {
 		{name: "connected Telnet without it", base: "sel", minor: 10, edit: drop, refuse: true},
 		{name: "connected Telnet failed run without it", base: "auth", minor: 10, edit: drop, refuse: true},
 		{name: "not connected with it", base: "busy", minor: 10, edit: add, refuse: true},
-		{name: "not connected with it", base: "busy", minor: 11, edit: add, refuse: true},
+		{name: "not connected with it", base: "busy", minor: 12, edit: add, refuse: true},
 		{name: "SNMPv3 with it", base: "snmp", minor: 10, edit: add, refuse: true},
-		{name: "SNMPv3 with it", base: "snmp", minor: 11, edit: add, refuse: true},
+		{name: "SNMPv3 with it", base: "snmp", minor: 12, edit: add, refuse: true},
 		{name: "0.9 with it", base: "sel", minor: 9, edit: add, refuse: true, reason: "session.telnet is new in 0.10"},
 		{name: "0.1 with it", base: "auth", minor: 1, edit: add, refuse: true, reason: "session.telnet is new in 0.10"},
 		// A later minor is not held to the "must carry" half.
-		{name: "connected Telnet without it", base: "sel", minor: 11, edit: drop},
-		{name: "connected Telnet failed run without it", base: "auth", minor: 11, edit: drop},
+		{name: "connected Telnet without it", base: "sel", minor: 12, edit: drop},
+		{name: "connected Telnet failed run without it", base: "auth", minor: 12, edit: drop},
 	} {
 		c.run(t)
 	}
@@ -205,7 +209,7 @@ func TestC2v10TelnetCommandOctetsBound(t *testing.T) {
 		{name: "2 refusals, 6 octets", edit: c2v10Set2("refusals", n("2"), "command_octets_received", n("6"))},
 		{name: "1 refusal, 3 octets", edit: c2v10Set2("refusals", n("1"), "command_octets_received", n("3"))},
 	} {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c.base, c.minor = "sel", minor
 			c.run(t)
 		}
@@ -221,7 +225,7 @@ func TestC2v10ReadToEOFNeedsQuitSent(t *testing.T) {
 		{name: "read_to_eof false without QUI", base: "auth", edit: c2v10Set("read_to_eof", false)},
 		{name: "read_to_eof true after QUI", base: "sel", edit: c2v10Set("read_to_eof", true)},
 	} {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c.minor = minor
 			c.run(t)
 		}
@@ -240,7 +244,7 @@ func TestC2v10RexmitExactlyOne(t *testing.T) {
 		{name: "rexmit_unknown null beside a count", edit: c2v10Set("rexmit_unknown", nil)},
 		{name: "rexmit_unknown null alone", edit: func(s, tn map[string]any) { drop(s, tn); tn["rexmit_unknown"] = nil }, refuse: true},
 	} {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c.base, c.minor = "sel", minor
 			c.run(t)
 		}
@@ -255,7 +259,7 @@ func TestC2v10RexmitEmptyTokenIsPresent(t *testing.T) {
 		{name: "rexmit_unknown empty beside a count", edit: c2v10Set("rexmit_unknown", ""), refuse: true},
 		{name: "rexmit_unknown empty alone", edit: c2v10Set2("rexmit_octets", nil, "rexmit_unknown", ""), refuse: true},
 	} {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c.base, c.minor = "sel", minor
 			c.run(t)
 		}
@@ -272,7 +276,7 @@ func TestC2v10RexmitOctetsRange(t *testing.T) {
 		{name: "2^53 - 1", edit: c2v10Set("rexmit_octets", n("9007199254740991"))},
 		{name: "12", edit: c2v10Set("rexmit_octets", n("12"))},
 	} {
-		for _, minor := range []int{10, 11} {
+		for _, minor := range []int{10, 11, 12} {
 			c.base, c.minor = "sel", minor
 			c.run(t)
 		}
@@ -300,35 +304,35 @@ func TestC2v10RexmitLaterToken(t *testing.T) {
 	}
 	of32 := strings.Repeat("ab-", 10) + "cd"
 	for _, v := range []string{"not-read", of32, "-"} {
-		r, err := c2v10(t, "sel", 11, token(v))
+		r, err := c2v10(t, "sel", 12, token(v))
 		if err != nil {
-			t.Errorf("0.11 token %q: %v", v, err)
+			t.Errorf("0.12 token %q: %v", v, err)
 			continue
 		}
 		tn := r.Session.Telnet
 		if tn == nil || tn.RexmitUnknown != v || tn.RexmitOctets != nil {
-			t.Errorf("0.11 token %q: read as %+v, want the token and no count", v, tn)
+			t.Errorf("0.12 token %q: read as %+v, want the token and no count", v, tn)
 		}
 	}
 	for _, v := range []string{of32 + "e", "Not-Read", "not_read", "not-read2", "not read"} {
-		c2v10Case{name: fmt.Sprintf("%q", v), base: "sel", minor: 11, edit: token(v), refuse: true}.run(t)
+		c2v10Case{name: fmt.Sprintf("%q", v), base: "sel", minor: 12, edit: token(v), refuse: true}.run(t)
 	}
 }
 
 // Test 5, strictness: an unknown field inside session.telnet is refused at
-// 0.10 and ignored at 0.11, where the known fields still read.
+// 0.10 and ignored at 0.12, where the known fields still read.
 func TestC2v10TelnetStrict(t *testing.T) {
-	for _, f := range []string{"added_in_0_11", "Refusals"} {
+	for _, f := range []string{"added_in_0_12", "Refusals"} {
 		c2v10Case{name: "unknown field " + f, base: "sel", minor: 10, edit: c2v10Set(f, json.Number("5")), refuse: true}.run(t)
 	}
-	r, err := c2v10(t, "sel", 11, c2v10Set("added_in_0_11", json.Number("5")))
+	r, err := c2v10(t, "sel", 12, c2v10Set("added_in_0_12", json.Number("5")))
 	if err != nil {
-		t.Fatalf("0.11 with an unknown field in session.telnet: %v", err)
+		t.Fatalf("0.12 with an unknown field in session.telnet: %v", err)
 	}
 	tn := r.Session.Telnet
 	if tn == nil || tn.Refusals == nil || *tn.Refusals != 2 || tn.CommandOctetsReceived == nil || *tn.CommandOctetsReceived != 9 ||
 		tn.ReadToEOF == nil || *tn.ReadToEOF || tn.RexmitOctets == nil || *tn.RexmitOctets != 0 || tn.RexmitUnknown != "" {
-		t.Errorf("0.11 with an unknown field: session.telnet read as %+v", tn)
+		t.Errorf("0.12 with an unknown field: session.telnet read as %+v", tn)
 	}
 }
 
