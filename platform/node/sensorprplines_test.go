@@ -107,6 +107,11 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 	got := s.FlowCountsUnreliable
 	want := []string{"prp_table_full 3:", "prp_tag_differs 4:", "prp_unchecked 5:"}
 	if len(got) != len(want) {
+		for _, a := range st.Snapshot("x").Alarms {
+			if a.Code == AlarmSensorFailed {
+				t.Logf("%s: %s", a.Code, a.Detail)
+			}
+		}
 		t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q; status's run %q, heartbeat %+v; sensor failed %v", got, want, s.RunID, s.Heartbeat, r.sensorFailed.Load())
 	}
 	for i, w := range want {
