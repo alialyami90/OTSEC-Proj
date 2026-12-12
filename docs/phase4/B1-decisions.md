@@ -4519,4 +4519,15 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
      - CH-72 §2.2's placement rules bind the channel record. The stored form drops `to_device_digest` (§1 row 1), so it cannot carry the digest-and-content tie. A stored record is written only from a channel record the node has checked.
      - CH-77's 15-octet bound applies to a record or heartbeat stamped 0.7 or later, as its rule says. Coverage that an alert or checkpoint copies from an older record keeps that record's form.
      - The reviewers judge both.
+  8. **#914 merged as `77330f96` at `f309ec2c`** (P4-D7-C1306): the release record's C13 0.6 and C4 0.8 rows.
+     - records-auditor read `0b548375`.
+     - Acceptances: D3 7657154143 and D6 7657228156 at `56bbb3cf`; confirms at `f309ec2c`, D3 7657247381 and D6 7657247628.
+  9. **#912 merged as `9f36bbf7` at `55125b36`** (P4-IED-C211): C2 0.11 in the collector, by D2, with D3's dialer and test 9's runner leg and D6's moved tests and test 10's Linux leg.
+     - Acceptances at `ac40ba43`: D3 7658030969, D2 7657971717 and D6 7658111499.
+     - Confirms at `55125b36`, after D6's two own-minor cases for D3's N1: D3 7658508252, D2 7658503935 and D6 7658505549.
+     - Each control failed in CI for its stated reason, read by D1 from runs 49014957012 and 49015016976.
+     - D3's `dd9c106e` is titled "Revert" but carries the control; `6351ed9e` is the real revert.
+  10. **#913's reviewers accept at `54b33475`** (P4-4-C13-07-CODE): D2 7658637803, D5 7658656918, D4 7658657231, D7 7658661617, D3 7658685191 and D6 7658813772.
+      - D4's `9e0d05db` is a merge titled as batch 1's revert; `8b645c25` restored the files.
+      - D7's list of branch commits no release may be built from goes into its owed §7 rows for 0.7.
 - **Next decision number:** D4-151.
