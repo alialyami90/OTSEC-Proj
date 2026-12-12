@@ -4087,3 +4087,16 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: the held run's deadline and the failed dial's wait, which only delay a record (recorded under AP-35 in #895); `skewOnset`; wiring; `docs/threat-model.md` (D3's).
 - Uncertainty or safety risks: an entry that expires too early makes an own session alert, which is loud. One that expires too late conceals.
 - Scratch files: `d5-holdmono-*`
+
+### P4-GO-1275 (D7; D3 and D6 review): the Go toolchain to 1.27.5
+- Objective and rationale: P4 and R9. `govulncheck` fails on every pull request since the advisories of December 2026. GO-2026-7038 (`encoding/json`) is reachable from the module and is fixed in Go 1.27.5. GO-2026-6859, -7037, -7039, -7049, -7051 and -7052 are fixed in 1.27.4 or 1.27.5. No PR can pass D1's merge check until `main` moves.
+- Owner, and the reviewers: D7. D3 (the update's security) and D6 (independent tests) review together.
+- Required inputs and dependencies: the failing runs 48915065537 (#896) and 48915148130; `go.mod`; every workflow's `go-version-file`; `docs/release.md` (the toolchain's record, and its hashes if it lists them); ADR-0003.
+- Files or modules each role may modify: D7, `go.mod`, `docs/release.md`, and any workflow line that names the toolchain's patch version. Not `platform/experiments/phase0/go.mod`, unless `govulncheck` covers it.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/release-go-1275`: the `go` line at 1.27.5, the release record's toolchain lines, and nothing else. The checksum of the Go 1.27.5 release is read from go.dev's published list, never computed from a download on the owner's PC.
+- Acceptance tests: `govulncheck` green on both targets; both `go` jobs, both Windows shards, `python`, `integration`, and `integration-long` under `full-ci`; the PR names each advisory and the version that fixes it.
+- Owed: on the owner's PC, the portable Go in `tools/go` stays at 1.27.3 until the owner approves its replacement. Until then, local Go runs cannot build the module, and GitHub Actions is the only Go test path.
+- Explicit exclusions: any dependency change; any other workflow change; action pins.
+- Uncertainty or safety risks: a toolchain patch that changes behaviour. The full CI run is the check.
+- Scratch files: `d7-go1275-*`
