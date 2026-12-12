@@ -4403,7 +4403,7 @@ Evidence class: `desk` for the rulings and records. The in-process model runs th
   7. HR25-B3: the owner's choice (owner item 27).
   8. D7's check of the pins, due on 2026-12-22.
 - **5. Paused at the owner's word.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." #902, #900 and D1's records PR for this entry are merged. #823 waits on owner item 27 and stays open. No agent is running. On resume, start with item 4.1.
-- **Next decision number:** D4-149 (used below).
+- **Next decision number:** D4-149.
 
 ## D4-149: S4's threads settled (issue #903); C13 0.6 and C4 0.8 approved (#907); the release record's C13 0.5 rows (#906); the forged-receipt test without a hardware fault (#905); HR-24 stage 2 part 5b in review (#908) (D1, 2026-12-12)
 
