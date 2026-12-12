@@ -4335,6 +4335,7 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
      - `full-ci` was added to #896 before its reviews and removed at once;
      - a subagent's `git checkout` in D1's worktree moved D1's branch, so one commit landed on the wrong base and was redone. Agent prompts now forbid checkout in the starting directory;
      - D1 started a D4 review a moment after the earlier D4 instance had handed back.
+     - **Go was downloaded onto the owner's PC.** A D4 agent ran Go locally without `GOTOOLCHAIN=local` after `main` moved to 1.27.5. Go fetched `toolchain@v0.0.1-go1.27.5.windows-amd64` into `C:\Users\PCD\go\pkg\mod\golang.org\`, outside the project folder (owner item 28). It is left in place for the owner. Until owner item 28 is done, agents run no Go locally.
   10. **Still open:** D4-146 items 4.3 to 4.8, less what this entry closes: item 4.3's CH-53 correction and `slot-not-placed`, and item 4.4's AP-33 residuals and #887 points, which go to #895.
 - **5. Next, in order:**
   1. #891: D4's fix round, then D6 and D2 review together, D3 confirms, and the merge (`replay` green with nothing skipped).

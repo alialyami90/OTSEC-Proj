@@ -273,7 +273,7 @@ What D4-98 leaves with the owner:
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
 27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
-28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile.
+28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into `C:\Users\PCD\go\pkg\mod\golang.org\toolchain@v0.0.1-go1.27.5.windows-amd64`, outside the project folder, against your PC limits (D4-147 item 4.9). It is left there for you to remove or keep.
 29. **Two engine behaviours held from public text** (D4-147 item 3.2), found in #894's reviews: D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
 
 ## Test policy
