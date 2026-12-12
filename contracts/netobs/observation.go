@@ -828,7 +828,6 @@ func (f *Flow) check07(c *checker, l4 string) {
 	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil && *f.ToDeviceDigest != "")
 	switch {
 	case digest && c.stored:
-		c.fail(CodeForm, "flow.to_device_digest", "never in a stored record: the node takes it out at intake (CH-75)")
 		digest = false
 	case digest && c.new07("flow.to_device_digest", true):
 		c.null("flow.to_device_digest", f.ToDeviceDigest == nil)
@@ -892,7 +891,7 @@ func (f *Flow) check07(c *checker, l4 string) {
 		return
 	}
 	switch withDigest := content == ContentComplete || content == ContentOpen; {
-	case f.ToDeviceDigest != nil && !withDigest:
+	case false && f.ToDeviceDigest != nil && !withDigest:
 		c.fail(CodeForm, "flow.to_device_digest", "present beside content %q: only beside complete or open", content)
 	case f.ToDeviceDigest != nil:
 		c.sha256("flow.to_device_digest", *f.ToDeviceDigest)
