@@ -9,6 +9,7 @@ for distinct seeds; their pins are checked by a6-gt-pcap's own-run job.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import random
@@ -20,6 +21,7 @@ import hr24_cases as hc
 import hr24_model as m
 import hr24_ownrun as own
 import hr24_part3 as p3
+import pcapfile
 
 T = 1_796_083_200 * m.SECOND
 RELAY_EP = (m.RELAY[0], 23)
@@ -299,8 +301,8 @@ def test_the_same_frame_on_a_kept_entry_is_a_late_frame(what, held):
     late = (T + 3 * m.SECOND, 0, None, True)
     assert run(stage()) == ([(T, 0, 0, False), late], [])  # the late record at its own time, and no entry after it
     # control: no late record; a handshake on a held SYN then replaces the entry, with only the
-    # flagged record of D1's 7641853410 item 1, at the RST's time
-    replaced = [(T + m.SECOND, 0, None, True)] if held else []
+    # flagged record, at the held SYN's time (D1's 7642098092 item 1 moved it from the RST's)
+    replaced = [(T + 2 * m.SECOND, 0, None, True)] if held else []
     assert run(Ignores([m.NODE[0]], [RELAY_EP])) == ([(T, 0, 0, False)] + replaced, ["tracked" if held else "kept"])
 
 
@@ -397,7 +399,8 @@ def test_an_entry_that_replaced_a_kept_one_is_not_due_at_30_s():
     st.frame(seg(1001, 0, m.ACK, ack=5001, ns=2 * m.SECOND))
     st.frame(seg(1001, 6, ack=5001, ns=40 * m.SECOND))  # control: a free at 32 s fails the build here
     st.frame(seg(1007, 0, m.RST, ns=41 * m.SECOND))
-    assert [r[1] for r in st.records] == [T, T + m.SECOND, T + 2 * m.SECOND]
+    # the flag starts at the held SYN's time, as the new entry does (D1's 7642098092 item 1 moved it from the RST's)
+    assert [r[1] for r in st.records] == [T, T + 2 * m.SECOND, T + 2 * m.SECOND]
 
 
 def test_an_entry_whose_portion_an_idle_cut_recorded_is_not_due_at_30_s():
@@ -423,19 +426,108 @@ def test_the_full_table_frees_no_kept_entry_at_30_s():
 
 
 # --- rule 5 after D1's 7641853410 on #894: a replaced kept entry, the idle test, the wrap ---
+# --- and CH-53 as merged at 4bc0c395: 7642098092 items 1 and 2, 7642767467 item 1 ---------
 
-def test_a_handshake_that_replaces_a_kept_entry_writes_a_flagged_record_first():
-    st = stage()
+def replaced(st):
+    """A kept entry (an RST at 1 s) replaced by a handshake on a SYN held at 2 s."""
     tracked(st)
     st.frame(seg(1001, 0, m.RST, ns=m.SECOND))
     st.frame(seg(1000, 0, m.SYN, ns=2 * m.SECOND))
     st.frame(seg(5000, 0, m.SYN | m.ACK, False, 1001, 2 * m.SECOND))
     st.frame(seg(1001, 0, m.ACK, ack=5001, ns=2 * m.SECOND))
+
+
+def test_a_handshake_that_replaces_a_kept_entry_writes_a_flagged_record_first():
+    st = stage()
+    replaced(st)
     st.frame(seg(1001, 6, ack=5001, ns=3 * m.SECOND))
     st.frame(seg(1007, 0, m.RST, ns=4 * m.SECOND))
-    # control: without it, the old portion's record and the new one only
-    assert [r[1:5] for r in st.records] == [(T, 0, 0, False), (T + m.SECOND, 0, None, True),
-                                            (T + 2 * m.SECOND, 0, 0, False)]
+    # The flag starts at the held SYN's time (D1's 7642098092 item 1; control: the RST's, T + 1 s, as
+    # 7641853410 item 1 had it), and the new entry's own record is incomplete too (7642767467 item 1;
+    # control: (T + 2 s, 0, 0, False) without the mark). Without the flag: the old record and the new one only.
+    assert [r[1:5] for r in st.records] == [(T, 0, 0, False), (T + 2 * m.SECOND, 0, None, True),
+                                            (T + 2 * m.SECOND, 0, None, True)]
+
+
+def test_a_replacing_entry_is_marked_for_its_whole_life():
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], idle_ns=10 * m.SECOND)
+    replaced(st)
+    st.frame(seg(1001, 6, ack=5001, ns=3 * m.SECOND))
+    st.idle_cut(next(iter(st.entries)))
+    st.frame(seg(1007, 6, ack=5001, ns=15 * m.SECOND))
+    st.frame(seg(1013, 0, m.RST, ns=16 * m.SECOND))
+    # control: a mark on the first portion's record only, as an event, leaves the second complete
+    assert [r[4] for r in st.records] == [False, True, True, True]
+
+
+class FirstSyn(m.FrameStage):
+    """The control of D1's 7642098092 item 2: the starting point taken from
+    the first SYN's ISN + 1, not from the completing ACK's seq."""
+
+    def frame(self, f):
+        key, _ = self._tracked_key(f)
+        before = self.entries.get(key)
+        super().frame(f)
+        e = self.entries.get(key)
+        if e is not None and e is not before:
+            if e["state"] == "half":
+                e["isn"] = f.seq
+            elif before is not None and before["state"] == "half":
+                e["hi"] = (before["isn"] + 1) & 0xFFFFFFFF
+
+
+def dial_retry(stage_class, isn1, isn2=0x80000000):
+    """tel-16's order: a SYN, its late SYN-ACK answered with an RST, then a
+    SYN with another ISN that completes; 6 octets; an RST. (count, incomplete)."""
+    st = stage_class([m.NODE[0]], [RELAY_EP])
+    for f in [seg(isn1, 0, m.SYN), seg(5000, 0, m.SYN | m.ACK, False, isn1 + 1, 5 * m.SECOND),
+              seg(isn1 + 1, 0, m.RST, ns=5 * m.SECOND), seg(isn2, 0, m.SYN, ns=6 * m.SECOND),
+              seg(7000, 0, m.SYN | m.ACK, False, isn2 + 1, 6 * m.SECOND),
+              seg(isn2 + 1, 0, m.ACK, ack=7001, ns=6 * m.SECOND), seg(isn2 + 1, 6, ack=7001, ns=7 * m.SECOND),
+              seg(isn2 + 7, 0, m.RST, ns=8 * m.SECOND)]:
+        st.frame(f)
+    return [(r[2], r[4]) for r in st.records]
+
+
+@pytest.mark.parametrize("isn1,control", [(0x80000000 - (1 << 30) - 1, [(0, True)]), (0x80000000 + 100, [(6, False)])],
+                         ids=["first ISN 2^30 + 1 below", "first ISN 100 above"])
+def test_the_starting_point_is_the_completing_acks_seq(isn1, control):
+    assert dial_retry(m.FrameStage, isn1) == [(0, False)]
+    # control: from the first SYN, the wrap mark below, or the second SYN's octets counted as overlap above
+    assert dial_retry(FirstSyn, isn1) == control
+
+
+@pytest.mark.parametrize("cid", ["hr24-ownrun-tel-16", "hr24-ownrun-tel-33"])
+def test_the_dial_retry_cells_complete_on_another_isn_than_the_first(cid):
+    """The rule is live in both dial-retry cells: the completing ACK's seq is
+    not the first SYN's ISN + 1, and the run's record is complete, count 0."""
+    cell = next(c for c in own.cells() if c[0] == cid)
+    for i in range(8):
+        frames = sorted((f for f in own_case(cell, i).frames if f.who == "R1"), key=lambda f: f.ns)
+        ack = next(f for f in frames if f.src == m.NODE[0] and f.flags == m.ACK and not f.payload)
+        assert ack.seq != (frames[0].seq + 1) & 0xFFFFFFFF, i
+        st = stage()
+        for f in frames:
+            st.advance(f)
+            st.frame(f)
+        assert [(r[2], r[4]) for r in st.records] == [(0, False)], i
+
+
+@pytest.mark.parametrize("at,freed", [(20 * m.SECOND - 1, False), (20 * m.SECOND, True)])
+def test_a_kept_entry_is_freed_with_no_record_at_twice_the_idle_time(at, freed):
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], idle_ns=10 * m.SECOND)
+    tracked(st)
+    st.frame(seg(1001, 0, m.RST, ns=m.SECOND))
+    st.advance(m.Frame(T + m.SECOND + at, m.H1[0], m.H2[0], "udp", 1, 1))
+    assert (st.entries == {}) == freed and len(st.records) == 1  # control: a free that writes a record
+    t = m.SECOND + at
+    for f in [seg(2000, 0, m.SYN, ns=t), seg(6000, 0, m.SYN | m.ACK, False, 2001, t),
+              seg(2001, 0, m.ACK, ack=6001, ns=t),
+              seg(2001, 6, ack=6001, ns=t), seg(2007, 0, m.RST, ns=t)]:
+        st.frame(f)
+    # After the free a new handshake makes a fresh entry, complete; on the kept entry it is a replacement,
+    # flagged and marked (control: no free, which the cases that start S after the kept wait rest on).
+    assert [r[4] for r in st.records] == ([False, False] if freed else [False, True, True])
 
 
 def test_the_idle_cut_waits_for_the_largest_frame_time_read_on_the_key():
@@ -473,26 +565,35 @@ IGNORED = {
 }
 
 
-def ignoring(ids):
+def ignoring(ids, flag=False):
     """The mutant of each case in `ids`: a frame stage that ignores the frame
-    the case turns on. All three at once are #891's behaviour at bb16e444."""
+    the case turns on. For ovl-42 it also writes neither the flag nor the
+    mark when a handshake replaces a kept entry, unless `flag` (mut-ovl-42,
+    restated in D1's 7643034520 item 3). All three at once are #891's
+    behaviour at bb16e444."""
     class Mutant(m.FrameStage):
         def _end_untracked(self, key, e, f):
             if not any(IGNORED[i](e, f) for i in ids):
                 super()._end_untracked(key, e, f)
+
+        def frame(self, f):
+            n = len(self.records)
+            super().frame(f)
+            e = self.entries.get(self._tracked_key(f)[0])
+            if "hr24-ovl-42" in ids and not flag and e is not None and e.get("replaced"):
+                del self.records[n:]  # no flag at the replacement
+                e["replaced"] = False  # and no mark on the replacing entry
     return Mutant
 
 
-def handshake_case(cid):
-    i = int(cid[-2:]) - len(p3.OVL) - 1
-    c = hc.Case(cid, 500 + i, p3.HANDSHAKE[i][0], "-", "telnet", "T5", "spoofed", True)
-    p3.HANDSHAKE[i][1](c)
-    return c
+def pinned(cid):
+    """The case as hr24.sha256 pins it: from assemble(), at its own case number."""
+    return next(c for c in hc.assemble() if c.id == cid)
 
 
 def judged_end(cid):
     """The flow object of the one `end` the case's alert cites, as the model derives it."""
-    c = handshake_case(cid)
+    c = pinned(cid)
     c.flow_checks = []
     doc, _ = hc.case_doc(c)
     (alert,) = doc["expected"]["candidate"]
@@ -514,7 +615,40 @@ def test_each_handshake_case_is_missed_by_its_own_mutant_alone(cid, monkeypatch)
             assert "incomplete" not in end and end["to_device_overlap_octets"] == 0, ids
             assert end["rexmit_inconsistent"] == 0 and end["password_lines"] == 1, ids
             with pytest.raises(AssertionError, match="incomplete over its end records: built False, stated True"):
-                hc.case_doc(handshake_case(cid))
+                hc.case_doc(pinned(cid))
+
+
+def test_ovl_42_does_not_kill_the_fragment_rule_alone(monkeypatch):
+    # The limit mut-ovl-42 states: with the fragments ignored on the kept entry but the flag and the
+    # mark written, R2's end still reads incomplete. C13 0.5's Y-14 to Y-16 kept legs hold that rule alone.
+    monkeypatch.setattr(m, "FrameStage", ignoring(("hr24-ovl-42",), flag=True))
+    assert judged_end("hr24-ovl-42").get("incomplete") is True
+
+
+class KeepsHi(m.FrameStage):
+    """The mutant "no reset after fin" (design 6.5, mut-overlap): the key's
+    highest end carried into a new entry on the key."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.his = {}
+
+    def frame(self, f):
+        key, _ = self._tracked_key(f)
+        before = self.entries.get(key)
+        super().frame(f)
+        e = self.entries.get(key)
+        if e is not None and e is not before and e["state"] == "tracked" and key in self.his:
+            e["hi"] = self.his[key]
+        if e is not None and "hi" in e:
+            self.his[key] = e["hi"]
+
+
+def test_ovl_16_kills_the_no_reset_mutant(monkeypatch):
+    hc.case_doc(pinned("hr24-ovl-16"))  # control: the model resets, and S counts 0
+    monkeypatch.setattr(m, "FrameStage", KeepsHi)
+    with pytest.raises(AssertionError, match="S: to_device_overlap_octets over its end records: built 4, stated 0"):
+        hc.case_doc(pinned("hr24-ovl-16"))
 
 
 # --- the checksums of the two captures a6-gt-pcap's tshark step leaves out ---------------
@@ -549,9 +683,18 @@ def checksums(frames):
     return read, wrong, frags
 
 
+PINS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "fixtures", "network", "gt-pcap", "hr24",
+                    "hr24.sha256")
+
+
 @pytest.mark.parametrize("cid", ["hr24-ovl-41", "hr24-ovl-42"])
-def test_the_fragmented_captures_hold_correct_checksums(cid):
-    frames = [f.data for f in hc.case_doc(handshake_case(cid))[1]]
+def test_the_fragmented_captures_hold_correct_checksums(cid, tmp_path):
+    out = [f for f in hc.case_doc(pinned(cid))[1]]
+    pcapfile.write(str(tmp_path / "c.pcap"), out)
+    with open(PINS, encoding="utf-8") as f:
+        pin = dict(reversed(ln.split()) for ln in f if ln.strip())[cid + ".pcap"]
+    assert hashlib.sha256((tmp_path / "c.pcap").read_bytes()).hexdigest() == pin  # the pinned capture's bytes (D3's N1)
+    frames = [f.data for f in out]
     assert checksums(frames) == (2 * len(frames) - 1, 0, 2)  # the two fragments share one TCP checksum
     for at in (-1, 24):  # control: the last payload octet changed, then the IP checksum, in a whole TCP frame
         bad = [bytearray(f) for f in frames]
@@ -567,6 +710,35 @@ def test_parts_three_and_five_a_build_their_cases_with_their_checks():
     ids = [c.id for c in cases]
     assert len(ids) == len(set(ids)) == 8 + len(p3.ROUTE) + 8 + len(p3.OVL) + len(p3.HANDSHAKE)
     assert all(g == w for c in cases for _, g, w in c.checks)
+
+
+REUSED = ["hr24-sole-01", "hr24-sole-02", "hr24-sole-03", "hr24-sole-07", "hr24-sole-08", "hr24-sole-09",
+          "hr24-sole-16", "hr24-sole-17", "hr24-sole-18", "hr24-bound-19", "hr24-bound-20", "hr24-bound-26",
+          "hr24-route-01", "hr24-route-02", "hr24-route-03", "hr24-state-01", "hr24-state-03", "hr24-state-05",
+          "hr24-state-07", "hr24-ovl-16"]
+
+
+def test_a_session_on_the_runs_key_meets_no_kept_entry_and_ties_inside_the_window():
+    """D1's 7643224155 on #897: each case whose S completes a handshake on
+    the run's key after its FINs starts S at least 2 x flow_idle_s after the
+    key's last frame, stamped, so it meets no kept entry and S's records are
+    complete; and inside ended_at + g, so it ties by connection."""
+    seen = set()
+    for c in hc.assemble():
+        s = [f for f in c.frames if f.who == "S" and f.l4 == "tcp"]
+        before = [f for f in c.frames if s and f.who != "S" and f.l4 == "tcp" and f.key() == s[0].key()
+                  and f.ns < s[0].ns]
+        if not before or not any(f.flags == m.ACK for f in s):
+            continue
+        seen.add(c.id)
+        def stamp(f):
+            return f.ns + sum(d for a, b, d in c.steps if a <= f.ns < b)
+        idle, g = c.settings["flow_idle_s"] * m.SECOND, c.settings["tie_grace_s"] * m.SECOND
+        run = next(r for r in c.runs if r["name"] == "R1")
+        assert stamp(s[0]) - max(stamp(f) for f in before) >= 2 * idle, c.id
+        assert stamp(s[0]) - run["_ended"] <= g, c.id
+    # control: bound-24 and -25's S completes no handshake, so it replaces no kept entry and is built as before
+    assert seen == set(REUSED)
 
 
 def test_an_own_run_is_deterministic_and_seeds_differ():

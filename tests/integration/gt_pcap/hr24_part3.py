@@ -783,9 +783,13 @@ def ovl_reuse(case):
     under its bound), then a session on its key whose ISN puts its 4 octets
     below the run's highest end. A frame stage that kept the run's highest
     end would count them (M6b); the reset counts 0. M3: within the margin;
-    M5: no prompt, so no password line. M1: two sessions."""
+    M5: no prompt, so no password line. M1: two sessions. The session comes
+    after the run's kept entry is freed (hr24_cases.past_kept), so the case
+    holds the count reset into a new entry: a handshake that replaces a kept
+    entry writes every record incomplete, so the reset is not read there."""
     run, conn = trun(case, "R1", p=1)
     tie(case, "R1", "R1")
+    hc.past_kept(case, "S")
     s = m.TCP(case.frames, case.clock, m.NODE, conn.cport, m.RELAY, m.TELNET_PORT, who="S",
               isn_c=0x10000000 + 10, isn_s=0x70000000 + case.k, prp_pair=case.prp)
     s.handshake(gap=2 * m.SECOND)
@@ -1192,8 +1196,13 @@ def handshake_reused(case):
     second run R2 on R1's source port 40 s after R1's end, outside R1's
     window and inside 2 x flow_idle_s, so R1's entry is still kept and holds
     R2's SYN. The fragments are a late frame: a flagged record at their time,
-    and the entry freed. R1 is judged complete and raises nothing."""
-    first, conn = trun(case, "R1")
+    and the entry freed. R1 is judged complete and raises nothing. R1 is
+    closed from the relay's side, as a relay's port timeout would, so the
+    node holds no TIME-WAIT on the 4-tuple and its reuse is one a
+    conforming stack makes (RFC 9293 section 3.6.1; D2's B1 on #897). The
+    relay in TIME-WAIT may take R2's SYN, whose ISN is above R1's last
+    sequence number; what a SEL relay does is `unknown`."""
+    first, conn = trun(case, "R1", closer=hc.relay_close(0))
     tie(case, "R1", "R1")
     case.clock.at(40 * m.SECOND)
     run, _ = trun(case, "R2", sport=conn.cport, isn=(0x30000000 + case.k, 0x70000000 + case.k),

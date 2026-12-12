@@ -26,7 +26,7 @@ HASHES = os.path.join(FIX, "hr24.sha256")
 OWNRUN = os.path.join(FIX, "hr24-ownrun.tsv")
 SOURCE = os.path.join(FIX, "SOURCE.md")
 SHA256 = {
-    CONDITIONS: "7aef071d253635b88cc0be3df3d6c9c0bf7c165eac8f9ca4090d698cdcad09d2",
+    CONDITIONS: "dfb41bb41f4bc8ec7da992e597eeab8b29d2bd564454bf62fcd822ad0e16c66c",
     LABELS: "de1b28c4601d5203131c08cbdbda75d0afb86f7944a334052394de8d9b0d4028",
     OWNRUN: "db5c5e0d4ebb1efb79665f2993d527095ebb05e02750fb9b431b3b567942b917",
 }
