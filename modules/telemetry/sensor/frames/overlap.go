@@ -179,11 +179,11 @@ type overlapRecord struct {
 	count      uint64
 	incomplete bool
 	// C13 0.7 (CH-72) and B′ (D4-148 item 1.3).
-	first      bool
-	entry      uint64
-	conflicts  uint64
-	content    uint8
-	digest     [32]byte
+	first     bool
+	entry     uint64
+	conflicts uint64
+	content   uint8
+	digest    [32]byte
 }
 
 // out fills a record's entry fields from the entry it is written for.
@@ -356,7 +356,7 @@ type seg struct {
 	plen     int // the payload length, from the IP and TCP lengths
 	// pay is the payload, for the content path only (CH-73 section 3.1):
 	// the overlap count never reads it.
-	pay      []byte
+	pay []byte
 }
 
 // parse reads f, a frame with its tags put back: Ethernet, at most two

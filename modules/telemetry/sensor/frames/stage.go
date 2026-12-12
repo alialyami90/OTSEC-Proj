@@ -144,7 +144,6 @@ type Stage struct {
 	lastClockTS                                            uint64
 	nextClock, nextCounters                                time.Time
 	headerDone                                             bool
-	number                                                 uint64 // frames passed by the PRP discard: a first sight's number
 }
 
 // NewStage makes a stage. cfg must pass Validate.
@@ -325,7 +324,6 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	}
 	// A layer-2 first sight, from what pipe 1 carried after the discard,
 	// whether or not the engine's pipe takes the frame (CH-70 section 3.1).
-	s.number++
 	if err := s.firstSight(in.cfg.Slot, r.TimeNS, f, wl); err != nil {
 		return err
 	}

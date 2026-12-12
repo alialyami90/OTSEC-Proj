@@ -52,15 +52,15 @@ type content struct {
 
 	// The slot (CH-74). armed: a password prompt was read and no line has
 	// filled the slot since; the slot's line starts at or above armAt.
-	armed    bool
-	armAt    int64
-	slot     uint8 // slotNone, slotCmd (Telnet commands before the line) or slotLine
-	lineAt   int64 // the slot line's first octet
-	scan     int64 // the next octet of the slot line to read
-	devNext  uint32
-	devN     uint64 // data octets read from the device
-	tst      uint8  // the device stream's Telnet state
-	tail     []byte // the device's last data octets, NUL, XON and XOFF left out
+	armed   bool
+	armAt   int64
+	slot    uint8 // slotNone, slotCmd (Telnet commands before the line) or slotLine
+	lineAt  int64 // the slot line's first octet
+	scan    int64 // the next octet of the slot line to read
+	devNext uint32
+	devN    uint64 // data octets read from the device
+	tst     uint8  // the device stream's Telnet state
+	tail    []byte // the device's last data octets, NUL, XON and XOFF left out
 }
 
 const (

@@ -110,8 +110,8 @@
 // Slot the interface's slot.
 //
 //	word 0  the frame's capture time, Unix ns, 1 to 2^63 - 1
-//	word 1  the frame's number: frames passed by the PRP discard since the
-//	        stage's start, from 1
+//	word 1  the frame's number: the stage's own, the frame's ordinal in
+//	        the stage record's Packets (D4-150 item 3.13, ruling 2)
 //	word 2  the key ethertype (bits 48 to 63) and the source MAC (bits 0 to 47)
 //	word 3  the 802.1Q and 802.1ad tags read, 0 to 4 (bits 48 to 50), and
 //	        the destination MAC (bits 0 to 47); bits 51 to 63 0

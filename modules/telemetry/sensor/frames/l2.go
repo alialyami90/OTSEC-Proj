@@ -15,10 +15,9 @@ const (
 	// SensorTickInterval, counted in fixed intervals on the stage's own
 	// clock, never on capture time.
 	FirstSightBudget = 64
-	// FirstSightTable bounds the first-sight table (CH-70 section 3.5).
-	// S4 part 1's brief fixes no size; this one is MaxOverlapFlows', stated
-	// for D1 to confirm.
-	FirstSightTable = 4096
+	// FirstSightTable bounds the first-sight table (CH-70 section 3.5):
+	// a fixed bound equal to MaxOverlapFlows (D4-150 item 3.13, ruling 1).
+	FirstSightTable = MaxOverlapFlows
 	// maxTags is C13 0.3 section 15.4's bound: an outer tag and three inner.
 	maxTags = 4
 )
@@ -120,7 +119,7 @@ func (s *Stage) firstSight(slot uint8, ns uint64, f []byte, wl uint64) error {
 	}
 	s.l2.add(k)
 	r := pipe3.Record{Kind: pipe3.KindL2, Slot: slot}
-	r.W[pipe3.LTimeNS], r.W[pipe3.LNumber] = ns, s.number
+	r.W[pipe3.LTimeNS], r.W[pipe3.LNumber] = ns, s.packets
 	r.W[pipe3.LTypeSrc] = uint64(et)<<48 | mac(f[6:12])
 	r.W[pipe3.LTagsDst] = uint64(tags)<<48 | mac(f[0:6])
 	for i := range maxTags {
@@ -141,7 +140,10 @@ func (s *Stage) firstSight(slot uint8, ns uint64, f []byte, wl uint64) error {
 	// The frame as redaction leaves it: an unlisted ethertype is covered
 	// from the first octet after its last parsed header (C13 0.5 section
 	// 3.1, slot-not-placed). No ethertype is listed until S3b part (2)
-	// adds the closed list, so every first sight is covered so.
+	// adds the closed list, so every first sight is covered so. This
+	// 0x2A stand-in is interim and fails closed: a hash that does not
+	// match the ring's frame reads as missing (D4-150 item 3.13, ruling
+	// 2). Owed: the redactor's shared function, once it is on main.
 	red := bytes.Clone(f[:capt])
 	for i := min(14+4*tags, capt); i < capt; i++ {
 		red[i] = 0x2A
