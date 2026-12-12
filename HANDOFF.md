@@ -26,7 +26,12 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-12-12 (D4-147).** The work resumed at the owner's word, with D4-146 item 5.2.
+**CHECKPOINT (D1), 2026-12-12 (D4-148), PAUSED at the owner's word.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." No agent is running.
+- **Merged:** #902 (the join's rule as text), #900 (C13 0.5 and C4 0.7 in code) and D1's records PR for D4-148 (D4-148 items 1 and 2).
+- **Open PRs:** #823 only, which waits on owner item 27. Issue #903 holds S4's threads, with D4's proposal and no other answer yet (D4-148 item 3.7).
+- **Resume with D4-148 item 4, in order.** Open items: D4-148 item 3, with D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand. For the owner: whether to delete the branch `agent/d1-records-d4-147` (D4-148 item 3.8).
+
+**Earlier checkpoint (D1), 2026-12-12 (D4-147), superseded by the checkpoint above.** The work resumed at the owner's word, with D4-146 item 5.2.
 - **Merged:** #894, #898, #896, #897, #895 and #891 (D4-147 item 2).
 - **Open PRs:** #899 (this records PR), #900 (C13 0.5's code, a draft) and #823 (owner item 27). Issue #901 is the join's thread (D4-147 item 4.1).
 - **Next, in order:** D4-147 item 5. Open items: D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand.
