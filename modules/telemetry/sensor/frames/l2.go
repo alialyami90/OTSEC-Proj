@@ -62,7 +62,9 @@ func (t *l2table) spend(now time.Time) bool {
 // key's next frame is a first sight again, so an eviction hides nothing.
 func (t *l2table) add(k l2key) {
 	if len(t.keys) >= t.max {
-		return
+		delete(t.keys, t.order[0])
+		t.order = t.order[1:]
+		t.Evictions++
 	}
 	t.keys[k] = true
 	t.order = append(t.order, k)
@@ -80,7 +82,7 @@ func l2Key(f []byte) (et uint16, tags int, vids [maxTags]uint16, ok bool) {
 			return 0, 0, vids, false // cover: no room for the type
 		}
 		et = binary.BigEndian.Uint16(f[off:])
-		if (et != 0x8100 && et != 0x88a8) || tags == 2 {
+		if (et != 0x8100 && et != 0x88a8) || tags == maxTags {
 			break
 		}
 		if len(f) < off+4 {

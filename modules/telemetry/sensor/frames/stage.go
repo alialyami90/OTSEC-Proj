@@ -416,9 +416,6 @@ func (s *Stage) clock(now time.Time) error {
 		return err // a clock frame not written is not a frame lost: nothing counts it
 	}
 	s.clockFrames++
-	if err := s.firstSight(1, uint64(t), clockFrame, uint64(len(clockFrame))); err != nil {
-		return err
-	}
 	s.lastTS, s.lastClockTS = uint64(t), uint64(t)
 	s.nextClock = now.Add(s.cfg.ClockTick)
 	return nil

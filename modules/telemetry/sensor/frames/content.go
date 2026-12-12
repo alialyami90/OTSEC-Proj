@@ -156,7 +156,6 @@ func (c *content) data(st int64, pay []byte) {
 		c.have[c.ce%ringLen/8] &^= 1 << (c.ce % 8)
 		c.ce++
 	}
-	c.h.Write(pay)
 	c.hash()
 }
 
