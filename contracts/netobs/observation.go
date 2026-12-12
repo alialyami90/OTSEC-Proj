@@ -532,7 +532,7 @@ func (l *L2) check(c *checker) {
 	}
 	if !etherTypeForm.MatchString(l.EtherType) {
 		c.fail(CodeForm, "l2.ethertype", "%q is not 0x and four lowercase hex digits", l.EtherType)
-	} else if false && c.minor >= 6 && l.EtherType >= "0x0001" && l.EtherType <= "0x05dc" {
+	} else if c.minor >= 6 && l.EtherType >= "0x0001" && l.EtherType <= "0x05dc" {
 		// From 0.6 a type field at or below 0x05dc is an IEEE 802.3
 		// length, which the frame stage keys as 0x0000 (CH-70); below 0.6
 		// the check does not apply, so no stored record is newly refused.

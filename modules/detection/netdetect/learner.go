@@ -146,7 +146,7 @@ func (l *Learner) Observe(seq uint64, o *netobs.Observation) error {
 	case o.Node.PlatformSession != nil:
 		l.period.PlatformSession++
 		return nil
-	case len(o.Coverage.Degraded) != 0:
+	case netobs.DegradesIP(o.Coverage.Degraded):
 		// A list holding only first-sights-deferred is not degraded to
 		// the learner (C13 0.6 §4).
 		l.period.Degraded++

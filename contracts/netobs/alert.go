@@ -164,6 +164,9 @@ func (a *Alert) Validate() error {
 	if ok && a.Rule == RuleOwnSessionMismatch && c.minor < 3 {
 		ok = false
 	}
+	if ok && a.Rule == RuleDNP3DecodeStopped && c.minor < 6 {
+		ok = false
+	}
 	if !ok {
 		c.fail(CodeForm, "rule", "%q is not a rule of a 0.%d alert", a.Rule, c.minor)
 	}
