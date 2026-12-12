@@ -98,11 +98,13 @@ func TestSensorStatusFlowCountsUnreliable(t *testing.T) {
 	r.sensor.Store(&sensorIntake{link: l, stream: old.stream, refused: map[string]bool{}, quietFrom: r.startMono,
 		base: dropCounts{map[string]uint64{}, map[string]uint64{}}, alerts: dropCounts{map[string]uint64{}, map[string]uint64{}},
 		obs: dropReport{stream: old.stream, since: g.now()}, alert: dropReport{stream: NetAlertStream(sensorID), since: g.now()}})
+	sensorStep(t, r) // a step already asked for may have begun before the swap
 	sensorStep(t, r)
-	got := st.Snapshot("x").Sensor.FlowCountsUnreliable
+	s := st.Snapshot("x").Sensor
+	got := s.FlowCountsUnreliable
 	want := []string{"prp_table_full 3:", "prp_tag_differs 4:", "prp_unchecked 5:"}
 	if len(got) != len(want) {
-		t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q", got, want)
+		t.Fatalf("status's flow_counts_unreliable %q, want the prefixes %q; status's run %q, heartbeat %+v", got, want, s.RunID, s.Heartbeat)
 	}
 	for i, w := range want {
 		if !strings.HasPrefix(got[i], w) {
