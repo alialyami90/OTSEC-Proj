@@ -1254,7 +1254,7 @@ func (l *Link) resetRun(ctx context.Context, run string, newRun bool) {
 		if l.stats.RunID != "" {
 			l.stats.RunChanges++
 		}
-		l.stats.RunID, l.stats.LastSeq, l.stats.LastCommittedSeq, l.stats.Heartbeat = run, 0, 0, nil
+		l.stats.RunID, l.stats.LastSeq, l.stats.LastCommittedSeq = run, 0, 0
 	}
 	l.mu.Unlock()
 	if newRun {
@@ -1578,6 +1578,9 @@ func (l *Link) baselines(ctx context.Context, cn *conn, h *netobs.Heartbeat, pre
 		base, ok := durable[name]
 		if !ok && pv != nil {
 			base = pv[name]
+		}
+		if name == "prp_unchecked" && pv == nil {
+			continue
 		}
 		if r := rise(v, base); r > 0 {
 			rises[name] = r

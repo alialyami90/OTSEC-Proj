@@ -851,7 +851,7 @@ func SensorCountersDetails(sensor, run string, rises map[string]uint64) map[stri
 		}
 	}
 	var loss []string
-	for _, n := range event.CaptureLossCounters {
+	for _, n := range append(slices.Clip(event.CaptureLossCounters), event.SensorCounters07...) {
 		if rises[n] > 0 {
 			loss = append(loss, n)
 		}
@@ -893,7 +893,7 @@ func UnreliableCounts(h *netobs.Heartbeat) []string {
 		line string
 	}{
 		{h.Counters.PRPTableFull, "prp_table_full %d: frames passed without a duplicate check because the PRP table was full, so this sensor run's flow counts are unreliable"},
-		{h.Counters.PRPTagDiffers, "prp_tag_differs %d: duplicates discarded whose 802.1Q tag differed from the kept copy's, so this sensor run's flow counts and VLAN sets are unreliable"},
+		{nil, "prp_tag_differs %d: duplicates discarded whose 802.1Q tag differed from the kept copy's, so this sensor run's flow counts and VLAN sets are unreliable"},
 		{h.Counters.PRPUnchecked, "prp_unchecked %d: frames with a valid PRP trailer passed unjudged by the duplicate discard, so this sensor run's flows may be counted twice; check the interfaces' lan settings and read skew before the time source"},
 	} {
 		if c.v != nil && *c.v > 0 {
