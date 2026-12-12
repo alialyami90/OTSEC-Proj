@@ -878,7 +878,8 @@ func counterValues(k *netobs.Counters) map[string]*uint64 {
 		"redactions": v(k.Redactions), "logins_not_placed": v(k.LoginsNotPlaced), "drops_holder": k.DropsHolder,
 		"frames_overlong": k.FramesOverlong, "frames_outgoing": k.FramesOutgoing, "prp_mismatched": k.PRPMismatched,
 		"prp_table_full": k.PRPTableFull, "prp_tag_differs": k.PRPTagDiffers, "prp_wrong_lan": k.PRPWrongLAN,
-		"engine_lines_refused": k.EngineLinesRefused, "prp_unchecked": k.PRPUnchecked} // CONTROL: counterValues without first_sights_deferred
+		"engine_lines_refused": k.EngineLinesRefused, "prp_unchecked": k.PRPUnchecked,
+		"first_sights_deferred": k.FirstSightsDeferred}
 }
 
 // UnreliableCounts are status's lines for a heartbeat's PRP counters that
