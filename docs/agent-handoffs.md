@@ -4109,7 +4109,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - D1's rulings on #894: 7641335760, 7641414763, 7641853410, 7642098092 and 7642767467;
   - D6's 7322716385 on #891: the 11 attack legs, the one-fragment legs and the 3 twins;
   - D6's probe 7642405248, item 4: the half-open free is required, because without it the substitute-first order misses.
-- Files or modules each role may modify: D4, `modules/telemetry/sensor/frames/` and `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
+- Files or modules each role may modify: D4, `modules/telemetry/sensor/frames/`, `modules/telemetry/sensor/internal/pipe3/` (D3 reviews it; D4-146 item 3.2) and `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
 - Expected interfaces: C13 0.3 and 0.5 as approved. Pipe 3's format does not change.
 - Deliverable: new commits on #891's branch, after `main` is merged in:
   - every frame-stage rule of CH-53 at `4bc0c395`: the half-open and kept rules, the replacement's flag and the whole-life mark, the single free rule, the idle test on the largest frame time, the wrap state, and the starting point from the completing ACK;

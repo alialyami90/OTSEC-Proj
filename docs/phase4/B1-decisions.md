@@ -4278,14 +4278,14 @@ Evidence class: `desk` for the rulings and reviews, and `CI-Linux` and `CI-Windo
   8. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-147.
 
-## D4-147: the work resumed; CH-53's correction approved (#894); Go 1.27.5 (#898); the monotonic expiry (#896); `ovl-40` to `-42` (#897); #891's B1 built; a Go runtime risk recorded (D1, 2026-12-12)
+## D4-147: the work resumed; CH-53's correction approved (#894); Go 1.27.5 (#898); the monotonic expiry (#896); `ovl-40` to `-42` (#897); SL-3's text (#895); #891's B1 built; a Go runtime risk recorded (D1, 2026-12-12)
 
 Evidence class: `desk` for the rulings and reviews; `simulated` for the probes named; `CI-Linux` and `CI-Windows` for the merges, on D1's merge check. Nothing was run against a device. It follows D4-146.
 
 - **1. The owner's word.** "read claude.md and handoff docs then start work", then "continue work" and "im going to bed. keep at it" (2026-12-12). The work resumed at D4-146 item 5. HR25-B3 (item 5.1) still waits on owner item 27, so the work began at item 5.2.
 - **2. Merged.**
   1. **#894 (D4, P4-4-CH53-COR) as `4bc0c395` at `93409278`,** documents only. **CH-53's correction and §3.2's `slot-not-placed` are approved** (D1's 7642890446). D2 (7642877363), D3 (7642877231) and D6 (7642880894) accept that head. records-auditor read `a300b7f8` (7641583371).
-     - **The reviews found nine routes in all to a complete record over a substituted octet.** Each is closed in the frame stage, or named in the join's open item (item 4.1). D1's rulings: 7641335760, 7641372216, 7641414763, 7641853410, 7642098092, 7642137964 (its limit later removed), 7642767467.
+     - **The reviews found several routes to a complete record over a substituted octet.** Each is closed in the frame stage, or named in the join's open item (item 4.1). D1's rulings: 7641335760, 7641372216, 7641414763, 7641853410, 7642098092, 7642137964 (its limit later removed), 7642767467.
      - **The frame stage's rules, as approved:**
        - payload, a fragment or a malformed header on a half-open entry frees it with no record;
        - on a kept entry, the same frames write the flagged late record;
@@ -4305,9 +4305,14 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
   4. **#897 (D6, P4-4-HR24-S2 part 5a) as `c2139ab4` at `27cf16ca`.** D4 (7643022328 not accepted; 7644693484, labels accepted), D3 (7643011427 not accepted; 7643856769) and D2 (7642969677 not accepted; 7643837565) accept.
      - It adds `ovl-40` to `-42` (payload in the handshake, whole, fragmented, and on a reused key) and the model's CH-53 rules.
      - **Option (b)** (D1's 7643224155): 20 cases whose S reused a kept key are rebuilt to meet no kept entry, with their labels unchanged. 42 pins moved, with their reasons in SOURCE.md.
+  5. **#895 (D3, P4-4-SL3-TXT) as `e3d064be` at `5689959c`,** documents only. D4 (7644716324, 7645560656) and D6 (7644895681 not accepted; 7645026134) accept. records-auditor read `59eb225b` and `4050b507`; D1's fix list is 7641548292.
+     - SL-3, SL-T25, SC-19, AP-30, AP-33 and AP-35 now point to CH-53 and CH-64 as merged;
+     - AP-33 carries the three residuals of D4-146 item 3.2;
+     - AP-35 states the concealing case as closed by #896 for entries the process makes, with the restored-entry limit;
+     - HR-19 carries the open item of item 4.3.
 - **3. Rulings and findings.**
   1. **The Go toolchain.** Briefed as P4-GO-1275 when `govulncheck` failed on every PR. The owner's PC keeps Go 1.27.3 in `tools/go` until the owner replaces it (owner item 28), so local Go runs cannot build `main`.
-  2. **Engine behaviours held from public text.** Two of the Zeek engine's own behaviours were found in #894's reviews (D3, D6). They are held, not posted, for the owner's decision on reporting, as items 18 and 20 (owner item 29). No rule rests on the engine dropping a segment whose checksum is bad (7641853410 item 4).
+  2. **Items held under D4-112 item 1.3's rule.** Two were found in #894's reviews (D3, D6). They are not posted, and wait for the owner's decision on reporting, as items 18 and 20 (owner item 29).
   3. **An open risk, golang/go#81238** (D7, `desk`):
      - on windows/amd64 with AMX or AVX-512, recovering a hardware fault (a nil dereference under `recover`) can write below the goroutine stack and corrupt the heap;
      - Go 1.27.5 adds only the detection, which turns this into the crash seen in job 150457044086. 1.27.3 has the defect undetected;
@@ -4325,7 +4330,7 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
   2. **Owners D4 and D3: D2's N5** (7642482960). A forged zero-window ACK can force a one-octet probe, which the keep-alive exclusion skips. The options are a stated limit with an own-run cell, or a header-only mark for a window of 0 from the device. Recorded with item 4.1.
   3. **Owners D3, D4 and D6, before S3b part (2)'s build:**
      - padding and trailers after a listed protocol (7641372549 on #891);
-     - AP-33 residual (a) reaching the platform's own SNMPv3 user. The options, D3's on #895: record only; a strength rule for the platform's own passphrases; or redact `msgAuthenticationParameters` as a slot. D3 recommends the last. Redacting the authentication parameter alone leaves the privacy passphrase open to the same offline test, because AES-CFB's second block decrypts without the salt (D3 on #895 at `5689959c`). So the options also include a strength rule on the platform's own authentication and privacy passphrases, and a slot that also covers `msgPrivacyParameters` and the encrypted PDU.
+     - AP-33 residual (a) reaching the platform's own SNMPv3 user. The options, D3's on #895: record only; a strength rule for the platform's own passphrases; or redact `msgAuthenticationParameters` as a slot. D3 recommends the last. Redacting the authentication parameter alone leaves the privacy passphrase open to the same offline test (D6's N5, 7645026134, and #895's body at `5689959c`). So the options also include a strength rule on the platform's own authentication and privacy passphrases, and a slot that also covers `msgPrivacyParameters` and the encrypted PDU.
   4. **Owner D4:** CH-57's text gains #896's monotonic bound (D4's 7642191123).
   5. **Owner D3:** `sensorconfine/filter.go`'s comments name Go 1.27.3's runtime. The seccomp list is re-read against 1.27.5; the guard tests pass on it.
   6. **Owner D7:** bump to the first Go release that carries CL 828724. `docs/release.md` §1's linked-package lists are re-read at 1.27.5. `a6-windows-udp-stress.yml` still names 1.27.3.
@@ -4335,13 +4340,12 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the probes n
      - `full-ci` was added to #896 before its reviews and removed at once;
      - a subagent's `git checkout` in D1's worktree moved D1's branch, so one commit landed on the wrong base and was redone. Agent prompts now forbid checkout in the starting directory;
      - D1 started a D4 review a moment after the earlier D4 instance had handed back.
-     - **Go was downloaded onto the owner's PC.** A D4 agent ran Go locally without `GOTOOLCHAIN=local` after `main` moved to 1.27.5. Go fetched `toolchain@v0.0.1-go1.27.5.windows-amd64` into `C:\Users\PCD\go\pkg\mod\golang.org\`, outside the project folder (owner item 28). It is left in place for the owner. Until owner item 28 is done, agents run no Go locally.
-  10. **Still open:** D4-146 items 4.3 to 4.8, less what this entry closes: item 4.3's CH-53 correction and `slot-not-placed`, and item 4.4's AP-33 residuals and #887 points, which go to #895.
+     - **Go was downloaded onto the owner's PC.** A D4 agent ran Go locally without `GOTOOLCHAIN=local` after `main` moved to 1.27.5. Go fetched `toolchain@v0.0.1-go1.27.5.windows-amd64` into the Go module cache under the owner's profile, outside the project folder (owner item 28). It is left in place for the owner. Until owner item 28 is done, agents run no Go locally.
+  10. **Still open:** D4-146 items 4.3 to 4.8, less what this entry closes: item 4.3's CH-53 correction and `slot-not-placed`, and item 4.4's AP-33 residuals and #887 points, carried by #895.
 - **5. Next, in order:**
-  1. #891: D4's fix round, then D6 and D2 review together, D3 confirms, and the merge (`replay` green with nothing skipped).
-  2. #895: D3's fix round on D6's 7644895681 and D4's 7644716324, then D4 and D6 re-read, and the merge.
-  3. C13 0.5's code (brief P4-4-C13-05-CODE), after #891.
-  4. Item 4.1's thread, before S4's brief; then S3b part (2) with item 4.3.
-  5. HR25-B3: the owner's choice (owner item 27).
-  6. D7's check of the pins, due on 2026-12-22.
+  1. #891: D3 (7645568255) and D2 (7645612682) accept `691f48df`. D6 (7645931575) asks for three parser legs, and D4 adds them. Then D6, D3 and D2 confirm the new head, and the merge (`replay` green with nothing skipped).
+  2. C13 0.5's code (brief P4-4-C13-05-CODE), after #891.
+  3. Item 4.1's thread, before S4's brief; then S3b part (2) with item 4.3.
+  4. HR25-B3: the owner's choice (owner item 27).
+  5. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-148.

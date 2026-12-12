@@ -27,8 +27,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
 **CHECKPOINT (D1), 2026-12-12 (D4-147).** The work resumed at the owner's word, with D4-146 item 5.2.
-- **Merged:** #894 (CH-53's correction, approved), #898 (Go 1.27.5), #896 (the monotonic expiry) and #897 (`ovl-40` to `-42`; D4-147 item 2).
-- **Open PRs:** #891 (B1 built; D4's fix round on D3's 7644874967), #895 (D3's fix round on D6's 7644895681), #899 (this records PR) and #823 (owner item 27).
+- **Merged:** #894, #898, #896, #897 and #895 (D4-147 item 2).
+- **Open PRs:** #891 (B1, in review: D4-147 item 5.1), #899 (this records PR) and #823 (owner item 27).
 - **Next, in order:** D4-147 item 5. Open items: D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand.
 
 **Earlier checkpoint (D1), 2026-12-01, PAUSED at the owner's word (D4-146), superseded by the checkpoint above.** The owner said: "Merge prs after review then pause and update handoff.md". No agent is running.
@@ -273,8 +273,8 @@ What D4-98 leaves with the owner:
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
 27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
-28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into `C:\Users\PCD\go\pkg\mod\golang.org\toolchain@v0.0.1-go1.27.5.windows-amd64`, outside the project folder, against your PC limits (D4-147 item 4.9). It is left there for you to remove or keep.
-29. **Two engine behaviours held from public text** (D4-147 item 3.2), found in #894's reviews: D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
+28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.9). It is left there for you to remove or keep.
+29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2), found in #894's reviews: D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
 
 ## Test policy
 
@@ -338,7 +338,7 @@ OTSEC-Proj/          the only checkout of this repository; start `claude` here
 ## First session in the CLI
 
 1. In `OTSEC-Proj`, run `git status` and `git log -1`, and compare with `origin/main`.
-2. Check the toolchain: `go version` must report 1.27.3 on `windows/amd64`. Use `$(go env GOROOT)/bin/gofmt`.
+2. Check the toolchain: `go version` must report 1.27.5 (owner item 28) on `windows/amd64`. Use `$(go env GOROOT)/bin/gofmt`.
 3. If `tools/venv` is missing, create it with `python -m venv tools/venv` and install `pytest` and `asyncssh==2.24.1` into it. Nothing else is installed.
 4. The owner lifted D4-12 on 2026-11-11 (D4-83). Make the `go list` check above, then run `go vet ./...` and `gofmt` in the forms given above for the PC. Run `go test` by package or by name, never `./...`: the limits above keep `tests/security` and `tests/integration/syslogreceive` from running in full here (D4-84). State the skip count with the result.
 5. Check the latest `ci` and `govulncheck` runs on `main`.
