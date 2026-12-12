@@ -522,9 +522,10 @@ func pcapFiles(t *testing.T, skip ...string) []string {
 // TestRigFramesInOrder: SL-T22's "frames arrive complete and in order"
 // leg at the frame stage. Every frame of every GT-PCAP capture but those
 // that carry an RCT, which the discard would thin (P-2's legs replay
-// those on their LANs), replayed onto tap0 through the holder: every
-// frame reaches the engine once, complete and in order by hash, its tag
-// put back, so a frame replayed with a VLAN tag hashes as it was sent;
+// those on their LANs), replayed onto tap0 through the holder: the frames
+// that reach the engine are an in-order subsequence by hash of those
+// replayed, short by exactly the stage's drops_decoder, each complete with
+// its tag put back, so a frame replayed with a VLAN tag hashes as it was sent;
 // pipe 3's counts balance with the holder's; and when the holders stop,
 // the frame stage and both its outputs end. The 802.1Q runt the kernel
 // drops is named and must be the only frame missing. Controls: a stage
@@ -590,21 +591,31 @@ func TestRigFramesInOrder(t *testing.T) {
 			t.Fatalf("frame %d differs from what was replayed: no frame replayed has its octets", i+1)
 		}
 	}
-	if len(got) != len(want) {
-		t.Fatalf("%d frames reached the engine for %d replayed; pipe 3: stage %v, slot 1 %v", len(got), len(want), c.agt.stageW(), c.agt.ifaceW(1))
-	}
-	for i := range got {
-		if sha256.Sum256(got[i]) != want[i] {
-			t.Fatalf("frame %d differs from what was replayed", i+1)
-		}
-	}
+	// Then the order: the frames read are an in-order subsequence of those
+	// replayed, and the shortfall is the stage's drops_decoder, the frames
+	// its designed drop-on-full path did not write (D3's N4 on #891: one
+	// such drop on a slow runner is not a fault of the leg).
 	st, in := c.agt.snapshot()
+	j := 0
+	for i := range got {
+		h := sha256.Sum256(got[i])
+		for j < len(want) && want[j] != h {
+			j++
+		}
+		if j == len(want) {
+			t.Fatalf("frame %d is out of the order replayed", i+1)
+		}
+		j++
+	}
+	if d := st.W[pipe3.SDropsDecoder]; uint64(len(want)-len(got)) != d {
+		t.Fatalf("%d frames reached the engine for %d replayed, drops_decoder %d; pipe 3: stage %v, slot 1 %v", len(got), len(want), d, st.W[:12], in[1].W)
+	}
 	if st.W[pipe3.SPackets] != n || in[1].W[pipe3.IPackets] != n || in[2].W[pipe3.IPackets] != 0 ||
 		in[1].W[pipe3.IReceived] != n || in[1].W[pipe3.IDropsHolder] != 0 || in[1].W[pipe3.IDropsDriver] != 0 ||
-		st.W[pipe3.SDropsDecoder] != 0 || st.W[pipe3.SPRPDiscards] != 0 || st.W[pipe3.SBehindClock] != 0 {
+		st.W[pipe3.SPRPDiscards] != 0 || st.W[pipe3.SBehindClock] != 0 {
 		t.Fatalf("pipe 3: stage %v, slot 1 %v", st.W[:12], in[1].W)
 	}
-	t.Logf("%d frames replayed (%d tagged), all read in order by hash; %d frames with an RCT left out; the kernel's runt %s not read", n, tagged, skipped, kernelDropped)
+	t.Logf("%d frames replayed (%d tagged), %d read in order by hash, %d dropped by the stage; %d frames with an RCT left out; the kernel's runt %s not read", n, tagged, len(got), st.W[pipe3.SDropsDecoder], skipped, kernelDropped)
 }
 
 // TestRigPRPPairs: P-2 on two monitoring interfaces. GT-PCAP's prp-pairs,

@@ -410,6 +410,7 @@ jobs:
           a SYN-ACK toward the device completes the handshake	overlap.go	s/s\.flags&\(tcpSYN\|tcpFIN\|tcpRST\) == 0 && e\.devISNOK/s.flags\&(tcpFIN|tcpRST) == 0 \&\& e.devISNOK/
           a list line with trailing text taken	overlap.go	s/case len\(f\) == 2 && f\[0\] == "node":/case len(f) >= 2 \&\& f[0] == "node":/
           Y-14 payload on a half-open entry ignored	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, payload toward the device/\t\t_ = k/
+          Y-14 a one-octet payload on a half-open entry let through	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tif syn \{/\tif toDev \&\& s.plen > 1 {\n\t\tif syn {/
           Y-14 freed only once the SYN-ACK is seen	overlap.go	s/(case e\.state == half && f == formPayload:\n)\t\tdelete\(o\.table, k\)/$1\t\tif e.devISNOK {\n\t\t\tdelete(o.table, k)\n\t\t}/
           Y-14 SYN payload ignored on a half-open entry	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a SYN with payload/\t\t_ = k/
           Y-14 the creating SYN's payload ignored	overlap.go	s/if !syn \|\| ack \|\| !toDev \|\| s\.plen > 0 \{/if !syn || ack || !toDev {/
@@ -422,13 +423,15 @@ jobs:
           Y-14 a free on payload in either direction	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tif syn \{/\tif s.plen > 0 {\n\t\tif syn {/
           Y-14 a kept entry freed with no record	overlap.go	s/\tif err := o\.write\(k, e, t\); err != nil \{\n\t\treturn err\n\t\}\n//
           Y-18 the MaxConnectTimeoutMS free after a record	overlap.go	s/ && !e\.recorded\n/\n/
-          Y-18 no MaxConnectTimeoutMS free	overlap.go	s/\(connectFree\(e\) && t-e\.made >= MaxConnectTimeoutUS\) \|\| //
+          Y-18 no MaxConnectTimeoutMS free	overlap.go	s/if connectFree\(e\) && t-e\.made >= MaxConnectTimeoutUS \{/if false {/
           Y-18 payload read toward the device only	overlap.go	s/\to\.touch\(e, t, s\.plen > 0\)\n/\to.touch(e, t, toDev \&\& s.plen > 0)\n/
           Y-19 a SYN's payload from seq	overlap.go	s/\t\tif syn \{\n\t\t\tseq\+\+\n\t\t\}\n//
-          Y-20 a replacing entry never freed	overlap.go	s/\|\| t-e\.frameT >= 2\*o\.idleUS \{/|| (t-e.frameT >= 2*o.idleUS \&\& !e.marked) {/
+          Y-20 a replacing entry never freed	overlap.go	s/if t-e\.frameT >= 2\*o\.idleUS \{/if t-e.frameT >= 2*o.idleUS \&\& !e.marked {/
+          Y-20 a replacing entry's record forgotten	overlap.go	s/recorded: replaced, marked: replaced,/recorded: false, marked: replaced,/
+          Y-20 the old flow's payload flag not carried over	overlap.go	s/payload: e\.payload, recorded: replaced,/payload: false, recorded: replaced,/
           Y-21 the record forgotten when the next portion opens	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.recorded = true, t, false/
           Y-22 the frame time the last read	overlap.go	s/e\.frameT = max\(e\.frameT, t\)/e.frameT = t/
-          Y-22 the largest for the cut, the last for the free	overlap.go	s/(\tframeT   int64[^\n]*\n)/$1\tlastT int64\n/; s/(\te\.frameT = max\(e\.frameT, t\)\n)/$1\te.lastT = t\n/; s/\|\| t-e\.frameT >= 2\*o\.idleUS \{/|| t-e.lastT >= 2*o.idleUS {/
+          Y-22 the largest for the cut, the last for the free	overlap.go	s/(\tframeT   int64[^\n]*\n)/$1\tlastT int64\n/; s/(\te\.frameT = max\(e\.frameT, t\)\n)/$1\te.lastT = t\n/; s/if t-e\.frameT >= 2\*o\.idleUS \{/if t-e.lastT >= 2*o.idleUS {/
           Y-23 the wrap bound >= for >	overlap.go	s/if e\.hi-e\.ref > 1<<30 \{/if e.hi-e.ref >= 1<<30 {/
           Y-23 the reference taken from each portion	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.ref = true, t, e.hi/
           Y-23 the wrap mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.wrapped = false, 0, false\n/

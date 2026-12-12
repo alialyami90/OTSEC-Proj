@@ -263,8 +263,12 @@ func (o *overlap) advance(t int64) error {
 	}
 	o.next = 1<<63 - 1
 	for k, e := range o.table {
-		if (connectFree(e) && t-e.made >= MaxConnectTimeoutUS) || t-e.frameT >= 2*o.idleUS {
-			delete(o.table, k)
+		if connectFree(e) && t-e.made >= MaxConnectTimeoutUS {
+			delete(o.table, k) // cover: the MaxConnectTimeoutMS free
+			continue
+		}
+		if t-e.frameT >= 2*o.idleUS {
+			delete(o.table, k) // cover: the free after 2 x flow_idle_s
 			continue
 		}
 		o.due(e)
@@ -517,7 +521,7 @@ func (o *overlap) late(k okey, e *oentry, t int64) error {
 	if err := o.write(k, e, t); err != nil {
 		return err
 	}
-	delete(o.table, k)
+	delete(o.table, k) // cover: a kept entry freed after its late record
 	return nil
 }
 
@@ -611,8 +615,12 @@ func (o *overlap) frame(f []byte, t int64) error {
 		e.devISN, e.devISNOK = s.seq, true
 	case toDev && ack && s.flags&(tcpSYN|tcpFIN|tcpRST) == 0 && e.devISNOK && s.ack == e.devISN+1 && (e.state == half || e.heldSyn):
 		// The plain ACK of the device's ISN + 1; payload toward the device
-		// was taken above.
-		return o.complete(k, e, s.seq)
+		// was taken above. The two calls are one rule, split for
+		// FuzzOverlap's coverage condition.
+		if e.state == half {
+			return o.complete(k, e, s.seq) // cover: a half-open entry completed
+		}
+		return o.complete(k, e, s.seq) // cover: a kept entry replaced
 	}
 	return nil
 }
@@ -655,7 +663,7 @@ func (o *overlap) tracked(k okey, e *oentry, s *seg, toDev, syn bool) error {
 		e.count = min(e.count+uint64(ov), pipe3.MaxCount)
 		e.hi = max(e.hi, st+int64(s.plen))
 		if e.hi-e.ref > 1<<30 {
-			e.wrapped = true // the wrap rule's mark
+			e.wrapped = true // cover: the wrap rule's mark
 		}
 	}
 	if s.flags&tcpFIN != 0 && toDev {

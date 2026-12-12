@@ -136,6 +136,9 @@ var attackForms = []injection{
 		return pair(frags(o.toDev(7)))
 	}},
 	{name: "ACK and 6 octets after the SYN-ACK, IPv4", frames: func(k *conn) [][]byte { return [][]byte{sixAt(k)} }},
+	{name: "ACK and 1 octet after the SYN-ACK, IPv4", frames: func(k *conn) [][]byte {
+		return [][]byte{tcpSeg(k.c, k.s, k.cisn+1, k.sisn+1, tcpACK|0x08, payload(1, 'i'))}
+	}},
 	{name: "ACK and 6 octets after the SYN-ACK, IPv6", v6: true, frames: func(k *conn) [][]byte { return [][]byte{sixAt(k)} }},
 	{name: "6 octets read before the SYN-ACK", early: true, frames: func(k *conn) [][]byte { return [][]byte{sixAt(k)} }},
 	{name: "a SYN of the node's ISN carrying 6 octets", frames: func(k *conn) [][]byte { return [][]byte{k.synData(k.cisn, 6)} }},
@@ -149,9 +152,9 @@ var attackForms = []injection{
 }
 
 // TestOverlapHandshakePayload is Y-14's half-open legs (CH-53, "Payload on
-// a half-open entry"): D6's 11 attack legs, each in the order SYN, SYN-ACK,
-// the injection, the node's plain ACK, its own 6 octets at ISN + 1, a FIN
-// each way. No record carries the first SYN's time without incomplete. The
+// a half-open entry"): D6's 11 attack legs and a one-octet one (D3's N1 on
+// #891), each in the order SYN, SYN-ACK, the injection, the node's plain
+// ACK, its own 6 octets at ISN + 1, a FIN each way. No record carries the first SYN's time without incomplete. The
 // three twins keep their one complete record. Then D4's two follow-ons: a
 // creating SYN with payload makes no entry and no record; after a free, a
 // resent SYN's record starts at its own time.
@@ -452,6 +455,50 @@ func TestOverlapReplacedFree(t *testing.T) {
 	o.send(ft+120_000_000, other())
 	if o.has(k) {
 		t.Errorf("the replacing entry is still there at 2 x flow_idle_s")
+	}
+
+	// D3's B1 on #891: the old flow carried no payload either way, so only
+	// the replacement's own record stops the 30 s free. A handshake, an RST
+	// at 1 s, a handshake of the same ISN at 2 s, ACKs only, the last at
+	// 33 s, then 6 octets at ISN + 1 at 40 s.
+	o = newOStage(t, ovlConfigIdle(60))
+	k = newConn(nodePort, relay, 1000, 7000)
+	k.handshake(o, 0)
+	o.send(1_000_000, k.rst())
+	k.cnx = k.cisn + 1
+	k.handshake(o, 2_000_000)
+	for _, s := range []int64{12, 22, 33} {
+		o.send(s*1_000_000, k.ack())
+	}
+	if !o.has(k) {
+		t.Errorf("no payload on the old flow: the replacing entry is freed at MaxConnectTimeoutMS")
+	}
+	o.send(40_000_000, k.at(k.cisn+1, 6))
+	rs = overlaps(o.end())
+	if len(rs) != 3 || rs[0].incomplete || rs[0].count != 0 ||
+		!rs[1].incomplete || rs[1].start != T0US+2_000_000 ||
+		!rs[2].incomplete || rs[2].start != T0US+2_000_000 || rs[2].count != 0 {
+		t.Errorf("no payload on the old flow: %v, want the old record, the flag at 2 s, and the new entry's at 2 s, count 0, incomplete", rs)
+	}
+
+	// The other half of the rule: the relay's 9 octets read before the
+	// node's ACK, then ACKs only, the last at 31 s. The flow has carried
+	// payload, so the entry is kept past 30 s, and its one record is
+	// complete from the SYN.
+	o = newOStage(t, ovlConfigIdle(60))
+	k = newConn(nodePort, relay, 1000, 7000)
+	o.send(0, k.syn())
+	o.send(1000, k.synAck())
+	o.send(2000, tcpSeg(k.s, k.c, k.sisn+1, k.cisn+1, tcpACK|0x08, payload(9, 's')))
+	o.send(3000, k.ack())
+	for _, s := range []int64{11, 21, 31} {
+		o.send(s*1_000_000, k.ack())
+	}
+	if !o.has(k) {
+		t.Errorf("the relay's payload before the ACK: the entry is freed at MaxConnectTimeoutMS")
+	}
+	if r := one(t, overlaps(o.end())); r.incomplete || r.start != T0US || r.count != 0 {
+		t.Errorf("the relay's payload before the ACK: %v, want one complete record from the SYN", r)
 	}
 }
 
