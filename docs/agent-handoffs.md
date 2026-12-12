@@ -4390,3 +4390,59 @@ The briefs below carry the exclusions listed under "After D4-140".
   - a digest over a stream with a slot the sensor missed is a guessing oracle; verdict-only storage bounds it, and the proposal states the residual;
   - a benign difference (padding, the PRP trailer, segmentation) must never change the digest; D6's 444,000 own runs are the reference.
 - Scratch files: `d4-c1307-*`, `d2-c211-*`
+
+## After #911's approval: C13 0.7 and C2 0.11 in code (issued 2026-12-12, D4-150)
+
+### P4-4-C13-07-CODE (D4, with D5's legs; D6, D3, D5, D2 and D7 review): C13 0.7 in code, the contract half
+- Objective and rationale: HR-24 (R6). C13 0.7 and C2 0.11 are approved (#911, merged as `70783fb6`; D4-150). The node must read 0.7 before any sensor writes it. The merge that moves `self` to 0.7 carries the digest's strip at intake and its refusal in `ValidateStored`, so it is the reader node (C13 0.7 §1.4; D5's B2 on #911).
+- Owner, and the reviewers: D4 owns the PR, and D5 commits its own legs to the branch. The reviewers start together on one head, and a leg is reviewed by someone who did not write it:
+  - D6: the contract tests and both roles' code;
+  - D3: the parse surface and the strip;
+  - D5: D4's part;
+  - D2: the C2 coupling;
+  - D7: the rollback rules.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.7-proposal.md` (§1, §2, §5's CH-75 §5.4, §9 and §11.2's first bullet); `docs/phase4/D2-c2-0.11-proposal.md` §7; D1's ruling 7655633553 (#910). It builds on P4-4-C13-06-CODE (#909) as merged.
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/` and `modules/detection/` (the checkpoint's move);
+  - D5: `platform/sensorlink/` and `platform/node/` (the strip in `observe` before `ValidateStored` and Marshal, the field with no JSON form, X-4's node half, X-30);
+  - a test that 0.7 moves is moved by its owner on this branch, named in the PR.
+- Expected interfaces: `otsec.netobs/0.7`; `otsec.netcheckpoint/0.7`. C4 and C6 do not move.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-07-code`, unwired. It moves `self` and the checkpoint to 0.7 in one merge, with:
+  - the four channel keys;
+  - the stored form, with the digest refused;
+  - the grammar and the stamp's case;
+  - CH-77's interface bound;
+  - the strip at intake.
+- Acceptance tests:
+  - X-1 to X-4, X-28 to X-30, each with its control shown failing in CI;
+  - the moved tests;
+  - the self-check list, with item 11's grep over every 0.6 and 0.7 C13 literal;
+  - `a6-gt-pcap` at the final head; both `go` jobs; both Windows shards; `integration-long` under `full-ci`.
+- Owed: X-26 (D6, the old-reader workflow); the frame stage's and the agent's halves (S4); the collector's half (P4-IED-C211); the node-detector brief (X-5 to X-10, X-27); D7's §7 rows after this merges.
+- Explicit exclusions: the sensor programs; the collector; M7's term in the detector; wiring; any C13 text.
+- Uncertainty or safety risks: the digest must never reach disk at the node; X-5's and X-25's search legs are the check, in the node-detector brief. Agents run no Go locally (owner item 28).
+- Scratch files: `d4-c1307code-*`, `d5-c1307code-*`
+
+### P4-IED-C211 (D2, with D3 for the dialer; D6 and D3 review): C2 0.11 in the collector
+- Objective and rationale: HR-24 (R6). C2 0.11 is approved (#911). The collector reports `session.telnet.sent_digest`, and dials Telnet with TCP keep-alive off (`tel-15`).
+- Owner, and the reviewers: D2 owns the PR. D3 commits the dialer change in `modules/security/collector` to the branch (D3's path; C2 0.11 §6.3). D6 and D3 review together, and D2 reads D3's leg.
+- Required inputs and dependencies: `docs/phase4/D2-c2-0.11-proposal.md`, all of it; D1's ruling 7655633553; `contracts/adapter`, `modules/ied/telnet` and `modules/ied/sel751` on `main`.
+- Files or modules each role may modify: D2, `contracts/adapter/` (on D1's authorization here), `modules/ied/`, and `tests/fixtures/ied/`; D3, `modules/security/collector/`.
+- Expected interfaces: `otsec.adapter/0.11`.
+- Deliverable: one PR off `main`, branch `agent/ied-c2-011`:
+  - the field and `Result.Validate`'s rules 1 to 5;
+  - the transport's digest over raw octets, with the secret's slot skipped;
+  - the adapter's half;
+  - the collector's dialer with keep-alive off for Telnet;
+  - the future-minor fixtures moved to 0.12.
+- Acceptance tests: C2 0.11 §9's twelve tests, each with its control shown failing in CI; the self-check list; both `go` jobs; both Windows shards; `integration`; `integration-long` under `full-ci`.
+- Owed: the node's comparison (the node-detector brief); the release rule (no release carries the node-detector merge without this one; C13 0.7 §1.4).
+- Explicit exclusions: the node, the sensor, C13; any device contact. The far end in the tests is the scripted loopback or the recording simulator.
+- Uncertainty or safety risks: the digest must equal what the sensor reassembles; a benign difference is a false alert. Agents run no Go locally (owner item 28).
+- Scratch files: `d2-c211code-*`, `d3-c211code-*`
+
+### P4-4-SB-S4 parts 1 and 2: amended for C13 0.7 (D4-150)
+C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 applies:
+- **Part 1** also builds the frame stage's half of C13 0.7: the content path, the bounds, the slot rule's digest side and the pipe 3 fields. Pipe 3's Version 3 carries B′'s flag, the first-sight kind and 0.7's fields, with no further bump. Its tests are X-11 to X-21, with SL-T25 (f)'s fuzzing of the new paths. It merges after P4-4-C13-07-CODE.
+- **Part 2** also carries the agent's half (the four fields), with X-22.
+- The redactor's side of CH-74 goes with S3b part (2), whichever of the two merges first carrying the shared slot function.
