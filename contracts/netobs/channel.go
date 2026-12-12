@@ -331,7 +331,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 		}
 	}
 	for _, x := range h.Counters.counts05() {
-		if c.new05("counters."+x.name, x.v != nil) {
+		if c.need >= 2 && c.new05("counters."+x.name, x.v != nil) { // CONTROL Y-1 (D3's N1): not checked on the 0.1 channel
 			c.null("counters."+x.name, x.v == nil)
 		}
 	}

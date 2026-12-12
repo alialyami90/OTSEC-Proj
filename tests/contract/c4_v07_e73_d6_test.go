@@ -14,8 +14,10 @@ package contract
 // E7-3 names checkEventMinor(schema, 6). checkEventMinor is unexported, and
 // tests/contract may not use contracts/netobs's test helpers, so it is
 // reached by its linker name with go:linkname. That calls the package's
-// own code, unchanged. A rename or a change of its signature fails the
-// build of this package, never silently.
+// own code, unchanged. go:linkname binds by name only, so this declaration
+// is not type-checked against the function. A rename of checkEventMinor
+// fails the link of this package. A change of its signature fails the
+// build at D4's typed pin of it in contracts/netobs.
 //
 // Each event is D6's fixture in testdata/c4-v06 (see
 // c4_v06_old_readers_d6_test.go), its C4 stamp set to each minor, read by
