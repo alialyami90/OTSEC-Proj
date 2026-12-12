@@ -11,8 +11,16 @@ package contract
 // tests/contract/c2oldreader. Ground truth: GT-HAND. Evidence class: desk.
 //
 // Since C2 0.11 (docs/phase4/D2-c2-0.11-proposal.md §8, D4-150), 0.11 is
-// the package's own minor, so the later minor these tests name is 0.12, and
-// a rule they hold at both minors is held at 0.10, 0.11 and 0.12.
+// the package's own minor, and the later minor these tests name is 0.12.
+// What each test covers, by minor:
+//   - where session.telnet must and may be (test 1) and the closed
+//     rexmit_unknown set (test 4): 0.10 and 0.11, the package's own
+//     minors, and 0.12 as the later one;
+//   - rule 3's bound, read_to_eof with quit_sent, exactly one of the
+//     rexmit fields, the empty token and rexmit_octets' range: 0.10, 0.11
+//     and 0.12;
+//   - the required fields and the count ranges: 0.10 only;
+//   - strictness inside session.telnet: refused at 0.10, ignored at 0.12.
 
 import (
 	"bytes"
@@ -152,9 +160,13 @@ func TestC2v10TelnetPresence(t *testing.T) {
 	for _, c := range []c2v10Case{
 		{name: "connected Telnet without it", base: "sel", minor: 10, edit: drop, refuse: true},
 		{name: "connected Telnet failed run without it", base: "auth", minor: 10, edit: drop, refuse: true},
+		{name: "connected Telnet without it", base: "sel", minor: 11, edit: drop, refuse: true},
+		{name: "connected Telnet failed run without it", base: "auth", minor: 11, edit: drop, refuse: true},
 		{name: "not connected with it", base: "busy", minor: 10, edit: add, refuse: true},
+		{name: "not connected with it", base: "busy", minor: 11, edit: add, refuse: true},
 		{name: "not connected with it", base: "busy", minor: 12, edit: add, refuse: true},
 		{name: "SNMPv3 with it", base: "snmp", minor: 10, edit: add, refuse: true},
+		{name: "SNMPv3 with it", base: "snmp", minor: 11, edit: add, refuse: true},
 		{name: "SNMPv3 with it", base: "snmp", minor: 12, edit: add, refuse: true},
 		{name: "0.9 with it", base: "sel", minor: 9, edit: add, refuse: true, reason: "session.telnet is new in 0.10"},
 		{name: "0.1 with it", base: "auth", minor: 1, edit: add, refuse: true, reason: "session.telnet is new in 0.10"},
@@ -283,16 +295,19 @@ func TestC2v10RexmitOctetsRange(t *testing.T) {
 	}
 }
 
-// Test 4, rule 5: at 0.10 the token is one of the three.
+// Test 4, rule 5: at the package's own minor, 0.10 or 0.11, the token is
+// one of the three.
 func TestC2v10RexmitTokensAt010(t *testing.T) {
 	token := func(v string) func(s, tn map[string]any) {
 		return c2v10Set2("rexmit_octets", nil, "rexmit_unknown", v)
 	}
-	for _, v := range []string{"in-flight", "call-failed", "unsupported"} {
-		c2v10Case{name: v, base: "sel", minor: 10, edit: token(v)}.run(t)
-	}
-	for _, v := range []string{"not-read", "In-Flight", "in_flight", "in-flight ", "unknown"} {
-		c2v10Case{name: fmt.Sprintf("%q", v), base: "sel", minor: 10, edit: token(v), refuse: true}.run(t)
+	for _, minor := range []int{10, 11} {
+		for _, v := range []string{"in-flight", "call-failed", "unsupported"} {
+			c2v10Case{name: v, base: "sel", minor: minor, edit: token(v)}.run(t)
+		}
+		for _, v := range []string{"not-read", "In-Flight", "in_flight", "in-flight ", "unknown"} {
+			c2v10Case{name: fmt.Sprintf("%q", v), base: "sel", minor: minor, edit: token(v), refuse: true}.run(t)
+		}
 	}
 }
 
