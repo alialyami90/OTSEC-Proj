@@ -490,7 +490,7 @@ var SensorCounters04 = []string{"drops_holder", "frames_overlong", "frames_outgo
 // SensorCounters07 are the counters 0.7 adds to sensor.counters: C13 0.5's
 // prp_unchecked, frames the PRP discard passed unjudged (C4-0.7-1). An
 // event stamped 0.6 or below refuses it. It is not a capture loss.
-var SensorCounters07 = []string{"prp_unchecked", "first_sights_deferred"}
+var SensorCounters07 = []string{"prp_unchecked"}
 
 // SensorCounters08 are the counters 0.8 adds to sensor.counters: C13 0.6's
 // first_sights_deferred, the layer-2 first sights the frame stage did not

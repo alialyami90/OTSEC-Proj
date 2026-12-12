@@ -57,7 +57,7 @@ var Rules = []Rule{RuleUnknownPair, RuleNewService, RuleNewFunction, RuleUnautho
 // (D4-68 ruling 10; CH-51; CH-69). The other five judge against the
 // acknowledged baseline.
 var BaselineFree = []Rule{RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleSAFailed,
-	RuleOwnSessionMismatch}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
 
 // ruleParams are the parameters each rule's alert shows, in order.
 // own-session-mismatch shows none (CH-51, D1's ruling 5), and neither does
