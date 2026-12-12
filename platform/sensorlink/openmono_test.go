@@ -262,7 +262,7 @@ func TestOpenExpiryRestoredEntry(t *testing.T) {
 	}
 	g.c.now += 1000 * time.Hour // the new link's clock, unrelated to the old one's
 	g.l = g.link(g.restore())
-	if of := g.l.hold.open; len(of) != 1 {
+	if of := g.l.hold.open; len(of) != 1 || of[0].MonoEnd != 0 {
 		t.Fatalf("the restored table %+v, want one entry with no monotonic time", of)
 	}
 	monoLeg(t, func() *Link { return g.l }, g.c.mono, g.pass, func() { g.send(g.otherStart()) }, g.c.now+openBound)
