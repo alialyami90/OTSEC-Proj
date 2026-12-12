@@ -60,7 +60,10 @@ type content struct {
 	devNext uint32
 	devN    uint64 // data octets read from the device
 	tst     uint8  // the device stream's Telnet state
-	tail    []byte // the device's last data octets, NUL, XON and XOFF left out
+	tail    []byte // the device's last data octets, NUL, XON and XOFF left out; 64 allocated once, never moved
+
+	devFinSet bool
+	devFin    uint32 // the end of the device's FIN segment: its sequence number
 }
 
 const (
@@ -76,15 +79,17 @@ func newContent(seq int64, devSeq uint32) *content {
 	return &content{h: sha256.New(), base: seq, ce: seq, hashed: seq, top: seq, devNext: devSeq}
 }
 
-// release zeroes the window and the hold, which may hold slot octets, when
-// the entry is freed or replaced (CH-73 section 3.2).
+// release zeroes the window and the hold, which may hold slot octets, and
+// the device's tail, which may hold a server's echo of them, when the entry
+// is freed or replaced (CH-73 section 3.2; D3's N1 on #917).
 func (c *content) release() {
 	if c == nil {
 		return
 	}
 	clear(c.ring)
 	clear(c.have)
-	c.ring, c.have = nil, nil
+	clear(c.tail[:cap(c.tail)])
+	c.ring, c.have, c.tail = nil, nil, nil
 }
 
 // segment takes a whole TCP segment on the tracked entry, before CH-53's
@@ -97,7 +102,15 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 		if !syn && s.plen > 0 {
 			c.fromDevice(s.seq, s.pay)
 		}
+		if s.flags&tcpFIN != 0 {
+			c.devFinSet, c.devFin = true, s.seq+uint32(s.plen)
+		}
 		return
+	}
+	// Before the payload is hashed: an acknowledgement of device octets the
+	// stage has not read means a prompt may lie in them.
+	if s.flags&tcpACK != 0 {
+		c.devAckOf(s.ack)
 	}
 	if s.flags&tcpURG != 0 {
 		c.incomplete = true // cover: CH-73 section 3.4 item 2, URG
@@ -127,6 +140,22 @@ func (c *content) ackOf(a int64) {
 	}
 	if a > end {
 		c.incomplete = true // cover: item 7, the ACK-ahead rule
+	}
+}
+
+// devAckOf is the ACK-ahead rule from the device's side (CH-73 section 3.4
+// item 8; D3's B1 (b) on #917): a to-device acknowledgement above the
+// device octets read, the device's FIN counting one once it lies at
+// devNext. The stage has not read a segment the node has, which may hold
+// the password prompt (two capture interfaces read out of order, or a
+// segment not captured), so the slot cannot be placed.
+func (c *content) devAckOf(a uint32) {
+	end := c.devNext
+	if c.devFinSet && c.devFin == c.devNext {
+		end++
+	}
+	if int32(a-end) > 0 {
+		c.incomplete = true // cover: item 8, a to-device ACK above the device octets read
 	}
 }
 
@@ -337,6 +366,9 @@ func (c *content) devData(b byte) {
 		return
 	}
 	c.devN++
+	if c.tail == nil {
+		c.tail = make([]byte, 0, 64)
+	}
 	if len(c.tail) == 64 {
 		c.tail = append(c.tail[:0], c.tail[1:]...)
 	}
@@ -347,6 +379,12 @@ func (c *content) devData(b byte) {
 		spaces := uint64(len(c.tail) - len(t))
 		if (len(before) == 0 && c.devN-spaces == uint64(len(passwordPrompt))) ||
 			(len(before) > 0 && bytes.IndexByte([]byte("\r\n\x02\x03"), before[len(before)-1]) >= 0) {
+			// An octet toward the device held above a gap moves top, so
+			// the slot's line cannot be placed (CH-73 section 3.4 item 8;
+			// D3's B1 (a) on #917).
+			if c.top != c.ce {
+				c.incomplete = true // cover: item 8, the prompt with octets held above a gap
+			}
 			c.armed, c.armAt = true, c.top // cover: the prompt arms the slot
 			return
 		}

@@ -488,6 +488,15 @@ jobs:
           CH-71 the budget >= for >	l2.go	s/if t\.used >= FirstSightBudget \{/if t.used > FirstSightBudget {/
           Z-19 the table bound >= for >	l2.go	s/if len\(t\.keys\) >= t\.max \{/if len(t.keys) > t.max {/
           X-14 the hold bound >= for >	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case p > c.hashed+ContentHoldBytes:/
+          X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
+          X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
+          N1 the tail not zeroed at free	content.go	s/\tclear\(c\.tail\[:cap\(c\.tail\)\]\)\n//
+          B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
+          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 \{/if false {/
+          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) >= 0 {/
+          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) > 1 {/
+          B1 (b) the device's FIN not counted	content.go	s/if c\.devFinSet && c\.devFin == c\.devNext \{/if false {/
+          B1 (c) no device gap rule	content.go	s/(\tcase d > 0:\n)\t\tc\.incomplete = true/$1\t\t_ = c/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must

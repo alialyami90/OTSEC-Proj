@@ -171,7 +171,8 @@ func TestContentOutOfOrderDecoy(t *testing.T) {
 
 // TestContentACKAhead: X-13. The relay acknowledges octets the stage never
 // saw: incomplete at once. An honest close, the relay's ACK of the node's
-// FIN + 1: complete and match.
+// FIN + 1: complete and match. The relay's close first, the node's ACK of the
+// relay's FIN + 1 on the tracked entry: match.
 func TestContentACKAhead(t *testing.T) {
 	s := newSess(t)
 	s.login()
@@ -185,6 +186,20 @@ func TestContentACKAhead(t *testing.T) {
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("X-13, an honest close: %s, want match", v)
+	}
+
+	// The relay closes first, and the node acknowledges its FIN before its
+	// own: the device's FIN counts one once it lies at the device octets
+	// read (D3's B1 (b) on #917), so match.
+	s = newSess(t)
+	s.login()
+	s.line([]byte("ID\r\n"))
+	s.put(s.k.finS())
+	s.put(s.k.ack())
+	s.put(s.k.finC())
+	s.put(tcpSeg(s.k.s, s.k.c, s.k.snx, s.k.cnx, tcpACK, nil))
+	if v := s.verdict(s.recs()); v != "match" {
+		t.Errorf("X-13, the relay's close first: %s, want match", v)
 	}
 }
 
@@ -259,20 +274,124 @@ func TestContentBounds(t *testing.T) {
 		}
 	}
 
-	// A freed entry's window and hold read back zero.
+	// A freed entry's window and hold read back zero, and so does the
+	// device's tail, which can hold a server's echo of the password (D3's
+	// N1 on #917).
 	s = newSess(t)
 	s.login()
-	var ring []byte
+	var ring, tail []byte
 	for _, e := range s.o.s.ovl.table {
-		ring = e.c.ring
+		ring, tail = e.c.ring, e.c.tail[:cap(e.c.tail)]
 	}
 	if !bytes.Contains(ring, []byte("Test#pw-1")) {
 		t.Fatal("X-14: the window does not hold the slot octets")
+	}
+	if !bytes.Contains(tail, []byte("Password: ?")) {
+		t.Fatal("X-14: the tail does not hold the device's octets")
 	}
 	s.o.send(s.us+3*10_000_000, other())
 	if len(s.o.s.ovl.table) != 0 || bytes.Count(ring, []byte{0}) != len(ring) {
 		t.Errorf("X-14: entries %d; the freed window and hold not zero", len(s.o.s.ovl.table))
 	}
+	if bytes.Count(tail, []byte{0}) != len(tail) {
+		t.Error("X-14: the freed tail not zero")
+	}
+}
+
+// TestContentWindowBound: X-14's window bound (CH-73 section 3.4 item 6;
+// D3's B2 on #917). A copy at exactly ce - ContentWindowBytes is compared,
+// so a differing octet there reads comparison M7; a copy one octet lower
+// cannot be compared, so the content is incomplete.
+func TestContentWindowBound(t *testing.T) {
+	for _, c := range []struct {
+		below int
+		copy  byte
+		want  string
+	}{{ContentWindowBytes, 'X', "comparison M7"}, {ContentWindowBytes + 1, 'a', "unjudged"}} {
+		s := newSess(t)
+		first := s.line(payload(c.below-20*100, 'a'))
+		for range 20 {
+			s.line(payload(100, 'b'))
+		}
+		if got := int(s.k.cnx - first); got != c.below {
+			t.Fatalf("X-14's window: the contiguous end %d above the copy, want %d", got, c.below)
+		}
+		s.put(s.seg(first, tcpACK|0x08, []byte{c.copy}))
+		if v := s.verdict(s.close()); v != c.want {
+			t.Errorf("X-14's window, a copy at the contiguous end - %d: %s, want %s", c.below, v, c.want)
+		}
+	}
+}
+
+// slotUnplaced runs one session per secret and asserts what CH-73 section
+// 3.4 item 8 asks for when the slot cannot be placed: the content
+// incomplete, with no digest. With the rule removed the secret reaches the
+// digest, and X-18's slot assertion fails (D3's B1 on #917).
+func slotUnplaced(t *testing.T, name string, run func(s *tsess, pw []byte) []pipe3.Record) {
+	t.Helper()
+	var d [2][32]byte
+	for i, pw := range [][]byte{[]byte("Test#pw-1\r\n"), []byte("Other#pw-2\r\n")} {
+		rs := run(newSess(t), pw)
+		if len(rs) == 0 {
+			t.Fatalf("%s: no overlap record", name)
+		}
+		r := rs[len(rs)-1]
+		if r.Flags&pipe3.FlagContentIncomplete == 0 {
+			t.Errorf("%s: flags %#x, want content incomplete", name, r.Flags)
+		}
+		d[i] = digestOfRec(r)
+	}
+	if d[0] != d[1] {
+		t.Errorf("%s: a slot octet changed the digest", name)
+	}
+}
+
+// TestContentSlotUnplaced: D3's B1 on #917, CH-73 section 3.4 item 8's
+// causes. (a) An attacker's to-device octet, a bad checksum, held above a
+// gap when the prompt arrives. (b) Two capture interfaces read out of
+// order: the node's password segment before the relay's prompt, its ACK
+// above the device octets read. (c) Ruling 4's gap: the relay's prompt
+// not captured, the node's password segment carrying no newer ACK, and
+// the relay's next segment showing the gap; the node ends with a bare RST,
+// so no ACK of its own shows it. (d) The relay's FIN not captured and the
+// node's ACK of it: one octet above.
+func TestContentSlotUnplaced(t *testing.T) {
+	slotUnplaced(t, "B1 (a) an octet held above a gap at the prompt", func(s *tsess, pw []byte) []pipe3.Record {
+		s.line([]byte("ACC\r\n"))
+		s.put(badSum(s.seg(s.k.cnx+100, tcpACK, []byte{'X'})))
+		s.prompt()
+		s.secret(pw)
+		s.line([]byte("ID\r\n"))
+		return s.close()
+	})
+	slotUnplaced(t, "B1 (b) the password segment read before the prompt", func(s *tsess, pw []byte) []pipe3.Record {
+		s.line([]byte("ACC\r\n"))
+		p := []byte("\r\nPassword: ?")
+		prompt := tcpSeg(s.k.s, s.k.c, s.k.snx, s.k.cnx, tcpACK|0x08, p)
+		s.k.snx += uint32(len(p))
+		s.secret(pw)
+		s.put(prompt)
+		s.line([]byte("ID\r\n"))
+		return s.close()
+	})
+	slotUnplaced(t, "B1 (c) the relay's prompt not captured", func(s *tsess, pw []byte) []pipe3.Record {
+		s.line([]byte("ACC\r\n"))
+		read := s.k.snx
+		s.k.snx += uint32(len("\r\nPassword: ?"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, read, tcpACK|0x08, pw))
+		s.k.cnx += uint32(len(pw))
+		s.dev([]byte("\r\n=>"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
+	})
+	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and the node's ACK of it", func(s *tsess, pw []byte) []pipe3.Record {
+		s.login()
+		s.put(s.k.finC())
+		s.k.snx++
+		s.put(s.k.ack())
+		s.o.send(s.us+11_000_000, other())
+		return s.recs()
+	})
 }
 
 // nodeAt is the node's address at port p.
@@ -577,6 +696,9 @@ func FuzzContent(f *testing.F) {
 		cat(prompt, op(1, 0, []byte("pw\r\nID\r\n"))),
 		cat(prompt, op(1, 0, []byte("p\x01w\r\n"))),
 		cat(op(0x20, 0, []byte("x"))),
+		cat(op(1, 1, []byte("x")), prompt),
+		cat(op(1|0x40, 0, []byte("x"))),
+		cat(op(8, 0, nil), op(1|0x40, 0, []byte("x"))),
 	} {
 		f.Add(s)
 	}
@@ -599,6 +721,7 @@ func FuzzContent(f *testing.F) {
 			}
 			if toDev {
 				s.seq = uint32(1000 + off)
+				s.ack = c.devNext + uint32(kind>>6&1)
 			} else {
 				s.seq = c.devNext + uint32(kind>>5&1)
 				s.ack = uint32(1000 + off)
@@ -619,10 +742,13 @@ func FuzzContent(f *testing.F) {
 		if _, form, _ := c.state(false); form > contentIncomplete {
 			t.Fatalf("content %d", form)
 		}
-		ring := c.ring
+		ring, tail := c.ring, c.tail[:cap(c.tail)]
 		c.release()
 		if bytes.Count(ring, []byte{0}) != len(ring) {
 			t.Fatal("the ring not zero after release")
+		}
+		if bytes.Count(tail, []byte{0}) != len(tail) {
+			t.Fatal("the tail not zero after release")
 		}
 	})
 }
