@@ -4363,3 +4363,30 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: the link to the node (S5); wiring; any C13 text. If a field or value is missing from 0.6, stop and report it to D1.
 - Uncertainty or safety risks: the agent decodes hostile engine lines and pipe bytes; the strict decoders and the fuzz targets are the check. The agent's decode against GT-PCAP's labels is a development check that counts for nothing toward V-M6.
 - Scratch files: `d4-s4a-*`
+
+## After issue #910: M7′, C13 0.7 and C2 0.11 (issued 2026-12-12, D4-150)
+
+### P4-4-C13-07-DRAFT (D4 and D2; records-auditor first, then D3, D5, D6 and D7; D1 approves): C13 `otsec.netobs/0.7` and C2 0.11 for M7′
+- Objective and rationale: HR-24 (R6). D1's ruling 7655633553 on issue #910 adopts M7′, a per-flow content check judged beside M6b and M3. It needs a C13 minor (the stream digest on each TCP `end`, the frame stage's copy comparison, the slot's definition, `node.sent_match`) and a C2 minor (`session.telnet.sent_digest`, and the collector's keep-alive off for Telnet).
+- Owner, and the reviewers: D4 writes C13 0.7, and D2 writes C2 0.11, in one records PR. records-auditor reads first. Then D3, D5, D6 and D7 review together, and D1 approves.
+- Required inputs and dependencies:
+  - issue #910, all of it: D3's 7654600595 and 7654949468, D4's 7654847769, D2's 7655003950, D6's 7655527322, D5's 7655618864, and D1's ruling 7655633553 with every condition in its item 4;
+  - C13 0.6 on `main` (`docs/phase4/D4-c13-0.6-proposal.md`) as the pattern;
+  - C2 0.10 (`docs/phase4/D2-c2-0.10-proposal.md`);
+  - the HR-24 design §5 and M6b;
+  - #908's `ovl-51` and `ovl-52`.
+- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.7-proposal.md`, new; D2, `docs/phase4/D2-c2-0.11-proposal.md`, new.
+- Expected interfaces: C13 0.6 and C2 0.10 on `main`.
+- Deliverable: one records PR, branch `agent/telemetry-c13-07-draft`, holding:
+  - C13 0.7: the digest on each TCP `end` (bound to one frame-stage entry), the frame stage's copy comparison including the out-of-order buffer, the ACK-ahead and `unjudged` rules, the slot's definition, the frame-stage limits, `node.sent_match` with the digest removed before the store write, the wire form and the stored form;
+  - C2 0.11: `session.telnet.sent_digest` over raw wire octets, reported only when nothing is in flight, and the collector's TCP keep-alive off for Telnet sessions;
+  - each condition of the ruling's item 4, with a test and its control;
+  - the reader and rollback rules (collectors first; a node below 0.7 refuses stored 0.7 records), and D7's §7.1 row;
+  - the before and after labels of `ovl-51` to `ovl-54`.
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, in S4 (part 1 and 2, or part 3 as the ruling's item 6 says), a D2 collector brief, and the node-detector brief; D6's `ovl-53` and `ovl-54`; D5's check that no spill path writes a held body to disk (before any code).
+- Explicit exclusions: code; the SNMPv3 form of the check (its own later thread); any change to approved text, except a correction D1 authorizes on the PR.
+- Uncertainty or safety risks:
+  - a digest over a stream with a slot the sensor missed is a guessing oracle; verdict-only storage bounds it, and the proposal states the residual;
+  - a benign difference (padding, the PRP trailer, segmentation) must never change the digest; D6's 444,000 own runs are the reference.
+- Scratch files: `d4-c1307-*`, `d2-c211-*`
