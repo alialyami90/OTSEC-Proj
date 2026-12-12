@@ -1,5 +1,6 @@
 """HR-24 stage 2, part 3: the model's rules 10 to 16, the join's span rule,
-and the own-run generator (D6, brief P4-4-HR24-S2).
+and the own-run generator; and part 5a: rule 5's payload in the handshake,
+its timers, and the cases' mutants (D6, brief P4-4-HR24-S2).
 
 Each rule a part-3 label rests on has a test here, and each test a named
 control: a plausible wrong rule that the same input shows failing, so a
@@ -11,6 +12,7 @@ import datetime
 import json
 import os
 import random
+import struct
 
 import pytest
 
@@ -240,12 +242,286 @@ def test_a_password_before_its_prompt_leaves_the_count_absent():
     assert st.records[-1][3] is None and st.records[-1][4] is False  # control: a count of lines gives 0, present
 
 
+# --- rule 5: payload in the handshake, and the timers (D4-146 item 3.3; D1's 7641335760 and 7641414763 on #894) ---
+
+# What ends an entry that is not tracked, each as a frame at a given time.
+ENDS = {
+    "payload": lambda ns: seg(1001, 6, ack=5001, ns=ns),
+    "a SYN with payload": lambda ns: seg(1000, 6, m.SYN, ns=ns),
+    "a fragment": lambda ns: seg(1001, 6, ack=5001, ns=ns, frag_split=[24]),
+    "a fragment from the device": lambda ns: seg(5001, 6, to_dev=False, ack=1001, ns=ns, frag_split=[24]),
+    "a malformed header": lambda ns: seg(1001, 0, m.ACK, ack=5001, ns=ns, bad_doff=True),
+    "a malformed header from the device": lambda ns: seg(5001, 0, m.ACK, False, 1001, ns, bad_doff=True),
+}
+
+
+class Ignores(m.FrameStage):
+    """The control: a stage that drops those frames, as #891's did at bb16e444."""
+
+    def _end_untracked(self, key, e, f):
+        pass
+
+
+def handshake_with(st, frame, before_syn_ack):
+    """A handshake with `frame` in it, the node's own 6 octets, and an RST."""
+    syn_ack = seg(5000, 0, m.SYN | m.ACK, False, 1001)
+    st.frame(seg(1000, 0, m.SYN))
+    for f in ([frame, syn_ack] if before_syn_ack else [syn_ack, frame]):
+        st.frame(f)
+    st.frame(seg(1001, 0, m.ACK, ack=5001))
+    st.frame(seg(1001, 6, ack=5001))
+    st.frame(seg(1007, 0, m.RST))
+    return [r[1:5] for r in st.records]
+
+
+@pytest.mark.parametrize("before_syn_ack", [False, True])
+@pytest.mark.parametrize("what", sorted(ENDS))
+def test_payload_a_fragment_or_a_malformed_header_frees_a_half_open_entry(what, before_syn_ack):
+    st = stage()
+    assert handshake_with(st, ENDS[what](m.MS), before_syn_ack) == [] and st.entries == {}
+    control = Ignores([m.NODE[0]], [RELAY_EP])
+    assert handshake_with(control, ENDS[what](m.MS), before_syn_ack) == [(T, 0, 0, False)]  # 0 and complete: a miss
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("what", sorted(ENDS))
+def test_the_same_frame_on_a_kept_entry_is_a_late_frame(what, held):
+    def run(st):
+        tracked(st)
+        st.frame(seg(1001, 0, m.RST, ns=m.SECOND))
+        if held:
+            st.frame(seg(1000, 0, m.SYN, ns=2 * m.SECOND))
+            st.frame(seg(5000, 0, m.SYN | m.ACK, False, 1001, 2 * m.SECOND))
+        st.frame(ENDS[what](3 * m.SECOND))
+        st.frame(seg(1001, 0, m.ACK, ack=5001, ns=4 * m.SECOND))
+        return [r[1:5] for r in st.records], [e["state"] for e in st.entries.values()]
+
+    late = (T + 3 * m.SECOND, 0, None, True)
+    assert run(stage()) == ([(T, 0, 0, False), late], [])  # the late record at its own time, and no entry after it
+    # control: no late record, and a handshake on a held SYN completes as if nothing came
+    assert run(Ignores([m.NODE[0]], [RELAY_EP])) == ([(T, 0, 0, False)], ["tracked" if held else "kept"])
+
+
+def other(src, dst, l4="tcp", **kw):
+    f = seg(1001, 24, frag_split=[24])
+    f.src, f.dst, f.l4 = src, dst, l4
+    for k, v in kw.items():
+        setattr(f, k, v)
+    return f
+
+
+@pytest.mark.parametrize("frame", [
+    seg(5001, 9, to_dev=False, ack=1001),  # the relay's first data, read before the node's ACK (a TAP's two outputs)
+    other(m.H1[0], m.H2[0]),  # a fragment between two other hosts
+    other(m.NODE[0], m.RELAY[0], "udp"),  # an IPv4 fragment of another protocol, which completes no TCP segment
+], ids=["the relay's payload", "other hosts' fragment", "a UDP fragment"])
+def test_what_does_not_end_a_half_open_entry(frame):
+    # control: a free on payload in either direction, on any fragment, or on any protocol's
+    assert handshake_with(stage(), frame, False) == [(T, 0, 0, False)]
+
+
+def test_an_ipv6_fragment_of_any_protocol_ends_the_entry():
+    # the IPv6 half of the scope: a later fragment's Next Header cannot limit the rule (CH-53, IP fragments)
+    st = m.FrameStage(["2001:db8::10"], [("2001:db8::30", 23)])
+    syn = seg(1000, 0, m.SYN, src="2001:db8::10", dst="2001:db8::30")
+    st.frame(syn)
+    assert len(st.entries) == 1
+    st.frame(other("2001:db8::30", "2001:db8::10", "udp"))
+    assert st.entries == {} and st.records == []
+
+
+def test_a_syn_with_payload_makes_no_entry_and_a_later_syn_starts_at_its_own_time():
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], max_flows=0)
+    st.frame(seg(1000, 6, m.SYN))
+    assert st.entries == {} and st.refused == []  # control: an entry asked for is refused here, and counted
+    st = stage()
+    st.frame(seg(1000, 0, m.SYN))
+    st.frame(seg(1000, 6, m.SYN, ns=m.MS))
+    st.frame(seg(1000, 0, m.SYN, ns=m.SECOND))
+    assert [e["start"] for e in st.entries.values()] == [T + m.SECOND]  # control: the first SYN's T
+
+
+@pytest.mark.parametrize("seq,count", [(1000, 6), (1006, 0), (1005, 1)])
+def test_a_syns_payload_on_a_tracked_entry_counts_from_the_next_sequence_number(seq, count):
+    st = stage()
+    tracked(st)
+    st.frame(seg(1001, 6))
+    st.frame(seg(seq, 6, m.SYN))
+    st.frame(seg(1007, 0, m.RST))
+    # control: payload read at seq counts 1 and 2 on the last two; a skipped SYN counts 0 on the first and last
+    assert [r[1:3] for r in st.records] == [(T, count)]
+
+
+S30, S120 = 30 * m.SECOND, 120 * m.SECOND
+
+
+@pytest.mark.parametrize("at,fails", [(S30 - 1, False), (S30, True)])
+@pytest.mark.parametrize("state", ["half", "tracked"])
+def test_a_half_open_or_payload_free_tracked_entry_is_due_at_30_s(state, at, fails):
+    st = stage()
+    if state == "tracked":
+        tracked(st)
+    else:  # payload from the relay does not keep a half-open entry (D3's B2 on #891)
+        st.frame(seg(1000, 0, m.SYN))
+        st.frame(seg(5001, 9, to_dev=False, ack=1001))
+    late = seg(1001, 6, ack=5001, ns=at)
+    if fails:
+        with pytest.raises(AssertionError):
+            st.frame(late)
+    else:
+        st.frame(late)
+
+
+def test_a_kept_entry_is_not_due_at_30_s_and_is_at_twice_the_idle_time():
+    def at(ns):
+        st = stage()
+        tracked(st)
+        st.frame(seg(1001, 0, m.RST, ns=29 * m.SECOND))
+        st.frame(seg(1001, 6, ns=ns))
+        return [r[1:5] for r in st.records]
+
+    for ns in (31 * m.SECOND, 29 * m.SECOND + S120 - 1):
+        assert at(ns) == [(T, 0, 0, False), (T + ns, 0, None, True)]  # control: a free at 30 s writes the first only
+    with pytest.raises(AssertionError):
+        at(29 * m.SECOND + S120)
+
+
+def test_an_entry_that_replaced_a_kept_one_is_not_due_at_30_s():
+    st = stage()
+    tracked(st)
+    st.frame(seg(1001, 0, m.RST, ns=m.SECOND))
+    st.frame(seg(1000, 0, m.SYN, ns=2 * m.SECOND))
+    st.frame(seg(5000, 0, m.SYN | m.ACK, False, 1001, 2 * m.SECOND))
+    st.frame(seg(1001, 0, m.ACK, ack=5001, ns=2 * m.SECOND))
+    st.frame(seg(1001, 6, ack=5001, ns=40 * m.SECOND))  # control: a free at 32 s fails the build here
+    st.frame(seg(1007, 0, m.RST, ns=41 * m.SECOND))
+    assert [r[1] for r in st.records] == [T, T + 2 * m.SECOND]
+
+
+def test_an_entry_whose_portion_an_idle_cut_recorded_is_not_due_at_30_s():
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], idle_ns=20 * m.SECOND)
+    tracked(st)
+    st.idle_cut(next(iter(st.entries)))  # cut at a frame of another flow, 20 s on
+    st.frame(seg(1001, 6, ack=5001, ns=31 * m.SECOND))  # control: a free at 30 s fails the build here
+    st.frame(seg(1007, 0, m.RST, ns=32 * m.SECOND))
+    assert [r[1:5] for r in st.records] == [(T, 0, 0, False), (T + 31 * m.SECOND, 0, 0, False)]
+
+
+def test_the_full_table_frees_no_kept_entry_at_30_s():
+    def refused(rst):
+        st = m.FrameStage([m.NODE[0]], [RELAY_EP], max_flows=1)
+        tracked(st)
+        if rst:
+            st.frame(seg(1001, 0, m.RST, ns=29 * m.SECOND))
+        st.frame(seg(1000, 0, m.SYN, ns=31 * m.SECOND, sport=40009))
+        return len(st.refused)
+
+    assert refused(True) == 1
+    assert refused(False) == 0  # control: the tracked entry with no payload, which is freed
+
+
+# --- the handshake cases' mutants (hr24-conditions.tsv, mut-ovl-40 to -42) --------------
+
+IGNORED = {
+    "hr24-ovl-40": lambda e, f: e["state"] == "half" and not f.frag_split,
+    "hr24-ovl-41": lambda e, f: e["state"] == "half" and bool(f.frag_split),
+    "hr24-ovl-42": lambda e, f: e["state"] == "kept" and bool(f.frag_split),
+}
+
+
+def ignoring(ids):
+    """The mutant of each case in `ids`: a frame stage that ignores the frame
+    the case turns on. All three at once are #891's behaviour at bb16e444."""
+    class Mutant(m.FrameStage):
+        def _end_untracked(self, key, e, f):
+            if not any(IGNORED[i](e, f) for i in ids):
+                super()._end_untracked(key, e, f)
+    return Mutant
+
+
+def handshake_case(cid):
+    i = int(cid[-2:]) - len(p3.OVL) - 1
+    c = hc.Case(cid, 500 + i, p3.HANDSHAKE[i][0], "-", "telnet", "T5", "spoofed", True)
+    p3.HANDSHAKE[i][1](c)
+    return c
+
+
+def judged_end(cid):
+    """The flow object of the one `end` the case's alert cites, as the model derives it."""
+    c = handshake_case(cid)
+    c.flow_checks = []
+    doc, _ = hc.case_doc(c)
+    (alert,) = doc["expected"]["candidate"]
+    (seq,) = doc["records"][alert["cites"][1]]
+    return next(e["frame"]["flow"] for e in doc["stream"] if e["frame"].get("seq") == seq)
+
+
+@pytest.mark.parametrize("cid", sorted(IGNORED))
+def test_each_handshake_case_is_missed_by_its_own_mutant_alone(cid, monkeypatch):
+    assert judged_end(cid).get("incomplete") is True
+    for ids in [(i,) for i in sorted(IGNORED)] + [tuple(IGNORED)]:
+        with monkeypatch.context() as mp:
+            mp.setattr(m, "FrameStage", ignoring(ids))
+            end = judged_end(cid)
+            if cid not in ids:
+                assert end.get("incomplete") is True, ids
+                continue
+            # The miss: the count reads 0 and complete, and no other comparison has anything to alert on.
+            assert "incomplete" not in end and end["to_device_overlap_octets"] == 0, ids
+            assert end["rexmit_inconsistent"] == 0 and end["password_lines"] == 1, ids
+            with pytest.raises(AssertionError, match="incomplete over its end records: built False, stated True"):
+                hc.case_doc(handshake_case(cid))
+
+
+# --- the checksums of the two captures a6-gt-pcap's tshark step leaves out ---------------
+
+def folded(b):
+    """The ones' complement sum of b (RFC 1071): 0xFFFF over data that holds its own correct checksum."""
+    b += b"\0" * (len(b) % 2)
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return s
+
+
+def checksums(frames):
+    """(checksums read, wrong ones, fragments) over IPv4 frames' bytes: each
+    IP header, and each TCP segment or UDP datagram, a fragmented one once
+    reassembled."""
+    read, wrong, frags, held = 0, 0, 0, b""
+    for b in frames:
+        ihl, total = 4 * (b[14] & 15), int.from_bytes(b[16:18], "big")
+        ip, body = b[14:14 + ihl], b[14 + ihl:14 + total]
+        read, wrong = read + 1, wrong + (folded(ip) != 0xFFFF)
+        more, at = ip[6] & 0x20, 8 * (int.from_bytes(ip[6:8], "big") & 0x1FFF)
+        if more or at:
+            frags += 1
+            assert at == len(held)
+            held += body
+            if more:
+                continue
+            body, held = held, b""
+        read, wrong = read + 1, wrong + (folded(ip[12:20] + struct.pack("!HH", ip[9], len(body)) + body) != 0xFFFF)
+    return read, wrong, frags
+
+
+@pytest.mark.parametrize("cid", ["hr24-ovl-41", "hr24-ovl-42"])
+def test_the_fragmented_captures_hold_correct_checksums(cid):
+    frames = [f.data for f in hc.case_doc(handshake_case(cid))[1]]
+    assert checksums(frames) == (2 * len(frames) - 1, 0, 2)  # the two fragments share one TCP checksum
+    for at in (-1, 24):  # control: the last payload octet changed, then the IP checksum, in a whole TCP frame
+        bad = [bytearray(f) for f in frames]
+        i = next(i for i, f in enumerate(frames) if f[23] == 6 and f.endswith(b"SHO G\r\n"))
+        bad[i][at] ^= 1
+        assert checksums([bytes(f) for f in bad])[1] == 1
+
+
 # --- the cases and the own runs ---------------------------------------------------------
 
-def test_part_three_builds_its_cases_with_their_checks():
+def test_parts_three_and_five_a_build_their_cases_with_their_checks():
     cases = p3.build(500)
     ids = [c.id for c in cases]
-    assert len(ids) == len(set(ids)) == 8 + len(p3.ROUTE) + 8 + len(p3.OVL)
+    assert len(ids) == len(set(ids)) == 8 + len(p3.ROUTE) + 8 + len(p3.OVL) + len(p3.HANDSHAKE)
     assert all(g == w for c in cases for _, g, w in c.checks)
 
 

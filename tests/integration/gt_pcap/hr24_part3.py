@@ -16,6 +16,8 @@ The cases here (SOURCE.md lists them by slug):
 - `route-01` to `-11`: section 6.4 item 3 (route-11 from D3's B1 on #881).
 - `state-01` to `-08`: section 6.4 item 4.
 - `ovl-01` to `-39`: section 6.4 item 5.
+- `ovl-40` to `-42`: payload in the handshake (part 5a; D4-146 items 3.3
+  and 4.5).
 """
 
 import base64
@@ -1134,8 +1136,86 @@ OVL = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Payload in the handshake (part 5a; D4-146 items 3.3 and 4.5, on D3's B1 on #891)
+
+
+def handshake_subst(frag):
+    """Opens the connection with a substitute in its handshake: after the
+    relay's SYN-ACK and before the node's ACK, 2 octets from the node's
+    address at its ISN + 1, in place of the run's first line (the wake, 2
+    octets), whole or as two IPv4 fragments (a first holding only a 24-octet
+    TCP header, as `fragments`). By RFC 9293 section 3.10.7.4 a relay in
+    SYN-RECEIVED takes them and drops the node's own wake as received
+    already; what a SEL relay does is `unknown`. Its ACK of them reaches the
+    sensor first, so the engine drops the wake unread. The node's stack
+    answers the ACK of data it has not sent with an ACK (as `substitute`)."""
+    def hs(conn):
+        conn.frame(True, m.SYN)
+        conn.nxt[True] += 1
+        conn.frame(False, m.SYN | m.ACK)
+        conn.nxt[False] += 1
+        x = conn.nxt[True]
+        f = conn.frame(True, m.PSH | m.ACK, b"X\r", seq=x, gap=300_000, who="X", prp_pair=False)
+        if frag:
+            f.tcp_opts, f.frag_split = b"\x01\x01\x01\x01", [24]
+        conn.frame(False, m.ACK, ack=x + 2, gap=300_000)
+        conn.ack_only(True, gap=400_000)  # the node's handshake ACK, 1 ms after the SYN-ACK
+        conn.ack_only(True, gap=600_000)
+    return hs
+
+
+def handshake_label(case, run):
+    """The run whose handshake carried the substitute: no record joins its
+    `end`, which is all that alerts. Its octets to the relay stay under M3's
+    bound by the run's own margin (p = 8), and the engine compared nothing
+    (M6a)."""
+    name = run["name"]
+    case.expect_flow(name, "incomplete", True)
+    case.expect_flow(name, "to_device_overlap_octets", "absent")
+    case.expect_flow(name, "orig_payload", run["_bound_to"] - 4)
+    case.expect_flow(name, "rexmit_inconsistent", 0)
+    case.expected.append(hc.alert("relay", "unjudged M5:incomplete M6b:incomplete", [f"{name}.start", f"{name}.end"]))
+
+
+def handshake_payload(frag):
+    """The substitute on a half-open entry, which it frees with no record."""
+    def fn(case):
+        run, _ = trun(case, "R1", hooks={"handshake": handshake_subst(frag)})
+        tie(case, "R1", "R1")
+        handshake_label(case, run)
+    return fn
+
+
+def handshake_reused(case):
+    """The fragmented substitute on a kept entry: an own run R1, then a
+    second run R2 on R1's source port 40 s after R1's end, outside R1's
+    window and inside 2 x flow_idle_s, so R1's entry is still kept and holds
+    R2's SYN. The fragments are a late frame: a flagged record at their time,
+    and the entry freed. R1 is judged complete and raises nothing."""
+    first, conn = trun(case, "R1")
+    tie(case, "R1", "R1")
+    case.clock.at(40 * m.SECOND)
+    run, _ = trun(case, "R2", sport=conn.cport, isn=(0x30000000 + case.k, 0x70000000 + case.k),
+                  hooks={"handshake": handshake_subst(True)})
+    g, idle = case.settings["tie_grace_s"] * m.SECOND, case.settings["flow_idle_s"] * m.SECOND
+    case.check("R2 starts after R1's window, while R1's entry is kept",
+               g < run["_started"] - first["_ended"] < 2 * idle, True)
+    tie(case, "R2", "R2")
+    case.expect_flow("R1", "to_device_overlap_octets", 0)
+    case.expect_flow("R1", "password_lines", 1)
+    handshake_label(case, run)
+
+
+HANDSHAKE = [
+    ("payload in the handshake, whole", handshake_payload(False)),
+    ("payload in the handshake, as IPv4 fragments", handshake_payload(True)),
+    ("payload in the handshake, as IPv4 fragments, on a reused key", handshake_reused),
+]
+
+
 def build(k):
-    """Part 3's cases in id order, from case number k."""
+    """Part 3's cases, then part 5a's, in id order, from case number k."""
     out = []
     for i, (title, fn, rig) in enumerate(BOUND3, 31):
         c = hc.Case(f"hr24-bound-{i:02d}", k, title, "6.4 item 2" if i < 37 else "6.4 item 2; D4-142 item 4.3",
@@ -1169,6 +1249,11 @@ def build(k):
         fn(c)
         out.insert(after_routes, c)  # listed after route-10, numbered last
         after_routes += 1
+        k += 1
+    for i, (title, fn) in enumerate(HANDSHAKE, len(OVL) + 1):
+        c = hc.Case(f"hr24-ovl-{i:02d}", k, title, "6.4 item 5; D4-146 item 3.3", "telnet", "T5", "spoofed", True)
+        fn(c)
+        out.append(c)
         k += 1
     for c in out:
         c.comparison = "-"
