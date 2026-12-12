@@ -818,8 +818,8 @@ func (f *Flow) check03(c *checker, l4 string) {
 // by its presence, whatever its value. to_device_digest is refused as form
 // in a stored record at any minor, since the node takes it out at intake.
 // From 0.7: to_device_content, to_device_conflicts and stage_entry are
-// present together or not at all, only on a TCP end that carries
-// to_device_overlap_octets, and required there on the 0.7 channel unless
+// present together or not at all, on the channel only on a TCP end that
+// carries to_device_overlap_octets, and required there on the 0.7 channel unless
 // the end is incomplete; on the channel the digest is present exactly
 // beside complete or open; an incomplete end that carries them carries
 // content incomplete.
@@ -862,7 +862,9 @@ func (f *Flow) check07(c *checker, l4 string) {
 			}
 		}
 		return
-	case !joined:
+	case !joined && !c.stored:
+		// Channel only, as §15's placement checks are, so that DecodeStored
+		// refuses no stored body for a key a later reader removes.
 		c.fail(CodeConflict, "flow.to_device_content", "the content fields are only on a tcp end that carries to_device_overlap_octets (CH-72)")
 	}
 	for _, x := range fields {

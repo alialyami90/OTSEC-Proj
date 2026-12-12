@@ -319,7 +319,7 @@ func TestX3MismatchGrammar07(t *testing.T) {
 		"comparison M1 unjudged M3:incomplete M5:incomplete M6b:incomplete M7:incomplete", longestHead07}
 	for _, h := range accept {
 		a := fxMismatch()
-		a.Schema, a.Observation = Identifier07, h+": content sent to the relay differs from the run's writes"
+		a.Schema, a.Observation = Identifier07, h+": content differs"
 		if err := a.Validate(); err != nil {
 			t.Errorf("%q at 0.7: %v", h, err)
 		}
