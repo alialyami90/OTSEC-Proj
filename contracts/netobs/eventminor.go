@@ -36,7 +36,7 @@ func checkEventMinor(schema string, minor int) error {
 	if err != nil || !eventSelf.Accepts(got) {
 		return &Error{Code: CodeSchema, Field: "schema", Detail: fmt.Sprintf("%q is not %s or another %d.x minor of it", schema, event.Identifier, eventSelf.Major)}
 	}
-	if got.Minor > self.Minor {
+	if got.Minor > minor {
 		return &Error{Code: CodeSchema, Field: "schema", Detail: fmt.Sprintf("%q is a later minor than this reader's %s", schema, version.ID{Name: eventSelf.Name, Major: eventSelf.Major, Minor: minor}), err: ErrLaterMinor}
 	}
 	return nil
