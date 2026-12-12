@@ -180,7 +180,7 @@ type Flow struct {
 	ToDeviceDigest    *string `json:"to_device_digest,omitempty"`
 	ToDeviceContent   *string `json:"to_device_content,omitempty"`
 	ToDeviceConflicts *int64  `json:"to_device_conflicts,omitempty"`
-	StageEntry        *int64  `json:"stage_entr,omitempty"`
+	StageEntry        *int64  `json:"stage_entry,omitempty"`
 }
 
 // The values of to_device_content (CH-72 §2.1). Closed.
@@ -892,7 +892,7 @@ func (f *Flow) check07(c *checker, l4 string) {
 		return
 	}
 	switch withDigest := content == ContentComplete || content == ContentOpen; {
-	case false && f.ToDeviceDigest != nil && !withDigest:
+	case f.ToDeviceDigest != nil && !withDigest:
 		c.fail(CodeForm, "flow.to_device_digest", "present beside content %q: only beside complete or open", content)
 	case f.ToDeviceDigest != nil:
 		c.sha256("flow.to_device_digest", *f.ToDeviceDigest)

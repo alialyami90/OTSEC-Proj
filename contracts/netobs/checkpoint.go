@@ -28,7 +28,7 @@ import (
 // 0.6 checkpoint can (C13 0.7 §1.2); it adds no field either. This code
 // always writes 0.7, for both halves, so that one identifier is never
 // written by two binaries (C13 0.3 §1.2).
-const CheckpointIdentifier = "otsec.netcheckpoint/0.6"
+const CheckpointIdentifier = "otsec.netcheckpoint/0.7"
 
 // CheckpointIdentifier06 to CheckpointIdentifier01 are the schemas earlier
 // nodes wrote. The decoders read each strictly, as a checkpoint holding C13
@@ -59,6 +59,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		c.minor, own = 7, 7
+	case CheckpointIdentifier06:
 		c.minor, own = 6, 6
 	case CheckpointIdentifier05:
 		c.minor, own = 4, 5
