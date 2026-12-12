@@ -406,7 +406,7 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// §1.2).
 	schema := Identifier
 	switch {
-	case w.Rule == RuleDNP3DecodeStopped || contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
+	case contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
 		schema = Identifier06
 	case w.Rule == RuleOwnSessionMismatch:
 		schema = Identifier03
