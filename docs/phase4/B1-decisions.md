@@ -4499,7 +4499,13 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
      - D5 checks before any code that no spill path writes a held body to disk.
   3. **D4-95's terms.** The digest crossing the link is a contract change that came back to D1 first, as D4-95 requires. HR-24 still closes only on the counted run, with its control.
   4. **The conditions** are D3's, D6's, D2's and D4's, listed in the ruling's item 4. Among them: no keep-alive exemption, and the collector's TCP keep-alive off for Telnet.
-  5. **The contracts:** C13 0.7 (D4) and C2 0.11 (D2) are drafted together as proposals under brief P4-4-C13-07-DRAFT. Collectors are upgraded first.
+  5. **The contracts:** C13 0.7 (D4) and C2 0.11 (D2) were drafted together as proposals under brief P4-4-C13-07-DRAFT. Collectors are upgraded first.
+     - **#911 merged as `70783fb6` at `b9f5f584`. C13 0.7 and C2 0.11 are approved here,** in D1's 7656343030.
+     - records-auditor read `939da43b`.
+     - Acceptances at `b9f5f584`: D3 7656338540, D5 7656338831, D6 7656340124 and D7 7656339115.
+     - The rounds: D7's B1 (the release rule), D3's and D5's B1 (the spill path failed for the first text: `hold.save` writes the held body to the configuration database, so the digest is stripped in `observe` and held in memory only), and D5's B2 (the stored check on the final body, which makes the `self` 0.7 merge the reader node).
+     - **The release rule:** no release carries the node-detector merge without the C2 0.11 collector merge, or the release check names both merges (C13 0.7 §1.4; C2 0.11 §7).
+     - D7's note on X-21's parenthetical is dropped.
   6. **Where it is built:** S4 parts 1 and 2 if 0.7 is approved before each part's build starts, otherwise an S4 part 3. The collector's half goes into a D2 brief, and the node's into the node-detector brief.
   7. **The cases:** `ovl-53` (drop-and-replace) and `ovl-54` (inline rewrite), D6's, as known misses before the fix.
 - **3. Open items.**
