@@ -921,7 +921,7 @@ func FirstSightLines(h *netobs.Heartbeat) (deferred, evictions string) {
 		return "", ""
 	}
 	if v := h.Counters.FirstSightsDeferred; v != nil && *v > 0 {
-		deferred = fmt.Sprintf("first_sights_deferred %d: layer-2 first sights the frame stage did not write because its budget for the interval was spent; a key that sent only then is not reported in this sensor run", *v)
+		deferred = fmt.Sprintf("first_sights_deferred %d: frames whose layer-2 first sight the frame stage did not write because its budget for the interval was spent, counted per frame, so a key that sends again is counted again; a key that sent only then is not reported in this sensor run", *v)
 	}
 	if a := h.Agent; a != nil && a.FirstSightEvictions != nil && *a.FirstSightEvictions > 0 {
 		evictions = fmt.Sprintf("first_sight_evictions %d: entries the frame stage's layer-2 first-sight table evicted in this sensor run; an evicted key's next frame is reported again, so nothing is hidden", *a.FirstSightEvictions)
