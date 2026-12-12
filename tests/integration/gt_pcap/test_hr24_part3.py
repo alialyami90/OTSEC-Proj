@@ -298,8 +298,10 @@ def test_the_same_frame_on_a_kept_entry_is_a_late_frame(what, held):
 
     late = (T + 3 * m.SECOND, 0, None, True)
     assert run(stage()) == ([(T, 0, 0, False), late], [])  # the late record at its own time, and no entry after it
-    # control: no late record, and a handshake on a held SYN completes as if nothing came
-    assert run(Ignores([m.NODE[0]], [RELAY_EP])) == ([(T, 0, 0, False)], ["tracked" if held else "kept"])
+    # control: no late record; a handshake on a held SYN then replaces the entry, with only the
+    # flagged record of D1's 7641853410 item 1, at the RST's time
+    replaced = [(T + m.SECOND, 0, None, True)] if held else []
+    assert run(Ignores([m.NODE[0]], [RELAY_EP])) == ([(T, 0, 0, False)] + replaced, ["tracked" if held else "kept"])
 
 
 def other(src, dst, l4="tcp", **kw):
@@ -395,7 +397,7 @@ def test_an_entry_that_replaced_a_kept_one_is_not_due_at_30_s():
     st.frame(seg(1001, 0, m.ACK, ack=5001, ns=2 * m.SECOND))
     st.frame(seg(1001, 6, ack=5001, ns=40 * m.SECOND))  # control: a free at 32 s fails the build here
     st.frame(seg(1007, 0, m.RST, ns=41 * m.SECOND))
-    assert [r[1] for r in st.records] == [T, T + 2 * m.SECOND]
+    assert [r[1] for r in st.records] == [T, T + m.SECOND, T + 2 * m.SECOND]
 
 
 def test_an_entry_whose_portion_an_idle_cut_recorded_is_not_due_at_30_s():
@@ -418,6 +420,48 @@ def test_the_full_table_frees_no_kept_entry_at_30_s():
 
     assert refused(True) == 1
     assert refused(False) == 0  # control: the tracked entry with no payload, which is freed
+
+
+# --- rule 5 after D1's 7641853410 on #894: a replaced kept entry, the idle test, the wrap ---
+
+def test_a_handshake_that_replaces_a_kept_entry_writes_a_flagged_record_first():
+    st = stage()
+    tracked(st)
+    st.frame(seg(1001, 0, m.RST, ns=m.SECOND))
+    st.frame(seg(1000, 0, m.SYN, ns=2 * m.SECOND))
+    st.frame(seg(5000, 0, m.SYN | m.ACK, False, 1001, 2 * m.SECOND))
+    st.frame(seg(1001, 0, m.ACK, ack=5001, ns=2 * m.SECOND))
+    st.frame(seg(1001, 6, ack=5001, ns=3 * m.SECOND))
+    st.frame(seg(1007, 0, m.RST, ns=4 * m.SECOND))
+    # control: without it, the old portion's record and the new one only
+    assert [r[1:5] for r in st.records] == [(T, 0, 0, False), (T + m.SECOND, 0, None, True),
+                                            (T + 2 * m.SECOND, 0, 0, False)]
+
+
+def test_the_idle_cut_waits_for_the_largest_frame_time_read_on_the_key():
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], idle_ns=10 * m.SECOND)
+    tracked(st)
+    st.frame(seg(1001, 5, ack=5001, ns=5 * m.SECOND))
+    st.frame(seg(5001, 9, to_dev=False, ack=1006, ns=m.SECOND))  # read after it, out of time order
+    st.advance(m.Frame(T + 12 * m.SECOND, m.H1[0], m.H2[0], "udp", 1, 1))
+    assert st.records == []  # control: the last time read, T + 1 s, cuts here
+    st.advance(m.Frame(T + 15 * m.SECOND - 1, m.H1[0], m.H2[0], "udp", 1, 1))
+    assert st.records == []  # control: a cut 1 ns early
+    st.advance(m.Frame(T + 15 * m.SECOND, m.H1[0], m.H2[0], "udp", 1, 1))
+    assert [r[1] for r in st.records] == [T]  # control: a cut only past the bound
+
+
+@pytest.mark.parametrize("ends,flagged", [([1 << 30], False), ([(1 << 30) + 1], True), ([1 << 29, (1 << 30) + 1], True)])
+def test_past_2_30_above_the_first_sequence_number_every_later_record_is_incomplete(ends, flagged):
+    st = m.FrameStage([m.NODE[0]], [RELAY_EP], idle_ns=10 * m.SECOND)
+    tracked(st)
+    for end in ends:  # one octet each, taking the highest end to ISN + 1 + end
+        st.frame(seg(1001 + end - 1, 1, ack=5001))  # control for the last: a jump measured alone, not from ISN + 1
+    st.idle_cut(next(iter(st.entries)))
+    st.frame(seg(1001, 6, ack=5001, ns=15 * m.SECOND))
+    st.frame(seg(1007, 0, m.RST, ns=16 * m.SECOND))
+    # control: a flag that is an event of the portion, which leaves the second portion complete
+    assert [r[4] for r in st.records] == [flagged, flagged]
 
 
 # --- the handshake cases' mutants (hr24-conditions.tsv, mut-ovl-40 to -42) --------------

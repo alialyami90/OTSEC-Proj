@@ -43,25 +43,30 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    payload, on a tracked entry, starts at its seq + 1 and is counted as any
    other (D1's 7641335760 item 2 on #894). A SYN on a kept entry neither
    ends nor replaces it; a completed handshake replaces it, with the held
-   SYN's time. A handshake can carry payload (RFC 9293 section 3.10.7.3;
-   RFC 7413), so three kinds of frame end an entry that is not tracked
-   (D4-146 item 3.3): one toward the device that carries payload, a SYN or
-   the handshake's third segment included; an IP fragment between its two
-   addresses (over IPv4, of protocol 6 only); and one on its key with a
-   malformed header. A half-open entry is freed with no record, so the
-   handshake that completes next finds no entry. On a kept entry the frame
-   is a late frame: it writes a record flagged incomplete, its start that
-   frame's time, and frees the entry. A SYN toward the device that carries
-   payload makes no entry. After an `idle` cut the next portion starts at
-   the next frame on the key (CH-53, "The record's start is the portion's
-   start"). An `end` that no record joined carries `incomplete`, and no
-   count. The model frees no entry at a timer: neither a half-open entry,
-   nor a tracked one whose flow carried no payload, at MaxConnectTimeoutMS
-   (30 s), which holds only while no record has been written for the entry
-   nor for a kept one it replaced (D1's 7641414763 item 1 on #894), nor any
-   entry after 2 x flow_idle_s with no frame on its key (CH-53, "An ended
-   entry is kept for 2 x flow_idle_s"). A case whose frames on a key would
-   reach either timer fails its build.
+   SYN's time, after a record flagged incomplete whose start is the time of
+   the FIN or RST that made the entry kept (D1's 7641853410 item 1). A
+   handshake can carry payload (RFC 9293 section 3.10.7.3; RFC 7413), so
+   three kinds of frame end an entry that is not tracked (D4-146 item 3.3):
+   one toward the device that carries payload, a SYN or the handshake's
+   third segment included; an IP fragment between its two addresses (over
+   IPv4, of protocol 6 only); and one on its key with a malformed header. A
+   half-open entry is freed with no record, so the handshake that completes
+   next finds no entry. On a kept entry the frame is a late frame: it
+   writes a record flagged incomplete, its start that frame's time, and
+   frees the entry. A SYN toward the device that carries payload makes no
+   entry. Once the highest end is more than 2^30 octets above ISN + 1,
+   every later record of the entry is incomplete (item 3). The stage cuts a
+   portion at the first frame, on any flow, at or after the largest frame
+   time read on its key plus flow_idle_s (item 2), and the next portion
+   starts at the next frame on the key (CH-53, "The record's start is the
+   portion's start"). An `end` that no record joined carries `incomplete`,
+   and no count. The model frees no entry at a timer: neither a half-open
+   entry, nor a tracked one whose flow carried no payload, at
+   MaxConnectTimeoutMS (30 s), which holds only while no record has been
+   written for the entry nor for a kept one it replaced (D1's 7641414763
+   item 1 on #894), nor any entry after 2 x flow_idle_s with no frame on
+   its key (CH-53, "An ended entry is kept for 2 x flow_idle_s"). A case
+   whose frames on a key would reach either timer fails its build.
 6. CH-54. Per direction the engine holds the bytes not yet acknowledged by
    the peer. A segment wholly at or below the peer's acknowledgement is
    dropped unread; one that overlaps held bytes with different content
@@ -781,8 +786,9 @@ class FrameStage:
         return None, None
 
     def _write(self, e, key):
-        pw = None if e["incomplete"] or e.get("unplaced") else e["pw"]
-        self.records.append((key, e["start"], e["count"], pw, e["incomplete"], self.now))
+        inc = e["incomplete"] or e.get("wrapped", False)  # D1's 7641853410 item 3: a state, in every later portion
+        pw = None if inc or e.get("unplaced") else e["pw"]
+        self.records.append((key, e["start"], e["count"], pw, inc, self.now))
         e["count"], e["pw"], e["incomplete"], e["unplaced"], e["recorded"] = 0, 0, False, False, True
 
     def frame(self, f):
@@ -796,7 +802,7 @@ class FrameStage:
         e = self.entries.get(key)
         if f.bad_doff:
             if e is not None and e["state"] == "tracked":
-                e["incomplete"], e["last"] = True, f.ns  # rule 13: a malformed header
+                e["incomplete"], e["last"] = True, max(e["last"], f.ns)  # rule 13: a malformed header
             elif e is not None:
                 self._end_untracked(key, e, f)
             return
@@ -805,7 +811,7 @@ class FrameStage:
                 self._end_untracked(key, e, f)
                 return
             self._within_timers(key, e, f)
-            e["last"] = f.ns
+            e["last"] = max(e["last"], f.ns)  # the largest frame time read on the key (D1's 7641853410 item 2)
             e["payload"] = e["payload"] or bool(f.payload)
             if e["start"] is None:
                 e["start"] = f.ns  # the portion after an idle cut starts at the key's next frame
@@ -830,9 +836,13 @@ class FrameStage:
             if e["state"] == "kept" and e.get("held_syn") is None:
                 return
             start = e["start"] if e["state"] == "half" else e["held_syn"]
+            if e["state"] == "kept":  # D1's 7641853410 item 1: a flagged record, at the time it was kept
+                e["start"], e["incomplete"] = e["kept_at"], True
+                self._write(e, key)
             self.entries[key] = {"state": "tracked", "start": start, "hi": isn + 1, "count": 0, "pw": 0,
                                  "incomplete": False, "slot": None, "fin": set(), "dev_isn": None,
-                                 "made": start, "last": f.ns, "payload": False, "recorded": e["recorded"]}
+                                 "made": start, "last": f.ns, "payload": False, "recorded": e["recorded"],
+                                 "span": 0, "wrapped": False}
             return
         if e["state"] == "tracked":
             if not to_dev and f.payload:
@@ -855,6 +865,8 @@ class FrameStage:
                 end = seq + len(f.payload)
                 if ((end - hi) & 0xFFFFFFFF) < 1 << 31:
                     e["hi"] = end & 0xFFFFFFFF
+                    e["span"] += (end - hi) & 0xFFFFFFFF  # the highest end, less ISN + 1, unwrapped
+                    e["wrapped"] = e["wrapped"] or e["span"] > 1 << 30
                 if e["slot"] == "prompt":  # the client's next line after the prompt: one password line
                     e["pw"], e["slot"] = e["pw"] + 1, "line"
                 if e["slot"] == "line" and (b"\r" in f.payload or b"\n" in f.payload):
@@ -863,8 +875,17 @@ class FrameStage:
                 e["fin"].add(to_dev)
             if f.flags & RST or e["fin"] == {True, False}:
                 self._write(e, key)
-                e["state"], e["held_syn"], e["dev_isn"] = "kept", None, None
+                e["state"], e["held_syn"], e["dev_isn"], e["kept_at"] = "kept", None, None, f.ns
             return
+
+    def advance(self, f):
+        """Rule 5's idle cut, before the frame in hand: each tracked entry
+        whose portion is open and whose largest frame time read on its key
+        is flow_idle_s or more before this frame's."""
+        self.now = f.cap
+        for k in sorted((k for k, e in self.entries.items() if e["state"] == "tracked" and e["start"] is not None
+                         and f.ns >= e["last"] + self.idle_ns), key=lambda k: self.entries[k]["last"]):
+            self.idle_cut(k)
 
     def idle_cut(self, key):
         e = self.entries.get(key)
@@ -932,10 +953,9 @@ def derive(frames, case):
                     end_conn(c, f.cap, f.ns, c.end_reason_pending)
                 elif f.ns >= last_on[k] + idle_ns:
                     end_conn(c, f.cap, f.ns, "idle")
-                    stage.now = f.cap
-                    stage.idle_cut(k)
                 elif c.syn and not c.responded and f.ns >= c.frames[0].ns + ATTEMPT_NS:
                     end_conn(c, f.cap, f.ns, "idle")  # rule 16: the engine's attempt timer
+            stage.advance(f)
             stage.frame(f)
             if not f.engine_takes():
                 continue  # rule 13
