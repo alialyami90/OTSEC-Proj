@@ -488,8 +488,9 @@ const (
 // marked; a half-open entry is freed with no record; on a kept entry it is
 // a late frame, which writes a record flagged incomplete at the frame's
 // time, before the frame is forwarded, and then frees the entry (CH-53, "A
-// late frame"). Each state and form is a line of its own, for FuzzOverlap's
-// coverage condition (d4-sensor-holder-replay.yml).
+// late frame"). Each form on a half-open entry and on a kept one is a line
+// of its own, for FuzzOverlap's coverage condition
+// (d4-sensor-holder-replay.yml); the tracked state's line is not a site.
 func (o *overlap) form(k okey, e *oentry, t int64, f int) error {
 	switch {
 	case e.state == tracked:
