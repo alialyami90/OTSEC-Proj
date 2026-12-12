@@ -4142,7 +4142,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - SL-3 and SL-T25.
 - Files or modules each role may modify:
   - D4: `docs/phase4/D4-c13-0.3-proposal.md`, `docs/phase4/D4-c13-0.5-proposal.md` (§3 and §9) and `docs/phase4/D4-hr24-design.md`;
-  - D3: `docs/phase4/D3-sensor-link.md`.
+  - D3: `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md` (HR-24's row).
 - Expected interfaces: C13 0.5, with text corrections only and no new minor. Pipe 3's first-record flag is the image's own format.
 - Deliverable: one documents-only PR, branch `agent/telemetry-join-text`:
   - option (iii) with its bound (1,024 pairs, in code; a run whose lists name more is refused at the agent's start, with a count);
