@@ -4362,7 +4362,7 @@ Evidence class: `desk` for the rulings and reviews; `simulated` for the in-proce
 
 Evidence class: `desk` for the rulings and records. The in-process model runs that D6's comments name on #901 and #902 are `simulated`. #900's tests are `CI-Linux` and `CI-Windows`. Nothing was run against a device. It follows D4-147.
 
-- **1. The join's rule** (D4-147 item 4.1), settled on issue #901 (D4-99) and closed. D1's rulings are 7647308980, 7647555167 and 7648276605. The positions: D3's 7647040063, 7647350654 and 7648346982 (no further sequence found), D6's 7647173465 and 7647549786, and D4's 7647301139.
+- **1. The join's rule** (D4-147 item 4.1, which this item closes), settled on issue #901 (D4-99), and the issue is closed. D1's rulings are 7647308980, 7647555167 and 7648276605. The positions: D3's 7647040063, 7647350654 and 7648346982 (no further sequence found), D6's 7647173465 and 7647549786, and D4's 7647301139.
   1. **Option (iii).** An `end` takes every pending record of its key that started before it (the backward half). One bit per key is set when a record leaves unheld, by age or by removal at CH-64's bound, and the key's next `end` clears it. While the bit is set, that `end` reads `incomplete`.
      - **The bound,** in code and not a §12 value: 1,024 pairs of node address and endpoint (8 MiB). A run whose lists name more is refused at the agent's start, with a count. A new run clears every bit; a node restart or a link outage changes nothing.
      - **Why not (ii):** under (ii) a full note table either restarts the run when an attacker chooses, or marks every later run (D3).
@@ -4380,7 +4380,7 @@ Evidence class: `desk` for the rulings and records. The in-process model runs th
   6. **Approved.** The corrections marked D4-148 in C13 0.3 and 0.5, the HR-24 design and the threat model are approved here, and their status lines say so in D1's records PR for this entry. The same PR marks #894's corrections approved, as D4-147 item 2.1 gave them.
 - **2. C13 0.5 and C4 0.7 in code: #900 (brief P4-4-C13-05-CODE) merged as `effc4fef` at `6d155e31`,** on D1's 7647171329.
   1. **What it holds.** D4: `otsec.netobs/0.5` with the heartbeat's `counters.prp_unchecked`, refused below 0.5; `otsec.event/0.7` with `diff.prp_unchecked` in `sensor.counters`; `checkEventMinorSignature`. D5: `sensorlink.UnreliableCounts`, `SensorStatus.FlowCountsUnreliable` and `SensorCountersDetails`, gated at 0.7. D6: E7-3 in `tests/contract/c4_v07_e73_d6_test.go` and the six moved tests. The checkpoint stays `otsec.netcheckpoint/0.5`.
-  2. **Reviews.** Every reviewer accepts `6d155e31`: D6 (7648752659, 7650055671), D3 (7648650225, 7649828773), D5 (7648616648, 7649823830), D2 (7648612281, 7649824701), D7 (7648617226, 7649824072) and D4 (7648621895, 7649825137). The merge check passed, with the twenty `integration-long` legs under `full-ci`.
+  2. **Reviews.** Every reviewer accepts `6d155e31`: D6 (changes requested at `fa890335` in 7648752659, on one blocking finding; accepted in 7650055671), D3 (7648650225, 7649828773), D5 (7648616648, 7649823830), D2 (7648612281, 7649824701), D7 (7648617226, 7649824072) and D4 (7648621895, 7649825137). The merge check passed, with the twenty `integration-long` legs under `full-ci`.
   3. **Y-13 moves to HR-24 stage 3, beside Y-8.** The detector on `main` has no M2, M3 or M6b comparison, and no input that carries a `prp_unchecked` rise. C13 0.5 §2.2's rule stands: the detector reads no such rise.
   4. **The tests that 0.5 moves were authorized for their owners on #900's branch** (CLAUDE.md §5.3). D5's are `TestDetectorBridgeLaterRecords` and `TestEvent04Commits`. D6's are `TestSensorCountersByValue`, `TestC13v02R1R6Minors`, `TestC13v02R2StoredReader`, `TestC13v02T9Aggregate`, `TestC4v03Constants` and `TestCCD2ForwardE47`.
   5. `contracts/README.md`'s C4, C6 and C13 rows now name C4 0.7, C6 0.4 and C13 0.4 and 0.5, in D1's records PR for this entry.
@@ -4391,14 +4391,16 @@ Evidence class: `desk` for the rulings and records. The in-process model runs th
   4. **D1's slip:** a D4 agent ran `gofmt -l` once with the owner's local Go while D4-147 item 4.10's rule stood. It downloads nothing.
   5. **golang/go#81238 hit twice more on #900** (D4-147 item 3.3), in `go (windows-latest)` and `contracts/store`, a package #900 does not change: both in `TestForgedReceiptIsUnusable`, at `2e8b61f8` and at `3c9675e6` (`fatal error: exception dispatched below goroutine stack bottom`, then `unsafe.Slice: len out of range`). The job passed at `fa890335` and `6d155e31`. **D4-147 item 4.8's condition is met:** D5 changes `TestForgedReceiptIsUnusable` to check the nil interface without dereferencing it, under a brief that authorizes `contracts/store`'s test file.
   6. **Owner D7, before any release** (D4-146 item 4.3; D7's 7648617226 on #900): §7.1's row "C13 0.5: no new floor", naming #900's merge and its first parent; §7.2's C6 pair entry and readers-before-writers move; and §7.3's first release at or above the 0.5 merge, with one sentence: a release is built from a commit on `main`'s first-parent chain. #900 merged by merge commit, so its branch commits, none a release candidate, are in `main`'s history.
-  7. **S4's threads, issue #903.** D4's proposal is 7650132927: HR-23 closed in S4's text with no cause and no C13 0.6, which departs from HR-23's wording and needs D1's acceptance; a `dnp3-decode-stopped` rule for `why: budget`, which needs C13 0.6 and a node-detector brief after S4, and a `dnp3_resync_overflow` alarm, which needs D1's yes; a new pipe 3 record kind for undecoded first sight, owned by S4; `direction` and Q-18 are already in 0.5 (CH-66 with Y-9, CH-67 with Y-10). D3, D6 and D2 have not answered.
+  7. **S4's threads, issue #903.** D4's proposal is 7650132927: HR-23's mapping cause settled in S4's text with no cause and no C13 0.6, rules R1 (functions by sender) and R2 (services by content) replacing the row's "counts as `undecoded` or takes a cause of its own", which needs D1's acceptance. HR-23 itself still closes only on its measured fix (D4-95, D4-98); a `dnp3-decode-stopped` rule for `why: budget`, which needs C13 0.6 and a node-detector brief after S4, and a `dnp3_resync_overflow` alarm, which needs D1's yes; a new pipe 3 record kind for undecoded first sight, owned by S4; `direction` and Q-18 are already in 0.5 (CH-66 with Y-9, CH-67 with Y-10). D3, D6 and D2 have not answered.
   8. **For the owner:** the branch `agent/d1-records-d4-147` keeps the commits that #899's squash-merge left out of `main`. Deleting it is the owner's choice.
 - **4. Next, in order:**
   1. #903: D3's, D6's and D2's answers to D4's proposal, then D1's ruling (item 3.7).
-  2. S4's brief, after that ruling. It names the frame stage's and `internal/pipe3`'s paths, item 1.3's flag and item 3.1.
+  2. S4's brief, after that ruling. It names the frame stage's and `internal/pipe3`'s paths, item 1.3's flag and item 3.1. Then S5, S6a and S6b (D4-147 item 5.3).
   3. D7's release record (item 3.6) and D5's test change (item 3.5).
   4. S3b part (2) with D4-147 item 4.3.
-  5. HR25-B3: the owner's choice (owner item 27).
-  6. D7's check of the pins, due on 2026-12-22.
+  5. The rest of HR-24 stage 2 part 5 (D6; D4-146 item 5.6).
+  6. PR 7 and PR 8, the wiring, after S5, with D4-145 item 4.2 (D4-146 item 5.7).
+  7. HR25-B3: the owner's choice (owner item 27).
+  8. D7's check of the pins, due on 2026-12-22.
 - **5. Paused at the owner's word.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." #902, #900 and D1's records PR for this entry are merged. #823 waits on owner item 27 and stays open. No agent is running. On resume, start with item 4.1.
 - **Next decision number:** D4-149.
