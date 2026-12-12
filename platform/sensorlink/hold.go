@@ -132,7 +132,7 @@ type HeldRecord struct {
 	// ToDeviceDigest is the sensor's to_device_digest, taken out of the
 	// observation at intake (C13 0.7 CH-75 section 5.1). It is held in
 	// memory only and has no JSON form, so no save of the hold writes it.
-	ToDeviceDigest *string `json:"to_device_digest,omitempty"` // CONTROL: a JSON form
+	ToDeviceDigest *string `json:"-"`
 }
 
 // HeldFlow is a held flow and what its records showed.
