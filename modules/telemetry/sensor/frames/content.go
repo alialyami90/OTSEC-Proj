@@ -141,7 +141,7 @@ func (c *content) data(st int64, pay []byte) {
 		switch {
 		case p < c.base || p < c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
-		case p < c.ce || c.held(p):
+		case p < c.ce:
 			if c.ring[p%ringLen] != b {
 				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
 			}

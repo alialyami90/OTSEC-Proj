@@ -433,7 +433,7 @@ func (s *Stage) Finish() error {
 	st.W[pipe3.SClockFrames], st.W[pipe3.SBehindClock] = s.clockFrames, s.behindClock
 	st.W[pipe3.SLANsSeen], st.W[pipe3.SLastFrameNS], st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, p.Unchecked
 	if s.ovl != nil {
-		st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull
+		st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull + s.l2.Evictions
 	}
 	if err := s.send(&st); err != nil {
 		return err
