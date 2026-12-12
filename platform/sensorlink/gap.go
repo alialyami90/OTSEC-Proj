@@ -619,10 +619,9 @@ func (l *Link) gapActOnce(ctx context.Context, cn *conn) (again bool, err error)
 // SensorFailed, the connection's end and the tick (D6's N1 on #781).
 func (l *Link) placeAndAct(ctx context.Context, cn *conn, h *netobs.Heartbeat, late bool) error {
 	l.gmu.Lock()
+	defer l.gmu.Unlock()
 	l.place(cn, h, late)
-	err := l.gapAct(ctx, cn)
-	l.gmu.Unlock() // CONTROL: no deferred unlock, so a panic in place leaves gmu held
-	return err
+	return l.gapAct(ctx, cn)
 }
 
 // GapStatus is the gap model's state, for status and the tests.
