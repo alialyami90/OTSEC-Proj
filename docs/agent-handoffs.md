@@ -4100,3 +4100,32 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: any dependency change; any other workflow change; action pins.
 - Uncertainty or safety risks: a toolchain patch that changes behaviour. The full CI run is the check.
 - Scratch files: `d7-go1275-*`
+
+### P4-4-SB-S3b, part 1's B1 (D4; D3 first, then D6 and D2 re-review): the frame stage to CH-53 as corrected
+- Objective and rationale: HR-24. D3's B1 on #891, ruled in D4-146 item 3.3, and CH-53 as corrected and approved in #894 (merged as `4bc0c395`).
+- Owner, and the reviewers: D4, on #891's branch. D3 reads first, then D6 and D2 re-read together. Each reads the diff since `22566c2d`, with the reviewer's own findings.
+- Required inputs and dependencies:
+  - CH-53 at `4bc0c395`, and C13 0.5 §9's Y-14 to Y-29;
+  - D1's rulings on #894: 7641335760, 7641414763, 7641853410, 7642098092 and 7642767467;
+  - D6's 7322716385 on #891: the 11 attack legs, the one-fragment legs and the 3 twins;
+  - D6's probe 7642405248, item 4: the half-open free is required, because without it the substitute-first order misses.
+- Files or modules each role may modify: D4, `modules/telemetry/sensor/frames/` and `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
+- Expected interfaces: C13 0.3 and 0.5 as approved. Pipe 3's format does not change.
+- Deliverable: new commits on #891's branch, after `main` is merged in:
+  - every frame-stage rule of CH-53 at `4bc0c395`: the half-open and kept rules, the replacement's flag and the whole-life mark, the single free rule, the idle test on the largest frame time, the wrap state, and the starting point from the completing ACK;
+  - each rule's §9 row that D4 writes, each with its control shown failing;
+  - D6's legs and twins, each with its mutant;
+  - `FuzzOverlap`'s five additions (D4-146 item 3.3);
+  - `TestOverlapCount`'s row "an overlap far below, past half the space" brought into line with the wrap rule.
+- Acceptance tests:
+  - the above, and the self-check list;
+  - `TestHR24Records` gains the converse check: it fails at `bb16e444` with `ovl-40` to `ovl-42` present (D6 on #897);
+  - `replay`'s frames-bare control checks what is robust, not one message that a single `drops_decoder` changes (D6's run on #897 at `c0dac66c`);
+  - `a6-gt-pcap` on the final head, `hr24` and the four `hr24-ownrun` shards included; both `go` jobs; both Windows shards; `replay` and `a6-sensor-rig` with 0 unknown; `integration-long` under `full-ci`.
+- Owed:
+  - the join's open item (CH-53, "A record can leave before its `end` arrives"), settled before S4's brief;
+  - D2's N5 (7642482960);
+  - redaction, in part (2).
+- Explicit exclusions: the agent; any C13 text; redaction; wiring.
+- Uncertainty or safety risks: a frame-stage rule written looser than CH-53 is a miss. The reviewers read each rule against its sentence.
+- Scratch files: `d4-s3bb1-*`
