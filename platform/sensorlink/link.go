@@ -459,7 +459,7 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 	// section 5.1): the stored form refuses it, and the hold's saved form
 	// must never hold it.
 	var digest *string
-	if o.Flow != nil && o.Flow.ToDeviceDigest != nil {
+	if false && o.Flow != nil && o.Flow.ToDeviceDigest != nil { // CONTROL: no strip
 		f := *o.Flow
 		digest, f.ToDeviceDigest = f.ToDeviceDigest, nil
 		stored.Flow = &f
