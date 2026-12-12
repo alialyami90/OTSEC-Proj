@@ -244,6 +244,11 @@ type Counters struct {
 	PRPTagDiffers      *uint64 `json:"prp_tag_differs,omitempty"`
 	PRPWrongLAN        *uint64 `json:"prp_wrong_lan,omitempty"`
 	EngineLinesRefused *uint64 `json:"engine_lines_refused,omitempty"`
+
+	// New in 0.5, required in a 0.5 heartbeat and refused below it by its
+	// presence: frames with a valid RCT that the PRP discard passed
+	// without judging them (CH-63). A run total, never decreasing.
+	PRPUnchecked *uint64 `json:"prp_unchecked,omitempty"`
 }
 
 // counters01 names the 0.1 counts a heartbeat always carries: every 0.1
@@ -266,6 +271,17 @@ func (k *Counters) counts02() []struct {
 		{"prp_mismatched", k.PRPMismatched}, {"prp_table_full", k.PRPTableFull}, {"prp_tag_differs", k.PRPTagDiffers},
 		{"prp_wrong_lan", k.PRPWrongLAN}, {"engine_lines_refused", k.EngineLinesRefused},
 	}
+}
+
+// counts05 lists the counter new in 0.5 by name (CH-63).
+func (k *Counters) counts05() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"prp_unchecked", k.PRPUnchecked}}
 }
 
 // Carrier values of a heartbeat's interfaces (CH-31). Closed.
@@ -312,6 +328,11 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 	for _, x := range h.Counters.counts02() {
 		if c.new02("counters."+x.name, x.v != nil) && x.v == nil {
 			c.fail(CodeForm, "counters."+x.name, "null is not a count")
+		}
+	}
+	for _, x := range h.Counters.counts05() {
+		if c.new05("counters."+x.name, x.v != nil) {
+			c.null("counters."+x.name, x.v == nil)
 		}
 	}
 	// egress_check is optional at 0.2 (CH-27), so it is only refused at 0.1.
@@ -435,6 +456,11 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 		}
 	}
 	pc, nc := a.counts02(), b.counts02()
+	for i := range pc {
+		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
+	}
+	// The count new in 0.5 (CH-63).
+	pc, nc = a.counts05(), b.counts05()
 	for i := range pc {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}

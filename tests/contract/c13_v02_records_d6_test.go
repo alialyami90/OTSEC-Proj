@@ -440,11 +440,14 @@ func TestC13v02R2StoredReader(t *testing.T) {
 	// observation is returned; a field it adds does not make it decode
 	// (docs/phase4/D4-c4-0.6-proposal.md §3.2, which supersedes CH-35's
 	// forward read for the stored observation). The later minor is this
-	// code's own + 1: 0.4 since C13 0.3 (#689), 0.5 since C13 0.4 (#882).
+	// code's own + 1: 0.4 since C13 0.3 (#689), 0.5 since C13 0.4 (#882),
+	// and computed since C13 0.5, under which a stored 0.5 observation is
+	// the code's own minor (C13 0.5 §1.2).
 	m = v2Stored(t)
-	m["schema"], m["added_in_0_5"] = "otsec.netobs/0.5", "x"
+	later := v2Later(t)
+	m["schema"], m["added_later"] = later, "x"
 	if o, err := netobs.DecodeStored(v2JSON(t, m)); o != nil || !slices.Equal(netobs.Codes(err), []netobs.Code{netobs.CodeSchema}) || !errors.Is(err, netobs.ErrLaterMinor) {
-		t.Errorf("a stored 0.5 observation with a new field: %v, %v, want refused as schema with ErrLaterMinor", o, err)
+		t.Errorf("a stored %s observation with a new field: %v, %v, want refused as schema with ErrLaterMinor", later, o, err)
 	}
 	// At its own minor the reader is strict.
 	m = v2Stored(t)
@@ -715,15 +718,15 @@ func TestC13v02T9Aggregate(t *testing.T) {
 		t.Errorf("eight assets, total 8: %v", err)
 	}
 	// A later minor reads the keys forward: 0.4 since C13 0.3 (#689), 0.5
-	// since C13 0.4 (#882). At a later self the leg would pass without
-	// testing a forward read (C13 0.4 §4.5), so it fails until moved.
-	if netobs.SelfIdentifier() != "otsec.netobs/0.4" {
-		t.Errorf("this code's self is %s: move the forward-read leg above it", netobs.SelfIdentifier())
-	}
+	// since C13 0.4 (#882). At a later self a literal leg would pass
+	// without testing a forward read (C13 0.4 §4.5), so since C13 0.5 the
+	// minor is computed, one above self (v2Later), and the leg always reads
+	// forward.
 	d = unseen("sensor-records-late")
-	d["schema"] = "otsec.netobs/0.5"
+	later := v2Later(t)
+	d["schema"] = later
 	if _, err := read(d); err != nil {
-		t.Errorf("a 0.5 alert under an aggregate key: %v", err)
+		t.Errorf("a %s alert under an aggregate key: %v", later, err)
 	}
 	// A hold-timeout alert, built here from its details and not by the
 	// detector, keeps its assets through the health body and back. The

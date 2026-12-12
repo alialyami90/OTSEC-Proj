@@ -57,16 +57,16 @@ func e47Pending(t *testing.T, file string) (c5.StreamID, []byte) {
 }
 
 // TestEvent04Commits: with this code, whose event.Identifier is
-// otsec.event/0.6, a pending event of each type stamped 0.4, an earlier
+// otsec.event/0.7, a pending event of each type stamped 0.4, an earlier
 // minor, commits and is stored at 0.4, one restamped event.Identifier
-// commits and is stored at 0.6, and a pending event stamped one minor
+// commits and is stored at 0.7, and a pending event stamped one minor
 // above event.Identifier is refused as invalid, with nothing written
-// (E5-7's store leg, and E6-5's for C4 0.6). The controls: a store whose
-// eventVersion stays at 0.3 refuses every 0.4 event; one whose
-// eventVersion stays at 0.5 refuses the 0.6 event; a store that accepts
-// any minor commits the later event.
+// (E5-7's store leg, and E6-5's for C4 0.6, moved to C4 0.7). The
+// controls: a store whose eventVersion stays at 0.3 refuses every 0.4
+// event; one whose eventVersion stays at 0.6 refuses the 0.7 event; a
+// store that accepts any minor commits the later event.
 func TestEvent04Commits(t *testing.T) {
-	if event.Identifier != "otsec.event/0.6" {
+	if event.Identifier != "otsec.event/0.7" {
 		t.Fatalf("event.Identifier is %s", event.Identifier)
 	}
 	laterV, err := version.Parse(event.Identifier)
@@ -124,8 +124,8 @@ func TestEvent04Commits(t *testing.T) {
 		t.Fatalf("%d committed, want %d", n, len(e47Fixtures))
 	}
 
-	// E5-7's and E6-5's store leg: an event stamped event.Identifier (0.6)
-	// commits and reads back at 0.6. A store whose eventVersion stays at 0.5
+	// E5-7's and E6-5's store leg: an event stamped event.Identifier (0.7)
+	// commits and reads back at 0.7. A store whose eventVersion stays at 0.6
 	// refuses it.
 	s := c5.StreamID("platform/health")
 	current := bytes.Replace(pending04, []byte(`"otsec.event/0.4"`), []byte(`"`+event.Identifier+`"`), 1)
@@ -140,7 +140,7 @@ func TestEvent04Commits(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%s stored: %d, %v", event.Identifier, len(got), err)
 	}
-	if e, err := event.Decode(got[0].Event); err != nil || e.Schema != "otsec.event/0.6" {
+	if e, err := event.Decode(got[0].Event); err != nil || e.Schema != "otsec.event/0.7" {
 		t.Fatalf("%s read back: %v", event.Identifier, err)
 	}
 

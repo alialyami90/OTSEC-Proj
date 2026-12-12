@@ -370,7 +370,7 @@ func TestReaderAcceptsLaterMinorAndUnknownFields(t *testing.T) {
 	b, _ := os.ReadFile("testdata/valid/sel751-fig10-16-row8.json")
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
-	m["schema"] = "otsec.event/0.7"
+	m["schema"] = laterMinor()
 	m["future_field"] = map[string]any{"x": 1}
 	m["kind"] = "ser"
 	b, _ = json.Marshal(m)
@@ -459,9 +459,9 @@ func TestSimulated(t *testing.T) {
 	// The enum is open to later minors (A6 D1-23 review change 1): a later
 	// minor's class is kept and read as simulated; an event of this
 	// reader's minor or earlier takes only the two, at 0.1 and, as each
-	// minor moves the boundary, up to this reader's minor, now 0.6 (A6).
+	// minor moves the boundary, up to this reader's minor, now 0.7 (A6).
 	e.Source.EvidenceClass = "lab-replay"
-	for _, schema := range []string{"otsec.event/0.1", "otsec.event/0.2", "otsec.event/0.3", "otsec.event/0.4", "otsec.event/0.5", "otsec.event/0.6"} {
+	for _, schema := range []string{"otsec.event/0.1", "otsec.event/0.2", "otsec.event/0.3", "otsec.event/0.4", "otsec.event/0.5", "otsec.event/0.6", "otsec.event/0.7"} {
 		e.Schema = schema
 		if !slices.Contains(Codes(e.Validate()), CodeEnum) {
 			t.Errorf("%s event with an unknown class validated", schema)

@@ -13,6 +13,7 @@ import (
 
 	"otsec.local/otsec/contracts/event"
 	"otsec.local/otsec/contracts/netobs"
+	"otsec.local/otsec/contracts/version"
 )
 
 // This file is the sensor's health events on the node (CH-45;
@@ -830,15 +831,21 @@ func totalsMap(t [3]*uint64) map[string]uint64 {
 }
 
 // SensorCountersDetails builds sensor.counters' details (C4 0.4): every
-// counter of C4's two lists that rose, as diff.<name>, diff.packets always,
+// counter of C4's lists that rose, as diff.<name>, diff.packets always,
 // and capture_loss naming the capture-loss counters that rose. It reads
 // only rises keyed by those lists' names, so a count kept outside
 // counters (C13 0.3's frame_stage and agent counts, CH-53) is never in it
-// (N-9).
+// (N-9). SensorCounters07's prp_unchecked is written when the writing
+// binary's event.Identifier is 0.7 or later (C4-0.7-1), and is never a
+// capture loss.
 func SensorCountersDetails(sensor, run string, rises map[string]uint64) map[string]string {
 	d := map[string]string{"reported_by": event.SensorReported, "sensor_id": sensor, "run_id": run,
 		"diff.packets": strconv.FormatUint(rises["packets"], 10)}
-	for _, n := range slices.Concat(event.SensorCounters, event.SensorCounters04) {
+	names := slices.Concat(event.SensorCounters, event.SensorCounters04)
+	if v, err := version.Parse(event.Identifier); err == nil && v.Minor >= 7 {
+		names = append(names, event.SensorCounters07...)
+	}
+	for _, n := range names {
 		if v := rises[n]; v > 0 {
 			d["diff."+n] = strconv.FormatUint(v, 10)
 		}
@@ -867,7 +874,33 @@ func counterValues(k *netobs.Counters) map[string]*uint64 {
 		"redactions": v(k.Redactions), "logins_not_placed": v(k.LoginsNotPlaced), "drops_holder": k.DropsHolder,
 		"frames_overlong": k.FramesOverlong, "frames_outgoing": k.FramesOutgoing, "prp_mismatched": k.PRPMismatched,
 		"prp_table_full": k.PRPTableFull, "prp_tag_differs": k.PRPTagDiffers, "prp_wrong_lan": k.PRPWrongLAN,
-		"engine_lines_refused": k.EngineLinesRefused}
+		"engine_lines_refused": k.EngineLinesRefused, "prp_unchecked": k.PRPUnchecked}
+}
+
+// UnreliableCounts are status's lines for a heartbeat's PRP counters that
+// make the sensor run's flow counts unreliable (C13 0.5 section 2.2; CH-29):
+// one for each of prp_table_full, prp_tag_differs and prp_unchecked that h
+// carries above 0, and none at 0 or absent. h is the latest heartbeat
+// taken in the sensor run (Stats.Heartbeat, cleared by a new run), and the
+// counters are run totals, so a line holds for the rest of the run.
+func UnreliableCounts(h *netobs.Heartbeat) []string {
+	if h == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range []struct {
+		v    *uint64
+		line string
+	}{
+		{h.Counters.PRPTableFull, "prp_table_full %d: frames passed without a duplicate check because the PRP table was full, so this sensor run's flow counts are unreliable"},
+		{h.Counters.PRPTagDiffers, "prp_tag_differs %d: duplicates discarded whose 802.1Q tag differed from the kept copy's, so this sensor run's flow counts and VLAN sets are unreliable"},
+		{h.Counters.PRPUnchecked, "prp_unchecked %d: frames with a valid PRP trailer passed unjudged by the duplicate discard, so this sensor run's flows may be counted twice; check the interfaces' lan settings and read skew before the time source"},
+	} {
+		if c.v != nil && *c.v > 0 {
+			out = append(out, fmt.Sprintf(c.line, *c.v))
+		}
+	}
+	return out
 }
 
 // rise is v above base, or v itself with no base held: the one rule for
