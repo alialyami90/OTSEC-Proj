@@ -39,16 +39,41 @@ The model, rule by rule (design section 6.2; C13 0.3 CH-52 to CH-55):
    node's plain ACK (no SYN, FIN or RST, no payload) of the device's ISN +
    1; its start is the first SYN's time. The count is, for each segment
    toward the device, its payload octets at or below the highest end seen
-   before it, less a one-octet segment at the highest end - 1. A SYN on a
-   kept entry neither ends nor replaces it; a completed handshake replaces
-   it, with the held SYN's time. After an `idle` cut the next portion
-   starts at the next frame on the key (CH-53, "The record's start is the
-   portion's start"). An `end` that no record joined carries `incomplete`,
-   and no count. The model frees no entry at a timer: neither an entry
-   whose flow carried no payload at MaxConnectTimeoutMS (30 s), a
-   half-open one included, nor any entry after 2 x flow_idle_s with no
-   frame on its key (CH-53, "An ended entry is kept for 2 x flow_idle_s").
-   A case whose frames on a key would reach either timer fails its build.
+   before it, less a one-octet segment at the highest end - 1. A SYN's
+   payload, on a tracked entry, starts at its seq + 1 and is counted as any
+   other (D1's 7641335760 item 2 on #894). A SYN on a kept entry neither
+   ends nor replaces it; a completed handshake replaces it, with the held
+   SYN's time, after a record flagged incomplete whose start is the held
+   SYN's time (D1's 7642098092 item 1), and the replacing entry writes
+   every record incomplete, a state for its whole life (D1's 7642767467
+   item 1). A handshake can carry payload (RFC 9293 section 3.10.7.3; RFC
+   7413), so three kinds of frame end an entry that is not tracked (D4-146
+   item 3.3): one toward the device that carries payload, a SYN or the
+   handshake's third segment included; an IP fragment between its two
+   addresses (over IPv4, of protocol 6 only); and one on its key with a
+   malformed header. A half-open entry is freed with no record, so the
+   handshake that completes next finds no entry. On a kept entry the frame
+   is a late frame: it writes a record flagged incomplete, its start that
+   frame's time, and frees the entry. A SYN toward the device that carries
+   payload makes no entry. The entry's starting point, its highest end at
+   tracking and the wrap rule's reference, is the seq of the node's
+   completing ACK, never a SYN's (D1's 7642098092 item 2). Once the highest
+   end is more than 2^30 octets above it, every later record of the entry
+   is incomplete (D1's 7641853410 item 3). The stage cuts a portion at the
+   first frame, on any flow, at or after the largest frame time read on its
+   key plus flow_idle_s (7641853410 item 2), and the next portion starts at
+   the next frame on the key (CH-53, "The record's start is the portion's
+   start"). An `end` that no record joined carries `incomplete`, and no
+   count. The model frees a kept entry, with no record, at the first frame
+   at or after its largest frame time + 2 x flow_idle_s (CH-53, "An ended
+   entry is kept for 2 x flow_idle_s"; D1's 7643224155 on #897). It frees
+   no other entry at a timer: neither a half-open entry, nor a tracked one
+   whose flow carried no payload, at MaxConnectTimeoutMS (30 s), which
+   holds only while no record has been written for the entry nor for a kept
+   one it replaced (D1's 7641414763 item 1 on #894), nor a half-open or
+   tracked entry after 2 x flow_idle_s with no frame on its key. A case
+   whose frames on such an entry's key would reach either timer fails its
+   build.
 6. CH-54. Per direction the engine holds the bytes not yet acknowledged by
    the peer. A segment wholly at or below the peer's acknowledgement is
    dropped unread; one that overlaps held bytes with different content
@@ -118,26 +143,28 @@ none is built exactly as under rules 1 to 9.
 12. The frame stage's table. It holds at most MaxOverlapFlows (4,096)
     entries, half-open ones included, and refuses a new one at the bound,
     counted in frame_stage.overlap_table_full; it never evicts. Before it
-    refuses, it frees each half-open entry, and each entry whose flow
-    carried no payload, older than MaxConnectTimeoutMS (30 s), with no
-    record (CH-53). Rule 5's build check still fails any frame that meets
+    refuses, it frees each entry due at MaxConnectTimeoutMS (30 s; rule 5),
+    with no record (CH-53). Rule 5's build check still fails any frame that meets
     an entry past a timer.
 13. Frames the engine does not take. A TCP segment whose checksum is bad,
     and one whose data offset passes the frame, are captured, counted in
     the heartbeat, and taken by the frame stage, which reads no payload
     byte: a bad checksum is counted as any segment is; a data offset past
-    the frame marks the entry incomplete (CH-53, a malformed header). The
-    engine drops both before its TCP analyzer (Zeek 9.0.1 at the default
-    ignore_checksums; `desk`), so neither moves a connection, its span,
-    its packet counts or its last time.
+    the frame marks a tracked entry incomplete (CH-53, a malformed header)
+    and ends one that is not tracked (rule 5). The engine drops both
+    before its TCP analyzer (Zeek 9.0.1 at the default ignore_checksums;
+    `desk`), so neither moves a connection, its span, its packet counts or
+    its last time.
 14. IP fragments and header forms. A segment sent as IP fragments is
     captured as its fragments, the last one carrying the segment's time.
     The frame stage does not reassemble: a fragment marks every tracked
-    entry between its two addresses incomplete, and its octets are not
-    counted (CH-53, IP fragments). The engine reassembles, and takes the
-    segment whole at its last fragment. IPv4 options, IPv6 extension
-    headers and TCP options change no payload length: each is read from
-    the headers (CH-53).
+    entry between its two addresses incomplete, ends every one there that
+    is not tracked (rule 5), and its octets are not counted (CH-53, IP
+    fragments). A late record is at the segment's time here, where the
+    frame stage's is at its first fragment's; no `end` starts at either.
+    The engine reassembles, and takes the segment whole at its last
+    fragment. IPv4 options, IPv6 extension headers and TCP options
+    change no payload length: each is read from the headers (CH-53).
 15. PRP counts. Inside a span the case states prp_mismatched, LAN B's
     copies pass the discard as they do while the table is full (design
     section 4), and are counted in prp_mismatched, not prp_table_full.
@@ -707,11 +734,11 @@ class FrameStage:
         self.now = None  # the capture time of the frame in hand, which each record carries
 
     def _admit(self, f):
-        """Rule 12: room for a new entry, after freeing the entries whose flow
-        carried no payload for MaxConnectTimeoutMS; False at the bound."""
+        """Rule 12: room for a new entry, after freeing the entries due at
+        MaxConnectTimeoutMS; False at the bound."""
         if len(self.entries) < self.max_flows:
             return True
-        for k in [k for k, e in self.entries.items() if not e["payload"] and f.ns - e["made"] >= MAX_CONNECT_NS]:
+        for k in [k for k, e in self.entries.items() if self._connect_due(e, f.ns)]:
             del self.entries[k]
         if len(self.entries) < self.max_flows:
             return True
@@ -720,10 +747,38 @@ class FrameStage:
 
     def fragment(self, f):
         """Rule 14: a fragment marks every tracked entry between its two
-        addresses incomplete, and nothing of it is counted."""
-        for k, e in self.entries.items():
-            if e["state"] == "tracked" and {f.src, f.dst} == {k[1][0], k[2][0]}:
+        addresses incomplete, ends each one that is not tracked (rule 5),
+        and nothing of it is counted."""
+        for k, e in list(self.entries.items()):
+            if {f.src, f.dst} != {k[1][0], k[2][0]} or (f.l4 != "tcp" and ":" not in f.src):
+                continue
+            if e["state"] == "tracked":
                 e["incomplete"] = True
+            else:
+                self._end_untracked(k, e, f)
+
+    def _end_untracked(self, key, e, f):
+        """Rule 5: payload toward the device, a fragment or a malformed header
+        on an entry that is not tracked. A half-open entry is freed with no
+        record; a kept one first writes its late record, at this frame's time."""
+        self._within_timers(key, e, f)
+        if e["state"] == "kept":
+            e["start"], e["incomplete"] = f.ns, True
+            self._write(e, key)
+        del self.entries[key]
+
+    def _within_timers(self, key, e, f):
+        """Rule 5's limits: the model frees only a kept entry at a timer
+        (advance), so a frame that would meet another freed entry fails the
+        build, unlabelled."""
+        if f.ns - e["last"] >= 2 * self.idle_ns or self._connect_due(e, f.ns):
+            raise AssertionError(f"rule 5: a frame at {f.ns} on {key} after a timer the model does not apply")
+
+    def _connect_due(self, e, ns):
+        """CH-53's free at MaxConnectTimeoutMS: a half-open entry, whatever it
+        carried, or one whose flow carried no payload; never once a record was
+        written for it or for the kept entry it replaced."""
+        return (e["state"] == "half" or not e["payload"]) and not e["recorded"] and ns - e["made"] >= MAX_CONNECT_NS
 
     def flush(self):
         """Rule 11: at a clean stop, each tracked entry's record (the end of input)."""
@@ -739,9 +794,11 @@ class FrameStage:
         return None, None
 
     def _write(self, e, key):
-        pw = None if e["incomplete"] or e.get("unplaced") else e["pw"]
-        self.records.append((key, e["start"], e["count"], pw, e["incomplete"], self.now))
-        e["count"], e["pw"], e["incomplete"], e["unplaced"] = 0, 0, False, False
+        # D1's 7641853410 item 3 and 7642767467 item 1: each mark is a state, in every later portion
+        inc = e["incomplete"] or e.get("wrapped", False) or e.get("replaced", False)
+        pw = None if inc or e.get("unplaced") else e["pw"]
+        self.records.append((key, e["start"], e["count"], pw, inc, self.now))
+        e["count"], e["pw"], e["incomplete"], e["unplaced"], e["recorded"] = 0, 0, False, False, True
 
     def frame(self, f):
         self.now = f.cap
@@ -754,25 +811,27 @@ class FrameStage:
         e = self.entries.get(key)
         if f.bad_doff:
             if e is not None and e["state"] == "tracked":
-                e["incomplete"], e["last"] = True, f.ns  # rule 13: a malformed header
+                e["incomplete"], e["last"] = True, max(e["last"], f.ns)  # rule 13: a malformed header
+            elif e is not None:
+                self._end_untracked(key, e, f)
             return
         if e is not None:
-            # Rule 5's limits: the model frees no entry at a timer, so a frame
-            # that would meet a freed entry fails the build, unlabelled.
-            if f.ns - e["last"] >= 2 * self.idle_ns or (not e["payload"] and f.ns - e["made"] >= MAX_CONNECT_NS):
-                raise AssertionError(f"rule 5: a frame at {f.ns} on {key} after a timer the model does not apply")
-            e["last"] = f.ns
+            if e["state"] != "tracked" and to_dev and f.payload:
+                self._end_untracked(key, e, f)
+                return
+            self._within_timers(key, e, f)
+            e["last"] = max(e["last"], f.ns)  # the largest frame time read on the key (D1's 7641853410 item 2)
             e["payload"] = e["payload"] or bool(f.payload)
             if e["start"] is None:
                 e["start"] = f.ns  # the portion after an idle cut starts at the key's next frame
         syn = f.flags & SYN and not f.flags & ACK
-        if to_dev and syn:
+        if to_dev and syn and not (f.payload and e is not None):  # with payload: on a tracked entry, counted below
             if e is None:
-                if self._admit(f):
-                    self.entries[key] = {"state": "half", "start": f.ns, "isn": f.seq, "dev_isn": None,
-                                         "made": f.ns, "last": f.ns, "payload": False}
+                if not f.payload and self._admit(f):
+                    self.entries[key] = {"state": "half", "start": f.ns, "dev_isn": None,
+                                         "made": f.ns, "last": f.ns, "payload": False, "recorded": False}
             elif e["state"] == "kept" and e.get("held_syn") is None:
-                e["held_syn"], e["isn_next"] = f.ns, f.seq
+                e["held_syn"] = f.ns
             return
         if e is None:
             return
@@ -782,13 +841,18 @@ class FrameStage:
         plain_ack = f.flags & ACK and not f.flags & (SYN | FIN | RST) and not f.payload
         if e["state"] in ("half", "kept") and to_dev and plain_ack and e.get("dev_isn") is not None \
                 and f.ack == (e["dev_isn"] + 1) & 0xFFFFFFFF:
-            isn = e["isn"] if e["state"] == "half" else e.get("isn_next")
             if e["state"] == "kept" and e.get("held_syn") is None:
                 return
             start = e["start"] if e["state"] == "half" else e["held_syn"]
-            self.entries[key] = {"state": "tracked", "start": start, "hi": isn + 1, "count": 0, "pw": 0,
+            if e["state"] == "kept":  # D1's 7642098092 item 1: a flagged record, at the held SYN's time
+                e["start"], e["incomplete"] = e["held_syn"], True
+                self._write(e, key)
+            # D1's 7642098092 item 2: the starting point is the completing ACK's seq, never a SYN's;
+            # 7642767467 item 1: an entry that replaced a kept one writes every record incomplete.
+            self.entries[key] = {"state": "tracked", "start": start, "hi": f.seq, "count": 0, "pw": 0,
                                  "incomplete": False, "slot": None, "fin": set(), "dev_isn": None,
-                                 "made": start, "last": f.ns, "payload": False}
+                                 "made": start, "last": f.ns, "payload": False, "recorded": e["recorded"],
+                                 "span": 0, "wrapped": False, "replaced": e["state"] == "kept"}
             return
         if e["state"] == "tracked":
             if not to_dev and f.payload:
@@ -801,15 +865,18 @@ class FrameStage:
                 e["await"] = True
             if to_dev and f.payload:
                 hi = e["hi"]
-                d = (hi - f.seq) & 0xFFFFFFFF
+                seq = f.seq + (1 if f.flags & SYN else 0)  # a SYN takes one sequence number
+                d = (hi - seq) & 0xFFFFFFFF
                 d = d - (1 << 32) if d >= 1 << 31 else d  # octets of the segment at or below hi
                 ov = max(0, min(d, len(f.payload)))
                 if len(f.payload) == 1 and d == 1:
                     ov = 0  # the keep-alive exclusion
                 e["count"] += ov
-                end = f.seq + len(f.payload)
+                end = seq + len(f.payload)
                 if ((end - hi) & 0xFFFFFFFF) < 1 << 31:
                     e["hi"] = end & 0xFFFFFFFF
+                    e["span"] += (end - hi) & 0xFFFFFFFF  # the highest end, less the starting point, unwrapped
+                    e["wrapped"] = e["wrapped"] or e["span"] > 1 << 30
                 if e["slot"] == "prompt":  # the client's next line after the prompt: one password line
                     e["pw"], e["slot"] = e["pw"] + 1, "line"
                 if e["slot"] == "line" and (b"\r" in f.payload or b"\n" in f.payload):
@@ -820,10 +887,19 @@ class FrameStage:
                 self._write(e, key)
                 e["state"], e["held_syn"], e["dev_isn"] = "kept", None, None
             return
-        if e["state"] == "kept" and to_dev and f.payload:
-            e["incomplete"] = True
-            self._write(e, key)
-            del self.entries[key]
+
+    def advance(self, f):
+        """Rule 5's timers, before the frame in hand: the idle cut of each
+        tracked entry whose portion is open and whose largest frame time
+        read on its key is flow_idle_s or more before this frame's; then the
+        free, with no record, of each kept entry whose largest frame time is
+        2 x flow_idle_s or more before it (CH-53, "MaxOverlapFlows")."""
+        self.now = f.cap
+        for k in sorted((k for k, e in self.entries.items() if e["state"] == "tracked" and e["start"] is not None
+                         and f.ns >= e["last"] + self.idle_ns), key=lambda k: self.entries[k]["last"]):
+            self.idle_cut(k)
+        for k in [k for k, e in self.entries.items() if e["state"] == "kept" and f.ns >= e["last"] + 2 * self.idle_ns]:
+            del self.entries[k]
 
     def idle_cut(self, key):
         e = self.entries.get(key)
@@ -891,10 +967,9 @@ def derive(frames, case):
                     end_conn(c, f.cap, f.ns, c.end_reason_pending)
                 elif f.ns >= last_on[k] + idle_ns:
                     end_conn(c, f.cap, f.ns, "idle")
-                    stage.now = f.cap
-                    stage.idle_cut(k)
                 elif c.syn and not c.responded and f.ns >= c.frames[0].ns + ATTEMPT_NS:
                     end_conn(c, f.cap, f.ns, "idle")  # rule 16: the engine's attempt timer
+            stage.advance(f)
             stage.frame(f)
             if not f.engine_takes():
                 continue  # rule 13
