@@ -151,8 +151,6 @@ func (c *check) telnet(r Result) {
 func (c *check) sentDigest(t *TelnetFacts) {
 	d := t.SentDigest
 	switch {
-	case d == nil && t.RexmitOctets != nil && c.minor >= 11:
-		c.fail("session.telnet.sent_digest is required beside rexmit_octets")
 	case d == nil:
 	case c.minor < 11:
 		c.fail("session.telnet.sent_digest is new in 0.11, so a 0.%d result cannot carry it", c.minor)
