@@ -1,6 +1,8 @@
 package collector
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net"
 	"reflect"
@@ -135,11 +137,18 @@ func TestRexmitReads(t *testing.T) {
 
 // Through the runner, a Level 0 run whose QUI is answered half-closes: the
 // far end reads our FIN, closes, and the adapter reads its EOF. The count is
-// read from the run's own socket, settled on loopback.
+// read from the run's own socket, settled on loopback, and sent_digest (C2
+// 0.11 §3 rule 1) is beside it: a Level 0 run sends no credential, so it is
+// the SHA-256 of every octet the far end received. With no count, no digest.
 func TestSEL751RunnerSetsSeams(t *testing.T) {
-	f, l := hostedFixture(t)
 	ok := replayTurns(goldenResult(t, "ok"))
 	turns := append(ok[:4:4], ok[len(ok)-1]) // wake, QUI probe, ID; then the closing QUI
+	var received []byte
+	for _, st := range turns {
+		received = append(received, st.expect...)
+	}
+	sum := sha256.Sum256(received)
+	f, l := hostedFixture(t)
 	_, res, _, _ := hostedRun(t, f, l, hostedReq("sel.id", ""), turns, false)
 	tf := res.Session.Telnet
 	if tf == nil || tf.ReadToEOF == nil || !*tf.ReadToEOF {
@@ -150,11 +159,44 @@ func TestSEL751RunnerSetsSeams(t *testing.T) {
 		if tf.RexmitOctets == nil || *tf.RexmitOctets != 0 || tf.RexmitUnknown != "" {
 			t.Errorf("rexmit %v %q: want a count of 0 on loopback", tf.RexmitOctets, tf.RexmitUnknown)
 		}
+		if want := hex.EncodeToString(sum[:]); tf.SentDigest == nil || *tf.SentDigest != want {
+			t.Errorf("sent_digest %v beside the count, want %s", tf.SentDigest, want)
+		}
 	default:
-		if tf.RexmitUnknown != adapter.RexmitUnsupported {
-			t.Errorf("rexmit_unknown %q, want unsupported", tf.RexmitUnknown)
+		if tf.RexmitUnknown != adapter.RexmitUnsupported || tf.SentDigest != nil {
+			t.Errorf("rexmit_unknown %q, sent_digest %v: want unsupported and none", tf.RexmitUnknown, tf.SentDigest)
 		}
 	}
+
+	// C2 0.11 §9 test 9, §3 rule 3 through SEL751Runner.Run: the far end
+	// sends IAC DO ECHO after our FIN, so the refusal's write fails on the
+	// shut socket (C2 0.10 §1.1). The count is still read, and the digest is
+	// absent. The run above, with nothing after the FIN, is the control.
+	t.Run("refusal after the half-close", func(t *testing.T) {
+		f, l := hostedFixture(t)
+		done := farEndOn(l, turns, false, 0xFF, 0xFD, 0x01)
+		reply, o := f.run(t, hostedReq("sel.id", ""))
+		if o == nil {
+			t.Fatalf("no outcome: %+v", reply)
+		}
+		if err := <-done; err != nil {
+			t.Errorf("far end: %v", err)
+		}
+		res, err := adapter.DecodeResult(o.Result)
+		if err != nil {
+			t.Fatalf("result: %v", err)
+		}
+		tf := res.Session.Telnet
+		if tf == nil || tf.ReadToEOF == nil || *tf.ReadToEOF || tf.Refusals == nil || *tf.Refusals != 0 {
+			t.Fatalf("session.telnet %+v: want no EOF and no refusal written", tf)
+		}
+		if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && (tf.RexmitOctets == nil || tf.RexmitUnknown != "") {
+			t.Errorf("rexmit %v %q: want a count on loopback", tf.RexmitOctets, tf.RexmitUnknown)
+		}
+		if tf.SentDigest != nil {
+			t.Errorf("sent_digest %s after a refusal that could not be written", *tf.SentDigest)
+		}
+	})
 }
 
 // connFuncs returns the path of every field, reached from root through

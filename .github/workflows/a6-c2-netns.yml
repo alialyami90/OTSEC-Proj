@@ -15,6 +15,12 @@
 # SO_LINGER 0 on the session's socket, runs here too and must fail test 10's
 # pass condition.
 #
+# C2 0.11's test 10, its CI-Linux capture leg (docs/phase4/D2-c2-0.11-
+# proposal.md §9; brief P4-IED-C211): a sel.id run through the collector's
+# Pipeline, whose relay stays silent for 20 s inside a step of 30 s, puts no
+# to-device segment at snd.nxt - 1 in the silence. Its control, main's
+# dialer with Go's default keep-alive, runs here too and must show one.
+#
 # It runs by hand, on pushes to main, and on pull requests that change C2's
 # code, the Telnet transport, the SEL-751 adapter, the collector, the tests
 # or this file (brief P4-4-CC). Linux only, no secrets, read-only token.
@@ -59,13 +65,14 @@ jobs:
           uname -r
       - name: Build the test binary
         run: go test -c -o "$RUNNER_TEMP/c2telnet.test" ./tests/integration/c2telnet
-      - name: Tests 8 and 10, as root in a network namespace of their own
+      - name: C2 0.10's tests 8 and 10 and C2 0.11's test 10, as root in a network namespace of their own
         working-directory: tests/integration/c2telnet
         run: |
           sudo env OTSEC_C2_NETNS=1 unshare -n "$RUNNER_TEMP/c2telnet.test" \
-            -test.run '^TestC2v10T(8|10)' -test.count=1 -test.v -test.timeout 10m 2>&1 | tee "$RUNNER_TEMP/netns.txt"
+            -test.run '^TestC2v1(0T(8|10)|1T10)' -test.count=1 -test.v -test.timeout 10m 2>&1 | tee "$RUNNER_TEMP/netns.txt"
           for t in TestC2v10T8RexmitWithinCaptureRange TestC2v10T8InFlightClosesGracefully \
-            TestC2v10T10AbortDeliversQUI TestC2v10T10LingerZeroControl; do
+            TestC2v10T10AbortDeliversQUI TestC2v10T10LingerZeroControl \
+            TestC2v11T10NoKeepAliveProbe TestC2v11T10KeepAliveOnControl; do
             if ! grep -q "^--- PASS: $t " "$RUNNER_TEMP/netns.txt"; then
               echo "::error::$t did not pass"
               exit 1

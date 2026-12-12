@@ -28,6 +28,14 @@ type TelnetFacts struct {
 	// form in a later one, which a reader takes as unknown. Every value
 	// fails closed at the node.
 	RexmitUnknown string `json:"rexmit_unknown,omitempty"`
+	// SentDigest (0.11, docs/phase4/D2-c2-0.11-proposal.md §1) is the
+	// SHA-256, as 64 lowercase hexadecimal characters, of the octets the
+	// collector's socket accepted toward the device over the session, in
+	// the order written, with the credential line left out. It is present
+	// only beside RexmitOctets, and absent when any write of the session
+	// returned an error. A pointer, so that "" stays present and fails the
+	// form while null is absent (§5 rule 2).
+	SentDigest *string `json:"sent_digest,omitempty"`
 
 	// emptyToken: the decoded JSON carried "rexmit_unknown": "", which is
 	// present (only null is absent, §2 rule 5) though the string field
@@ -77,7 +85,11 @@ const MaxTelnetCount = 1<<53 - 1
 // rexmitToken is the form of a rexmit_unknown token from any minor.
 var rexmitToken = regexp.MustCompile(`^[a-z-]{1,32}$`)
 
-// telnet checks session.telnet (0.10).
+// sentDigestForm is the form of sent_digest: 64 lowercase hexadecimal
+// characters (0.11).
+var sentDigestForm = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// telnet checks session.telnet (0.10, and sent_digest from 0.11).
 func (c *check) telnet(r Result) {
 	s := r.Session
 	t := s.Telnet
@@ -129,5 +141,22 @@ func (c *check) telnet(r Result) {
 		c.fail("session.telnet.rexmit_unknown %q is not one of the %s tokens", t.RexmitUnknown, Contract)
 	case !rexmitToken.MatchString(t.RexmitUnknown):
 		c.fail("session.telnet.rexmit_unknown %q is not lowercase letters and hyphens, at most 32 octets", t.RexmitUnknown)
+	}
+	c.sentDigest(t)
+}
+
+// sentDigest checks session.telnet.sent_digest (0.11, D2-c2-0.11 §5). Rules
+// 2 and 3 hold for this minor and every later one (rule 5); rule 4 makes
+// the field optional.
+func (c *check) sentDigest(t *TelnetFacts) {
+	d := t.SentDigest
+	switch {
+	case d == nil:
+	case c.minor < 11:
+		c.fail("session.telnet.sent_digest is new in 0.11, so a 0.%d result cannot carry it", c.minor)
+	case !sentDigestForm.MatchString(*d):
+		c.fail("session.telnet.sent_digest %q is not 64 lowercase hexadecimal characters", *d)
+	case t.RexmitOctets == nil:
+		c.fail("session.telnet.sent_digest is present only beside rexmit_octets")
 	}
 }
