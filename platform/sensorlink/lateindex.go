@@ -149,7 +149,8 @@ func (l *Link) lateTie(ctx context.Context, st *netobs.Observation, hr HeldRecor
 		prev := slices.Clone(h.open)
 		evicted := h.addOpen(OpenFlow{Key: k, InvocationID: e.s.InvocationID, Tie: tie, AssetID: e.run.AssetID,
 			Expires:  h.now().Add(time.Duration(st.Coverage.Settings.FlowIdleS)*time.Second + h.grace()),
-			FlowIdle: int64(st.Coverage.Settings.FlowIdleS), Off: h.off(), Live: true})
+			FlowIdle: int64(st.Coverage.Settings.FlowIdleS), Off: h.off(), Live: true,
+			MonoEnd: h.monoEnd(int64(st.Coverage.Settings.FlowIdleS))})
 		if h.last != nil && h.save(ctx, *h.last) != nil {
 			h.open = prev
 			l.commitOne(ctx, hr, nil, "")

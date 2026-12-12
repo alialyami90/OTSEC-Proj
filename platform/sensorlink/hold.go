@@ -41,7 +41,8 @@ import (
 //     its later records tie to the same session until its end. A start on
 //     the key never ties through the table: the sensor saw the old flow
 //     end, so the entry leaves and the start is judged as a new flow. An
-//     entry expires at its latest record + flow_idle_s + g, and a new
+//     entry expires at its latest record + flow_idle_s + g, on the node's
+//     wall clock or its monotonic clock, whichever comes first, and a new
 //     sensor run clears the table (D1 on #576).
 //
 // g is HoldConfig.TieGrace. The hold's state is saved through
@@ -152,6 +153,8 @@ type HeldFlow struct {
 	// Last when its latest did.
 	Arrival time.Time `json:"arrival_utc"`
 	Last    time.Time `json:"last_utc"`
+	// MonoEnd is OpenFlow's, from its latest record: in memory only.
+	MonoEnd time.Duration `json:"-"`
 }
 
 // OpenFlow is a tied flow not yet ended (part (d)).
@@ -172,6 +175,11 @@ type OpenFlow struct {
 	// (section 1.5, the rule on the two clocks).
 	Off  int64 `json:"-"`
 	Live bool  `json:"-"`
+	// MonoEnd is Expires on the node's monotonic clock, which no step of
+	// the wall clock moves: the entry expires at whichever comes first
+	// (AP-35). It is in memory only. 0: none, for an entry or a held flow
+	// restored at a start, until its next record; Expires alone bounds it.
+	MonoEnd time.Duration `json:"-"`
 }
 
 // HoldRecordState is a saved run record's state.
@@ -522,8 +530,15 @@ func (h *hold) addOpen(o OpenFlow) (evicted uint64) {
 	return evicted
 }
 
+// monoEnd is the MonoEnd of a flow whose latest record arrives now; never
+// 0, as g is over 0.
+func (h *hold) monoEnd(flowIdle int64) time.Duration {
+	return h.mono() + time.Duration(flowIdle)*time.Second + h.grace()
+}
+
 // expires is of's expiry, never later than now + its flow_idle_s + g, so
-// a backward clock step can't stretch it.
+// one backward clock step can't stretch it. A series of them can:
+// OpenFlow.MonoEnd bounds that.
 func (h *hold) expires(of OpenFlow, now time.Time) time.Time {
 	if lim := now.Add(time.Duration(of.FlowIdle)*time.Second + h.grace()); of.Expires.After(lim) {
 		return lim
@@ -535,8 +550,12 @@ func (h *hold) expires(of OpenFlow, now time.Time) time.Time {
 // flow start taken at or after the bound (CH-57). The start counts only
 // when both its wall time and its monotonic placement are at or after the
 // bound, so a step of the wall clock either way after it cannot carry it
-// past the bound.
+// past the bound. A start taken at or after MonoEnd expires it too,
+// whatever the wall clock says.
 func (h *hold) expired(of OpenFlow, now time.Time) bool {
+	if of.MonoEnd != 0 && h.lastStart >= of.MonoEnd {
+		return true
+	}
 	end := h.expires(of, now)
 	if now.Before(end) || !h.started {
 		return false
@@ -1080,7 +1099,7 @@ func (h *hold) releaseFlow(f HeldFlow, tie, invocation, assetID string) []Releas
 	if tie != "" && !f.Ended {
 		h.pending = append(h.pending, OpenFlow{Key: f.Key, InvocationID: invocation, Tie: tie, AssetID: assetID,
 			Expires: f.Last.Add(time.Duration(f.FlowIdle)*time.Second + h.grace()), FlowIdle: f.FlowIdle,
-			Off: h.off(), Live: true})
+			Off: h.off(), Live: true, MonoEnd: f.MonoEnd})
 	}
 	return out
 }
@@ -1273,6 +1292,7 @@ func (l *Link) takeHeld(ctx context.Context, st *netobs.Observation, hr HeldReco
 			// counted, and leaves the earlier expiry).
 			h.open = slices.Clone(h.open)
 			h.open[i].Expires = now.Add(time.Duration(of.FlowIdle)*time.Second + h.grace())
+			h.open[i].MonoEnd = h.monoEnd(of.FlowIdle)
 			if h.last != nil {
 				_ = h.save(ctx, *h.last)
 			}
@@ -1337,7 +1357,7 @@ func (l *Link) takeHeld(ctx context.Context, st *netobs.Observation, hr HeldReco
 		fi = len(rec.Flows) - 1
 	}
 	f := &rec.Flows[fi]
-	f.Records, f.Last = append(f.Records, hr), h.now()
+	f.Records, f.Last, f.MonoEnd = append(f.Records, hr), h.now(), h.monoEnd(f.FlowIdle)
 	note(f, st)
 	if rec.State == HoldWaiting && (f.Ended || f.Other) {
 		// A waiting dial ended or carried data: a syn_only end takes the
