@@ -3978,3 +3978,61 @@ The briefs below carry the exclusions listed under "After D4-140".
   - redaction that fails open would forward credentials. The fuzz property and the fail-closed rule bound it;
   - the ring holds raw frames: its size and its site default of zero (O-11) stand.
 - Scratch files: `d4-s3b-*`
+
+## After D4-146: CH-53's correction, the handshake cases, and SL-3's owed text (issued 2026-12-12, D4-147)
+
+### P4-4-CH53-COR (D4; records-auditor first, then D3, D6 and D2; D1 approves): CH-53's handshake payload and `slot-not-placed`
+- Objective and rationale: HR-24 and R6. D4-146 item 4.3: CH-53's sentence "A handshake carries no payload" is false, and a substitution in the handshake reads complete (D3's B1 on #891). The text is approved before #891's B1 is built.
+- Owner, and the reviewers: D4. records-auditor reads first. Then D3, D6 and D2 start together. D1 approves.
+- Required inputs and dependencies:
+  - D4-146 items 3.2, 3.3, 3.5, 4.3 and 5;
+  - on #891: D1's 7322730915 with its corrections 7324395506 and 7324470706; D4's wording 7322443179; D3's 7322100759; D2's 7322260062; D6's 7322716385;
+  - for `slot-not-placed`: D1's 7321228210, D3's 7321038877, D6's 7321212725 and D2's 7320988172;
+  - `docs/phase4/D4-c13-0.3-proposal.md` §4 (CH-53), `docs/phase4/D4-c13-0.5-proposal.md`, and `docs/phase4/D4-c13-netobs.md` §3.2.
+- Files or modules each role may modify: D4, those three documents, and the sentence of `docs/phase4/D4-hr24-design.md` §3.3 that the correction makes untrue, if there is one.
+- Expected interfaces: C13 0.5 and C4 0.7 as approved (D4-146 item 2.2). No field, key, size or identifier changes.
+- Deliverable: one documents-only PR with two corrections:
+  1. **CH-53.** The half-open rule, the SYN with payload, the node's own third segment with data, and the kept entry's late frames (fragmented, malformed, or a SYN carrying payload), as D4-146 item 3.3 rules them. Every other sentence of CH-53 that the rule touches agrees with it: "The half-open entry", "A SYN on a key whose entry is tracked or kept", "A late frame", "A handshake on the key" and the causes table.
+  2. **§3.2's `slot-not-placed`,** widened to what D4-146 item 4.3 lists.
+
+  Each test row names its writer and its control. A correction is marked as one, with its D-number, beside the text it replaces.
+- Acceptance tests: records-auditor's read; the three reviewers' acceptance; D1's approval.
+- Owed: B1's code and its tests, in #891 (brief P4-4-SB-S3b); D6's `tests/contract` rows for `slot-not-placed`, with part (2); SL-3's side, in P4-4-SL3-TXT (D3).
+- Explicit exclusions: code; any new mechanism; any other C13 text; the encapsulation gap (D4-146 item 4.8).
+- Uncertainty or safety risks: a half-open or kept case that the text leaves out is a miss, not noise. The reviewers look for one.
+- Scratch files: `d4-ch53cor-*`
+
+### P4-4-HR24-S2, part 5a (D6; D4, D3 and D2 review): `ovl-40` to `ovl-42`
+- Objective and rationale: HR-24. D4-146 items 3.3 and 4.5: no HR-24 case covers payload in the handshake.
+- Owner, and the reviewers: one D6 instance. D4 reviews and accepts the labels; D3 and D2 review.
+- Required inputs and dependencies: D6's 7322716385 on #891 (§2 and §3); D1's 7322730915, 7324395506 and 7324470706; D4-146 item 3.3; CH-53 as P4-4-CH53-COR corrects it. The rule is already ruled, so the build starts now. The PR merges after the correction is approved.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` (its `hr24*` files) and `tests/fixtures/network/gt-pcap/hr24/`.
+- Expected interfaces: C13 0.3's CH-53 to CH-55 forms, unchanged.
+- Deliverable: one PR off `main`, not stacked on #891, so that #891 reads the cases from `main`:
+  - `ovl-40`, the injection in the handshake, whole; `ovl-41`, the same as IPv4 fragments; `ovl-42`, the same as fragments on a reused key. Each is labelled `unjudged M5:incomplete M6b:incomplete`;
+  - a row for each in `hr24-conditions.tsv`, with a mutant that `bb16e444`'s behaviour fails;
+  - rule 5 of `hr24_model.py` brought to the corrected CH-53, with the pins that follow;
+  - a check that no earlier case's label and no own-run digest changed.
+- Acceptance tests: each case with its mutant shown failing; `a6-gt-pcap` green on the head, with `hr24` and the four `hr24-ownrun` shards; the self-check list.
+- Owed: the same cases through the agent's join, as S4's and stage 3's work; the rest of part 5 (D4-146 item 5.6), in its own PR after this one.
+- Explicit exclusions: `modules/telemetry/sensor/frames/` (D4's); the rest of part 5; any change to another case's label. If one has to change, stop and report it to D1.
+- Uncertainty or safety risks: no SEL relay's handling of data in SYN-RECEIVED is known (`unknown`), and the cases say so.
+- Scratch files: `d6-ovl40-*`
+
+### P4-4-SL3-TXT (D3; records-auditor first, then D4 and D6): SL-3's owed text, and the AP-33 residuals
+- Objective and rationale: R6, AP-33 and HR-24. The text that the rulings of D4-145 and D4-146 left with D3, due before the agent's join code merges (S4).
+- Owner, and the reviewers: D3. records-auditor reads first. Then D4 and D6 start together.
+- Required inputs and dependencies: D4-144 item 4.5; D4-145 items 2.2, 4.3 and 4.10; D4-146 items 3.2, 3.3 and 4.4; D1's 7318765646 on #888, and 7321228210 and 7322730915 on #891, with 7324395506.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: CH-53 and CH-64. SL-3 points to their rules and does not restate them.
+- Deliverable: one documents-only PR:
+  - SL-3 and SL-T25 (c) under issue #888's ruling, with removal in pipe 3's read order, and M before L as a requirement on the frame stage (D4-145 item 4.10);
+  - SL-3's claim that the lack of sockets "holds by construction" withdrawn, pointing to the fix of D4-145 item 4.3;
+  - SL-3's and SL-T25's half-open and kept-entry sentences in line with D4-146 item 3.3;
+  - AP-33's three residuals (D4-146 item 3.2) and the two recorded from #887 (D4-146 item 4.4);
+  - HR-24's row: the residual for each forced `idle` cut (D4-144 item 4.5).
+- Acceptance tests: records-auditor's read; D4's and D6's acceptance.
+- Owed: the fix of D4-145 item 4.3, in S6.
+- Explicit exclusions: code; C13's text; any new mechanism.
+- Uncertainty or safety risks: a residual described as weaker than it is. The text gives the case that the ruling names.
+- Scratch files: `d3-sl3txt-*`
