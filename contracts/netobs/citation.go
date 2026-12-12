@@ -199,7 +199,7 @@ const DegradedFirstSightsDeferred = "first-sights-deferred"
 // to them, as not degraded; any other value, a later minor's unknown one
 // included (CH-35 item 4), reads as degraded.
 func DegradesIP(degraded []string) bool {
-	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred })
+	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred && contains(Degraded, d) }) // CONTROL: D3's N1 mutant
 }
 
 var (
