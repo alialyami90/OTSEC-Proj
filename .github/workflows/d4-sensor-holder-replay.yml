@@ -507,8 +507,10 @@ jobs:
           git checkout -- "$st"
           # S3b: the overlap path's header reader and its frame order, under
           # one condition over both targets' corpora: every site that reads a
-          # header as malformed or as a fragment, and every state and form of
-          # overlap.form, each marked "cover:" (D4-146 item 3.3).
+          # header as malformed or as a fragment, every state and form of
+          # overlap.form, and the events (a completion, a replacement, the
+          # wrap mark, each free), each marked "cover:" (D4-146 item 3.3;
+          # D3's N2 on #891).
           campaign $f FuzzOverlap
           campaign $f FuzzOverlapOps
           go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"

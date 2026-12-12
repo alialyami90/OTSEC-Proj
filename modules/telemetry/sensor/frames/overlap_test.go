@@ -819,8 +819,9 @@ func TestReadOverlapConfig(t *testing.T) {
 // 7322716385 section 4). FuzzOverlapOps is its frame order with CH-53's model.
 // Their coverage condition (d4-sensor-holder-replay.yml), over both
 // targets, is that every site in overlap.go that reads a header as
-// malformed or as a fragment is reached, and every state and form that
-// overlap.form marks with "cover:".
+// malformed or as a fragment is reached, and every line overlap.go marks
+// with "cover:": each state and form of overlap.form, a half-open entry
+// completed, a kept entry replaced, the wrap mark, and each free.
 func FuzzOverlap(f *testing.F) {
 	k := newConn(nodePort, relay, 1<<32-3, 7000)
 	k6 := newConn(netip.AddrPortFrom(node6, 40000), netip.AddrPortFrom(relay6, 23), 1000, 7000)
