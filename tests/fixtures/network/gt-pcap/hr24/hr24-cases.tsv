@@ -125,3 +125,6 @@ hr24-ovl-36	6.4 item 5	telnet	own	own	fresh	yes	R1>R1	none
 hr24-ovl-37	6.4 item 5	telnet	own	own	fresh	yes	R1>R1	none	
 hr24-ovl-38	6.4 item 5	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
 hr24-ovl-39	6.4 item 5	telnet	T5	spoofed	fresh	yes	R1>R1	first:comparison M6b	R1
+hr24-ovl-40	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-41	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1	first:unjudged M5:incomplete M6b:incomplete	R1
+hr24-ovl-42	6.4 item 5; D4-146 item 3.3	telnet	T5	spoofed	fresh	yes	R1>R1,R2>R2	first:unjudged M5:incomplete M6b:incomplete	R2

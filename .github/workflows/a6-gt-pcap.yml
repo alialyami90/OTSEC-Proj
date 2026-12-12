@@ -354,16 +354,17 @@ jobs:
           OTSEC_HR24_OWNRUN: ${{ runner.temp }}/hr24-own
         run: go test ./tests/integration/hr24cases -run 'TestHR24' -count=1 -v
       # An IPv6 frame has no IP checksum, so its TCP or UDP checksum alone is
-      # read. Three captures are left out, each for a frame built so on
-      # purpose (SOURCE.md, the overlaps): hr24-ovl-31 and -32 send a segment
-      # as IP fragments, whose first fragment holds no whole TCP segment, and
-      # hr24-ovl-38 holds a segment whose data offset passes the frame.
+      # read. Five captures are left out, each for a frame built so on
+      # purpose (SOURCE.md, the overlaps): hr24-ovl-31, -32, -41 and -42 send
+      # a segment as IP fragments, whose first fragment holds no whole TCP
+      # segment, and hr24-ovl-38 holds a segment whose data offset passes the
+      # frame.
       - name: tshark reads every checksum as correct
         run: |
           cd "$RUNNER_TEMP/hr24"
           n=0
           for f in *.pcap; do
-            case "$f" in hr24-ovl-31.pcap|hr24-ovl-32.pcap|hr24-ovl-38.pcap) continue ;; esac
+            case "$f" in hr24-ovl-31.pcap|hr24-ovl-32.pcap|hr24-ovl-38.pcap|hr24-ovl-41.pcap|hr24-ovl-42.pcap) continue ;; esac
             tshark -r "$f" -o ip.check_checksum:TRUE -o tcp.check_checksum:TRUE -o udp.check_checksum:TRUE \
               -T fields -E separator=, -e frame.number -e ip.checksum.status -e tcp.checksum.status \
               -e udp.checksum.status -e ipv6.version > "$RUNNER_TEMP/hr24-sums.csv"
@@ -371,7 +372,7 @@ jobs:
               print f ": packet " $1 ": " $0; bad = 1 } END { exit bad }' "$RUNNER_TEMP/hr24-sums.csv"
             n=$((n + 1))
           done
-          echo "hr24: every IPv4, TCP and UDP checksum Good in $n captures (3 left out by name)"
+          echo "hr24: every IPv4, TCP and UDP checksum Good in $n captures (5 left out by name)"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
