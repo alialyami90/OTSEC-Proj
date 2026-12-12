@@ -399,7 +399,7 @@ func parse4(b []byte) seg {
 		}
 		return s
 	}
-	return tcp(s, b[ihl:total])
+	return tcp(s, b[ihl:])
 }
 
 func parse6(b []byte) seg {

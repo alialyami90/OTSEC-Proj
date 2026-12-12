@@ -322,6 +322,9 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
 	}
+	if string(f) == string(clockFrame) {
+		return nil
+	}
 	// A layer-2 first sight, from what pipe 1 carried after the discard,
 	// whether or not the engine's pipe takes the frame (CH-70 section 3.1).
 	if err := s.firstSight(in.cfg.Slot, r.TimeNS, f, wl); err != nil {
