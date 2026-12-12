@@ -439,7 +439,7 @@ func observationOf(st c5.Stored) (*netobs.Observation, error) {
 func detectorDocument(schema, half string) bool {
 	self, _ := version.Parse(netobs.CheckpointIdentifier)
 	got, err := version.Parse(schema)
-	return err == nil && self.Accepts(got) && half == netobs.HalfDetector
+	return err == nil && self.Accepts(got) && half == netobs.HalfDetector && schema == netobs.CheckpointIdentifier // CONTROL: exact match
 }
 
 // detectorCheckpoints are the seqs of the netcheckpoint.detector records
