@@ -16,8 +16,9 @@ import (
 )
 
 // The overlap table's sensor bounds (CH-53): its entries, half-open, tracked
-// and kept together; and how long an entry whose flow has carried no
-// payload is kept, a half-open one included.
+// and kept together; and how long after its first SYN a half-open entry, or
+// a tracked one whose flow has carried no payload, is kept while no record
+// has been written for it ("The MaxConnectTimeoutMS free").
 const (
 	MaxOverlapFlows     = 4096
 	MaxConnectTimeoutUS = 30_000_000
@@ -136,18 +137,25 @@ const (
 // oentry is one entry of the overlap table. Times are Unix microseconds,
 // as written into the engine's pipe.
 type oentry struct {
-	state   ostate
-	made    int64 // the first SYN's time: MaxConnectTimeoutUS runs from it
-	last    int64 // the time of the last frame read on the key, either way
-	payload bool  // the flow has carried payload either way
+	state    ostate
+	made     int64 // the first SYN's time: MaxConnectTimeoutUS runs from it
+	frameT   int64 // the entry's frame time: the largest frame time read on its key, either way
+	payload  bool  // the flow has carried payload either way
+	recorded bool  // a record has been written for the entry, or for a kept entry it replaced
 
 	// The handshake, on a half-open entry and on a kept one. synT is the
 	// first SYN's time, which a retransmitted SYN does not replace.
 	synT     int64
-	synISN   uint32
 	heldSyn  bool // a kept entry holds a SYN
 	devISN   uint32
 	devISNOK bool
+
+	// A tracked entry. Its marks are states, for its whole life: marked, it
+	// replaced a kept entry; wrapped, its highest end passed ref + 2^30.
+	// Either makes every record it writes incomplete.
+	marked  bool
+	wrapped bool
+	ref     int64 // the wrap rule's reference: the completing ACK's sequence number
 
 	// A tracked entry's portion.
 	open       bool  // a portion is open: false after an idle cut until the key's next frame
@@ -206,17 +214,22 @@ func (o *overlap) idleDue(last, t int64) bool {
 	return usTime(last)+float64(o.idleS) <= usTime(t)
 }
 
+// connectFree says whether the MaxConnectTimeoutMS free applies to the
+// entry: a half-open entry, or a tracked one whose flow has carried no
+// payload either way, while no record has been written for it (CH-53, "The
+// MaxConnectTimeoutMS free").
+func connectFree(e *oentry) bool {
+	return (e.state == half || (e.state == tracked && !e.payload)) && !e.recorded
+}
+
 // due lowers next to the entry's earliest timer.
 func (o *overlap) due(e *oentry) {
-	d := int64(1<<63 - 1)
+	d := e.frameT + 2*o.idleUS
 	if e.state == tracked && e.open {
-		d = e.last + o.idleUS - 1 // a lower bound: the cut itself is idleDue's
+		d = e.frameT + o.idleUS - 1 // a lower bound: the cut itself is idleDue's
 	}
-	if !e.payload || e.state == half {
+	if connectFree(e) {
 		d = min(d, e.made+MaxConnectTimeoutUS)
-	}
-	if e.state != half {
-		d = min(d, e.last+2*o.idleUS)
 	}
 	o.next = min(o.next, d)
 }
@@ -224,20 +237,22 @@ func (o *overlap) due(e *oentry) {
 // advance takes the timers due at t, the time of the frame about to be
 // written to the engine, before it is written (CH-53, "The order of a
 // record and its end"): first the idle cuts, each writing its portion's
-// record and keeping its entry, in the order of their last times; then the
-// frees, which write nothing.
+// record and keeping its entry, in the order of their frame times; then the
+// frees, which write nothing: after 2 x flow_idle_s with no frame on the
+// key, whatever the entry's state, and at MaxConnectTimeoutUS where
+// connectFree says so.
 func (o *overlap) advance(t int64) error {
 	if t < o.next {
 		return nil
 	}
 	var cuts []okey
 	for k, e := range o.table {
-		if e.state == tracked && e.open && o.idleDue(e.last, t) {
+		if e.state == tracked && e.open && o.idleDue(e.frameT, t) {
 			cuts = append(cuts, k)
 		}
 	}
 	slices.SortFunc(cuts, func(a, b okey) int {
-		return cmp.Or(cmp.Compare(o.table[a].last, o.table[b].last), keyCmp(a, b))
+		return cmp.Or(cmp.Compare(o.table[a].frameT, o.table[b].frameT), keyCmp(a, b))
 	})
 	for _, k := range cuts {
 		e := o.table[k]
@@ -248,7 +263,7 @@ func (o *overlap) advance(t int64) error {
 	}
 	o.next = 1<<63 - 1
 	for k, e := range o.table {
-		if ((!e.payload || e.state == half) && t-e.made >= MaxConnectTimeoutUS) || (e.state != half && t-e.last >= 2*o.idleUS) {
+		if (connectFree(e) && t-e.made >= MaxConnectTimeoutUS) || t-e.frameT >= 2*o.idleUS {
 			delete(o.table, k)
 			continue
 		}
@@ -257,10 +272,11 @@ func (o *overlap) advance(t int64) error {
 	return nil
 }
 
-// write writes the portion's record and clears its counts.
+// write writes the portion's record and clears its counts. The record is
+// incomplete when the portion is, or when the entry carries a mark.
 func (o *overlap) write(k okey, e *oentry, start int64) error {
-	err := o.emit(overlapRecord{key: k, start: start, count: e.count, incomplete: e.incomplete})
-	e.count, e.incomplete = 0, false
+	err := o.emit(overlapRecord{key: k, start: start, count: e.count, incomplete: e.incomplete || e.marked || e.wrapped})
+	e.count, e.incomplete, e.recorded = 0, false, true
 	return err
 }
 
@@ -454,15 +470,75 @@ func (o *overlap) key(s *seg) (k okey, toDev, ok bool) {
 	return okey{}, false, false
 }
 
-// markBetween marks every tracked entry between two addresses, in either
-// direction (a fragment or a malformed header whose ports cannot be read).
-func (o *overlap) markBetween(a, b netip.Addr) {
+// The forms of a frame that frees a half-open entry, and that is a late
+// frame on a kept one (CH-53, "Payload on a half-open entry", the one list
+// of them), in either direction where the form says so.
+const (
+	formPayload    = iota + 1 // payload toward the device, not on a SYN
+	formSYNPayload            // a SYN toward the device that carries payload
+	formKey                   // a fragment or a malformed header on the key
+	formBetween               // a fragment or a malformed header between the two addresses, its ports unread
+)
+
+// form takes one of the forms on an entry. A tracked entry's portion is
+// marked; a half-open entry is freed with no record; on a kept entry it is
+// a late frame, which writes a record flagged incomplete at the frame's
+// time, before the frame is forwarded, and then frees the entry (CH-53, "A
+// late frame"). Each state and form is a line of its own, for FuzzOverlap's
+// coverage condition (d4-sensor-holder-replay.yml).
+func (o *overlap) form(k okey, e *oentry, t int64, f int) error {
+	switch {
+	case e.state == tracked:
+		e.incomplete = true
+	case e.state == half && f == formPayload:
+		delete(o.table, k) // cover: half-open, payload toward the device
+	case e.state == half && f == formSYNPayload:
+		delete(o.table, k) // cover: half-open, a SYN with payload
+	case e.state == half && f == formKey:
+		delete(o.table, k) // cover: half-open, a fragment or malformed header on the key
+	case e.state == half && f == formBetween:
+		delete(o.table, k) // cover: half-open, a fragment or malformed header between the addresses
+	case f == formPayload:
+		return o.late(k, e, t) // cover: kept, payload toward the device
+	case f == formSYNPayload:
+		return o.late(k, e, t) // cover: kept, a SYN with payload
+	case f == formKey:
+		return o.late(k, e, t) // cover: kept, a fragment or malformed header on the key
+	case f == formBetween:
+		return o.late(k, e, t) // cover: kept, a fragment or malformed header between the addresses
+	}
+	return nil
+}
+
+// late writes a kept entry's late record, flagged incomplete with the late
+// frame's time as its start, and frees the entry.
+func (o *overlap) late(k okey, e *oentry, t int64) error {
+	e.count, e.incomplete = 0, true
+	if err := o.write(k, e, t); err != nil {
+		return err
+	}
+	delete(o.table, k)
+	return nil
+}
+
+// between takes a fragment or a malformed header whose ports cannot be read
+// on every entry between its two addresses, in either direction, in key
+// order.
+func (o *overlap) between(a, b netip.Addr, t int64) error {
 	a, b = a.Unmap(), b.Unmap()
-	for k, e := range o.table {
-		if e.state == tracked && ((k.node == a && k.ep == b) || (k.node == b && k.ep == a)) {
-			e.incomplete = true
+	var ks []okey
+	for k := range o.table {
+		if (k.node == a && k.ep == b) || (k.node == b && k.ep == a) {
+			ks = append(ks, k)
 		}
 	}
+	slices.SortFunc(ks, keyCmp)
+	for _, k := range ks {
+		if err := o.form(k, o.table[k], t, formBetween); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // frame takes one frame at t, after advance(t) and before the frame is
@@ -478,11 +554,9 @@ func (o *overlap) frame(f []byte, t int64) error {
 	case segFrag, segMalformed:
 		if s.ports {
 			if k, _, ok := o.key(&s); ok {
-				if e := o.table[k]; e != nil && e.state == tracked {
-					e.incomplete = true
-					if s.kind == segMalformed {
-						o.touch(e, t, false)
-					}
+				if e := o.table[k]; e != nil {
+					o.touch(e, t, false)
+					return o.form(k, e, t, formKey)
 				}
 				return nil
 			}
@@ -491,7 +565,7 @@ func (o *overlap) frame(f []byte, t int64) error {
 			}
 		}
 		if s.addrs {
-			o.markBetween(s.src, s.dst)
+			return o.between(s.src, s.dst, t)
 		}
 		return nil
 	}
@@ -500,89 +574,110 @@ func (o *overlap) frame(f []byte, t int64) error {
 		return nil
 	}
 	e := o.table[k]
-	if e != nil {
-		o.touch(e, t, s.plen > 0)
-	}
 	syn, ack := s.flags&tcpSYN != 0, s.flags&tcpACK != 0
-	switch {
-	case syn && !ack && toDev:
-		switch {
-		case e == nil:
-			if len(o.table) >= o.max {
-				o.TableFull++ // refused, never evicting (CH-53)
-				return nil
-			}
-			e = &oentry{state: half, made: t, last: t, synT: t, synISN: s.seq}
-			o.table[k] = e
-			o.due(e)
-		case e.state == kept && !e.heldSyn:
-			e.heldSyn, e.synT, e.synISN, e.devISNOK = true, t, s.seq, false
+	if e == nil {
+		// Only the node's SYN without payload makes an entry (CH-53, "A SYN
+		// toward the device that carries payload makes no entry").
+		if !syn || ack || !toDev || s.plen > 0 {
+			return nil
 		}
-		return nil // a SYN neither ends, frees nor replaces an entry
-	case e == nil:
-		return nil
-	case syn && ack && !toDev:
-		if e.state != tracked {
-			e.devISN, e.devISNOK = s.seq, true
+		if len(o.table) >= o.max {
+			o.TableFull++ // refused, never evicting (CH-53)
+			return nil
 		}
-		return nil
-	}
-	plainACK := ack && s.flags&(tcpSYN|tcpFIN|tcpRST) == 0 && s.plen == 0
-	if toDev && plainACK && e.devISNOK && s.ack == e.devISN+1 && (e.state == half || (e.state == kept && e.heldSyn)) {
-		// The handshake is complete: a new tracked entry, whose first
-		// portion starts at the first SYN's time (a kept entry's held one).
-		*e = oentry{state: tracked, made: e.synT, last: t, open: true, start: e.synT, hi: int64(e.synISN) + 1}
+		e = &oentry{state: half, made: t, frameT: t, synT: t}
+		o.table[k] = e
 		o.due(e)
 		return nil
 	}
-	switch e.state {
-	case tracked:
-		if toDev && s.plen > 0 {
-			seq := s.seq
-			if syn {
-				seq++
-			}
-			st := e.hi + int64(int32(seq-uint32(e.hi)))
-			below := e.hi - st // the octets of the segment below the highest end
-			ov := min(max(below, 0), int64(s.plen))
-			if s.plen == 1 && below == 1 {
-				ov = 0 // a keep-alive at the highest end - 1
-			}
-			e.count = min(e.count+uint64(ov), pipe3.MaxCount)
-			e.hi = max(e.hi, st+int64(s.plen))
+	o.touch(e, t, s.plen > 0)
+	if e.state == tracked {
+		return o.tracked(k, e, &s, toDev, syn)
+	}
+	if toDev && s.plen > 0 {
+		if syn {
+			return o.form(k, e, t, formSYNPayload)
 		}
-		if s.flags&tcpFIN != 0 && toDev {
-			e.fin |= 1
-		} else if s.flags&tcpFIN != 0 {
-			e.fin |= 2
+		return o.form(k, e, t, formPayload)
+	}
+	switch {
+	case syn && !ack && toDev:
+		// A SYN neither ends, frees nor replaces an entry; a kept entry
+		// holds the first one's time.
+		if e.state == kept && !e.heldSyn {
+			e.heldSyn, e.synT, e.devISNOK = true, t, false
 		}
-		if s.flags&tcpRST != 0 || e.fin == 3 {
-			if err := o.write(k, e, e.start); err != nil {
-				return err
-			}
-			e.state, e.open, e.fin, e.heldSyn, e.devISNOK = kept, false, 0, false, false
-		}
-	case kept:
-		if toDev && s.plen > 0 {
-			// A late frame: one flagged record, its start this frame's
-			// time, then the entry is freed (CH-53, "A late frame").
-			e.count, e.incomplete = 0, true
-			if err := o.write(k, e, t); err != nil {
-				return err
-			}
-			delete(o.table, k)
-		}
+	case syn && ack && !toDev:
+		e.devISN, e.devISNOK = s.seq, true
+	case toDev && ack && s.flags&(tcpFIN|tcpRST) == 0 && e.devISNOK && s.ack == e.devISN+1 && (e.state == half || e.heldSyn):
+		return o.complete(k, e, s.seq)
 	}
 	return nil
 }
 
-// touch records a frame on the entry's key at t. After an idle cut, the
-// key's next frame opens the next portion, at its own time.
+// complete takes the ACK that completes the handshake on a half-open entry,
+// or on a kept one that holds a SYN, which it replaces (CH-53, "A handshake
+// on the key"). On a replacement it first writes the flag: a record flagged
+// incomplete whose start is the held SYN's time. The new entry's first
+// portion starts at the first SYN's time (the held one's), and its highest
+// end and the wrap rule's reference are seq, the ACK's sequence number
+// ("The entry's starting point"). A replacing entry is marked.
+func (o *overlap) complete(k okey, e *oentry, seq uint32) error {
+	replaced := e.state == kept
+	if replaced {
+		if err := o.emit(overlapRecord{key: k, start: e.synT, incomplete: true}); err != nil {
+			return err
+		}
+	}
+	*e = oentry{state: tracked, made: e.synT, frameT: e.frameT, payload: e.payload, recorded: replaced, marked: replaced,
+		open: true, start: e.synT, ref: int64(seq), hi: int64(seq)}
+	o.due(e)
+	return nil
+}
+
+// tracked takes a whole segment on a tracked entry: the count toward the
+// device, a SYN's payload from seq + 1, and the close at fin both ways or
+// rst, which writes the portion's record and keeps the entry.
+func (o *overlap) tracked(k okey, e *oentry, s *seg, toDev, syn bool) error {
+	if toDev && s.plen > 0 {
+		seq := s.seq
+		if syn {
+			seq++
+		}
+		st := e.hi + int64(int32(seq-uint32(e.hi)))
+		below := e.hi - st // the octets of the segment below the highest end
+		ov := min(max(below, 0), int64(s.plen))
+		if s.plen == 1 && below == 1 {
+			ov = 0 // a keep-alive at the highest end - 1
+		}
+		e.count = min(e.count+uint64(ov), pipe3.MaxCount)
+		e.hi = max(e.hi, st+int64(s.plen))
+		if e.hi-e.ref > 1<<30 {
+			e.wrapped = true // the wrap rule's mark
+		}
+	}
+	if s.flags&tcpFIN != 0 && toDev {
+		e.fin |= 1
+	} else if s.flags&tcpFIN != 0 {
+		e.fin |= 2
+	}
+	if s.flags&tcpRST != 0 || e.fin == 3 {
+		if err := o.write(k, e, e.start); err != nil {
+			return err
+		}
+		e.state, e.open, e.fin, e.heldSyn, e.devISNOK = kept, false, 0, false, false
+	}
+	return nil
+}
+
+// touch records a frame on the entry's key at t: the entry's frame time is
+// the largest read on the key. After an idle cut, the key's next frame
+// opens the next portion, at its own time.
 func (o *overlap) touch(e *oentry, t int64, payload bool) {
 	if e.state == tracked && !e.open {
 		e.open, e.start = true, t
 	}
-	e.last = t
+	e.frameT = max(e.frameT, t)
 	e.payload = e.payload || payload
 	o.due(e)
 }
