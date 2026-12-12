@@ -183,7 +183,7 @@ func TestOverlapWriteOrder(t *testing.T) {
 			if j < 0 || j < i {
 				t.Errorf("%s: the closing frame at %d, its record at %d: the record must come first", name, j, i)
 			}
-			if lf := its[i-2].rec.W[pipe3.SLastFrameNS]; int64(lf/1e3) != its[j].us {
+			if lf := its[i-3].rec.W[pipe3.SLastFrameNS]; int64(lf/1e3) != its[j].us {
 				t.Errorf("%s: the counters before the record say the last frame was at %d us, want %d", name, lf/1e3, its[j].us)
 			}
 		}
@@ -568,7 +568,7 @@ func TestOverlapFlood(t *testing.T) {
 	o.send(us+2000, k.finS())
 	o.s.Finish()
 	its := o.log.items(t)
-	st := its[len(its)-2].rec
+	st := its[len(its)-3].rec
 	if len(overlaps(its)) != 0 || st.W[pipe3.SOverlapTableFull] != 11 {
 		t.Errorf("records %v, overlap_table_full %d; want none, 11 (10 SYNs and the own run's)", overlaps(its), st.W[pipe3.SOverlapTableFull])
 	}
@@ -617,7 +617,7 @@ func TestOverlapBurst(t *testing.T) {
 	if len(o.s.ovl.table) > MaxOverlapFlows {
 		t.Errorf("the table holds %d", len(o.s.ovl.table))
 	}
-	st := its[len(its)-2].rec
+	st := its[len(its)-3].rec
 	last := rs[len(rs)-1]
 	if len(rs) != MaxOverlapFlows+1 || st.W[pipe3.SOverlapTableFull] != 1 || !last.incomplete || last.node.Port() != 1024+7 {
 		t.Errorf("%d records (want %d), overlap_table_full %d (want 1), last %v (want flagged, port %d)",

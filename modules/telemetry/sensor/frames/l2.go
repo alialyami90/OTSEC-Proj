@@ -79,21 +79,21 @@ func l2Key(f []byte) (et uint16, tags int, vids [maxTags]uint16, ok bool) {
 	off := 12
 	for {
 		if len(f) < off+2 {
-			return 0, 0, vids, false
+			return 0, 0, vids, false // cover: no room for the type
 		}
 		et = binary.BigEndian.Uint16(f[off:])
 		if (et != 0x8100 && et != 0x88a8) || tags == maxTags {
 			break
 		}
 		if len(f) < off+4 {
-			return 0, 0, vids, false
+			return 0, 0, vids, false // cover: no room for the tag
 		}
 		vids[tags] = binary.BigEndian.Uint16(f[off+2:]) & 0x0fff
 		tags++
 		off += 4
 	}
 	if et <= 0x05dc {
-		et = 0
+		et = 0 // cover: a length, keyed 0x0000
 	}
 	return et, tags, vids, true
 }
@@ -152,7 +152,7 @@ func (s *Stage) firstSight(slot uint8, ns uint64, f []byte, wl uint64) error {
 	for i := range 4 {
 		r.W[pipe3.LHash+i] = binary.BigEndian.Uint64(h[8*i:])
 	}
-	return s.send(&r)
+	return s.send(&r) // cover: a first sight written
 }
 
 // mac is a MAC address in a word's low 48 bits.

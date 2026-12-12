@@ -100,13 +100,13 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 		return
 	}
 	if s.flags&tcpURG != 0 {
-		c.incomplete = true // CH-73 section 3.4 item 2
+		c.incomplete = true // cover: CH-73 section 3.4 item 2, URG
 	}
 	seq := s.seq
 	if syn {
 		seq++
 		if s.plen > 0 {
-			c.incomplete = true // item 3: payload on a SYN on a tracked entry
+			c.incomplete = true // cover: item 3, payload on a SYN on a tracked entry
 		}
 	}
 	st := hi + int64(int32(seq-uint32(hi)))
@@ -126,7 +126,7 @@ func (c *content) ackOf(a int64) {
 		end++
 	}
 	if a > end {
-		c.incomplete = true
+		c.incomplete = true // cover: item 7, the ACK-ahead rule
 	}
 }
 
@@ -140,13 +140,13 @@ func (c *content) data(st int64, pay []byte) {
 		c.top = max(c.top, p+1)
 		switch {
 		case p < c.base || p < c.ce-ContentWindowBytes:
-			c.incomplete = true // item 6: a copy that cannot be compared
+			c.incomplete = true // cover: item 6, a copy that cannot be compared
 		case p < c.ce || c.held(p):
 			if c.ring[p%ringLen] != b {
-				c.conflicts = min(c.conflicts+1, maxConflicts) // the held copy kept, the arriving one never hashed
+				c.conflicts = min(c.conflicts+1, maxConflicts) // cover: a conflict; the held copy kept, the arriving one never hashed
 			}
 		case p >= c.hashed+ContentHoldBytes:
-			c.incomplete = true // item 5: the hold overflows
+			c.incomplete = true // cover: item 5, the hold overflows
 		default:
 			c.ring[p%ringLen] = b
 			c.have[p%ringLen/8] |= 1 << (p % 8)
@@ -196,30 +196,30 @@ func (c *content) hash() {
 			}
 			n := c.command(p)
 			if n == 0 {
-				return // the command is not whole yet: held
+				return // cover: the command is not whole yet, held
 			}
 			if n < 0 {
-				c.incomplete = true // IAC IAC: a data octet 0xFF in the line, (iii)
+				c.incomplete = true // cover: IAC IAC, a data octet 0xFF in the line, (iii)
 				continue
 			}
 			c.write(p, p+int64(n))
-			c.hashed = p + int64(n)
+			c.hashed = p + int64(n) // cover: (ii), a Telnet command before the line, hashed
 		case slotLine:
 			for ; c.scan < c.ce; c.scan++ {
 				b := c.ring[c.scan%ringLen]
 				if b == '\r' && c.scan > c.lineAt {
 					if c.scan+1 >= c.ce {
-						return // the line end not whole yet
+						return // cover: the line end not whole yet
 					}
 					if c.ring[(c.scan+1)%ringLen] != '\n' {
-						c.incomplete = true // (iii): CR not followed by LF
+						c.incomplete = true // cover: (iii), CR not followed by LF
 						break
 					}
-					c.hashed, c.slot = c.scan+2, slotNone // (i): the slot, through CR LF, left out
+					c.hashed, c.slot = c.scan+2, slotNone // cover: (i), the slot, through CR LF, left out
 					break
 				}
 				if b < 0x20 || b > 0x7E {
-					c.incomplete = true // (iii): an octet that is not printable ASCII
+					c.incomplete = true // cover: (iii), an octet that is not printable ASCII
 					break
 				}
 			}
@@ -277,12 +277,13 @@ func (c *content) write(from, to int64) {
 // fromDevice reads the device's data in sequence order for the password
 // prompt (CH-74). A gap in it means a prompt may be missed, so the slot
 // cannot be placed: the content is incomplete (0.1 section 3.2, "after a
-// lost segment"; CH-73 section 3.4 item 8).
+// lost segment"; CH-73 section 3.4 item 8), and the node reads it as
+// unjudged M7:incomplete (D4-150 item 3.13, ruling 4).
 func (c *content) fromDevice(seq uint32, pay []byte) {
 	d := int64(int32(seq - c.devNext))
 	switch {
 	case d > 0:
-		c.incomplete = true
+		c.incomplete = true // cover: a gap in the device's stream (D4-150 item 3.13, ruling 4)
 		return
 	case d+int64(len(pay)) <= 0:
 		return // a copy already read
@@ -346,7 +347,7 @@ func (c *content) devData(b byte) {
 		spaces := uint64(len(c.tail) - len(t))
 		if (len(before) == 0 && c.devN-spaces == uint64(len(passwordPrompt))) ||
 			(len(before) > 0 && bytes.IndexByte([]byte("\r\n\x02\x03"), before[len(before)-1]) >= 0) {
-			c.armed, c.armAt = true, c.top
+			c.armed, c.armAt = true, c.top // cover: the prompt arms the slot
 			return
 		}
 	}
