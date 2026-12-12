@@ -215,6 +215,7 @@ func (c *content) hash() {
 						c.incomplete = true // cover: (iii), CR not followed by LF
 						break
 					}
+					c.write(c.lineAt, c.scan+2)
 					c.hashed, c.slot = c.scan+2, slotNone // cover: (i), the slot, through CR LF, left out
 					break
 				}
