@@ -4069,3 +4069,21 @@ The briefs below carry the exclusions listed under "After D4-140".
   - C4's identifier is stamped on every event, so every forwarded event's `ev` changes at once, and receivers are upgraded first.
   - A node rolled back below this merge refuses its own stored 0.7 records on the network path (C13 0.5 §1.4).
 - Scratch files: `d4-c1305code-*`, `d5-c1305code-*`, `d6-c1305code-*`
+
+### P4-4-HOLD-MONO (D5; D3, D6 and D4 review): the open-flow entry's expiry on monotonic time
+- Objective and rationale: AP-35 and R6. D5's check on #895 (comment 7641479025, `desk`, with in-process tests on `ce3cd2f6`): a series of backward steps of the node's clock keeps an open-flow entry past its expiry. After the steps are undone, a later record on the key that is not a `start` can tie to the old session and skip the base rules. It needs the old flow's `end` and the new flow's `start` both lost.
+- Owner, and the reviewers: D5. D3, D6 and D4 review together on one head.
+- Required inputs and dependencies: D5's 7641479025; `platform/sensorlink/hold.go` (`expires`, `expired`, `expireOpen`, `storedRefusal`); C13's hold rules as the node's design states them (`docs/phase4/D5-sensor-node.md`).
+- Files or modules each role may modify: D5, `platform/sensorlink/` and the sentence of `docs/phase4/D5-sensor-node.md` that the fix makes untrue, if there is one.
+- Expected interfaces: none changes. No contract, stored form or checkpoint changes.
+- Deliverable: one PR off `main`, branch `agent/platform-hold-mono`: `OpenFlow` gains an in-memory monotonic time, and the entry expires on it as well as on the present rule, whichever comes first.
+- Acceptance tests:
+  - the concealing sequence of 7641479025: the late record does not tie and the base rules judge it. Control: `main`'s code;
+  - the boundary of the expiry on the monotonic time, one unit each side, with its mutant;
+  - a forward step and no step: the present behaviour is unchanged;
+  - an entry restored after a node restart, which has no monotonic time: the test states what it does, and it is never kept longer than today;
+  - the self-check list, items 4 and 5 chiefly; both `go` jobs, both Windows shards under the stop rule, and `integration-long` under `full-ci`.
+- Owed: nothing.
+- Explicit exclusions: the held run's deadline and the failed dial's wait, which only delay a record (recorded under AP-35 in #895); `skewOnset`; wiring; `docs/threat-model.md` (D3's).
+- Uncertainty or safety risks: an entry that expires too early makes an own session alert, which is loud. One that expires too late conceals.
+- Scratch files: `d5-holdmono-*`
