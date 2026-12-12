@@ -4201,6 +4201,7 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: production code; any other test; the Go toolchain.
 - Uncertainty or safety risks: a rewritten test that passes whatever the code does. The control is the check. Agents run no Go locally (owner item 28); GitHub Actions is the Go test path.
 - Scratch files: `d5-nilrecv-*`
+- Widened by D1 on #905 (D4-149), after D3's 7651798166 and D6's 7652004278: D5 may also correct the doc comment on `Receipt` in `contracts/store/commit.go` (comment only), rewrite `TestGapLockReleasedAtPanic` in `platform/sensorlink/gap_test.go` to raise its own panic, and make a temporary control commit in `platform/sensorlink/gap.go` that the final tree reverts.
 
 ### P4-4-HR24-S2, part 5b (D6; D4, D3 and D2 review): the rest of stage 2's cases, less the `secret-*` work
 - Objective and rationale: HR-24. D4-148 item 4.5, which is D4-146 item 5.6: the rest of part 5 after 5a (#897). The `secret-*` work of D4-146 item 4.5's second bullet waits for S3b part (2) and is not in this brief.
@@ -4258,3 +4259,4 @@ The briefs below carry the exclusions listed under "After D4-140".
   - a key left out of 0.6 takes 0.7 later;
   - N set too low hides real layer-2 protocols during normal traffic, so the proposal states the rate it allows and why.
 - Scratch files: `d4-c1306-*`
+- Widened by D1 on #907 (D4-149): D4 also corrects C13 0.5 §1.4 (D6's B1 on #906, 7651766066), and sets out the HSR tag reading as a choice, with 0.3 §15.4 and the `L2` comment marked pending D1's ruling. D2 and D3 review the choice, and D1 rules it at approval.
