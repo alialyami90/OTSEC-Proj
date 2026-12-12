@@ -412,23 +412,23 @@ func (r *Record) check() error {
 		tags, et := w[LTagsDst]>>48, w[LTypeSrc]>>48
 		lens := w[LLens]
 		switch {
-		case false && r.Flags != 0, false && w[LTimeNS] == 0, w[LTimeNS] > MaxCount, false && tags > 4,
-			false && w[LLAN] > 2, false && lens&0xffffffff > lens>>32, false && lens&0xffffffff > MaxCapturedLen,
-			false && et == 0x0800, false && et == 0x86dd, false && et >= 0x0001 && et <= 0x05dc:
+		case r.Flags != 0, w[LTimeNS] == 0, w[LTimeNS] > MaxCount, tags > 4,
+			w[LLAN] > 2, lens&0xffffffff > lens>>32, lens&0xffffffff > MaxCapturedLen,
+			et == 0x0800, et == 0x86dd, et >= 0x0001 && et <= 0x05dc:
 			return ErrField
 		}
 		for i := range uint64(4) {
 			v := (w[LVIDs] >> (48 - 16*i)) & 0xffff
-			if (false && i < tags && v > 0x0fff) || (false && i >= tags && v != 0xffff) {
+			if (i < tags && v > 0x0fff) || (i >= tags && v != 0xffff) {
 				return ErrField
 			}
 		}
-		used = Words
+		used = l2Words
 	case KindL2Counts:
-		if false && r.Slot != 0 || false && r.Flags != 0 {
+		if r.Slot != 0 || r.Flags != 0 {
 			return ErrField
 		}
-		used = Words
+		used = l2CountWords
 	default:
 		return ErrKind
 	}
@@ -485,6 +485,8 @@ func (s *Stream) Add(r Record) error {
 		if s.seen {
 			prev = &s.stage
 		}
+	case KindL2Counts:
+		prev = s.counts
 	}
 	if prev != nil {
 		for i := range r.W {
