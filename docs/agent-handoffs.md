@@ -4223,3 +4223,38 @@ The briefs below carry the exclusions listed under "After D4-140".
 - Explicit exclusions: `modules/telemetry/sensor/`; the `secret-*` cases; any change to an earlier case's label. If one has to change, stop and report it to D1.
 - Uncertainty or safety risks: a case labelled from the model alone checks the model, not the sensor. Each case says which. Agents run no Go locally (owner item 28).
 - Scratch files: `d6-p5b-*`
+
+## After D4-148: S4's threads settled (issue #903; issued 2026-12-12, D4-149)
+
+### P4-4-C13-06-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.6` proposal, and the corrections for functions by sender
+- Objective and rationale: HR-23, HR-25 and HR-24 (R6). D1's ruling 7651697316 on issue #903. Item 2's rule `dnp3-decode-stopped` and item 3's first-sight budget each need a C13 minor. Item 1's text corrections ride in the same PR. S4's brief waits on this approval.
+- Owner, and the reviewers: D4. records-auditor reads first, then D3, D5, D6, D2 and D7 together. D1 approves.
+- Required inputs and dependencies:
+  - issue #903: D4's 7650132927, D2's 7651524139, D3's 7651525218, D6's 7651667050 and D1's 7651697316, every condition named there;
+  - `docs/phase4/D4-c13-0.5-proposal.md` as the pattern;
+  - the HR-23 design §3 and `table.py`'s `server_of`; the HR-25 design §2.7 and §8;
+  - CH-62, CH-66, CH-68, Q-9, and 0.4 §6.2 and §6.3;
+  - `contracts/netobs` (`alert.go`'s `Rules` and `BaselineFree`, the checkpoint's minor map, `etherTypeForm`);
+  - `modules/telemetry/sensor/frames` (`headerLen`, `stage.go`'s `Agent`) and `internal/pipe3`.
+- Files or modules each role may modify: D4,
+  - `docs/phase4/D4-c13-0.6-proposal.md`, new;
+  - `docs/phase4/D4-c13-netobs.md` (0.1 §4.2, §4.3, §5 and §14 item 14), as corrections only;
+  - `docs/phase4/D4-c13-0.3-proposal.md` (15.3), as a correction only.
+- Expected interfaces: C13 0.5 on `main`; C4 0.7. Whether `sensor.counters` gains the excess count's key, and so whether a C4 minor follows, is stated with its reason.
+- Deliverable: one records PR, branch `agent/telemetry-c13-06-draft`:
+  - the rule `dnp3-decode-stopped` (item 2): its trigger, neutral `observation` text, baseline-free, keyed under both ends' assets, with CH-68's "at most two";
+  - T2-4's amended passages, with Q-9 kept;
+  - the first-sight kind's budget N per `SensorTickInterval`, the excess count's key and its `degraded` form (item 3);
+  - the decoded-ethertype list, the 802.3 length-frame key and the tag set including HSR, each settled against the code;
+  - the checkpoint's move to 0.6;
+  - the minor's reader and rollback rules, and how D4-120's refusal of later minors on the network path applies;
+  - D7's §7.1 row;
+  - §9's tests, each with its writer and control. These include item 1's legs, item 2's keying, alarm and noise legs, and item 3's flood leg;
+  - item 1.5's corrections, each marked "corrected (D4-149)".
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, under S4 (the agent and the frame stage) and the node-detector brief after S4 (the rule and the `dnp3_resync_overflow` alarm, with D5); HR-23's row (D3, with S4's records); the alignment of `engine_lines_refused`'s alarm rate, proposed in the node-detector brief.
+- Explicit exclusions: code; any change to approved text other than item 1.5's corrections; S4's other work.
+- Uncertainty or safety risks:
+  - a key left out of 0.6 takes 0.7 later;
+  - N set too low hides real layer-2 protocols during normal traffic, so the proposal states the rate it allows and why.
+- Scratch files: `d4-c1306-*`
