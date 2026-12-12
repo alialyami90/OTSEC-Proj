@@ -4382,7 +4382,8 @@ Evidence class: `desk` for the rulings. The in-process model runs that D6's comm
   2. **Owner D6, with S4:** rig legs showing which direction the engine writes for each first frame an attacker can choose.
   3. **Owner D4 and D6, in HR-24 stage 3:** Y-13, beside Y-8.
   4. **D1's slip:** a D4 agent ran `gofmt -l` once with the owner's local Go while D4-147 item 4.10's rule stood. It downloads nothing.
-  5. **For the owner:** the branch `agent/d1-records-d4-147` keeps the commits that #899's squash-merge left out of `main`. Deleting it is the owner's choice.
+  5. **A second hit of golang/go#81238** (D4-147 item 3.3): `go (windows-latest)` on #900 at `2e8b61f8` crashed in `contracts/store`'s `TestGroupsOfAStreamCommitInOrder` (`fatal error: unsafe.Slice: len out of range` from `sigtramp`). That package is not changed by #900, and the job passed at `fa890335`. The test that crashed is not the one that recovers a nil dereference, so D4-147 item 4.8's list covers every test in the package, not one.
+  6. **For the owner:** the branch `agent/d1-records-d4-147` keeps the commits that #899's squash-merge left out of `main`. Deleting it is the owner's choice.
 - **4. Next, in order:**
   1. #902's reviews (D6, D2), then D1's approval.
   2. #900: D5's part, then the reviews, then the merge.
