@@ -22,8 +22,9 @@ package contract
 // Each event is D6's fixture in testdata/c4-v06 (see
 // c4_v06_old_readers_d6_test.go), its C4 stamp set to each minor, read by
 // event.Decode as the node reads a stored event, then checked. The minors
-// are E7-3's own (0.7 refused, 0.6 and 0.5 accepted, by reader 0.6), not
-// later minors of this code, so they are fixed, not computed.
+// are E7-3's own (0.7 refused, 0.6 and 0.5 accepted, by reader 0.6), and
+// at reader 0.7 (below) 0.8 refused, 0.7 and 0.6 accepted. None is a later
+// minor of this code, so they are fixed, not computed.
 //
 // Owed: E7-3's alarm half, network-observation-refused for the refused
 // observation and network-session-refused for the refused run, needs a 0.6
@@ -33,9 +34,17 @@ package contract
 //
 // Control (E7-3's, C13 0.5 §9): checkEventMinor comparing the event's
 // minor against C13's (self.Minor) in place of the reader's C4 minor, which
-// refuses the 0.6 case. Its commit, job and output are in the PR body. The
-// guard below fails once C13's minor reaches the reader's, where that
-// control would no longer kill.
+// refuses the 0.6 case. Its commit, job and output are in #900's body. At a
+// reader whose minor equals C13's that control answers as the code does,
+// and C13 0.6's code (brief P4-4-C13-06-CODE) moves C13's minor to 6,
+// E7-3's reader's. So the same check also runs at reader 7, the C4 0.7
+// build's (effc4fef), which refuses a network-observation and a
+// collection.run stamped otsec.event/0.8 and accepts the same two stamped
+// 0.7 or 0.6 (docs/phase4/D4-c13-0.6-proposal.md §1.3, its C4 bullet).
+// C13's minor can equal at most one of the two readers' minors, and at the
+// other the control refuses the reader's own minor (C13's below it) or
+// accepts the later one (C13's above it), so it fails this test whatever
+// C13's minor, and no guard on C13's minor is needed.
 //
 // Ground truth: GT-HAND, from the approved text. Every value is
 // constructed; none is device output. Evidence class: desk, and CI-Linux
@@ -59,19 +68,16 @@ import (
 func c4v7CheckEventMinor(schema string, minor int) error
 
 // c4v7Reader is the C4 minor of the build E7-3 reads with: C4 0.6.
-const c4v7Reader = 6
+// c4v8Reader is the C4 0.7 build's, which reads C4 0.8 (C13 0.6 §1.3).
+const (
+	c4v7Reader = 6
+	c4v8Reader = 7
+)
 
 func TestC4v07E73LaterMinorAtJudging(t *testing.T) {
 	c4, err := version.Parse(event.Identifier)
 	if err != nil {
 		t.Fatal(err)
-	}
-	c13, err := version.Parse(netobs.SelfIdentifier())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c13.Minor >= c4v7Reader {
-		t.Errorf("C13's minor %d is not below the reader's C4 minor %d: the control, a check against C13's minor, no longer refuses the 0.6 case", c13.Minor, c4v7Reader)
 	}
 	for _, f := range []struct {
 		file string
@@ -81,29 +87,31 @@ func TestC4v07E73LaterMinorAtJudging(t *testing.T) {
 		{"event-0.6-network-observation.json", event.KindNetworkObservation, ""},
 		{"event-0.6-collection-run.json", event.KindHealth, "collection.run"},
 	} {
-		for _, c := range []struct {
-			minor int
-			later bool
-		}{{7, true}, {6, false}, {5, false}} {
-			schema := version.ID{Name: c4.Name, Major: c4.Major, Minor: c.minor}.String()
-			m := c4v6Tree(t, c4v6Read(t, f.file)).(map[string]any)
-			m["schema"] = schema
-			b, err := json.Marshal(m)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e, err := event.Decode(b)
-			if err != nil || e.Kind != f.kind || (f.typ != "" && e.Health.Type != f.typ) {
-				t.Errorf("%s stamped %s: event.Decode: %v, want a valid %s event", f.file, schema, err, f.kind)
-				continue
-			}
-			err = c4v7CheckEventMinor(e.Schema, c4v7Reader)
-			x, one := err.(*netobs.Error)
-			switch {
-			case c.later && (!one || x.Code != netobs.CodeSchema || x.Field != "schema" || !errors.Is(err, netobs.ErrLaterMinor)):
-				t.Errorf("%s stamped %s, read by C4 minor %d: %v (%T), want one *netobs.Error, schema at schema, with ErrLaterMinor", f.file, schema, c4v7Reader, err, err)
-			case !c.later && err != nil:
-				t.Errorf("%s stamped %s, read by C4 minor %d: %v, want accepted", f.file, schema, c4v7Reader, err)
+		for _, reader := range []int{c4v7Reader, c4v8Reader} {
+			for _, c := range []struct {
+				minor int
+				later bool
+			}{{reader + 1, true}, {reader, false}, {reader - 1, false}} {
+				schema := version.ID{Name: c4.Name, Major: c4.Major, Minor: c.minor}.String()
+				m := c4v6Tree(t, c4v6Read(t, f.file)).(map[string]any)
+				m["schema"] = schema
+				b, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e, err := event.Decode(b)
+				if err != nil || e.Kind != f.kind || (f.typ != "" && e.Health.Type != f.typ) {
+					t.Errorf("%s stamped %s: event.Decode: %v, want a valid %s event", f.file, schema, err, f.kind)
+					continue
+				}
+				err = c4v7CheckEventMinor(e.Schema, reader)
+				x, one := err.(*netobs.Error)
+				switch {
+				case c.later && (!one || x.Code != netobs.CodeSchema || x.Field != "schema" || !errors.Is(err, netobs.ErrLaterMinor)):
+					t.Errorf("%s stamped %s, read by C4 minor %d: %v (%T), want one *netobs.Error, schema at schema, with ErrLaterMinor", f.file, schema, reader, err, err)
+				case !c.later && err != nil:
+					t.Errorf("%s stamped %s, read by C4 minor %d: %v, want accepted", f.file, schema, reader, err)
+				}
 			}
 		}
 	}
