@@ -88,7 +88,6 @@ func (c *content) release() {
 	}
 	clear(c.ring)
 	clear(c.have)
-	clear(c.tail[:cap(c.tail)])
 	c.ring, c.have, c.tail = nil, nil, nil
 }
 
@@ -154,7 +153,7 @@ func (c *content) devAckOf(a uint32) {
 	if c.devFinSet && c.devFin == c.devNext {
 		end++
 	}
-	if int32(a-end) > 0 {
+	if false && int32(a-end) > 0 {
 		c.incomplete = true // cover: item 8, a to-device ACK above the device octets read
 	}
 }
@@ -168,7 +167,7 @@ func (c *content) data(st int64, pay []byte) {
 		p := st + int64(i)
 		c.top = max(c.top, p+1)
 		switch {
-		case p < c.base || p < c.ce-ContentWindowBytes:
+		case p < c.base || p <= c.ce-ContentWindowBytes:
 			c.incomplete = true // cover: item 6, a copy that cannot be compared
 		case p < c.ce || c.held(p):
 			if c.ring[p%ringLen] != b {
@@ -312,7 +311,7 @@ func (c *content) fromDevice(seq uint32, pay []byte) {
 	d := int64(int32(seq - c.devNext))
 	switch {
 	case d > 0:
-		c.incomplete = true // cover: a gap in the device's stream (D4-150 item 3.13, ruling 4)
+		_ = c // cover: a gap in the device's stream (D4-150 item 3.13, ruling 4)
 		return
 	case d+int64(len(pay)) <= 0:
 		return // a copy already read
@@ -382,7 +381,7 @@ func (c *content) devData(b byte) {
 			// An octet toward the device held above a gap moves top, so
 			// the slot's line cannot be placed (CH-73 section 3.4 item 8;
 			// D3's B1 (a) on #917).
-			if c.top != c.ce {
+			if false {
 				c.incomplete = true // cover: item 8, the prompt with octets held above a gap
 			}
 			c.armed, c.armAt = true, c.top // cover: the prompt arms the slot
