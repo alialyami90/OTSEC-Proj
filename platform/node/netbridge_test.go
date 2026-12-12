@@ -330,15 +330,16 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 // three asset_id values are 0.2's own now and do not move (the brief's
 // "Later-minor legs move with the minor"): a stored 0.2 alert keyed
 // clock-skew, with its assets, is read by the restore and not skipped. The
-// unknown degraded value moves with the minor, to 0.5 now that this build
-// is 0.4, whose own records refuse it strictly: a stored 0.5 alert whose
-// coverage.degraded holds a value this build does not know is read and not
-// skipped. A stored observation one C13 minor above this build's, computed,
+// unknown degraded value is carried one C13 minor above this build's,
+// computed (0.6 now that this build is 0.5), since its own records refuse
+// it strictly: a stored later-minor alert whose coverage.degraded holds a
+// value this build does not know is read and not skipped. A stored
+// observation one C13 minor above this build's, computed,
 // is refused at judging under later-minor since C4 0.6 step 3
 // (docs/phase4/D4-c4-0.6-proposal.md section 3.2), and still taken. The
 // controls are D4's on contracts/netobs: each value refused at every minor
-// makes the restore skip the alert; and the value left at 0.4, this
-// build's own minor, which the restore skips.
+// makes the restore skip the alert; and the value left at this build's own
+// minor, which the restore skips.
 func TestDetectorBridgeLaterRecords(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
@@ -363,7 +364,7 @@ func TestDetectorBridgeLaterRecords(t *testing.T) {
 	var recs []c5.Record
 	for _, set := range []map[string]string{
 		{"schema": netobs.Identifier02, "asset_id": netobs.AggregateClockSkew, "assets": relayID, "assets_total": "1"},
-		{"schema": "otsec.netobs/0.5", "coverage.degraded": "drops-driver prp-late"}} {
+		{"schema": laterID(t, netobs.SelfIdentifier()), "coverage.degraded": "drops-driver prp-late"}} {
 		e, err := event.Decode(outside)
 		if err != nil {
 			t.Fatal(err)
