@@ -96,7 +96,7 @@ func (c *check) telnet(r Result) {
 	if t == nil {
 		// A later minor may add another connected transport, so a later
 		// result is not held to this half (§2 rule 1).
-		if c.minor == 10 && !c.later && s.Connected && s.SNMP == nil {
+		if c.minor >= 10 && !c.later && s.Connected && s.SNMP == nil {
 			c.fail("session: a connected Telnet session carries session.telnet from 0.10")
 		}
 		return
