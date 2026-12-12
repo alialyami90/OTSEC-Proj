@@ -824,8 +824,8 @@ func (f *Flow) check03(c *checker, l4 string) {
 // beside complete or open; an incomplete end that carries them carries
 // content incomplete.
 func (f *Flow) check07(c *checker, l4 string) {
-	has := func(name string, set bool) bool { return set || c.keys[name] }
-	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil)
+	has := func(name string, set bool) bool { return set }
+	digest := has("flow.to_device_digest", f.ToDeviceDigest != nil && *f.ToDeviceDigest != "")
 	switch {
 	case digest && c.stored:
 		c.fail(CodeForm, "flow.to_device_digest", "never in a stored record: the node takes it out at intake (CH-75)")
@@ -838,8 +838,8 @@ func (f *Flow) check07(c *checker, l4 string) {
 		set, isNil bool
 	}{
 		{"flow.to_device_content", has("flow.to_device_content", f.ToDeviceContent != nil), f.ToDeviceContent == nil},
-		{"flow.to_device_conflicts", has("flow.to_device_conflicts", f.ToDeviceConflicts != nil), f.ToDeviceConflicts == nil},
-		{"flow.stage_entry", has("flow.stage_entry", f.StageEntry != nil), f.StageEntry == nil},
+		{"flow.to_device_conflicts", has("flow.to_device_conflicts", f.ToDeviceConflicts != nil && *f.ToDeviceConflicts != 0), f.ToDeviceConflicts == nil},
+		{"flow.stage_entry", has("flow.stage_entry", f.StageEntry != nil && *f.StageEntry != 0), f.StageEntry == nil},
 	}
 	n := 0
 	for _, x := range fields {
