@@ -509,7 +509,7 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 	for i := range pc {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}
-	pc, nc = a.counts06()[:0], b.counts06()[:0]
+	pc, nc = a.counts06(), b.counts06()
 	for i := range pc {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}
@@ -533,7 +533,7 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 		for i := range pa {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}
-		pa, na = prev.Agent.counts06()[:0], h.Agent.counts06()[:0]
+		pa, na = prev.Agent.counts06(), h.Agent.counts06()
 		for i := range pa {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}

@@ -190,7 +190,7 @@ var Degraded = []string{"drops-driver", "drops-decoder", "drops-channel", "decod
 // sights only, not IP coverage, so the node's three readers of degraded,
 // the hold, the own-session check and the learner, ignore it (C13 0.6 §4;
 // DegradesIP).
-const DegradedFirstSightsDeferred = "first-sight-deferred"
+const DegradedFirstSightsDeferred = "first-sights-deferred"
 
 // DegradesIP reports whether a coverage.degraded list names a condition
 // other than first-sights-deferred: whether the record or heartbeat that
@@ -199,7 +199,7 @@ const DegradedFirstSightsDeferred = "first-sight-deferred"
 // to them, as not degraded; any other value, a later minor's unknown one
 // included (CH-35 item 4), reads as degraded.
 func DegradesIP(degraded []string) bool {
-	return len(degraded) > 0 && !slices.Contains(degraded, DegradedFirstSightsDeferred)
+	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred })
 }
 
 var (
