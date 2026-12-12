@@ -338,9 +338,27 @@ def fill_lines(n):
     return [b"SER" + CRLF] * (k - 1) + [b"SER" + b"R" * r + CRLF]
 
 
-def reuse(case, run, conn, name):
+def past_kept(case, name):
+    """The frame stage keeps an ended entry for 2 x flow_idle_s (CH-53), and
+    a handshake that replaces a kept entry marks every record of the new
+    one `incomplete` (D1's 7642767467 item 1 on #894). A case whose subject
+    is a comparison, not that reuse, sets flow_idle_s to 10 and starts the
+    new connection `name` on the key at least 2 x flow_idle_s after the
+    last frame built, so it meets no kept entry: 20 s, inside ended_at + g
+    (30 s) for a connection tie (D1's 7643224155 on #897). The build checks
+    that its records are complete."""
+    case.settings["flow_idle_s"] = 10
+    last = max(f.ns for f in case.frames)
+    case.clock.ns = max(case.clock.ns, last + 2 * case.settings["flow_idle_s"] * m.SECOND)
+    case.expect_flow(name, "incomplete", False)
+
+
+def reuse(case, run, conn, name, past=True):
     """The run's key again, a new connection after the run's FINs: new ISNs
-    (design section 4, T3 and T1 on the run's key after `fin`)."""
+    (design section 4, T3 and T1 on the run's key after `fin`). With past,
+    after the run's kept entry is freed (past_kept)."""
+    if past:
+        past_kept(case, name)
     c = m.TCP(case.frames, case.clock, m.NODE, conn.cport, m.RELAY, m.TELNET_PORT, who=name,
               isn_c=0x30000000 + case.k, isn_s=0x70000000 + case.k, prp_pair=case.prp, **case.node_end())
     return c
@@ -908,10 +926,12 @@ def bound_m1(case, kind):
     rst, so they are no session for M1; but no record joins their `end`
     (no handshake completed), so the agent marks it incomplete (CH-53), and
     the key alerts as a designed fail-closed `unjudged M5:incomplete
-    M6b:incomplete`, with no `comparison M1`. The third is M1."""
+    M6b:incomplete`, with no `comparison M1`. The third is M1, after the
+    run's kept entry is freed (past_kept); the first two complete no
+    handshake, so they replace no kept entry and are built as before."""
     run, conn = telnet_run(case, "R1")
     case.ties.append({"flow": "R1", "run": "R1", "tie": "connection"})
-    s = reuse(case, run, conn, "S")
+    s = reuse(case, run, conn, "S", past=kind == "session")
     if kind == "syn-rst":
         s.frame(True, m.SYN, gap=2 * m.SECOND)
         s.frame(False, m.RST | m.ACK, ack=s.nxt[True] + 1)
