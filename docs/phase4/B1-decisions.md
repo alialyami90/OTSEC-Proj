@@ -4447,12 +4447,15 @@ Evidence class: `desk` for the rulings and records. D6's model runs on #903 and 
   - The controls: `f997972d` (run 48977414654) and `90489a36` (run 48977568109, `gap_test.go:1980: gmu held after the panic`; D1's 7652311477).
   - D3 (7651798166, 7652327559) and D6 (7652004278, 7652383529) accept `39068d7f`.
   - The merge check passed: all twenty `integration-long` legs, `test_slice_date_orders_e2e.py` on its second attempt after `packages.microsoft.com` returned 403 to `apt-get update` (infrastructure; no test ran).
-- **6. #908 (D6, brief P4-4-HR24-S2 part 5b), in review.**
+- **6. #908 (D6, brief P4-4-HR24-S2 part 5b) merged as `434be112` at `06d20f48`.**
   - D6's reading 7651866575 on #888 found no case moot.
   - What it holds: `bound-39` to `-50` and `ovl-43` to `-50`, and model rule 17.
   - D4 changed its own `TestHR24Records` on the branch, on D1's authorization. The fresh D6 instance on that commit accepts it (7653545940), and D2 accepts the PR (7653561144).
   - D3 (7653555870, B1) and D4 (7653585690, B1, labels all accepted) did not accept. D1 ruled D4's B1 option (a): `ovl-44` expects a partial count of 0 beside `incomplete`.
-  - D1 ruled that stage 2 owes a self-funded substitution case (`ovl-51`), so that D3's inference that every command of a run can be substituted with no M6b alert is measured.
+  - D1 ruled that stage 2 owes a self-funded substitution case. **`ovl-51` and `ovl-52` measure it (`simulated`): every command of a Telnet run but the credential can be substituted with no M6b alert.** No cut is needed, and a 2 s hold suffices. Issue #910 settles the fix (D4-150).
+  - The timer sentence: D2 and D3 differed on whether `ovl-52` needs the 1 s restart. D1 ruled the sentence states only what is built, with both readings as `inference`. D3 then withdrew its reading, and D4 agreed with D2.
+  - Every reviewer accepts `06d20f48`: D3 7654771815, D2 7654768995, D4 7654871597 (labels), and the D6 instance on D4's commit 7654769768.
+  - The merge check passed: 20 `integration-long` legs, `replay`, and `a6-gt-pcap` with `hr24` and the four `hr24-ownrun` shards.
 - **7. Briefs issued in D1's records PR for this entry:** P4-D7-C1305, P4-STORE-NILRECV (widened on #905), P4-4-HR24-S2 part 5b, P4-4-C13-06-DRAFT (widened on #907), P4-4-C13-06-CODE, and P4-4-SB-S4 parts 1 and 2.
 - **8. Open items.**
   1. **Owner D4: the `replay` job's margin.** `d4-sensor-holder-replay`'s `replay` runs about 25.7 minutes against a 30-minute limit. On #908 the `frames-outlives` control stalled for 300 s (its test timeout) against 12 s elsewhere, and cancelled attempt 1. The cause is not established, and it was not a flake. S4 part 1's brief makes any PR that adds time raise the limit or split the job.
@@ -4466,6 +4469,9 @@ Evidence class: `desk` for the rulings and records. D6's model runs on #903 and 
   6. **Owner D5, with D3:** D4-147 item 4.8's wider audit of production `recover`s. No test under `contracts/`, `platform/`, `modules/` or `cmd/` still recovers a hardware fault (#905's grep). `fairlock_test.go`'s nil-map write is a software panic.
   7. **D1's slips:**
      - the D4 fix round on #907 was sent a moment before the label-reviewing D4's completion notice arrived, though it had handed back;
+     - **D1 resumed D4's label reviewer on #908 while another D4 instance answered #910, against the one-instance rule.** D1 stopped it at once, and it had posted nothing. It confirmed after the other instance finished;
+     - a fresh D5 was started for #909 a moment before the #910 D5's completion notice arrived, though it had handed back;
+     - **P4-4-C13-06-CODE's brief told the reviewing D6 to read D6's own moved tests, against D4-91.** The reviewing instance declined, rightly. D4's review (7655602573) covers those tests;
      - D2 ran one `python -I` one-liner outside a named test on #908, to read a committed template's lengths. It is recorded and harmless.
   8. Still open: D4-148 items 3.1 to 3.3 and 3.6 (now item 4 here), and D4-147 item 4's remainder.
 - **9. Next, in order:**
@@ -4478,3 +4484,26 @@ Evidence class: `desk` for the rulings and records. D6's model runs on #903 and 
   7. HR25-B3: the owner's choice (owner item 27).
   8. D7's check of the pins, due on 2026-12-22.
 - **Next decision number:** D4-150.
+
+## D4-150: the self-funded substitution's fix settled (issue #910): M7′ with C13 0.7 and C2 0.11 (D1, 2026-12-12)
+
+Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It follows D4-149.
+
+- **1. The miss.** `ovl-51` and `ovl-52` (#908) measure a flaw in M6b's design: M6b compares flow totals, so resends the sensor never saw pay for a line's substitution. D3's drop-and-replace and D4's inline rewrite inside the collector's own segment (`inference`) defeat every count and timing rule. HR-24 does not close on M6b and M3 alone.
+- **2. The positions:** D3's 7654600595 (M7) and 7654949468, D4's 7654847769 (M7′), D2's 7655003950, D6's 7655527322 and D5's 7655618864. **D1's ruling is 7655633553,** and the issue is closed.
+  1. **M7′ is adopted, judged beside M6b and M3.** It is one `sent_digest` per Telnet session in the C2 result, and the stream digest on each TCP `end`.
+     - In D6's model it alerts on `ovl-51` and `ovl-52` and on both new miss forms.
+     - It raises nothing on 444,000 own runs once the collector's keep-alive is off. With the exemption removed and the keep-alive on, 8,070 of `tel-15`'s 12,000 runs alert.
+  2. **The comparison runs on the node, and only the verdict `node.sent_match` is stored.** The digest is removed before the store write.
+     - D3's sensor-side option is refused: it needs a third node-to-sensor message (SL-19, SL-T12), and it gives a compromised node an online guessing channel.
+     - D5 checks before any code that no spill path writes a held body to disk.
+  3. **D4-95's terms.** The digest crossing the link is a contract change that came back to D1 first, as D4-95 requires. HR-24 still closes only on the counted run, with its control.
+  4. **The conditions** are D3's, D6's, D2's and D4's, listed in the ruling's item 4. Among them: no keep-alive exemption, and the collector's TCP keep-alive off for Telnet.
+  5. **The contracts:** C13 0.7 (D4) and C2 0.11 (D2) are drafted together as proposals under brief P4-4-C13-07-DRAFT. Collectors are upgraded first.
+  6. **Where it is built:** S4 parts 1 and 2 if 0.7 is approved before each part's build starts, otherwise an S4 part 3. The collector's half goes into a D2 brief, and the node's into the node-detector brief.
+  7. **The cases:** `ovl-53` (drop-and-replace) and `ovl-54` (inline rewrite), D6's, as known misses before the fix.
+- **3. Open items.**
+  1. **Owner D3, with S4's records:** HR-24's row names M7′'s residuals, as the ruling's item 8 lists them.
+  2. **The SNMPv3 form of the check** is its own later thread. HR-24 does not close for SNMPv3 sessions until it is settled or ruled not needed.
+  3. **Owner D4, with the next C13 minor:** bound the interface token at 15 octets in the contract, or raise `MaxCoverageBytes`. This is D1's Z-5 ruling on #909: Z-5 asserts at Linux's 15-octet interface-name bound, and C13 0.6 §8's "longest tokens" means that bound (corrected, D4-150).
+- **Next decision number:** D4-151.
