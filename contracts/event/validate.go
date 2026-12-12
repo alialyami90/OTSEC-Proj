@@ -357,7 +357,7 @@ func checkSensorCounters(c *checker, e *Event) {
 			}
 		case slices.Contains(counters, k) || slices.Contains(counters, strings.TrimPrefix(k, "total.")):
 			c.fail(CodeForbidden, "health.details."+k, "a counter's total; sensor.counters carries diff.<name> only")
-		case !later:
+		case !later || len(k) > 0:
 			c.fail(CodeEnum, "health.details."+k, "not a detail of %s in %s", HealthSensorCounters, e.Schema)
 		}
 	}
