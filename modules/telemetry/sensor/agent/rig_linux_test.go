@@ -57,10 +57,13 @@ func sysctl(t *testing.T, path, v string) {
 
 // W-2 and W-4 (CH-27), and CH-31's carrier: an address, ARP on, IPv6 on,
 // a bridge master, a VLAN sub-interface with an address, a macvlan, and
-// forwarding each read bound, and ok once restored; an attribute made
-// unreadable reads unknown; the carrier follows the peer's link. Its
-// control, in the workflow, is a check with the master and upper-device
-// conditions removed, which must fail here.
+// forwarding (ip_forward, all, and one interface's switch) each read
+// bound, and ok once restored; an attribute made unreadable reads
+// unknown; the carrier follows the peer's link; and the check run as uid
+// 65534 with no capability reads ok, then bound. Its controls, in the
+// workflow: a check with the master and upper-device conditions removed;
+// one that reads only conf/all's forwarding switch; and a child that
+// cannot read procfs. Each must fail here.
 func TestRigInterfaceCheck(t *testing.T) {
 	rigOn(t)
 	if _, err := os.Stat("/sys/class/net/eth0"); err == nil {
@@ -90,6 +93,14 @@ func TestRigInterfaceCheck(t *testing.T) {
 		}
 	}
 	want("as set up", CheckOK, "up")
+	// D3's N3 on #925: the same check as the agent's user, uid 65534 with
+	// no capability, reads ok as set up and bound with an address. Its
+	// control (OTSEC_W2_CHILD_CONTROL=1) gives the child a procfs root it
+	// cannot read, so the child reads unknown and this leg must fail.
+	childCheck(t, "as set up", CheckOK)
+	sh(t, "ip", "addr", "add", "192.0.2.1/32", "dev", "mon0")
+	childCheck(t, "an IPv4 address", CheckBound)
+	sh(t, "ip", "addr", "del", "192.0.2.1/32", "dev", "mon0")
 	for _, c := range []struct {
 		name          string
 		apply, revert [][]string
@@ -111,11 +122,23 @@ func TestRigInterfaceCheck(t *testing.T) {
 		}
 		want(c.name+", restored", CheckOK, "")
 	}
-	for _, c := range []struct{ name, path string }{
+	// D2's B1 on #925: a forwarding switch of one interface, peer0, which
+	// is not monitored, set to 1 with ip_forward and all 0. Where the
+	// kernel has IPv6's force_forwarding, it is set too. Only the switch is
+	// read: no frame is forwarded here, so its effect is not measured.
+	sysctls := []struct{ name, path string }{
 		{"IPv6 on", "ipv6/conf/mon0/disable_ipv6"},
 		{"IPv4 forwarding", "ipv4/ip_forward"},
 		{"IPv6 forwarding", "ipv6/conf/all/forwarding"},
-	} {
+		{"IPv4 forwarding on peer0", "ipv4/conf/peer0/forwarding"},
+		{"IPv6 forwarding on peer0", "ipv6/conf/peer0/forwarding"},
+	}
+	if _, err := os.Stat("/proc/sys/net/ipv6/conf/peer0/force_forwarding"); err == nil {
+		sysctls = append(sysctls, struct{ name, path string }{"IPv6 force_forwarding on peer0", "ipv6/conf/peer0/force_forwarding"})
+	} else {
+		t.Logf("this kernel has no ipv6/conf/peer0/force_forwarding: %v", err)
+	}
+	for _, c := range sysctls {
 		on, off := "0", "1"
 		if c.path != "ipv6/conf/mon0/disable_ipv6" {
 			on, off = "1", "0"
@@ -142,6 +165,79 @@ func TestRigInterfaceCheck(t *testing.T) {
 	want("the peer down", CheckOK, "down")
 	sh(t, "ip", "link", "set", "peer0", "up")
 	want("the peer up", CheckOK, "up")
+}
+
+// asNobody runs this test binary's test as uid and gid 65534, with its
+// groups cleared and, unless caps names some, no capability, with env as
+// its whole environment, and returns what it printed. The binary is
+// copied where that user can run it.
+func asNobody(t *testing.T, test string, env []string, caps []uintptr) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "otsec-nobody-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "agent.test")
+	if err := os.WriteFile(bin, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run", "^"+test+"$", "-test.count", "1")
+	cmd.Env, cmd.Dir = env, dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}, AmbientCaps: caps}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the child: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+// TestRigCheckChild is TestRigInterfaceCheck's child, run as the agent's
+// user: it prints its effective capabilities and what interface_check
+// reads for mon0.
+func TestRigCheckChild(t *testing.T) {
+	if os.Getenv("OTSEC_CHECK_CHILD") != "1" {
+		t.Skip("run only as TestRigInterfaceCheck's child")
+	}
+	h := LinuxHost
+	if p := os.Getenv("OTSEC_CHECK_CHILD_PROC"); p != "" {
+		h.Proc = p
+	}
+	st, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(st), "\n") {
+		if strings.HasPrefix(l, "CapEff:") {
+			os.Stdout.WriteString("CHECK-CHILD " + strings.Join(strings.Fields(l), " ") + "\n")
+		}
+	}
+	os.Stdout.WriteString("CHECK-CHILD check " + h.Check([]string{"mon0"}) + "\n")
+}
+
+// childCheck runs TestRigCheckChild as uid 65534 and fails unless it has
+// no effective capability and reads want.
+func childCheck(t *testing.T, what, want string) {
+	t.Helper()
+	env := []string{"OTSEC_CHECK_CHILD=1"}
+	if os.Getenv("OTSEC_W2_CHILD_CONTROL") == "1" {
+		env = append(env, "OTSEC_CHECK_CHILD_PROC="+t.TempDir()) // 0700, root's
+	}
+	out := asNobody(t, "TestRigCheckChild", env, nil)
+	t.Logf("the check as uid 65534, %s: %s", what, strings.TrimSpace(out))
+	if !strings.Contains(out, "CHECK-CHILD CapEff: 0000000000000000\n") {
+		t.Fatalf("the child as uid 65534, %s, holds a capability:\n%s", what, out)
+	}
+	if !strings.Contains(out, "CHECK-CHILD check "+want+"\n") {
+		t.Fatalf("the check as uid 65534 with no capability, %s: not %s\n%s", what, want, out)
+	}
 }
 
 // nftRead asks the kernel for nf_tables' tables over netfilter's netlink,
@@ -205,36 +301,13 @@ func TestRigW6EgressUnread(t *testing.T) {
 	if err := nftRead(); err != nil {
 		t.Fatalf("root's read of nf_tables: %v; the probe does not work", err)
 	}
-	// The test binary, where the unprivileged user can run it.
-	dir, err := os.MkdirTemp("", "otsec-w6-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(dir, "agent.test")
-	if err := os.WriteFile(bin, b, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(bin, "-test.run", "^TestRigW6Child$", "-test.count", "1")
-	cmd.Env = []string{"OTSEC_W6_CHILD=1"}
-	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	var caps []uintptr
 	if os.Getenv("OTSEC_W6_CONTROL") == "1" {
-		cmd.SysProcAttr.AmbientCaps = []uintptr{unix.CAP_NET_ADMIN}
+		caps = []uintptr{unix.CAP_NET_ADMIN}
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("the child: %v\n%s", err, out)
-	}
-	t.Logf("the child, as uid 65534: %s", strings.TrimSpace(string(out)))
-	if !strings.Contains(string(out), "W6-CHILD "+unix.EPERM.Error()+"\n") {
+	out := asNobody(t, "TestRigW6Child", []string{"OTSEC_W6_CHILD=1"}, caps)
+	t.Logf("the child, as uid 65534: %s", strings.TrimSpace(out))
+	if !strings.Contains(out, "W6-CHILD "+unix.EPERM.Error()+"\n") {
 		t.Fatalf("an unprivileged user's read of nf_tables was not refused with EPERM: the agent could read the egress rule, and CH-27's visibility limit does not hold as stated\n%s", out)
 	}
 }

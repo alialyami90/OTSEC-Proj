@@ -29,28 +29,36 @@ var ErrBatch = errors.New("agent: an interface record outside a counters batch, 
 // counts, then one interface record for each slot. A heartbeat is built
 // from a whole batch only, so counters.packets and every
 // interfaces[].packets come from one moment of the stage and sum as CH-31
-// requires.
+// requires. The first-sight counts are the batch's too (D6's N1 on
+// #925): a batch that carries none keeps the last whole batch's, which
+// never fall.
 type batch struct {
-	slots  []uint8
-	open   bool
-	stage  pipe3.Record
-	in     map[uint8]pipe3.Record
-	whole  bool
-	lastSt pipe3.Record
-	lastIn map[uint8]pipe3.Record
+	slots      []uint8
+	open       bool
+	stage      pipe3.Record
+	counts     Counts
+	in         map[uint8]pipe3.Record
+	whole      bool
+	lastSt     pipe3.Record
+	lastCounts Counts
+	lastIn     map[uint8]pipe3.Record
 }
 
 func (b *batch) take(r pipe3.Record) error {
 	switch r.Kind {
 	case pipe3.KindStage:
-		b.open, b.stage, b.in = true, r, map[uint8]pipe3.Record{}
+		b.open, b.stage, b.counts, b.in = true, r, b.lastCounts, map[uint8]pipe3.Record{}
+	case pipe3.KindL2Counts:
+		if b.open {
+			b.counts.l2(r)
+		}
 	case pipe3.KindInterface:
 		if !b.open || !slices.Contains(b.slots, r.Slot) {
 			return ErrBatch
 		}
 		b.in[r.Slot] = r
 		if len(b.in) == len(b.slots) {
-			b.whole, b.lastSt, b.lastIn, b.open = true, b.stage, b.in, false
+			b.whole, b.lastSt, b.lastCounts, b.lastIn, b.open = true, b.stage, b.counts, b.in, false
 		}
 	}
 	return nil
@@ -132,7 +140,7 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 	if !r.batch.whole {
 		return nil, ErrNoBatch
 	}
-	w, in := &r.batch.lastSt.W, r.batch.lastIn
+	w, in, cnt := &r.batch.lastSt.W, r.batch.lastIn, r.batch.lastCounts
 	var drv, hold, over, out uint64
 	ifs := make([]netobs.InterfaceCount, len(r.batch.slots))
 	for i, s := range r.batch.slots {
@@ -158,7 +166,7 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 	k.EngineLinesRefused, k.PRPUnchecked = u64p(e.EngineLinesRefused), u64p(w[pipe3.SPRPUnchecked])
 	// The counts coverage.degraded names by a rise (C13 0.1 §3.3, 0.6
 	// CH-71), by their degraded value.
-	now := map[string]uint64{"drops-driver": drv, "drops-decoder": k.DropsDecoder, "drops-channel": k.DropsChannel, "decoder-errors": k.DecoderErrors, "sessions-unparsed": k.SessionsUnparsed, "table-evictions": k.TableEvictions, "dnp3-pending-overflow": k.DNP3PendingOverflows, netobs.DegradedFirstSightsDeferred: r.Pipe.Counts.Deferred()}
+	now := map[string]uint64{"drops-driver": drv, "drops-decoder": k.DropsDecoder, "drops-channel": k.DropsChannel, "decoder-errors": k.DecoderErrors, "sessions-unparsed": k.SessionsUnparsed, "table-evictions": k.TableEvictions, "dnp3-pending-overflow": k.DNP3PendingOverflows, netobs.DegradedFirstSightsDeferred: cnt.Deferred()}
 	cov := r.Coverage
 	cov.PRP.LANsSeen = lans(w[pipe3.SLANsSeen])
 	cov.Degraded = []string{}
@@ -183,15 +191,50 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 	a.DNP3ResyncOverflow = u64p(e.DNP3ResyncOverflow)
 	h.Agent = a
 	h.FrameStage = &netobs.FrameStage{OverlapTableFull: u64p(w[pipe3.SOverlapTableFull])}
-	r.Pipe.Counts.Apply(h)
+	cnt.Apply(h)
 	r.prev = now
 	return h, nil
 }
 
+// encodeHeartbeat is h as the agent writes it: its JSON, checked by the
+// node's own decoder on the agent's own minor, so the agent never writes
+// a record the node would refuse.
+func encodeHeartbeat(h *netobs.Heartbeat) ([]byte, error) {
+	b, err := json.Marshal(h)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
+		return nil, fmt.Errorf("agent: a heartbeat the node would refuse: %w", err)
+	}
+	return b, nil
+}
+
+// CheckStart builds the heartbeat r would write from a batch of zero
+// counts and checks it with encodeHeartbeat, so a configuration whose
+// coverage statement the node would refuse (a setting outside C13's bounds, say)
+// fails the start, not the run's first heartbeat (D6's N2 on #925). It
+// changes nothing in r.
+func (r *Run) CheckStart() error {
+	p := &Run{SensorID: r.SensorID, RunID: r.RunID, Coverage: r.Coverage, Pipe: Pipe{Join: r.Pipe.Join}, prev: map[string]uint64{}}
+	p.batch.slots, p.batch.whole, p.batch.lastIn = r.batch.slots, true, map[uint8]pipe3.Record{}
+	carriers := make([]string, len(r.batch.slots))
+	for i, s := range r.batch.slots {
+		p.batch.lastIn[s] = pipe3.Record{Kind: pipe3.KindInterface, Slot: s, Flags: pipe3.FlagHolder}
+		carriers[i] = "unknown"
+	}
+	h, err := p.Heartbeat(1, time.Now(), CheckUnknown, carriers)
+	if err != nil {
+		return err
+	}
+	_, err = encodeHeartbeat(h)
+	return err
+}
+
 // Loop reads pipe 3 from in into r, and writes to out, as C13 channel
 // frames, a heartbeat at each tick and one at the end of pipe 3. Each is
-// checked by the node's own decoder, on the agent's own minor, before it
-// is written, so the agent never writes a record the node would refuse.
+// checked by encodeHeartbeat before it is written; one the node would
+// refuse ends the loop with nothing written.
 // At each heartbeat host gives interface_check and the carriers (CH-27:
 // at the start and at each heartbeat). A tick before a whole counters
 // batch writes nothing. Loop returns nil at a clean end of pipe 3, and
@@ -228,12 +271,9 @@ func Loop(r *Run, in io.Reader, out io.Writer, tick <-chan time.Time, now func()
 		if err != nil {
 			return err
 		}
-		b, err := json.Marshal(h)
+		b, err := encodeHeartbeat(h)
 		if err != nil {
 			return err
-		}
-		if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
-			return fmt.Errorf("agent: a heartbeat the node would refuse: %w", err)
 		}
 		if err := netobs.WriteFrame(out, b); err != nil {
 			return err

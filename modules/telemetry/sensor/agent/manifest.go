@@ -35,7 +35,8 @@ var Programs = []string{"socket-holder", "frame-stage", "engine"}
 // separated by single spaces, read once at the start (CH-32: each program
 // reads its configuration only at its start). It is strict: an unknown
 // key, a repeated line, a missing or repeated setting, redaction slot or
-// program, or a field out of form refuses the start.
+// program, no egress line, a field out of form, or a file longer than
+// MaxConfig refuses the start.
 //
 //	sensor_id <uuid>
 //	sensor_version <token>
@@ -47,8 +48,14 @@ var Programs = []string{"socket-holder", "frame-stage", "engine"}
 //	program <name> <absolute path>                 each of Programs once
 //	file <path>                                    a configuration file to hash
 //	lists <path>                                   CH-53's lists file, at most once
+//	egress <path>                                  the egress rule set (SL-26), once
 //
-// A path is relative to the configuration root, in CH-32's form.
+// A path is relative to the configuration root, in CH-32's form. The
+// egress rule set is named by its role, so that M always has its file
+// line, the control CH-27 names for the rule the agent cannot read (W-6;
+// D6's N4 on #925). The socket holder's call-filter profile has no file:
+// it is compiled into the holder (modules/security/sensorconfine), so
+// "program socket-holder" covers it.
 type Config struct {
 	SensorID      string
 	SensorVersion string
@@ -61,6 +68,7 @@ type Config struct {
 	Programs      map[string]string
 	Files         []string
 	Lists         string
+	Egress        string
 }
 
 var (
@@ -76,11 +84,40 @@ func checkPath(p string) error {
 	return nil
 }
 
+// MaxConfig is the longest configuration the agent reads, in octets.
+const MaxConfig = 64 << 10
+
+// ErrConfigTooLong refuses a configuration longer than MaxConfig: it is
+// never cut and read in part (D6's N3 on #925).
+var ErrConfigTooLong = errors.New("agent: the configuration is longer than 64 KiB")
+
+// ReadConfigAt reads the agent's configuration at path under root. The
+// path is checked against CH-32's form before the file is opened, so a
+// path outside it is refused with nothing read (D3's N4 on #925).
+func ReadConfigAt(root, path string) (*Config, error) {
+	if err := checkPath(path); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(filepath.Join(root, filepath.FromSlash(path)))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadConfig(f)
+}
+
 // ReadConfig reads the agent's configuration from r.
 func ReadConfig(r io.Reader) (*Config, error) {
 	c := &Config{Settings: map[string]uint64{}, Redaction: map[string]bool{}, Programs: map[string]string{}}
 	seen, once := map[string]bool{}, map[string]bool{}
-	sc := bufio.NewScanner(io.LimitReader(r, 64<<10))
+	all, err := io.ReadAll(io.LimitReader(r, MaxConfig+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(all) > MaxConfig {
+		return nil, ErrConfigTooLong
+	}
+	sc := bufio.NewScanner(bytes.NewReader(all))
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
 		if seen[line] {
@@ -94,7 +131,7 @@ func ReadConfig(r io.Reader) (*Config, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	for _, k := range []string{"sensor_id", "sensor_version", "engine", "decodes"} {
+	for _, k := range []string{"sensor_id", "sensor_version", "engine", "decodes", "egress"} {
 		if !once[k] {
 			return nil, fmt.Errorf("agent: config has no %s line", k)
 		}
@@ -128,7 +165,7 @@ func (c *Config) line(f []string, once map[string]bool) error {
 		once[k] = true
 		return nil
 	}
-	want := map[string]int{"sensor_id": 2, "sensor_version": 2, "engine": 3, "interface": 5, "setting": 3, "redaction": 3, "program": 3, "file": 2, "lists": 2}
+	want := map[string]int{"sensor_id": 2, "sensor_version": 2, "engine": 3, "interface": 5, "setting": 3, "redaction": 3, "program": 3, "file": 2, "lists": 2, "egress": 2}
 	if n, ok := want[f[0]]; ok && len(f) != n {
 		return fmt.Errorf("%s takes %d fields", f[0], n-1)
 	}
@@ -227,6 +264,12 @@ func (c *Config) line(f []string, once map[string]bool) error {
 		}
 		c.Lists = f[1]
 		return single(f[0])
+	case "egress":
+		if err := checkPath(f[1]); err != nil {
+			return err
+		}
+		c.Egress = f[1]
+		return single(f[0])
 	}
 	return fmt.Errorf("unknown key %q", f[0])
 }
@@ -265,9 +308,10 @@ func hashFile(path string) (string, error) {
 // Manifest is M (C13 0.2 CH-32): UTF-8 lines, each ended by "\n", sorted
 // by their bytes, with no duplicate. It hashes the files on disk at the
 // run's start: agentExe as "program agent", each of c.Programs, and as
-// "file" lines c's own file (self, relative to root), c.Files and
-// c.Lists. A file that cannot be read, or a path named twice, refuses
-// the start.
+// "file" lines c's own file (self, relative to root), c.Files, c.Lists
+// and c.Egress. A file that cannot be read, or a path named twice,
+// refuses the start. On Linux the command passes /proc/self/exe as
+// agentExe, the image that is running (D3's N1 on #925).
 func Manifest(c *Config, root, self, agentExe string) ([]byte, error) {
 	var lines []string
 	progs := map[string]string{"agent": agentExe}
@@ -285,6 +329,7 @@ func Manifest(c *Config, root, self, agentExe string) ([]byte, error) {
 	if c.Lists != "" {
 		files = append(files, c.Lists)
 	}
+	files = append(files, c.Egress)
 	for i, p := range files {
 		if err := checkPath(p); err != nil {
 			return nil, err

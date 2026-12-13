@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +36,7 @@ func newRoot(t testing.TB) *fxRoot {
 	r.files["frames.conf"] = "a stand-in configuration file\n"
 	r.files["zeek/stream.zeek"] = "# a stand-in script\n"
 	r.files["lists.txt"] = "node 192.0.2.10\nendpoint 192.0.2.20 23\n"
+	r.files["egress.nft"] = "# a stand-in egress rule set\n"
 	for _, p := range []string{"agent", "socket-holder", "frame-stage", "engine"} {
 		r.progs[p] = "stand-in " + p + "\n"
 	}
@@ -56,7 +59,7 @@ func (r *fxRoot) conf(edit func([]string) []string) string {
 	for _, p := range Programs {
 		l = append(l, "program "+p+" "+filepath.Join(r.bin, p))
 	}
-	l = append(l, "file frames.conf", "file zeek/stream.zeek", "lists lists.txt")
+	l = append(l, "file frames.conf", "file zeek/stream.zeek", "lists lists.txt", "egress egress.nft")
 	if edit != nil {
 		l = edit(l)
 	}
@@ -76,12 +79,7 @@ func (r *fxRoot) write(t testing.TB) {
 // manifest reads the root's configuration and builds M.
 func (r *fxRoot) manifest(t testing.TB) (*Config, []byte, error) {
 	t.Helper()
-	f, err := os.Open(filepath.Join(r.root, "agent.conf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	c, err := ReadConfig(f)
+	c, err := ReadConfigAt(r.root, "agent.conf")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +90,8 @@ func (r *fxRoot) manifest(t testing.TB) (*Config, []byte, error) {
 // M is CH-32's: program, file, setting and redaction lines, sorted by
 // their bytes, each ended by a line feed; the agent's own program is the
 // running executable's file (SL-T12's leg); the configuration file itself
-// and CH-53's lists are file lines; config_digest is its SHA-256.
+// CH-53's lists and the egress rule set are file lines; config_digest is
+// its SHA-256.
 func TestManifest(t *testing.T) {
 	r := newRoot(t)
 	_, m, err := r.manifest(t)
@@ -101,6 +100,7 @@ func TestManifest(t *testing.T) {
 	}
 	want := []string{
 		"file agent.conf sha256:" + hexSum(r.files["agent.conf"]),
+		"file egress.nft sha256:" + hexSum(r.files["egress.nft"]),
 		"file frames.conf sha256:" + hexSum(r.files["frames.conf"]),
 		"file lists.txt sha256:" + hexSum(r.files["lists.txt"]),
 		"file zeek/stream.zeek sha256:" + hexSum(r.files["zeek/stream.zeek"]),
@@ -142,6 +142,7 @@ func TestManifestDigestMoves(t *testing.T) {
 		},
 		"the agent's own file": func(r *fxRoot) { r.progs["agent"] += "patched\n" },
 		"an engine script":     func(r *fxRoot) { r.files["zeek/stream.zeek"] += "redef x = 1;\n" },
+		"the egress rule set":  func(r *fxRoot) { r.files["egress.nft"] += "edited\n" },
 	} {
 		r := newRoot(t)
 		change(r)
@@ -216,6 +217,9 @@ func TestConfigRefusals(t *testing.T) {
 		"nine interfaces":                {add("interface 3 eth3 tap a", "interface 4 eth4 tap a", "interface 5 eth5 tap a", "interface 6 eth6 tap a", "interface 7 eth7 tap a", "interface 8 eth8 tap a", "interface 9 eth9 tap a"), false},
 		"a decode twice":                 {swap("decodes dnp3 modbus", "decodes dnp3 dnp3"), false},
 		"a second lists":                 {add("lists other.txt"), false},
+		"no egress":                      {drop("egress"), false},
+		"a second egress":                {add("egress other.nft"), false},
+		"an egress out of form":          {swap("egress egress.nft", "egress /etc/egress.nft"), false},
 	} {
 		_, err := ReadConfig(strings.NewReader(r.conf(c.edit)))
 		if (err == nil) != c.ok {
@@ -231,6 +235,7 @@ func TestManifestRefusals(t *testing.T) {
 		"a file missing":   func(l []string) []string { return append(l, "file missing.txt") },
 		"a path twice":     func(l []string) []string { return append(l, "file lists.txt") },
 		"the config again": func(l []string) []string { return append(l, "file agent.conf") },
+		"egress as a file": func(l []string) []string { return append(l, "file egress.nft") },
 	} {
 		r := newRoot(t)
 		r.files["agent.conf"] = r.conf(edit)
@@ -281,5 +286,59 @@ func TestConfigHeartbeat(t *testing.T) {
 	}
 	if h.Coverage.ConfigDigest != Digest(m) || h.Coverage.Settings.FlowIdleS != 60 || h.Coverage.Interfaces[1].LAN != "b" {
 		t.Fatalf("coverage %+v", h.Coverage)
+	}
+}
+
+// padded is the root's configuration with distinct file lines added
+// until it is exactly n octets long.
+func (r *fxRoot) padded(t *testing.T, n int) string {
+	t.Helper()
+	s := r.conf(nil)
+	for i := 0; n-len(s) > 250; i++ {
+		s += fmt.Sprintf("file p%05d/%s\n", i, strings.Repeat("a", 187)) // 200 octets
+	}
+	if k := n - len(s); k >= 7 {
+		s += "file q" + strings.Repeat("a", k-7) + "\n"
+	}
+	if len(s) != n {
+		t.Fatalf("padded to %d octets, want %d", len(s), n)
+	}
+	return s
+}
+
+// A configuration of MaxConfig octets is read whole; one octet more is
+// refused, never cut (D6's N3 on #925).
+func TestConfigSize(t *testing.T) {
+	r := newRoot(t)
+	c, err := ReadConfig(strings.NewReader(r.padded(t, MaxConfig)))
+	if err != nil {
+		t.Fatalf("%d octets: %v", MaxConfig, err)
+	}
+	if last := c.Files[len(c.Files)-1]; !strings.HasPrefix(last, "q") {
+		t.Fatalf("%d octets: the last line read is file %s, not the last line", MaxConfig, last)
+	}
+	if _, err := ReadConfig(strings.NewReader(r.padded(t, MaxConfig+1))); !errors.Is(err, ErrConfigTooLong) {
+		t.Fatalf("%d octets: %v, want ErrConfigTooLong", MaxConfig+1, err)
+	}
+}
+
+// ReadConfigAt refuses a path outside CH-32's form before it opens it, so
+// no line of a file it was not to read shows in its error (D3's N4 on
+// #925).
+func TestReadConfigAt(t *testing.T) {
+	d := t.TempDir()
+	writeFile(t, filepath.Join(d, "secret"), "topsecret line\n")
+	if err := os.Mkdir(filepath.Join(d, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"../secret", filepath.ToSlash(filepath.Join(d, "secret"))} {
+		_, err := ReadConfigAt(filepath.Join(d, "etc"), p)
+		if err == nil || strings.Contains(err.Error(), "topsecret") || !strings.Contains(err.Error(), "CH-32's form") {
+			t.Fatalf("%s: %v, want a refusal of the path alone", p, err)
+		}
+	}
+	r := newRoot(t)
+	if _, err := ReadConfigAt(r.root, "agent.conf"); err != nil {
+		t.Fatalf("a path in form: %v", err)
 	}
 }

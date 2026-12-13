@@ -36,6 +36,11 @@ import (
 // record, needs the mapping, S4 part 2's PR 3, and is owed there. The
 // rate reached is logged. Its control, in the workflow, is a frame stage
 // with no budget. Evidence class: CI-Linux, `simulated`.
+//
+// This leg does not meet Z-30's row (D1's ruling 2 on #925, D6's option
+// (ii)): the agent here counts first sights and writes none, so the leg
+// is the first-sight budget's check. Z-30 is run whole in S4 part 2's
+// PR 3, with the mapping.
 
 const z30Ethertype = 0x88b6
 
@@ -174,6 +179,10 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		DefaultPRPWindow, DefaultPRPEntries, DefaultFlowIdleS, holder, stage, os.Args[0])
 	for _, s := range []string{"telnet-password", "ftp-pass", "snmp-community", "http-basic", "http-cookie", "http-set-cookie", "http-form-body"} {
 		conf += "redaction " + s + " on\n"
+	}
+	conf += "egress egress.nft\n"
+	if err := os.WriteFile(filepath.Join(dir, "egress.nft"), []byte("# a stand-in egress rule set\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "agent.conf"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)

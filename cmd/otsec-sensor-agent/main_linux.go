@@ -5,8 +5,9 @@
 // is not wired: nothing starts it yet.
 //
 // At its start it reads its configuration under -root, builds the
-// manifest M and its digest (C13 0.2 CH-32), and prints M, the digest and
-// the start's interface_check (CH-27) on standard output, the console.
+// manifest M and its digest (C13 0.2 CH-32), checks that the node would
+// take the run's coverage statement, and prints M, the digest and the
+// start's interface_check (CH-27) on standard output, the console.
 // It then writes a heartbeat every SensorTickInterval and one at the end
 // of pipe 3. The layer-2 first sights it reads cite a ring frame, which
 // S4 part 2's PR 3 builds, so it writes none, and prints their count at
@@ -51,20 +52,13 @@ func newUUID() (string, error) {
 }
 
 func start(root, conf, outPath string) (*agent.Run, *os.File, error) {
-	f, err := os.Open(filepath.Join(root, filepath.FromSlash(conf)))
+	c, err := agent.ReadConfigAt(root, conf)
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := agent.ReadConfig(f)
-	f.Close()
-	if err != nil {
-		return nil, nil, err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := agent.Manifest(c, root, conf, exe)
+	// The running image, even when its file was replaced or unlinked
+	// after exec (D3's N1 on #925; SL-T12).
+	m, err := agent.Manifest(c, root, conf, "/proc/self/exe")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -98,6 +92,9 @@ func start(root, conf, outPath string) (*agent.Run, *os.File, error) {
 	}
 	since := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
 	r := agent.NewRun(c.SensorID, id, c.Coverage(since, digest), c.Slots, j)
+	if err := r.CheckStart(); err != nil {
+		return nil, nil, err
+	}
 	o, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, nil, err

@@ -145,6 +145,12 @@ func TestHeartbeatWholeBatch(t *testing.T) {
 	if h.Counters.Packets != 30 || h.Interfaces[0].Packets != 10 {
 		t.Fatalf("a part batch was read: packets %d, slot 1 %d", h.Counters.Packets, h.Interfaces[0].Packets)
 	}
+	// The part batch's first-sight counts (46 deferred, 45 evictions) are
+	// read but not yet in force (D6's N1 on #925).
+	if *h.Counters.FirstSightsDeferred != 41 || *h.Agent.FirstSightEvictions != 40 {
+		t.Fatalf("a part batch's first-sight counts were read: deferred %d, evictions %d; want 41 and 40",
+			*h.Counters.FirstSightsDeferred, *h.Agent.FirstSightEvictions)
+	}
 	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +234,11 @@ func fakeHost(t testing.TB) Host {
 	t.Helper()
 	d := t.TempDir()
 	h := Host{Sys: filepath.Join(d, "sys"), Proc: filepath.Join(d, "proc"), Addrs: func(string) (int, error) { return 0, nil }}
-	files := map[string]string{"proc/sys/net/ipv4/ip_forward": "0\n", "proc/sys/net/ipv6/conf/all/forwarding": "0\n"}
+	files := map[string]string{"proc/sys/net/ipv4/ip_forward": "0\n"}
+	for _, n := range []string{"all", "default", "lo", "eth1", "eth2"} {
+		files["proc/sys/net/ipv4/conf/"+n+"/forwarding"] = "0\n"
+		files["proc/sys/net/ipv6/conf/"+n+"/forwarding"] = "0\n"
+	}
 	for _, n := range []string{"eth1", "eth2"} {
 		files["sys/class/net/"+n+"/flags"] = "0x1083\n"
 		files["sys/class/net/"+n+"/carrier"] = "1\n"
@@ -317,6 +327,15 @@ func TestLoop(t *testing.T) {
 		t.Fatalf("heartbeats' packets %v, want a tick's 30 and the end's 50", packets)
 	}
 
+	// A heartbeat the node would refuse ends the loop with nothing written
+	// (D6's N2 on #925): sa_reply_timeout_ms below C13's bound.
+	refused := newRun(t)
+	refused.Coverage.Settings.SAReplyTimeoutMS = netobs.MinSAReplyTimeoutMS - 1
+	var none bytes.Buffer
+	if err := Loop(refused, bytes.NewReader(stream(rawAll(batchOf(0, true))...)), &none, nil, time.Now, fakeHost(t)); err == nil || errors.Is(err, ErrNoBatch) || none.Len() != 0 {
+		t.Fatalf("a heartbeat the node refuses: %v, %d octets written; want an error and none", err, none.Len())
+	}
+
 	bad := raw(batchOf(0, true)[0])
 	bad[1] = 1 // a stage record with a slot
 	if err := Loop(newRun(t), bytes.NewReader(stream(bad)), io.Discard, nil, time.Now, fakeHost(t)); !errors.Is(err, pipe3.ErrField) {
@@ -324,5 +343,36 @@ func TestLoop(t *testing.T) {
 	}
 	if err := Loop(newRun(t), bytes.NewReader(stream(raw(batchOf(0, true)[0]))), io.Discard, nil, time.Now, fakeHost(t)); !errors.Is(err, ErrNoBatch) {
 		t.Fatalf("pipe 3 ended before a whole batch: %v", err)
+	}
+}
+
+func rawAll(recs []pipe3.Record) [][]byte {
+	var out [][]byte
+	for _, rec := range recs {
+		out = append(out, raw(rec))
+	}
+	return out
+}
+
+// CheckStart refuses at the start a run whose coverage statement the node
+// would refuse, and takes one it would accept, changing nothing in the
+// run (D6's N2 on #925).
+func TestCheckStart(t *testing.T) {
+	r := newRun(t)
+	if err := r.CheckStart(); err != nil {
+		t.Fatalf("a good coverage statement: %v", err)
+	}
+	if _, err := r.Heartbeat(1, fxAt, CheckOK, []string{"up", "up"}); !errors.Is(err, ErrNoBatch) {
+		t.Fatalf("CheckStart left a batch in the run: %v", err)
+	}
+	for name, edit := range map[string]func(c *netobs.Coverage){
+		"sa_reply_timeout_ms 999": func(c *netobs.Coverage) { c.Settings.SAReplyTimeoutMS = netobs.MinSAReplyTimeoutMS - 1 },
+		"flow_idle_s 601":         func(c *netobs.Coverage) { c.Settings.FlowIdleS = netobs.MaxFlowIdleS + 1 },
+	} {
+		r := newRun(t)
+		edit(&r.Coverage)
+		if err := r.CheckStart(); err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
 	}
 }

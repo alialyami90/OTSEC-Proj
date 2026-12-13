@@ -24,7 +24,8 @@ const iffNoARP = 0x80
 // sysfs and procfs, and a call that counts an interface's addresses. The
 // agent runs in the host's network namespace, with no capability, and
 // reads through sysfs and rtnetlink (CH-27). LinuxHost is the host's; a
-// test gives a tree of its own.
+// test gives a tree of its own. TestRigInterfaceCheck runs the check as
+// uid 65534 with no capability on the runner's kernel (D3's N3 on #925).
 type Host struct {
 	Sys, Proc string
 	Addrs     func(name string) (int, error)
@@ -74,7 +75,9 @@ func (v *verdict) add(fails bool, err error) {
 // Check is interface_check over the monitoring interfaces (CH-27): ok
 // when, for every one, it has no IPv4 or IPv6 address, ARP is off and
 // IPv6 is disabled on it, it has no master, and it is the lower device
-// of no other interface, and the host forwards no IP traffic; bound when
+// of no other interface, and the host forwards no IP traffic (ip_forward
+// and every forwarding switch under ipv4/conf and ipv6/conf, with IPv6's
+// force_forwarding where the kernel has it, are 0); bound when
 // any of these fails; unknown when one cannot be read. Bound is given
 // before unknown: a way to transmit that was read is reported even when
 // another condition could not be.
@@ -112,9 +115,9 @@ func (h Host) Check(names []string) string {
 	}
 	f, err := readUint(filepath.Join(h.Proc, "sys", "net", "ipv4", "ip_forward"), 10)
 	v.add(f != 0, err)
+	h.forwarding(&v, "ipv4")
 	if ipv6 {
-		f, err := readUint(filepath.Join(h.Proc, "sys", "net", "ipv6", "conf", "all", "forwarding"), 10)
-		v.add(f != 0, err)
+		h.forwarding(&v, "ipv6")
 	}
 	switch {
 	case v.bound:
@@ -123,6 +126,34 @@ func (h Host) Check(names []string) string {
 		return CheckUnknown
 	}
 	return CheckOK
+}
+
+// forwarding reads the forwarding switch under every entry of family's
+// conf directory: all, default and each interface. IPv4 forwards by the
+// switch of the interface a packet arrives on, which can be 1 while
+// ip_forward is 0 (D2's B1 on #925). For IPv6 it also reads
+// force_forwarding where the kernel has that file: a kernel without it
+// has no such switch. A conf directory with no all entry, or a switch
+// that cannot be read, is a condition not read.
+func (h Host) forwarding(v *verdict, family string) {
+	conf := filepath.Join(h.Proc, "sys", "net", family, "conf")
+	ents, err := os.ReadDir(conf)
+	v.add(false, err)
+	all := false
+	for _, e := range ents {
+		all = all || e.Name() == "all"
+		f, err := readUint(filepath.Join(conf, e.Name(), "forwarding"), 10)
+		v.add(f != 0, err)
+		if family == "ipv6" {
+			f, err := readUint(filepath.Join(conf, e.Name(), "force_forwarding"), 10)
+			if !errors.Is(err, fs.ErrNotExist) {
+				v.add(f != 0, err)
+			}
+		}
+	}
+	if err == nil && !all {
+		v.add(false, errors.New("agent: no conf/all entry"))
+	}
 }
 
 // ipv6 reports whether the kernel has IPv6: a kernel without it has no
