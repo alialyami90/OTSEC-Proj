@@ -10,6 +10,8 @@
 # pipe 3 and engine-line fuzz targets, each with its coverage condition.
 # D4 (P4-4-SB-S4 part 2, PR 4): in job `agent`, W-2, W-4 and W-6 on the
 # rig with their controls; job `z30`, Z-30 with its control.
+# D4 (P4-4-C13-08): job `cite`, the measurement of which frames an engine
+# line names, over GT-PCAP (modules/telemetry/experiments/engine-cite).
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -51,6 +53,7 @@ on:
       - 'tests/fixtures/network/gt-pcap/**'
       - 'modules/telemetry/experiments/engine-linux/**'
       - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/engine-cite/**'
       - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
   push:
     branches: [main]
@@ -69,6 +72,7 @@ on:
       - 'tests/fixtures/network/gt-pcap/**'
       - 'modules/telemetry/experiments/engine-linux/**'
       - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/engine-cite/**'
       - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
 permissions:
   contents: read
@@ -1012,6 +1016,30 @@ jobs:
           s=$(grep -m1 '^{"kind":"start",' "$f") || { echo "no start line"; exit 1; }
           c=$(grep -m1 '^{"kind":"log","stream":"Conn::LOG",' "$f") || { echo "no conn line"; exit 1; }
           { echo "Engine: $ZEEK_VERSION ($ZEEK_IMAGE)"; echo; echo '```'; echo "$s"; echo "$c"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+  # P4-4-C13-08's measurement (D4-151 item 4; D1's ruling 7665992939 on
+  # #921): which frames each engine line's fields name, the engine's conn
+  # key, and its packet counts against the labels, over GT-PCAP's idx set
+  # and the reused cases its SOURCE.md names. The pinned stock image runs
+  # the project's script (probe.zeek, zeek-patch/viol.zeek, stream.zeek)
+  # in a container with --network none over files only, at -C as
+  # in-container.sh runs it and at the default (D4-150 item 3.21). Only the
+  # table is printed: no capture or engine log leaves the runner. The job
+  # fails only when the measurement is not sound (an engine run failed, or
+  # the frame reader disagrees with a labelled flow row), never on a
+  # finding. Evidence class: simulated, CI-Linux.
+  cite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Which frames an engine line names (engine-cite/measure.sh)
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          rc=0
+          sh modules/telemetry/experiments/engine-cite/measure.sh "$RUNNER_TEMP/cite" "$ZEEK_IMAGE" "$ZEEK_VERSION" || rc=$?
+          cat "$RUNNER_TEMP/cite/cite.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
   # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
