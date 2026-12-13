@@ -4529,7 +4529,6 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
   - the #921 issue, its three comments and D1's ruling;
   - C13 0.4 to 0.7, with D1's corrections;
   - #920's `RingFrame` and its merged agent package;
-  - the HR-23 design §3;
   - `engine-stream/stream.zeek` and `probe.zeek`;
   - the GT-PCAP sets.
 - Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` (D7 reads it).
@@ -4541,6 +4540,10 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - the forms that give a five-tuple the index never holds (`0x9100`, MPLS, PPPoE, GRE, a non-first fragment).
   2. **The C13 0.8 proposal:**
      - the index's entry and header, with the L4 payload length;
+     - the lookup key, CH-53's unordered five-tuple, as the measurement settles it, and an exact-key miss, never a nearest match;
+     - how the agent reads the index: the order of the stage's writes, a bounded wait, a torn entry at a file's tail, the move to file k+1, and a lookup that never stalls pipe 3;
+     - each key's first 8 frames and a running count kept across rotation, compared with the engine's `orig_pkts + resp_pkts`, with any difference counted;
+     - the file-safety rules (`O_NOFOLLOW`, regular file, owner, header naming the run and `k`, the ring's disk bound);
      - the lookup rules from the measurement;
      - the "no citable frame" form, counted, with its causes;
      - `frames_total`'s wording;
@@ -4551,6 +4554,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - VID 4095 (D4-151 item 5.1);
      - rows J-1 to J-19 from D6's #921 comment, plus the rows D4 adds, each with its control.
 - Acceptance tests: the measurement's job green with its table in the step summary; the reviewers' acceptance; D1's approval.
+- Owed: the code (the contract half after approval; S3b part (3)'s index writer; S4 part 2's PR 3); D6's O1 on #922 and D2's N3 on #920 in the same minor (D4-151 items 5.1 and 5.6).
 - Explicit exclusions: code outside the experiment; SL-3 text (P4-4-SL3-IDX); the rig (P4-4-RIG-IDX); S3b part (3)'s index writer.
 - Uncertainty or safety risks: a lookup rule that names the wrong frame cites the wrong evidence for an alert. Every rule is measured, never inferred.
 - Scratch files: `d4-c1308-*`
@@ -4568,6 +4572,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
   - the no-ring rule;
   - any threat-model row change.
 - Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
+- Owed: D3's open items of D4-151 item 5.6 (SL-22's wipe sentence, SL-T12's leg), in the same PR or D3's next.
 - Explicit exclusions: code; C13 text.
 - Scratch files: `d3-sl3idx-*`
 
@@ -4584,8 +4589,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
   - a second monitoring interface for PRP LAN B;
   - the `frames_total` equals `flow.packets` assertion on every honest TCP and UDP end;
   - every leg run with the ring both off and on.
-
-  N-8 (3) and N-19 (3) are owed with part 2's rig legs (D4-151 item 5.3).
 - Acceptance tests: the self-check list; each leg with a control; D4's and D3's acceptance.
+- Owed: N-8 (3) and N-19 (3), with part 2's rig legs (D4-151 item 5.3); Z-30's run on the rig, with D4's leg.
 - Explicit exclusions: code outside the rig.
 - Scratch files: `d6-rigidx-*`
