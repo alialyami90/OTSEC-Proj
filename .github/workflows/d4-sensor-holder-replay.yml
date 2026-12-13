@@ -7,7 +7,7 @@
 # and leg F's control, and the overlap path's two fuzz targets: the header
 # reader, and the frame order with CH-53's model as its oracle (#891's B1).
 # D4 (P4-4-SB-S4 part 2): job `agent`, the link agent's mutants and its
-# pipe 3 fuzz target with its coverage condition.
+# pipe 3 and engine-line fuzz targets, each with its coverage condition.
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -701,6 +701,41 @@ jobs:
           Z-29 word 0 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += e/
           Z-29 word 1 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += d/
           the l2.vlan fault as at e555435e	l2.go	s/\touter := 0\n\tl2\.VLAN = &outer\n//; s/\t\t\touter = v\n/\t\t\tif v != 0 {\n\t\t\t\tl2.VLAN = \&v\n\t\t\t}\n/
+          lines: the buffer one byte short	lines.go	s/make\(\[\]byte, MaxEngineLine\)/make([]byte, MaxEngineLine-1)/	TestLinesBound
+          lines: an overlong line's tail read as a line	lines.go	s/\t\t\tl\.skip = true\n//	TestLinesBound
+          lines: no UTF-8 check	lines.go	s/if !utf8\.Valid\(b\) \{/if !utf8.Valid(b) \&\& false {/	TestLinesRefuses
+          lines: no duplicate-key check	lines.go	s/if _, dup := m\[key\]; dup \{/if _, dup := m[key]; dup \&\& false {/	TestLinesRefuses
+          lines: extra keys allowed	lines.go	s/return n == len\(obj\)/return n <= len(obj)/	TestLinesRefuses
+          lines: a stream off the list taken	lines.go	s/if fields == nil \{/if fields == nil \&\& false {/	TestLinesRefuses
+          lines: a listed field of the wrong form skipped	lines.go	s/return Line\{\}, false \/\/ cover: a listed field of the wrong form/continue/	TestLinesRefuses
+          lines: an interval that does not parse taken	lines.go	s/return d, ok/return d, true/	TestLinesRefuses
+          lines: an interval split on any space	lines.go	s/strings\.Split\(s, " "\)/strings.Fields(s)/	TestLinesRefuses
+          lines: the VLAN bound at 4096	lines.go	s/n > 4095/n > 4096/	TestLinesRefuses
+          lines: a negative time taken	lines.go	s/ \|\| f < 0 \{/ {/	TestLinesRefuses
+          lines: no wipe of a handled line	lines.go	s/\t\t\tclear\(b\)\n\t\t\tswitch/\t\t\tswitch/	TestLinesWipe
+          lines: a partial last line not counted	lines.go	s/\t\t\t\tl\.refuse\(\) \/\/ cover: a last line with no line feed\n//	TestLinesEnd
+          lines: a line after done not marked	lines.go	s/\tif l\.done \{\n\t\tl\.unclean = true\n\t\}/\t_ = l.done/	TestLinesEnd
+          lines: the port bound at 65534	lines.go	s/x\.\(uint64\) > 65535/x.(uint64) >= 65535/	TestLinesEdges
+          lines: the VLAN bound at 4094	lines.go	s/n > 4095/n >= 4095/	TestLinesEdges
+          lines: a time of 0 refused	lines.go	s/ \|\| f < 0 \{/ || f <= 0 {/	TestLinesEdges
+          lines: a VLAN of 0 refused	lines.go	s/n < 0 \|\| n > 4095/n <= 0 || n > 4095/	TestLinesTakesKinds
+          lines U-1: an absent field taken as a zero value	lines.go	s/\t\t\tif !has \{\n\t\t\t\tcontinue/\t\t\tif !has {\n\t\t\t\tln.Rec[k] = nil\n\t\t\t\tcontinue/	TestLinesU1U2
+          lines U-2: a conn_id read with its ends swapped	lines.go	s/!takeAddr\(m\["orig_h"\], &c\.OrigH\)/!takeAddr(m["resp_h"], \&c.OrigH)/; s/!takeAddr\(m\["resp_h"\], &c\.RespH\)/!takeAddr(m["orig_h"], \&c.RespH)/; s/!takePort\(m\["orig_p"\], &c\.OrigP\)/!takePort(m["resp_p"], \&c.OrigP)/; s/!takePort\(m\["resp_p"\], &c\.RespP\)/!takePort(m["orig_p"], \&c.RespP)/	TestLinesU1U2
+          lines Q-12: a reader that ends the stream on a long line	lines.go	s/\t\t\tl\.skip = true\n/\t\t\tl.end = io.EOF\n/	TestLinesBound
+          lines: otsec_viol listed again, with reason	lines.go	s/\n\}\n\n\/\/ overflowRow/\n\t{"OtsecViol::LOG", "otsec_viol"}: {"ts": fTime, "uid": fUID, "analyzer": fString, "reason": fString},\n}\n\n\/\/ overflowRow/	TestLinesRefuses
+          lines: an interval's term not checked	lines.go	s/if math\.IsInf\(t, 0\) \{/if false {/	TestLinesRefuses
+          lines: an interval's sum not checked	lines.go	s/if math\.IsInf\(sum, 0\) \{/if false {/	TestLinesRefuses
+          lines: a log line's uid taken as any string	lines.go	s/"uid": fUID/"uid": fString/g	TestLinesRefuses
+          lines: the empty uid taken off the overflow row	lines.go	s/ && overflowRow\(s, rec\)//	TestLinesRefuses
+          lines: the overflow row's empty uid refused	lines.go	s/if !ok && k == "uid"/if false \&\& k == "uid"/	TestLinesTakesKinds
+          lines: a conn line's VLAN unbounded	lines.go	s/"vlan": fVLAN, "inner_vlan": fVLAN/"vlan": fInt, "inner_vlan": fInt/	TestLinesRefuses
+          lines: an IPv4-mapped address taken	lines.go	s/if a\.Is4In6\(\) \{/if false {/	TestLinesRefuses
+          lines: counts not an array taken as none	lines.go	s/return nil, false \/\/ cover: counts not an array/return []uint64{}, true/	TestLinesRefuses
+          lines: an element of counts not a count skipped	lines.go	s/return nil, false \/\/ cover: an element of counts not a count/continue/	TestLinesRefuses
+          lines: the start line's id read as a conn_id	lines.go	s/takeStartID\(obj\["id"\], &ln\.ID\)/takeConnID(obj["id"], \&ln.ID)/	TestLinesZeekStart
+          lines: the start line's id proto not checked	lines.go	s/if _, ok := takeField\(fCount, m\["proto"\]\); !ok \{/if false {/	TestLinesRefuses
+          lines: the start line's id ctx not checked	lines.go	s/if c, ok := m\["ctx"\]\.\(map\[string\]any\); !ok \|\| len\(c\) != 0 \{/if false {/	TestLinesRefuses
+          lines: the compaction's clear removed	lines.go	s/\t\t\tclear\(l\.buf\[l\.n-l\.s : l\.n\]\)\n//	TestLinesWipe
           MUTANTS
       - name: Fuzz, the agent's pipe 3 target, with its coverage condition (S4 part 2)
         run: |
@@ -728,6 +763,29 @@ jobs:
           fi
           echo "control: an unreachable site in reader.go fails the coverage condition"
           git checkout -- "$a/reader.go"
+      - name: Fuzz, the agent's engine-line target, with its coverage condition (S4 part 2)
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          a=modules/telemetry/sensor/agent
+          go test -run '^$' -fuzz '^FuzzLines$' -fuzztime 3m "./$a"
+          mkdir -p "$a/testdata/fuzz/FuzzLines"
+          c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$a/FuzzLines"
+          if [ -d "$c" ]; then cp "$c"/* "$a/testdata/fuzz/FuzzLines/"; fi
+          echo "FuzzLines: $(ls "$a/testdata/fuzz/FuzzLines" | wc -l) inputs in the corpus"
+          # The condition: each line lines.go marks "cover:" (each refusal
+          # of the engine-line reader) reached by the corpus.
+          go test -count=1 -run '^FuzzLines$' -coverpkg="./$a" -coverprofile="$RUNNER_TEMP/lines.cov" "./$a"
+          python3 -I "$cov" "$RUNNER_TEMP/lines.cov" "$a/lines.go" '// cover: '
+          # Its control: a "cover:" line no input can reach must be reported.
+          perl -0pi -e 's/(func parseLine\(b \[\]byte\) \(Line, bool\) \{\n)/$1\tif len(b) < 0 {\n\t\treturn Line{}, false \/\/ cover: never\n\t}\n/' "$a/lines.go"
+          if git diff --quiet -- "$a/lines.go"; then echo "the engine-line coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzLines$' -coverpkg="./$a" -coverprofile="$RUNNER_TEMP/linesctl.cov" "./$a"
+          if python3 -I "$cov" "$RUNNER_TEMP/linesctl.cov" "$a/lines.go" '// cover: '; then
+            echo "control: an unreachable site in lines.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in lines.go fails the coverage condition"
+          git checkout -- "$a/lines.go"
   # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
   # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
   # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
@@ -747,6 +805,29 @@ jobs:
           sh modules/telemetry/sensor/frames/z21/z21.sh "$RUNNER_TEMP/z21" "$ZEEK_IMAGE" || rc=$?
           cat "$RUNNER_TEMP/z21/z21.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
+      # The start line's id, measured (D1's ruling 7 of 7666773967 on #922):
+      # one raw start line and one raw conn log line from the stream, on
+      # z21's capture v4-t2-q (synthesized, 192.0.2.0/24, two tags), with
+      # the counted set then stream.zeek, as bytes.sh's stream arm runs
+      # them (in-container.sh, -C, -D), in a container with no network over
+      # files only. Both lines are printed whole; the agent's TestLinesZeekStart
+      # pins the start line. Evidence class: simulated, CI-Linux.
+      - name: The engine's raw start line (stream.zeek on the stock image)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          el=$PWD/modules/telemetry/experiments/engine-linux
+          es=$PWD/modules/telemetry/experiments/engine-stream
+          w=$RUNNER_TEMP/startline
+          mkdir -p "$w/pcaps" "$w/out"
+          cp "$RUNNER_TEMP/z21/pcaps/v4-t2-q.pcap" "$w/pcaps/"
+          docker run --rm --network none -v "$w/pcaps:/pcaps:ro" -v "$w/out:/out" -v "$el:/exp:ro" -v "$es:/stream:ro" \
+            "$ZEEK_IMAGE" sh /exp/in-container.sh zeek startline all -D /exp/probe.zeek /exp/zeek-patch/viol.zeek /stream/stream.zeek
+          f=$w/out/v4-t2-q/startline/zeek.stderr
+          [ "$(cat "$w/out/v4-t2-q/startline/exit-code")" = 0 ] || { echo "the engine failed"; exit 1; }
+          s=$(grep -m1 '^{"kind":"start",' "$f") || { echo "no start line"; exit 1; }
+          c=$(grep -m1 '^{"kind":"log","stream":"Conn::LOG",' "$f") || { echo "no conn line"; exit 1; }
+          { echo "Engine: $ZEEK_VERSION ($ZEEK_IMAGE)"; echo; echo '```'; echo "$s"; echo "$c"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
   # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
