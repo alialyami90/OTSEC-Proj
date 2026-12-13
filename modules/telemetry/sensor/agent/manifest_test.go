@@ -134,8 +134,12 @@ func TestManifestDigestMoves(t *testing.T) {
 	}
 	for name, change := range map[string]func(r *fxRoot){
 		"a configuration file": func(r *fxRoot) { r.files["frames.conf"] += "edited\n" },
-		"telnet-password off":  func(r *fxRoot) { r.files["agent.conf"] = strings.Replace(r.files["agent.conf"], "telnet-password on", "telnet-password off", 1) },
-		"flow_idle_s 30":       func(r *fxRoot) { r.files["agent.conf"] = strings.Replace(r.files["agent.conf"], "flow_idle_s 60", "flow_idle_s 30", 1) },
+		"telnet-password off": func(r *fxRoot) {
+			r.files["agent.conf"] = strings.Replace(r.files["agent.conf"], "telnet-password on", "telnet-password off", 1)
+		},
+		"flow_idle_s 30": func(r *fxRoot) {
+			r.files["agent.conf"] = strings.Replace(r.files["agent.conf"], "flow_idle_s 60", "flow_idle_s 30", 1)
+		},
 		"the agent's own file": func(r *fxRoot) { r.progs["agent"] += "patched\n" },
 		"an engine script":     func(r *fxRoot) { r.files["zeek/stream.zeek"] += "redef x = 1;\n" },
 	} {

@@ -653,8 +653,6 @@ jobs:
       # CH-31's carrier) in a network namespace of the test's own, and W-6
       # (whether an unprivileged agent can read the egress rule), each with
       # its control. They change only that namespace and read nf_tables.
-      - name: gofmt over PR 4's files (diagnostic, to be removed)
-        run: gofmt -d cmd/otsec-sensor-agent modules/telemetry/sensor/agent modules/telemetry/sensor/frames/z30_linux_test.go || true
       - name: W-2, W-4 and W-6 on the rig, with their controls (S4 part 2, PR 4)
         run: |
           set -eu
@@ -822,6 +820,9 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Z-30 on the rig, with its control
+        env:
+          # The rate the leg sets, frames a second (C13 0.6 section 9).
+          Z30_RATE: '200000'
         run: |
           set -eu -o pipefail
           for c in holder frames agent; do
@@ -829,7 +830,7 @@ jobs:
           done
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
           z30() { # z30 STAGE: TestRigZ30 with the frame stage STAGE
-            sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" \
+            sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" OTSEC_Z30_RATE="$Z30_RATE" \
               OTSEC_AGENT_BIN="$RUNNER_TEMP/otsec-sensor-agent" OTSEC_HOLDER_RIG_REQUIRED=1 \
               "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
           }

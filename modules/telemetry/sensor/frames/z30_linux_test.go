@@ -30,7 +30,8 @@ import (
 // spanned, read by the agent; counters.first_sights_deferred in the
 // agent's last heartbeat equal to the rest; drops_holder no higher than
 // the run with no first-sight path; and every frame of the session and of
-// the write read by the engine. What the engine and the agent make of
+// the write read by the engine; and the agent's interface_check ok
+// with both carriers up. What the engine and the agent make of
 // those frames, the session's records complete and the write's function
 // record, needs the mapping, S4 part 2's PR 3, and is owed there. The
 // rate reached is logged. Its control, in the workflow, is a frame stage
@@ -177,6 +178,11 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "out.c13")
+	// The sensor's namespace forwards no IP, as CH-27 requires of a
+	// sensor host; a new namespace can inherit forwarding from the host.
+	for _, k := range []string{"net.ipv4.ip_forward=0", "net.ipv6.conf.all.forwarding=0"} {
+		run(t, "ip", "netns", "exec", r.senNS, "sysctl", "-q", "-w", k)
+	}
 	eng := readEngine(p2, false)
 	var holders [2]proc
 	var stg, agt proc
@@ -269,6 +275,10 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 			t.Fatalf("the agent's record %d: %v", res.beats+1, err)
 		}
 		last = h.Heartbeat
+	}
+	if last.InterfaceCheck != "ok" || last.Interfaces[0].Carrier != "up" || last.Interfaces[1].Carrier != "up" {
+		t.Errorf("the agent read interface_check %s, carriers %s and %s on the rig's sensor namespace; want ok, up and up",
+			last.InterfaceCheck, last.Interfaces[0].Carrier, last.Interfaces[1].Carrier)
 	}
 	k := last.Counters
 	res.deferred, res.evictions = *k.FirstSightsDeferred, *last.Agent.FirstSightEvictions

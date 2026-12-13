@@ -18,7 +18,9 @@ func TestCheck(t *testing.T) {
 	}
 	type edit func(t *testing.T, h *Host)
 	file := func(p, v string) edit {
-		return func(t *testing.T, h *Host) { writeFile(t, filepath.Join(filepath.Dir(h.Sys), filepath.FromSlash(p)), v) }
+		return func(t *testing.T, h *Host) {
+			writeFile(t, filepath.Join(filepath.Dir(h.Sys), filepath.FromSlash(p)), v)
+		}
 	}
 	gone := func(p string) edit {
 		return func(t *testing.T, h *Host) {
