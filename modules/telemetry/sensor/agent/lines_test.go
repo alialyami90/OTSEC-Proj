@@ -135,6 +135,34 @@ func TestLinesRefuses(t *testing.T) {
 	}
 }
 
+// U-1's and U-2's line half (C13 0.2 CH-48 and CH-49): the reader passes
+// on what the engine wrote and infers nothing. A conn line with no
+// service, on a port the engine names nothing for (modbus-moved-port's
+// shape), is taken with no service field: no protocol from the port. A
+// UDP dnp3 line's conn_id is taken as written, the originator first,
+// whatever its ports (dnp3-udp-temp-port's responses' flow, its first
+// sender 192.0.2.20:20000). The mapping's halves are PR 3's. Controls, as
+// mutants in job agent: an absent field taken as a zero value; a conn_id
+// read with its ends swapped.
+func TestLinesU1U2(t *testing.T) {
+	moved := strings.Replace(strings.Replace(lnConn, `"service":"modbus",`, ``, 1), `"port":502`, `"port":5020`, 1)
+	resp := `{"kind":"log","stream":"DNP3::LOG","path":"dnp3","rec":{"ts":1780000001.5,"uid":"CAbc125","id":{"orig_h":"192.0.2.20","orig_p":{"port":20000,"proto":"udp"},"resp_h":"192.0.2.14","resp_p":{"port":20001,"proto":"udp"}},"fc_reply":"RESPONSE","iin":0}}`
+	got, refused, _ := readAll(t, moved+"\n"+resp+"\n")
+	if refused != 0 || len(got) != 2 {
+		t.Fatalf("refused %d lines %d, want 0 and 2", refused, len(got))
+	}
+	if _, ok := got[0].Rec["service"]; ok {
+		t.Errorf("U-1: a service taken for a conn line that has none: %#v", got[0].Rec["service"])
+	}
+	if _, ok := got[1].Rec["fc_request"]; ok {
+		t.Errorf("U-2: an fc_request taken for a line that has none")
+	}
+	want := ConnID{OrigH: netip.MustParseAddr("192.0.2.20"), OrigP: Port{20000, "udp"}, RespH: netip.MustParseAddr("192.0.2.14"), RespP: Port{20001, "udp"}}
+	if id := got[1].Rec["id"]; id != want {
+		t.Errorf("U-2: id %+v, want %+v as written", id, want)
+	}
+}
+
 // The interval's grammar (C13 0.4 §2.6; D2's N1 on #849), on the forms
 // it names: plural and singular units, several groups, a zero, and an
 // exponent.

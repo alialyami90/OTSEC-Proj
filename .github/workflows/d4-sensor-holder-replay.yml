@@ -715,6 +715,8 @@ jobs:
           lines: no wipe of a handled line	lines.go	s/\t\t\tclear\(b\)\n\t\t\tswitch/\t\t\tswitch/	TestLinesWipe
           lines: a partial last line not counted	lines.go	s/\t\t\t\tl\.refuse\(\) \/\/ cover: a last line with no line feed\n//	TestLinesEnd
           lines: a line after done not marked	lines.go	s/\tif l\.done \{\n\t\tl\.unclean = true\n\t\}/\t_ = l.done/	TestLinesEnd
+          lines U-1: an absent field taken as a zero value	lines.go	s/\t\t\tif !has \{\n\t\t\t\tcontinue/\t\t\tif !has {\n\t\t\t\tln.Rec[k] = nil\n\t\t\t\tcontinue/	TestLinesU1U2
+          lines U-2: a conn_id read with its ends swapped	lines.go	s/!takeAddr\(m\["orig_h"\], &c\.OrigH\)/!takeAddr(m["resp_h"], \&c.OrigH)/; s/!takeAddr\(m\["resp_h"\], &c\.RespH\)/!takeAddr(m["orig_h"], \&c.RespH)/; s/!takePort\(m\["orig_p"\], &c\.OrigP\)/!takePort(m["resp_p"], \&c.OrigP)/; s/!takePort\(m\["resp_p"\], &c\.RespP\)/!takePort(m["orig_p"], \&c.RespP)/	TestLinesU1U2
           MUTANTS
       - name: Fuzz, the agent's pipe 3 target, with its coverage condition (S4 part 2)
         run: |
