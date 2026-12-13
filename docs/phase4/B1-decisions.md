@@ -4675,25 +4675,25 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
      - D1's merge check: 44 `success`, including the twenty `integration-long` legs.
   2. **#923 (D1's records for D4-151)** merged as `65c80a45` at `02aa9a5f`, on D6's acceptance (7667018211), after records-auditor's read.
   3. **#924 (P4-4-RIG-IDX PR 1: the `idx` GT-PCAP set)** merged as `efb3be56` at `f0218b4c`.
-     - It holds 18 synthesized captures for P4-4-C13-08's measurement, and their ids are given out in D1's rulings 7667990801.
+     - It holds 18 synthesized captures for P4-4-C13-08's measurement. D1 gave the case ids: the first thirteen to D6 directly while it built them, and the five more in D1's rulings 7667990801. The rows they serve, J-1 to J-19, come from ruling 7665992939 item 3.
      - D2's N2 was taken in the PR rather than left open, since ruling 7665992939 item 2 binds A6.
      - Acceptances: D2 (7668801337), D3 (7668802658), D4 (7669391238) and D7 (7668802257).
      - D1's merge check: 43 `success`, including the twenty legs and `kinds`.
   4. **#925 (S4 part 2, PR 4: heartbeats, `interface_check`, carrier, the manifest, `cmd/otsec-sensor-agent`)** merged as `ab9239c6` at `e314cd77`.
      - D1's rulings: 7669458626.
      - `interface_check` reads forwarding per interface (D2's B1).
-     - **Z-30 is recorded as not met in PR 4** (D6's B1). At 200,000 frames/s the leg without the budget lost IP visibility (job 150970688057), and this PR's agent only counts first sights. Z-30 runs whole in PR 3, and N = 64 stands.
+     - **Z-30 is recorded as not met in PR 4** (D6's B1). At 200,000 frames/s the leg without the budget lost one IP frame, with `drops_holder` at 7,120 (job 150970688057), and this PR's agent only counts first sights. Z-30 runs whole in PR 3, and N = 64 stands.
      - `egress_check` stays out, as CH-27's fail-closed design (D3, D6).
      - Acceptances: D2 (7670523894), D3 (7670534225), D6 (7670541886) and D7 (7670525095).
      - D1's merge check: 45 `success`. One leg was re-run (item 3.1).
 - **2. #823 (HR25-B3).**
-  1. **Owner item 27 is answered** (the owner, 2026-12-13: "yes"). A fresh D4 re-diagnosed smoke run 46253557550. D1 vetted the draft privately against the held rows, and D4 posted it unchanged (7669337290).
+  1. **Owner item 27 is answered** (the owner, 2026-12-13: "yes"). A fresh D4 re-diagnosed smoke run 46253557550. D1 vetted the draft privately for items held under D4-112 item 1.3, and D4 posted it unchanged (7669337290).
   2. **D1's rulings:**
      - 7669590487 adopts layout option C: one build job, then one fuzz job. Its conditions come from D3 (7669411253), D6 (7669580206) and D7 (7669368152).
      - The build tar is a distribution (D4-114 item 4.3). D7's licence statement is 7669681360. D3 accepts it with D3-a and D3-b (7669692517). D6's B1 to B3 and N1 to N4 (7669719128) bind the fix commit (addendum 7669723340).
      - On D6's B2, D1 rules option (a) (7669742396, 7669747140): the tar carries Ubuntu's `glibc` source package. Two start files carry LGPL-2.1 without the linking exception.
-     - The campaign ends by libFuzzer's own clock. D6 found that Zeek's SIGTERM handler keeps `timeout`'s TERM from libFuzzer.
-  3. **Waiting on the owner:** the tar also publishes the project's own harness code in compiled form, under `LICENSE.md`, for one day (D7's note). D1 asked the owner on 2026-12-13. Nothing is uploaded before the owner answers.
+     - The campaign ends by libFuzzer's own clock. By D6's reading of the source (`desk`), Zeek's SIGTERM handler may keep `timeout`'s TERM from ever reaching libFuzzer.
+  3. **Waiting on the owner (owner item 30):** the tar also publishes the project's own harness code in compiled form, under `LICENSE.md`, for one day (D7's note). D1 asked the owner on 2026-12-13. Nothing is uploaded before the owner answers.
   4. A fresh D4 writes the fix commit. D3 checks it at its head before D1 pushes it to `smoke/hr25-b3`.
 - **3. Open items:**
   1. **Owner D6: `test_slice_rsyslog_interruptions_e2e.py`'s "killed mid-burst" check fails on timing.** A kill lands between bursts:

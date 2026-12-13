@@ -29,7 +29,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 **CHECKPOINT (D1), 2026-12-13, evening (D4-152), work continuing.**
 - **Merged since the checkpoint below:** #922, #923, #924 and #925 (D4-152 item 1).
 - **Open PRs:** the records PR that carries this checkpoint; #926 (P4-4-RIG-IDX PR 2, in review); #823 (HR25-B3, its fix commit in progress).
-- **Waiting on the owner:** whether the one-day build artifact on #823 may carry the project's harness code in compiled form (D4-152 item 2.3); owner item 28. Owner item 27 is answered.
+- **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30 (item 30 is #823's build artifact, D4-152 item 2.3). Item 27 is answered.
 - **Next, in order:** D4-152 item 5. Open items: D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-13, later (D4-151), superseded by the checkpoint above.**
@@ -300,9 +300,10 @@ What D4-98 leaves with the owner:
 24. **Nothing: you chose the first path for #793's merge.** #794 raised the diagnostic's limit and #793 is merged (D4-127 items 1, 2 and 4).
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
-27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
+27. **Answered** (D4-152 item 2.1): you said yes on 2026-12-13, and D4's re-diagnosis is posted on #823 (7669337290).
 28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.10). It is left there for you to remove or keep.
 29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2): D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
+30. **#823's build artifact** (D4-152 item 2.3): the one-day build tar would also publish the project's harness code in compiled form, under `LICENSE.md`. Whether that is acceptable is yours; nothing is uploaded until you answer.
 
 ## Test policy
 
