@@ -2081,7 +2081,7 @@ The owner's words in D1's session on 2026-11-13: "Do all 2 to 5 and the drop bui
 Evidence class: `desk`. D1's first proposal 1, a restart habit for the main session, is not adopted as a rule.
 
 - **2. Resume by the size of the job** (CLAUDE.md, "Working rules").
-  - A narrow confirm resumes the agent, whatever its size. Today's resumed confirms took 4 to 13 tool calls, while fresh reviewers took 30 to 66.
+  - *Superseded by D4-155 item 2.* A narrow confirm resumes the agent, whatever its size. Today's resumed confirms took 4 to 13 tool calls, while fresh reviewers took 30 to 66.
   - Work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens, with the review comments' IDs and the diff range in its brief.
 - **3. Reviewers start together on the same head, and a finding that needs a new mechanism is settled in comments before it is written.**
   - On #664, D6 joined after D2 and D3 had passed, which cost at least one round.
@@ -4864,3 +4864,25 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   5. D3's HR-26 row, under P4-4-SL3-IDX or its own records PR.
   6. D4-153 item 7.3 and D4-152 items 5.3 to 5.5, unchanged.
 - **Next decision number:** D4-155.
+
+## D4-155: three rules that cut the agents' token use (the owner, 2026-12-14)
+
+Evidence: `desk`. D1 read the token use in this project's 30 Claude Code sessions and their 1,454 subagent runs (2026-11-10 to 2026-12-13). On 2026-12-14 the owner approved items 1 to 3 of D1's seven proposals. The other four are not adopted. The rules hold for work started after this entry merges.
+
+- **What was measured.**
+  - At API list prices, subagents carried 86% of the cost, and D6 alone 37.5%. Cached context, read and written, was 78% of it. Output, thinking included, was 22%.
+  - A subagent's prompt cache lasts 5 minutes. When it lapses, the agent's next request writes its whole context again. That happened 1,311 times, about 16% of the cost:
+    - about half when D1 continued a finished agent more than 5 minutes after its report;
+    - most of the rest while an agent waited inside its own task on CI, a `Monitor` watch or a long command.
+  - Every role agent's request also carried about 11,000 tokens of definitions for three tools the role agents did not use, apart from one `Agent` call by D4 to start records-auditor on #768 (`Artifact`, `Agent`, `Skill`). That is about 4% of the cost.
+- **1. Waiting.**
+  - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each. A `Monitor` watch is given a timeout under 4 minutes, since its default is 5.
+  - An implementer does not wait for CI after its last push, unless its next step needs a run's result (the fourth bullet). It reports the head and the jobs that have already finished, then ends.
+  - D1 watches the head's runs, and starts the reviewers once every run that the head's push triggered has finished, the path-triggered workflows included. The primary reviewer under CLAUDE.md §5.6 (for D6's own tests, the owner of the code they test) then cites self-check item 7's job URLs and named passes.
+  - An agent whose next step needs a run's result, such as a control run, a mutant pushed to show a test fails, a D4-109 item 4 draft PR or a re-run, waits for it under the first bullet.
+- **2. Continuing a finished agent for a narrow confirm.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
+  - For a narrow confirm, D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
+  - Otherwise the work goes to a fresh agent of the role. Its brief gives the review comments' IDs and the diff range.
+  - D4-99's other limit stands: work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens.
+- **3. Tools.** The role files of D2 to D7 deny `Artifact`, `Agent` and `Skill` (`disallowedTools` in their frontmatter). D1's and D8's files are unchanged, and D8 keeps `Skill` for the impeccable skill.
+- **Next decision number:** D4-156.
