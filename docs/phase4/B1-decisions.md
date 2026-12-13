@@ -4557,4 +4557,16 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
       - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line, which corrects C13 0.6 §3.2's inference. D1 notes the correction in the 0.6 text.
       - **The content path's memory** measured 20,325,864 octets in all at 4,096 entries. D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged.
       - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
+- **4. Next, in order:**
+  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
+  2. S4 part 2, the agent, with X-22 and Z-20 (D4).
+  3. The node-detector brief: the M7 comparison, the verdict, the stored check on the final body, X-5 to X-8 and X-27 (D4 with D5).
+  4. S3b part (2), the redactor, carrying the shared slot function and the first sight's hash (D4-150 item 3.13.2).
+  5. The open items of D4-150 item 3 and D4-149 item 8:
+     - C2 0.11 test 10's Windows leg;
+     - X-24's out-of-order rate;
+     - D3's HR-23 and HR-24 rows;
+     - D6's `ovl-53` and `ovl-54` and the HSR run.
+  6. HR25-B3 (#823), after owner item 27.
+  7. D7's check of the pins, due 2026-12-22.
 - **Next decision number:** D4-151.
