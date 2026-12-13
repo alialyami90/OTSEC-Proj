@@ -155,7 +155,7 @@ func (j *Join) Add(r pipe3.Record) error {
 		eport: uint16(r.W[pipe3.OPorts]),
 	}
 	if j.bits[pairKey{k.node, k.pair()}] == nil {
-		return ErrPair
+		return ErrPair // cover: a record off the lists
 	}
 	if j.live >= MaxOverlapJoinPending {
 		p := j.oldest()
@@ -195,11 +195,20 @@ func (j *Join) drop(p *pend) {
 	} else {
 		j.index[p.k] = l
 	}
+	// The queue holds at most twice the live records, so at most 2 ×
+	// MaxOverlapJoinPending entries, whatever ends take (CH-64; SL-3): it
+	// is compacted, in read order, once its gone entries outnumber the
+	// live ones, and released when none is live.
 	if j.live == 0 {
-		j.queue, j.head = j.queue[:0], 0
-	} else if j.head > len(j.queue)/2 {
-		j.queue = append(j.queue[:0], j.queue[j.head:]...)
-		j.head = 0
+		j.queue, j.head = nil, 0
+	} else if len(j.queue)-j.live > j.live {
+		q := make([]*pend, 0, j.live)
+		for _, x := range j.queue[j.head:] {
+			if !x.gone {
+				q = append(q, x)
+			}
+		}
+		j.queue, j.head = q, 0
 	}
 }
 
@@ -231,7 +240,7 @@ func (j *Join) Frame(ns uint64) {
 // End is what the join reads of one engine TCP flow end.
 type End struct {
 	Src, Dst     netip.AddrPort
-	StartUS      int64 // first_utc, Unix µs, the engine's double rounded
+	StartUS      int64 // first_utc, Unix µs: the engine's double rounded to the nearest microsecond, never truncated
 	LastUS       int64 // last_utc, Unix µs
 	Close        bool  // the end's cause is fin or rst
 	ClientServer bool  // direction client-server
@@ -297,8 +306,7 @@ func (j *Join) End(e End) Result {
 		}
 		j.drop(p)
 		first := p.r.Flags&pipe3.FlagFirst != 0
-		if joined == nil && p.start == e.StartUS &&
-			(!first || (e.ClientServer && e.Src.Addr().Unmap() == k.node && e.Src.Port() == k.nport)) {
+		if joined == nil && p.start == e.StartUS && (!first || firstOK(e, k)) {
 			joined = p
 			continue
 		}
@@ -339,6 +347,20 @@ func (j *Join) End(e End) Result {
 	}
 	res.Conflicts, res.Entry = i64(r.W[pipe3.OConflicts]), i64(r.W[pipe3.OEntry])
 	return res
+}
+
+// firstOK is the first-record flag's test (CH-53, "The first-record
+// flag"; B′): an entry's first record joins only an end the engine began
+// at the node's SYN, client-server with the node as src. Both halves are
+// tested.
+func firstOK(e End, k jkey) bool {
+	if !e.ClientServer {
+		return false // cover: the flag refuses an end not client-server
+	}
+	if e.Src.Addr().Unmap() != k.node || e.Src.Port() != k.nport {
+		return false // cover: the flag refuses an end whose src is not the node
+	}
+	return true
 }
 
 // i64 is v as a field value. pipe3's decoder bounds every count at

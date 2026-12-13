@@ -7,29 +7,23 @@ import (
 
 // Counts holds the frame stage's first-sight counts as run totals: the
 // KindL2Counts record's word 0 (evictions) and word 1 (first sights
-// deferred). A frame stage restart inside one agent run starts its
-// counts again from 0, so Restart folds what the ended stream gave into
-// a base, and the totals never fall (C13 0.6 Z-29).
+// deferred), copied as the stream gives them, and never falling, which
+// pipe3.Stream refuses (C13 0.6 Z-29). Any end of pipe 3, io.EOF
+// included, ends the run (SL-14; C13 0.7 §2.3): a new run makes a new
+// Join and new Counts, which start at 0.
 type Counts struct {
-	base, last [2]uint64
+	last [2]uint64
 }
 
 func (c *Counts) l2(r pipe3.Record) {
 	c.last = [2]uint64{r.W[pipe3.CEvictions], r.W[pipe3.CDeferred]}
 }
 
-// Restart is a new pipe 3 stream inside the same agent run.
-func (c *Counts) Restart() {
-	c.base[0] += c.last[0]
-	c.base[1] += c.last[1]
-	c.last = [2]uint64{}
-}
-
 // Evictions is agent.first_sight_evictions.
-func (c *Counts) Evictions() uint64 { return c.base[0] + c.last[0] }
+func (c *Counts) Evictions() uint64 { return c.last[0] }
 
 // Deferred is counters.first_sights_deferred.
-func (c *Counts) Deferred() uint64 { return c.base[1] + c.last[1] }
+func (c *Counts) Deferred() uint64 { return c.last[1] }
 
 // Apply writes the two counts on h: word 0 into
 // agent.first_sight_evictions and word 1 into

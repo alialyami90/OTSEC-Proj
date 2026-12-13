@@ -9,7 +9,10 @@ import (
 
 // Reader reads pipe 3 strictly: the start record, then whole records,
 // each checked by pipe3.Stream. Any error ends the stream, and Next
-// returns it again after that.
+// returns it again after that. Any end of pipe 3, io.EOF included, ends
+// the agent's run: every start of the frame stage begins a new run
+// (SL-14; C13 0.7 §2.3), so a new stream is read by a new Reader, with a
+// new Join and new Counts, never by this one.
 type Reader struct {
 	r       io.Reader
 	s       pipe3.Stream
@@ -40,7 +43,7 @@ func (x *Reader) next() (pipe3.Record, error) {
 		b := x.buf[:pipe3.StartLen]
 		if err := full(x.r, b); err != nil {
 			if err == io.EOF {
-				return pipe3.Record{}, pipe3.ErrStart // a stream with no start record is refused
+				return pipe3.Record{}, pipe3.ErrStart // cover: a stream with no start record is refused
 			}
 			return pipe3.Record{}, err
 		}
@@ -72,7 +75,7 @@ func full(r io.Reader, b []byte) error {
 	case n == 0 && errors.Is(err, io.EOF):
 		return io.EOF
 	case errors.Is(err, io.ErrUnexpectedEOF):
-		return pipe3.ErrShort
+		return pipe3.ErrShort // cover: an end inside a record
 	}
 	return err
 }

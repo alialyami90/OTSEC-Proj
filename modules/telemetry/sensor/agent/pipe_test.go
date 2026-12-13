@@ -184,10 +184,10 @@ func TestPipeL2NeverJoins(t *testing.T) {
 
 // Z-29 (CH-70 §3.5, CH-71): the agent copies KindL2Counts word 0 into
 // agent.first_sight_evictions and word 1 into
-// counters.first_sights_deferred, as run totals, across a frame stage
-// restart within one run, and table_evictions stays as it was. Controls:
-// word 1 or word 0 folded into table_evictions; a value reset at the
-// restart, which Follows refuses.
+// counters.first_sights_deferred, as run totals, and table_evictions stays
+// as it was; a count that falls is refused by the reader, which ends the
+// stream and so the run (SL-14). Controls: word 0, or word 1, folded into
+// table_evictions.
 func TestCountsFirstSight(t *testing.T) {
 	counts := func(ev, def uint64) pipe3.Record {
 		r := pipe3.Record{Kind: pipe3.KindL2Counts}
@@ -195,25 +195,20 @@ func TestCountsFirstSight(t *testing.T) {
 		return r
 	}
 	p, _ := pipeRun(t, []pipe3.Record{counts(5, 7), counts(6, 9)})
-	hb := func(seq string) *netobs.Heartbeat {
-		h := &netobs.Heartbeat{RunID: fxRun, Seq: seq}
-		h.Counters.TableEvictions = 3
-		p.Counts.Apply(h)
-		return h
+	h := &netobs.Heartbeat{RunID: fxRun, Seq: "1"}
+	h.Counters.TableEvictions = 3
+	p.Counts.Apply(h)
+	if *h.Agent.FirstSightEvictions != 6 || *h.Counters.FirstSightsDeferred != 9 || h.Counters.TableEvictions != 3 {
+		t.Fatalf("evictions %d deferred %d table_evictions %d, want 6, 9 and 3", *h.Agent.FirstSightEvictions, *h.Counters.FirstSightsDeferred, h.Counters.TableEvictions)
 	}
-	h1 := hb("1")
-	if *h1.Agent.FirstSightEvictions != 6 || *h1.Counters.FirstSightsDeferred != 9 || h1.Counters.TableEvictions != 3 {
-		t.Fatalf("evictions %d deferred %d table_evictions %d, want 6, 9 and 3", *h1.Agent.FirstSightEvictions, *h1.Counters.FirstSightsDeferred, h1.Counters.TableEvictions)
+	x := NewReader(bytes.NewReader(stream(raw(counts(5, 7)), raw(counts(6, 9)), raw(counts(1, 2)))))
+	var err error
+	for range 3 {
+		if _, err = x.Next(); err != nil {
+			break
+		}
 	}
-	p.Counts.Restart()
-	if _, err := p.Take(counts(1, 2)); err != nil {
-		t.Fatal(err)
-	}
-	h2 := hb("2")
-	if *h2.Agent.FirstSightEvictions != 7 || *h2.Counters.FirstSightsDeferred != 11 {
-		t.Fatalf("after the restart: evictions %d deferred %d, want 7 and 11", *h2.Agent.FirstSightEvictions, *h2.Counters.FirstSightsDeferred)
-	}
-	if err := h2.Follows(h1); err != nil {
-		t.Fatalf("Follows: %v", err)
+	if !errors.Is(err, pipe3.ErrFalls) {
+		t.Fatalf("a count that falls: %v, want ErrFalls", err)
 	}
 }

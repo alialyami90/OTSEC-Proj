@@ -324,6 +324,11 @@ func TestJoinPairsBound(t *testing.T) {
 	if j.Pairs() != MaxJoinPairs {
 		t.Fatalf("1,024 pairs: %d bitmaps", j.Pairs())
 	}
+	for p, b := range j.bits {
+		if b == nil {
+			t.Fatalf("pair %v has no bitmap at the start", p)
+		}
+	}
 	var pe *PairsError
 	if _, err := NewJoin(lists(5, 205), DefaultDelayBound); !errors.As(err, &pe) || pe.Pairs != 1025 {
 		t.Fatalf("1,025 pairs: %v, want a PairsError of 1025", err)
@@ -422,5 +427,245 @@ func TestJoinIdleCut(t *testing.T) {
 	j.Frame(uint64((t0 + 30_000_000) * 1000)) // the frame after the spell: one capped step
 	if res := j.End(end(50001, t0, t0+2_000_000, false)); res.Incomplete {
 		t.Fatalf("%+v, want joined complete", res)
+	}
+}
+
+// CH-64 and SL-3, the join's memory: one record stays pending while
+// 100,000 others are each added and taken by a close end, as a sender who
+// plants one orphan and then forges connections can cause. The read-order
+// queue never holds more than 2 × MaxOverlapJoinPending entries, and its
+// array is released when nothing is pending (D3's and D6's B1 on #920).
+// Control: the compaction as at b027d66d, only once the head passes half
+// the queue, under which the queue keeps every record taken.
+func TestJoinQueueBounded(t *testing.T) {
+	j := newJoin(t)
+	mustAdd(t, j, ovl(t0, 1, 0)) // the orphan, never taken below
+	for i := range 100_000 {
+		s := t0 + 1 + int64(i)
+		mustAdd(t, j, ovl(s, 2, 0))
+		if res := j.End(end(2, s, s, true)); res.Incomplete {
+			t.Fatalf("record %d: %+v, want joined complete", i, res)
+		}
+		if len(j.queue) > 2*MaxOverlapJoinPending {
+			t.Fatalf("after %d records taken: %d entries in the queue, %d pending", i+1, len(j.queue), j.Pending())
+		}
+	}
+	if res := j.End(end(1, t0, t0, true)); res.Incomplete || j.Pending() != 0 || cap(j.queue) != 0 {
+		t.Fatalf("the orphan's end: %+v, pending %d, queue capacity %d, want joined, 0 and 0", res, j.Pending(), cap(j.queue))
+	}
+}
+
+// step is one read of the join: an overlap record, or an engine TCP end.
+type step struct {
+	rec *pipe3.Record
+	end *End
+}
+
+func rec(r pipe3.Record) step { return step{rec: &r} }
+
+func tcp(e End) step { return step{end: &e} }
+
+// joinRun takes steps through a new join of flow_idle_s idle, with no
+// frame time read, so every record is still pending when each end
+// arrives; it returns each end's result in order.
+func joinRun(t *testing.T, idle int, steps []step) []Result {
+	t.Helper()
+	lists := fxLists()
+	lists.FlowIdleS = idle
+	j, err := NewJoin(lists, DefaultDelayBound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []Result
+	for _, s := range steps {
+		if s.rec != nil {
+			mustAdd(t, j, *s.rec)
+			continue
+		}
+		out = append(out, j.End(*s.end))
+	}
+	return out
+}
+
+// Times of the replacement legs below, in µs from t0.
+const (
+	uSec  = int64(1_000_000)
+	tRST  = t0 + 1*uSec
+	tSYN  = t0 + 2*uSec // the held SYN
+	tACK  = tSYN + 100  // the completing ACK
+	tLast = t0 + 40*uSec
+)
+
+// flagIn is a record flagged incomplete, which pipe 3 requires to carry
+// content incomplete.
+const flagIn = pipe3.FlagIncomplete | pipe3.FlagContentIncomplete
+
+var jNode = netip.AddrPortFrom(fxNode, 50001)
+
+// replacement gives the engine's three outcomes for a kept entry replaced
+// at the held SYN tSYN, over the frame stage's records: the old portion's
+// old, the flag at the replacement flag, and the replacing entry's own
+// (nil for none). Each outcome is read with the old end before the flag
+// and after it. In the outcome with no split, the one end's span passes
+// the held SYN, so the order rule (CH-53, "The order of a record and its
+// end") reads it after the flag: it is read before and after the
+// replacing entry's record. The last end of each case is the end of the
+// connection that took the octets after the replacement.
+func replacement(old pipe3.Record, flag, repl *pipe3.Record) map[string][]step {
+	opt := func(r *pipe3.Record) []step {
+		if r == nil {
+			return nil
+		}
+		return []step{rec(*r)}
+	}
+	cat := func(parts ...[]step) []step {
+		var s []step
+		for _, p := range parts {
+			s = append(s, p...)
+		}
+		return s
+	}
+	splits := map[string][2]End{
+		"split at the held SYN": {
+			{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: tRST, Close: true, ClientServer: true},
+			{Src: jNode, Dst: fxEP, StartUS: tSYN, LastUS: tLast, ClientServer: true},
+		},
+		"split at another frame": {
+			{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: tSYN, Close: true, ClientServer: true},
+			{Src: jNode, Dst: fxEP, StartUS: tACK, LastUS: tLast},
+		},
+	}
+	cases := map[string][]step{}
+	for name, e := range splits {
+		cases[name+", old end before the flag"] = cat([]step{rec(old), tcp(e[0])}, opt(flag), opt(repl), []step{tcp(e[1])})
+		cases[name+", old end after the flag"] = cat([]step{rec(old)}, opt(flag), []step{tcp(e[0])}, opt(repl), []step{tcp(e[1])})
+	}
+	one := End{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: tLast, ClientServer: true}
+	cases["no split, before the replacing entry's record"] = cat([]step{rec(old)}, opt(flag), []step{tcp(one)}, opt(repl))
+	cases["no split, after the replacing entry's record"] = cat([]step{rec(old)}, opt(flag), opt(repl), []step{tcp(one)})
+	return cases
+}
+
+// anyIncomplete says that some end of res reads incomplete.
+func anyIncomplete(res []Result) bool {
+	for _, r := range res {
+		if r.Incomplete {
+			return true
+		}
+	}
+	return false
+}
+
+// Y-27's join leg (C13 0.5 §9; CH-53, the flag at the replacement): the
+// join is given the engine's three outcomes (a split at the held SYN, at
+// another frame, none), with the old end read before and after the flag,
+// every record still pending when each end arrives. The old or the new
+// end reads incomplete in every case. Control, as an input: the frame
+// stage at 22566c2d, with no flag and no mark on the replacing entry,
+// under which the split at the held SYN reads both ends complete. Y-27's
+// other control, a flag whose start is the RST's time, does not
+// discriminate at the join: the new end's backward half takes that flag,
+// and Y-29's mark makes the replacing entry's record incomplete, so every
+// case still reads incomplete, as the last loop asserts.
+func TestJoinY27Replacement(t *testing.T) {
+	old := ovl(t0, 50001, pipe3.FlagFirst)
+	flag := ovl(tSYN, 50001, flagIn)
+	repl := ovl(tSYN, 50001, pipe3.FlagFirst|flagIn)
+	for name, steps := range replacement(old, &flag, &repl) {
+		if !anyIncomplete(joinRun(t, idleS, steps)) {
+			t.Errorf("%s: every end complete", name)
+		}
+	}
+	caught := false
+	for _, steps := range replacement(old, nil, ptr(ovl(tSYN, 50001, pipe3.FlagFirst))) {
+		caught = caught || !anyIncomplete(joinRun(t, idleS, steps))
+	}
+	if !caught {
+		t.Error("the control (no flag, no mark) read incomplete in every case")
+	}
+	rstFlag := ovl(tRST, 50001, flagIn)
+	for name, steps := range replacement(old, &rstFlag, &repl) {
+		if !anyIncomplete(joinRun(t, idleS, steps)) {
+			t.Errorf("a flag at the RST's time, %s: every end complete", name)
+		}
+	}
+}
+
+// SL-T25 (l), Y-18's join legs (C13 0.5 §9; CH-53's one rule for the
+// MaxConnectTimeoutMS free): a flow that carried no payload before its
+// RST. With flow_idle_s at 60, the octets at 31 s give a flagged record,
+// and the engine's end, which took them, reads incomplete. With
+// flow_idle_s at 10 and the entry at the kept bound, the octets at 49 s
+// less 1 µs give a flagged record, which the new connection's end joins
+// and which reads incomplete; at 49 s no record is written, and that end
+// still reads incomplete, with no count. Control, as an input: the frame
+// stage at 22566c2d, which frees the entry at 30 s and writes the first
+// record only, under which the end at 31 s reads complete.
+func TestJoinY18(t *testing.T) {
+	first := ovl(t0, 50001, pipe3.FlagFirst)
+	at31 := End{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: t0 + 31*uSec, Close: true, ClientServer: true}
+	if res := joinRun(t, 60, []step{rec(first), rec(ovl(t0+31*uSec, 50001, flagIn)), tcp(at31)}); !res[0].Incomplete || res[0].Overlap == nil {
+		t.Errorf("the octets at 31 s: %+v, want incomplete with the count", res[0])
+	}
+	if res := joinRun(t, 60, []step{rec(first), tcp(at31)}); res[0].Incomplete {
+		t.Errorf("the control at 31 s: %+v, want complete, so that the leg discriminates", res[0])
+	}
+	oldEnd := End{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: t0 + 29*uSec, Close: true, ClientServer: true}
+	late := t0 + 49*uSec - 1
+	newEnd := End{Src: jNode, Dst: fxEP, StartUS: late, LastUS: late}
+	res := joinRun(t, idleS, []step{rec(first), tcp(oldEnd), rec(ovl(late, 50001, flagIn)), tcp(newEnd)})
+	if res[0].Incomplete || !res[1].Incomplete || res[1].Overlap == nil {
+		t.Errorf("the octets at 49 s less 1 µs: old %+v new %+v, want the old complete and the new incomplete with the count", res[0], res[1])
+	}
+	newEnd.StartUS, newEnd.LastUS = late+1, late+1
+	res = joinRun(t, idleS, []step{rec(first), tcp(oldEnd), tcp(newEnd)})
+	if !res[1].Incomplete || res[1].Overlap != nil {
+		t.Errorf("the octets at 49 s: %+v, want incomplete with no count", res[1])
+	}
+}
+
+// SL-T25 (l), Y-20's join legs: a kept entry replaced by a handshake of
+// the same ISN at 2 s, then 6 octets at 40 s, with flow_idle_s at 60. The
+// join is given the engine's three outcomes, as Y-27's is, and in each the
+// end of the connection that took the 6 octets (the last end) reads
+// incomplete. Control, as an input: the frame stage at 22566c2d, which
+// writes the old record only, under which the outcome with no split
+// reads that end complete.
+func TestJoinY20(t *testing.T) {
+	old := ovl(t0, 50001, pipe3.FlagFirst)
+	flag := ovl(tSYN, 50001, flagIn)
+	repl := ovl(tSYN, 50001, pipe3.FlagFirst|flagIn)
+	for name, steps := range replacement(old, &flag, &repl) {
+		if res := joinRun(t, 60, steps); !res[len(res)-1].Incomplete {
+			t.Errorf("%s: the octets' end %+v, want incomplete", name, res[len(res)-1])
+		}
+	}
+	caught := false
+	for _, steps := range replacement(old, nil, nil) {
+		res := joinRun(t, 60, steps)
+		caught = caught || !res[len(res)-1].Incomplete
+	}
+	if !caught {
+		t.Error("the control (the old record only) read the octets' end incomplete in every outcome")
+	}
+}
+
+// SL-T25 (l), Y-21's join leg: an idle cut with flow_idle_s at 10, then 6
+// octets at the highest end at 32 s. The record whose start is the cut's
+// frame joins the engine's end of the portion the cut opened, complete
+// with its count, and the first portion's record joins the first end.
+// Control, as an input: the frame stage at 22566c2d, which writes the
+// first record only, under which the second end joins nothing.
+func TestJoinY21(t *testing.T) {
+	cut := t0 + 10*uSec
+	e1 := End{Src: jNode, Dst: fxEP, StartUS: t0, LastUS: t0 + 100, ClientServer: true}
+	e2 := End{Src: jNode, Dst: fxEP, StartUS: cut, LastUS: t0 + 32*uSec}
+	res := joinRun(t, idleS, []step{rec(ovl(t0, 50001, pipe3.FlagFirst)), tcp(e1), rec(ovl(cut, 50001, 0)), tcp(e2)})
+	if res[0].Incomplete || res[1].Incomplete || res[1].Overlap == nil {
+		t.Errorf("first %+v second %+v, want both joined complete", res[0], res[1])
+	}
+	res = joinRun(t, idleS, []step{rec(ovl(t0, 50001, pipe3.FlagFirst)), tcp(e1), tcp(e2)})
+	if !res[1].Incomplete {
+		t.Errorf("the control: the second end %+v, want incomplete, so that the leg discriminates", res[1])
 	}
 }

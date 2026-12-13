@@ -18,13 +18,27 @@ import (
 // it cites, by the stage's frame number. It is an assumption of this
 // pull request, stated in its body: the ring is not built yet.
 type Ring interface {
-	// File is the ring file that holds or held frame n: the <n> of the
+	// Frame is the stage's frame n as one ring state holds it, so that
+	// its file, its number and its bytes cannot come from two states.
+	Frame(n uint64) RingFrame
+}
+
+// RingFrame is one frame of the ring, read from one ring state.
+type RingFrame struct {
+	// File is the ring file that holds or held the frame: the <n> of the
 	// citation's ring:<run_id>:<n>.
-	File(n uint64) uint64
-	// Frame is frame n's bytes as redaction left them, with the
-	// redactions applied to them; ok is false when the ring no longer
+	File uint64
+
+	// N is the frame's number within File, 1-based, as C13 §2 counts a
+	// capture's frames. It is not the stage's run-wide number.
+	N uint64
+
+	// Data is the frame's bytes as redaction left them, with the
+	// redactions applied to them; Held is false when the ring no longer
 	// holds the frame.
-	Frame(n uint64) (data []byte, redactions []netobs.Redaction, ok bool)
+	Data       []byte
+	Redactions []netobs.Redaction
+	Held       bool
 }
 
 // utcNS is a capture time in C13's form, with nine digits.
@@ -42,8 +56,8 @@ func macOf(w uint64) string {
 // §3.4): kind undecoded, basis ethertype, packets 1, no ip, direction
 // none, protocol unknown, l2 from the record alone (vlan the outer VID, 0
 // when untagged) (the ring's bytes are
-// never parsed for it), and the frame cited by the record's number,
-// lengths, LAN and SHA-256. The record carries the frame's bytes and
+// never parsed for it), and the frame cited by its ring file and its
+// number within that file, with the record's lengths, LAN and SHA-256. The record carries the frame's bytes and
 // first_sight true only when the ring holds bytes that hash to the
 // record's SHA-256; otherwise it is written once with first_sight false
 // and its citation only. The envelope (schema, type, sensor, run, seq,
@@ -73,9 +87,9 @@ func L2(r pipe3.Record, run string, ring Ring) *netobs.Observation {
 	for i := range 4 {
 		binary.BigEndian.PutUint64(sum[8*i:], w[pipe3.LHash+i])
 	}
-	n := w[pipe3.LNumber]
+	rf := ring.Frame(w[pipe3.LNumber])
 	cf := netobs.CitedFrame{
-		N:           int64(n),
+		N:           int64(rf.N),
 		CapturedLen: int(w[pipe3.LLens] & 0xffffffff),
 		WireLen:     int(w[pipe3.LLens] >> 32),
 		SHA256:      hex.EncodeToString(sum[:]),
@@ -91,16 +105,15 @@ func L2(r pipe3.Record, run string, ring Ring) *netobs.Observation {
 		Protocol:     "unknown",
 		Undecoded:    &netobs.Undecoded{Basis: "ethertype", Packets: 1},
 	}
-	data, red, ok := ring.Frame(n)
-	if ok && len(data) == cf.CapturedLen {
-		if h := sha256.Sum256(data); bytes.Equal(h[:], sum[:]) {
-			cf.Redactions = red
+	if rf.Held && len(rf.Data) == cf.CapturedLen {
+		if h := sha256.Sum256(rf.Data); bytes.Equal(h[:], sum[:]) {
+			cf.Redactions = rf.Redactions
 			o.FirstSight = true
-			o.Frames = []netobs.Frame{{N: cf.N, TS: t, Data: base64.StdEncoding.EncodeToString(data)}}
+			o.Frames = []netobs.Frame{{N: cf.N, TS: t, Data: base64.StdEncoding.EncodeToString(rf.Data)}}
 		}
 	}
 	o.Citation = netobs.Citation{
-		CaptureID:   "ring:" + run + ":" + strconv.FormatUint(ring.File(n), 10),
+		CaptureID:   "ring:" + run + ":" + strconv.FormatUint(rf.File, 10),
 		Frames:      []netobs.CitedFrame{cf},
 		FramesTotal: 1,
 	}
