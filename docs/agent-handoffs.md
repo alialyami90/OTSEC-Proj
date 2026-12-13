@@ -4597,12 +4597,12 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - `idx-tuple-two-vlans` (one five-tuple on two VLANs);
      - any other case J-8's or J-14's list needs that GT-PCAP lacks, with ids D1 gives out on request.
   2. **Then the rig**, branch `agent/verification-rig-index`:
-  - the ring and index reader;
-  - the exact and rotation legs;
-  - an engine pause to force `drops_decoder`;
-  - a second monitoring interface for PRP LAN B;
-  - the `frames_total` equals `flow.packets` assertion on every honest TCP and UDP end;
-  - every leg run with the ring both off and on.
+     - the ring and index reader;
+     - the exact and rotation legs;
+     - an engine pause to force `drops_decoder`;
+     - a second monitoring interface for PRP LAN B;
+     - the `frames_total` equals `flow.packets` assertion on every honest TCP and UDP end;
+     - every leg run with the ring both off and on.
 - Acceptance tests: the self-check list; each leg with a control; D4's and D3's acceptance.
 - Owed: N-8 (3) and N-19 (3), with part 2's rig legs (D4-151 item 5.3); Z-30's run on the rig, with D4's leg.
 - Explicit exclusions: code outside the rig.
