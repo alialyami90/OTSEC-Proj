@@ -4529,7 +4529,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
   - the #921 issue, its three comments and D1's ruling;
   - C13 0.4 to 0.7, with D1's corrections;
   - #920's `RingFrame` and its merged agent package;
-  - `modules/telemetry/sensor/engine-stream/stream.zeek`, `modules/telemetry/experiments/engine-linux/probe.zeek` and `zeek-patch/resync.zeek`;
+  - `modules/telemetry/experiments/engine-stream/stream.zeek`, `modules/telemetry/experiments/engine-linux/probe.zeek` and `modules/telemetry/experiments/engine-linux/zeek-patch/resync.zeek`;
   - the GT-PCAP cases P4-4-RIG-IDX adds first (below).
   - the GT-PCAP sets.
 - Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` and the folder added to that workflow's trigger paths (D7 reads it).
@@ -4550,7 +4550,6 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - `frames_total`: "the key's frames written whole to pipe 2 in the flow's span", and the node never refuses a record or alerts on a difference from `flow.packets`;
      - the lookup rules from the measurement;
      - the "no citable frame" form, counted, with its causes;
-     - `frames_total`'s wording;
      - the PRP sentence for copies the engine sees twice;
      - a citation across ring files k and k+1;
      - what a TCP protocol line's citation means when Zeek raised it at a later frame;
@@ -4585,12 +4584,12 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 
 ### P4-4-RIG-IDX (D6; D4 and D3 review): the rig's ring-index legs
 - Objective and rationale: D4-151 item 4.3, from D6's #921 comment (7665982476). Rows J-1 to J-19 need a reader for the ring and its index, and PRP LAN B needs a second interface.
-- Owner and reviewers: D6. D4 and D3 review together, and D7 reads any workflow change.
+- Owner and reviewers: D6. D4 and D3 review together, D2 reviews the GT-PCAP labels, and D7 reads any workflow change.
 - Required inputs and dependencies: #921 and D1's ruling; the rig (`sensor_rig`); P4-4-C13-08's proposal. The legs that read the index run once S3b part (3) writes it.
-- Files or modules each role may modify: D6, `tests/integration/` (the rig and GT-PCAP), `tests/fixtures/network/gt-pcap/` (the new cases), `.github/workflows/a6-sensor-rig.yml` and `a6-gt-pcap.yml`.
+- Files or modules each role may modify: D6, `tests/integration/` (the rig and GT-PCAP), `tests/fixtures/network/gt-pcap/` (the new cases), `.github/workflows/a6-sensor-rig.yml` and `a6-gt-pcap.yml`, and in `d4-sensor-holder-replay.yml` only the rebuild step's check for a new GT-PCAP set (D4 and D7 review it).
 - Expected interfaces: none changes.
 - Deliverable: PRs off `main`, in order:
-  1. **First, the GT-PCAP cases P4-4-C13-08's measurement needs** (D6's B2 on #923), branch `agent/verification-gt-index`, with their labels:
+  1. **First, the GT-PCAP cases P4-4-C13-08's measurement needs** (D6's B2 on #923), branch `agent/verification-gt-index`, with their labels. D2 reviews the labels too (as for G1's sets, D4-143 item 1.2). A new set's hash file needs its check in `d4-sensor-holder-replay.yml`'s rebuild step, or `replay`'s guard fails: D6 adds that check in the same PR, and D4 and D7 review that workflow change. If the cases fit an existing set, they go there instead.
      - `idx-modbus-write-split` (a Modbus write split over two TCP segments);
      - `idx-dnp3-gre` (DNP3 carried in GRE);
      - `idx-udp-ip-fragments` (a UDP datagram in two IP fragments);
