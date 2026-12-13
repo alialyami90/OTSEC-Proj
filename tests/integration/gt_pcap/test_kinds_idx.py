@@ -224,6 +224,8 @@ def test_the_harmless_fill_holds_none_of_the_items_octets():
     assert src_o == src_f and seq_f + len(pay_f) == seq_o and o < fl
     server = list(range(o + 1, fl))
     assert server and all(tcp(cap, n)[0] != src_o and tcp_ack(cap, n) == seq_f for n in server)
+    # Both show the service: the first request in capture order and in sequence order (D2's N4 on #924).
+    assert next(r for r in rows_of(cap) if r["kind"] == "service")["frames"] == f"{o},{fl}"
 
 
 def test_the_gre_frame_carries_the_plain_sessions_key_at_its_next_sequence_number():

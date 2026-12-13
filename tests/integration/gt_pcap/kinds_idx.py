@@ -522,8 +522,11 @@ def modbus_gap_harmless_fill(i):
     f.send(False, kinds.mbap(1, 1, struct.pack("!BB", 3, 8) + struct.pack("!4H", 10, 11, 12, 13)))
     f.send(False, kinds.mbap(2, 1, struct.pack("!BHH", 16, 100, 4)))
     f.close()
+    cap.notes.append(f"# service: frames {item} (the write, the first request in capture order) and {fill} (the read, "
+                     "the first in sequence order, where a reassembler that delivers in order delivers the "
+                     "protocol) both show the service, and a citation of either matches (D2's N4 on #924).")
     f.flow_row()
-    f.service_row([fill])
+    f.service_row([item, fill])
     cap.row("function", f, [fill], **f.ends(), code=3, note="unit=1")
     cap.row("function", f, [item], **f.ends(), code=16, note="unit=1")
     f.insecure_row("modbus-tcp")
@@ -550,6 +553,14 @@ def gre_on_plain_tuple(i):
     s.nums += enc
     poll2 = s.exchange(dnp3.READ, INTEGRITY)
     s.close()
+    plain = cap.frames[poll2[0][0] - 1].data
+    cap.notes.append(f"# frames {enc[0]} and {poll2[0][0]} hold the same TCP sequence range from seq "
+                     f"{struct.unpack('!I', seg[4:8])[0]} with different octets ({len(octets)} and "
+                     f"{len(plain) - kinds.payload_offset(plain)}). An engine whose key ignores the encapsulation "
+                     "sees an overlap with conflicting content and keeps one copy by its reassembler's rule: it may "
+                     "report the operate on the plain session and never parse the poll, whose 129 then pairs with "
+                     "nothing. Which PDU the engine reports is a result to record; a missing poll is a result of "
+                     "this form, not a fault of the case (D2's N3 on #924).")
     s.flow_row()
     s.service_row(poll[0])
     s.function_row(*poll, dnp3.READ, INTEGRITY_OBJECTS)

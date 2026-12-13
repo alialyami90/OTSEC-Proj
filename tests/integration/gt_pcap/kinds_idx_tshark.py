@@ -28,7 +28,9 @@ reads differently:
   without ACK, and none for UDP. A row's note vlan picks the key's VLAN
   where two flows share a five-tuple. Every key has one flow row;
 - `service`: each cited frame is in a flow whose server is the row's, and
-  tshark decodes the row's protocol in it; every flow's server has one row;
+  tshark decodes the row's protocol in it, or reads a PDU of that protocol
+  from its octets (a segment held for a reassembly that tshark delivers at
+  a later frame); every flow's server has one row;
 - `function`: tshark's PDUs, each with the frames tshark built it from (its
   TCP segments, its IPv4 fragments or its DNP3 transport segments, else its
   own frame; for Modbus/TCP, of the octets each PDU spans by its MBAP
@@ -281,8 +283,10 @@ def check(cap, d, log):
             for n in fs:
                 v = view_of.get(n)
                 fr = flow_rows.get(v.key) if v else None
+                shown = v and (proto in v.pkts[v.nums.index(n)].protos or
+                               any(n in x["frames"] and x["proto"] == r["protocol"] for x in v.pdus))
                 if not fr or (fr["dst"], int(fr["dport"]), fr["l4"]) != (r["dst"], int(r["dport"]), r["l4"]) or \
-                        proto not in v.pkts[v.nums.index(n)].protos:
+                        not shown:
                     fail(r, f"frame {n}: no {proto} from a flow whose server is {r['dst']}:{r['dport']}")
             got = f"{proto} in frames {fs}"
         elif r["kind"] == "function":
@@ -510,6 +514,8 @@ CONTROLS = [
     # octets, and the item and the harmless request swapped.
     ("idx", "idx-modbus-gap-harmless-fill", "function", "\t4\t", "\t6\t"),
     ("idx", "idx-modbus-gap-harmless-fill", "case", "item_code=16;fill_code=3", "item_code=3;fill_code=16"),
+    # The service shown by the server's duplicate ACK, which holds no Modbus.
+    ("idx", "idx-modbus-gap-harmless-fill", "service", "\t4,6\t", "\t4,5\t"),
     # The GRE frame left out of the plain flow, its operate given no row, and
     # its sequence numbers matched to another plain frame of the same sender.
     ("idx", "idx-gre-on-plain-tuple", "flow", ",7,8,9,", ",7,9,"),
