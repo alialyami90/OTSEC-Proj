@@ -55,12 +55,18 @@ to its number in DNP3CC, gives `unknown`. Kinds of site:
 - `not` (row cov-not): the line did not run. A reach fails the run.
 Each condition is judged on each target its row names. Row cov-delete is
 judged from the replays of its seeds on C2A (F/private/delete.tsv): each
-target holds HR25_FUZZ_DELETE_SEEDS of them, converted, and every replay
-exited 0. Row cov-left (fragment_limit) is stated, never counted.
+target holds HR25_FUZZ_DELETE_SEEDS of them, converted, every replay exited
+0, and the lcov of that target's replays' merged profiles
+(F/private/del-<target>/lcov.info) shows the remake site, cov-drop's
+`remake`, run (D6's finding on #823, option (i); D1's ruling 7669590487,
+item 7); with no such file, or a site map that is not `ok`, it is `no`. Row
+cov-left (fragment_limit) is stated, never counted.
 
 `summary F` prints the run's result as Markdown. The verdict:
-- `unknown` when the bit-7 check failed or did not run (no campaign ran,
-  item (g));
+- `unknown` when the build's hand-over was refused or did not run
+  (F/handover-build, and in the smoke F/handover-leak, not `ok`; D6's L1 to
+  L3 on #823), or when the bit-7 check failed or did not run (no campaign
+  ran, item (g));
 - `fail` when a report is against A (it reproduces on C2A and not on C2,
   item (a)), when a report is against (i) (it reproduces on C2 and not on
   C1p, item (b): also a finding against HR-23's shipped patch), or when a
@@ -69,8 +75,11 @@ exited 0. Row cov-left (fragment_limit) is stated, never counted.
   pinned time (item (e)), a report left no input or was not replayed, an
   input does not reproduce on its own build, a coverage replay or a
   cov-delete seed's replay on C2A exited non-zero or left no exit code, the
-  site map is not reviewed or does not resolve (item (f)), or any coverage
-  condition is `no`;
+  site map is not reviewed or does not resolve (item (f)), any coverage
+  condition is `no`, a campaign's seed pass did not end within
+  HR25_FUZZ_SEED_PASS_SECONDS of its fuzzer's start (a log with no INITED
+  line counts; D6's ruling on #823, section 2(c)), or the kernel's log shows
+  an OOM kill in a campaign step or could not be read;
 - `pass` otherwise.
 The classes of a replayed input, by which builds it reproduces on (its own
 first): `unknown` (not on its own build; on none of the three among them);
@@ -89,12 +98,46 @@ withheld and the totals printed. The coverage conditions are printed only
 when the rows are and every coverage replay exited 0. Nothing printed names
 the target that found a report.
 
+The campaigns' counts, as totals over the six (D4's 7669337290 section 2(a),
+as D3 conditioned it on 7669411253 and D6 on 7669580206): ended by
+`timeout`'s TERM (exit 124); ended by KILL (exit 137, which the kernel's
+OOM killer gives too, so the words claim no more); OOM kills the kernel's
+log shows during the campaign steps (hr25_fuzz.sh counts them into the
+private folder and never prints a log line); seed passes that did not end
+within the bound; seed passes that ended (libFuzzer's INITED line), which is
+withheld when any campaign ended by the fuzzer's own report (an exit code
+other than 0, 124 and 137, or an input left behind), since beside such a
+report it would tell whether a seed gave it; and campaigns in which
+libFuzzer turned off its leak check after each input (it does so after
+1,001 scans; ASan's check at the process's end still runs), counted with no
+verdict of its own and never netted out.
+
+`lsan-control F DNP3CC PATCHSHA` (the smoke's fuzz-lsan control, D6's
+ruling on #823 section 2, D1's ruling 7669590487 item 6): reads
+F/private/lsan.tsv (target, replay, and the exit codes on C2A, on the leak
+build under HR-25's options, with libFuzzer's leak check off and ASan's on,
+and under detect_leaks=0) and each replay's lcov of C2A
+(F/private/lsan-<target>-<n>/lcov.info), and prints one line of sums over
+both targets: replays; replays reaching the remake site on C2A (R); reported
+under HR-25's options (P); reaching and not reported (a); reported and not
+reaching (b); targets with no reaching replay (t); the same two mismatches
+with libFuzzer's leak check off and ASan's on; reported under
+detect_leaks=0; replays whose reach is unknown. It is met, and exits 0, only
+when there are 2 x HR25_FUZZ_DELETE_SEEDS replays, a = b = 0, t = 0, both
+mismatches of the third leg are 0, none reported under detect_leaks=0, none
+unknown and the site map resolves at its pin. The outcomes, stated before
+the run (D6): if R = 12 and P < 12, LSan missed a leaked interpreter, and
+fuzz-lsan's claim is weaker, settled in comments before merge; if R < 12
+with a = b = 0, row cov-delete's words "which do exactly that" are wrong for
+12 - R replays, and the row's text is corrected in the PR, by whom D1 says.
+
 `flags NINJA SANITIZERS UBCHECKS`: fuzz_judge.py's check, unchanged.
 
 Usage: python -I hr25_judge.py bit7 F SEEDS RESYNC HARNESS
        python -I hr25_judge.py bit7-control F SEEDS RESYNC HARNESS
        python -I hr25_judge.py coverage F DNP3CC PATCHSHA
        python -I hr25_judge.py summary F
+       python -I hr25_judge.py lsan-control F DNP3CC PATCHSHA
        python -I hr25_judge.py flags NINJA SANITIZERS UBCHECKS
 """
 import csv
@@ -458,6 +501,20 @@ def delete_results(f):
     return out
 
 
+def remake_line(resolved):
+    """cov-drop's `remake` site's line: the remake of an interpreter."""
+    return next((ln for s, ln, o in resolved or () if s[0] == "cov-drop" and s[1] == "remake"), None)
+
+
+def reaches(path, line):
+    """Whether an lcov file shows the line run; None when there is no file
+    or no line."""
+    da = lcov_counts(path)
+    if da is None or line is None:
+        return None
+    return da.get(line, 0) >= 1
+
+
 def coverage(f, dnp3cc, patch_sha):
     with open(dnp3cc, encoding="utf-8") as fh:
         src = fh.read()
@@ -477,7 +534,9 @@ def coverage(f, dnp3cc, patch_sha):
     for row in CONDITIONS:
         for t in ROWS[row]:
             if row == "cov-delete":
-                res[(row, t)] = want > 0 and dele[t][0] == want and dele[t][1] == want
+                reach = state == "ok" and reaches(os.path.join(f, "private", "del-" + t, "lcov.info"),
+                                                  remake_line(resolved)) is True
+                res[(row, t)] = want > 0 and dele[t][0] == want and dele[t][1] == want and reach
                 continue
             if state != "ok" or per[t] is None:
                 res[(row, t)] = False
@@ -497,6 +556,48 @@ def coverage(f, dnp3cc, patch_sha):
     with open(os.path.join(f, "coverage.tsv"), "w", encoding="ascii") as fh:
         fh.write(out)
     return 0
+
+
+# --- the smoke's fuzz-lsan control -----------------------------------------
+
+def lsan_control(f, dnp3cc, patch_sha):
+    with open(dnp3cc, encoding="utf-8") as fh:
+        src = fh.read()
+    ok_map = env().get("HR25_FUZZ_SITEMAP_SHA256", "") == sitemap_sha256() and patch_sha == SITEMAP_PATCH
+    line = remake_line(site_lines(src) if ok_map else None)
+    want = int(env().get("HR25_FUZZ_DELETE_SEEDS", "0"))
+    n = r = p = a = b = ea = eb = off = unk = 0
+    reached = set()
+    rows = [x.rstrip("\n").split("\t") for x in read_text(os.path.join(f, "private", "lsan.tsv")).split("\n")
+            if x.strip()]
+    for q in rows:
+        if len(q) != 6 or q[0] not in TARGETS:
+            unk += 1
+            continue
+        n += 1
+        reach = reaches(os.path.join(f, "private", f"lsan-{q[0]}-{q[1]}", "lcov.info"), line)
+        own, end = q[3] != "0", q[4] != "0"
+        off += q[5] != "0"
+        p += own
+        if reach is None:
+            unk += 1
+            continue
+        r += reach
+        if reach:
+            reached.add(q[0])
+        a += reach and not own
+        b += own and not reach
+        ea += reach and not end
+        eb += end and not reach
+    t = len(TARGETS) - len(reached)
+    met = (want > 0 and n == len(TARGETS) * want and a == 0 and b == 0 and t == 0 and ea == 0 and eb == 0
+           and off == 0 and unk == 0 and line is not None)
+    sys.stdout.write(f"lsan-control, both targets: replays {n}; reaching the remake site on C2A: {r}; reported "
+                     f"under HR-25's options: {p}; reaching and not reported: {a}; reported and not reaching: {b}; "
+                     f"targets with no reaching replay: {t}; with libFuzzer's leak check off and ASan's on, "
+                     f"reaching and not reported: {ea}, reported and not reaching: {eb}; reported under "
+                     f"detect_leaks=0: {off}; reach unknown: {unk}. lsan-control: {'met' if met else 'not met'}\n")
+    return 0 if met else 1
 
 
 # --- the summary ------------------------------------------------------------
@@ -520,7 +621,9 @@ def summary(f):
     priv = os.path.join(f, "private")
     e = env()
     seconds_pin = int(e["HR25_FUZZ_SECONDS"]) if e.get("HR25_FUZZ_SECONDS", "").isdigit() else None
+    bound = int(e["HR25_FUZZ_SEED_PASS_SECONDS"]) if e.get("HR25_FUZZ_SEED_PASS_SECONDS", "").isdigit() else None
     rows, unknown, early, no_input = [], 0, 0, 0
+    term = kill = inited = seed_over = leak_off = own_report = 0
     for t in TARGETS:
         for b in BUILDS:
             d = os.path.join(priv, b, t)
@@ -541,6 +644,15 @@ def summary(f):
                 state = "ran"
             if rc not in (None, 0) and seconds_pin and secs is not None and secs < seconds_pin:
                 early += 1
+            term += rc == 124
+            kill += rc == 137
+            own_report += (rc is not None and rc not in (0, 124, 137)) or n > 0
+            log = read_text(os.path.join(d, "log"))
+            has_inited = re.search(r"^#\d+\s+INITED\b", log, re.M) is not None
+            inited += has_inited
+            at = fuzz_judge.read_int(os.path.join(d, "inited"))
+            seed_over += not has_inited or at is None or bound is None or at > bound
+            leak_off += "INFO: libFuzzer disabled leak detection after every mutation." in log
             rows.append((t, b, state, "-" if secs is None else str(secs), "-" if ex is None else str(ex), str(reps)))
     classes = {k: 0 for k in ("against-a", "against-i", "stock", "stock-not-a", "c1p-only", "unknown")}
     replayed, a_c1p = 0, 0
@@ -578,16 +690,22 @@ def summary(f):
     if os.path.exists(dp):
         with open(dp, encoding="ascii", errors="replace") as fh:
             del_bad = sum(1 for x in fh if x.rstrip("\n").split("\t")[-1] != "0")
+    oom = 0
+    for t in TARGETS:
+        v = read_text(os.path.join(priv, "oom-" + t)).strip()
+        oom = oom + int(v) if oom is not None and v.isdigit() else None
+    hand = {k: read_text(os.path.join(f, "handover-" + k)).strip() or None for k in ("build", "leak")}
+    hand_ok = hand["build"] == "ok" and hand["leak"] in (None, "ok")
     b7 = None
     if os.path.exists(os.path.join(f, "bit7")):
         with open(os.path.join(f, "bit7"), encoding="ascii", errors="replace") as fh:
             b7 = fh.read().strip()
-    if b7 != "ok":
+    if not hand_ok or b7 != "ok":
         verdict = "unknown"
     elif classes["against-a"] or classes["against-i"] or reached:
         verdict = "fail"
     elif (unknown or early or cov_bad or del_bad or classes["unknown"] or no_input or not cov_ok or site != "ok"
-          or reached is None or replayed + no_input < total):
+          or reached is None or replayed + no_input < total or seed_over or oom is None or oom):
         verdict = "unknown"
     else:
         verdict = "pass"
@@ -599,6 +717,8 @@ def summary(f):
     out = ["## HR-25 sanitizer fuzz run (design section 5)", "",
            f"Verdict: **{verdict}**", "",
            f"Corpus SHA-256: `{corpus}`", "",
+           "- Hand-over from the build job: " + ("ok." if hand_ok else (
+               "did not run; no campaign ran." if hand["build"] is None else "refused; no campaign ran.")),
            "- Bit-7 check before the campaigns: " + {"ok": "passed.", "failed": "failed; no campaign ran."}.get(
                b7, "did not run; no campaign ran."), ""]
     withheld = unknown or del_bad or replayed != total or classes["against-a"] - a_c1p != total
@@ -623,6 +743,14 @@ def summary(f):
             f"- Reproduces on C1p only (held likewise): {classes['c1p-only']}.",
             f"- Does not reproduce on its own build (`unknown`, counted): {classes['unknown']}.",
             f"- Campaigns ended by a report before their time: {early}; campaigns with no result: {unknown}.",
+            f"- Campaigns ended by `timeout`'s TERM (exit 124): {term}; ended by KILL (exit 137): {kill}; OOM "
+            f"kills in the kernel's log during the campaign steps: {'-' if oom is None else oom}.",
+            f"- Campaigns whose seed pass did not end within {'-' if bound is None else bound} s of the "
+            f"fuzzer's start (a log with no INITED line counts): {seed_over}.",
+            "- Campaigns whose seed pass ended (libFuzzer's INITED line): " + (
+                "withheld, since a campaign ended by the fuzzer's own report." if own_report else f"{inited}."),
+            f"- Campaigns in which libFuzzer turned off its leak check after each input (counted; no verdict "
+            f"of its own): {leak_off}.",
             f"- Coverage replays with no exit code or a non-zero one: {cov_bad}; cov-delete seeds' replays on "
             f"C2A with a non-zero exit: {del_bad}.",
             f"- Coverage site map: {site or 'missing'}; `cov-not` sites reached: "
@@ -643,6 +771,15 @@ def summary(f):
     return 0
 
 
+def read_text(path):
+    """A private file's text, or "" when it is missing; never printed."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
 def main(argv):
     if len(argv) == 5 and argv[0] == "bit7":
         return bit7(*argv[1:])
@@ -652,6 +789,8 @@ def main(argv):
         return coverage(*argv[1:])
     if len(argv) == 2 and argv[0] == "summary":
         return summary(argv[1])
+    if len(argv) == 4 and argv[0] == "lsan-control":
+        return lsan_control(*argv[1:])
     if len(argv) == 2 and argv[0] == "delete-seeds":
         # File names only, read by hr25_fuzz.sh's replay into a variable.
         sys.stdout.write("".join(n + "\n" for n in delete_seeds(argv[1])))

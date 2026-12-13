@@ -1,9 +1,11 @@
 """HR-25's sanitizer fuzz run (D4, brief HR25-B3): unit tests of the mutator
 (hr25-mutator.cc), the harness patch's gap flag, the seed conversion
 (hr25_seeds.py), the bit-7 check, the coverage judge and site map, the
-summary and its verdicts (hr25_judge.py), the script and the workflow
-(hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml), the settings against the fuzz-
-rows, and HR-23's fuzz files left as on `main`.
+summary and its verdicts, the campaigns' counts and lsan-control
+(hr25_judge.py), the build tar and its hand-over (hr25_build.py), the script
+and the workflows' two jobs (hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml and
+its smoke), each job's time, the settings against the fuzz- rows, and
+HR-23's fuzz files left as on `main`.
 
 Each rule has a control: a named mutation, built here, that the rule's own
 check must reject (`test_*_control_*`). The mutator is compiled with the
@@ -15,13 +17,16 @@ import csv
 import ctypes
 import hashlib
 import importlib.util
+import io
 import json
+import math
 import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 import pytest
@@ -936,9 +941,19 @@ def json_text(judge, skip=(), skip_false=(), entries=None):
         "type": "llvm.coverage.json.export", "version": "2.0.1"})
 
 
-def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None, js=None):
+def remake_lcov(judge, ran):
+    """An lcov of DNP3.cc whose remake site (cov-drop's `remake`) ran or
+    not, and some other line ran."""
+    line = next(s[6] for s in judge.SITES if s[1] == "remake")
+    return (f"SF:/w/c2a/zeek-9.0.1/src/analyzer/protocol/dnp3/DNP3.cc\nDA:{line},{3 if ran else 0}\n"
+            f"DA:{line - 4},5\nend_of_record\nSF:/w/c2a/zeek-9.0.1/src/Conn.cc\nDA:{line},9\nend_of_record\n")
+
+
+def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None, js=None, no_delete=()):
     """The coverage step's table. `js` maps a target to its JSON export's
-    text, or to None for no file; by default every `both` site is met."""
+    text, or to None for no file; by default every `both` site is met. The
+    cov-delete replays' merged lcov of each target reaches the remake site,
+    unless already written, or the target is in `no_delete` (no file)."""
     judge = judge or load(JUDGE, "hr25_judge_cov", edit)
     tmp_path.mkdir(parents=True, exist_ok=True)
     cc = tmp_path / "DNP3.cc"
@@ -954,6 +969,11 @@ def coverage_of(tmp_path, judge=None, per=None, patch=None, edit=None, js=None):
     if not d.exists():
         d.write_text("".join(f"{t}\ts{k}\t0\n" for t in judge.TARGETS
                              for k in range(int(env_file()["HR25_FUZZ_DELETE_SEEDS"]))))
+    for t in judge.TARGETS:
+        p = tmp_path / "private" / f"del-{t}" / "lcov.info"
+        if not p.exists() and t not in no_delete:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(remake_lcov(judge, True))
     judge.coverage(str(tmp_path), str(cc), patch or judge.SITEMAP_PATCH)
     got = {}
     for x in (tmp_path / "coverage.tsv").read_text().splitlines()[1:]:
@@ -1119,14 +1139,21 @@ INPUT_HEX = "0x1,0x50,0x4b,0x54,0x1,0x5,0x64,"
 ART = "crash-0123456789abcdef0123456789abcdef01234567"
 
 
-def campaign(f, b, t, rc=0, secs=1800, execs=12345, artifacts=(), stats=True):
+def campaign(f, b, t, rc=0, secs=1800, execs=12345, artifacts=(), stats=True, inited=40, leak_off=False):
+    """One campaign's private files; `inited` is the second at which its
+    INITED line showed (None: never), `leak_off` whether libFuzzer turned
+    off its leak check."""
     d = f / "private" / b / t
     (d / "artifacts").mkdir(parents=True)
     (d / "exit-code").write_text(f"{rc}\n")
     (d / "seconds").write_text(f"{secs}\n")
     stat = f"stat::number_of_executed_units: {execs}\n" if stats else ""
-    (d / "log").write_text(f"INFO: Seed: 1\n{TRACE}\n{INPUT_HEX}\n{INPUT_B64}\n"
+    init = "#1622\tINITED cov: 900 ft: 1800 corp: 1622/80Kb exec/s: 9 rss: 600Mb\n" if inited is not None else ""
+    off = "INFO: libFuzzer disabled leak detection after every mutation.\n" if leak_off else ""
+    (d / "log").write_text(f"INFO: Seed: 1\n{init}{off}{TRACE}\n{INPUT_HEX}\n{INPUT_B64}\n"
                            f"artifact_prefix='./'; Test unit written to ./{ART}\n{stat}stat::peak_rss_mb: 900\n")
+    if inited is not None:
+        (d / "inited").write_text(f"{inited}\n")
     for a in artifacts:
         (d / "artifacts" / a).write_bytes(b"\x01PKT\x01\x05\x64secret-input")
 
@@ -1137,15 +1164,20 @@ def write_coverage(f, judge, all_yes=True, site="ok", reached=0):
         + f"site map\t{site}\ncov-not sites reached\t{reached}\n")
 
 
-def run_judge(f, *rows, cov=True, cov_rc=None, bit7="ok", edit=None):
-    """Campaigns; the bit-7 file; and with `cov` not None the coverage
-    step's files: its conditions, and each target's coverage replay exit
-    code (0 unless `cov_rc` names one, None for no exit-code file)."""
+def run_judge(f, *rows, cov=True, cov_rc=None, bit7="ok", edit=None, handover="ok", oom="0"):
+    """Campaigns; the hand-over and bit-7 files; each campaign step's OOM
+    count; and with `cov` not None the coverage step's files: its
+    conditions, and each target's coverage replay exit code (0 unless
+    `cov_rc` names one, None for no exit-code file)."""
     judge = load(JUDGE, "hr25_judge_s", edit)
     for t in judge.TARGETS:
         for b in judge.BUILDS:
             spec = next((r for r in rows if r[:2] == (b, t)), None)
             campaign(f, b, t, **(spec[2] if spec else {}))
+        if oom is not None:
+            (f / "private" / f"oom-{t}").write_text(oom + "\n")
+    if handover is not None:
+        (f / "handover-build").write_text(handover + "\n")
     if bit7 is not None:
         (f / "bit7").write_text(bit7 + "\n")
     if cov is not None:
@@ -1263,7 +1295,7 @@ BRANCH_CONTROLS = [
     ("c-not-on-own", ("    if not r[own]:\n", '    if not r["c2a"] and not r["c2"] and not r["c1p"]:\n')),
     ("e-early", ("unknown or early or cov_bad", "unknown or cov_bad")),
     ("no-input", ("classes[\"unknown\"] or no_input or", "classes[\"unknown\"] or")),
-    ("not-replayed", ("or reached is None or replayed + no_input < total):", "or reached is None):")),
+    ("not-replayed", ("or replayed + no_input < total or seed_over", "or seed_over")),
 ]
 
 
@@ -1352,7 +1384,7 @@ def test_summary_failed_bit7_is_unknown(tmp_path):
 
 
 def test_summary_bit7_control_fails(tmp_path):
-    judge = load(JUDGE, "hr25_judge_b7c", ('    if b7 != "ok":\n        verdict = "unknown"\n    elif', "    if"))
+    judge = load(JUDGE, "hr25_judge_b7c", ('    if not hand_ok or b7 != "ok":\n', '    if not hand_ok:\n'))
     with pytest.raises(AssertionError):
         check_bit7_unknown(judge, tmp_path)
 
@@ -1392,7 +1424,8 @@ def check_rows_withheld(judge, f):
     run_judge(g, ("c2a", "dnp3_udp", REPORT))
     write_replay(g, ("dnp3_udp", "c2a", "0", "0", "77"))
     out = summary_of(judge, g)
-    assert "| dnp3_udp | c2a | ran |" in out and "| cov-seq | dnp3_tcp | yes |" in out and "withheld" not in out
+    assert "| dnp3_udp | c2a | ran |" in out and "| cov-seq | dnp3_tcp | yes |" in out
+    assert "row is withheld" not in out and "conditions are withheld" not in out
     g = f / "cov-bad"
     run_judge(g, cov_rc={"dnp3_udp": 1})
     out = summary_of(judge, g)
@@ -1431,8 +1464,9 @@ def test_summary_withheld_control_fails(tmp_path, name, edit):
 def check_script(src):
     lines = src.split("\n")
     calls = [x for x in lines if re.search(r"\bfuzzer (c2a|leak|\$b|\$rb) ", x)]
-    # campaign, replay, cov-delete replay, coverage, and lsan-control's two.
-    assert len(calls) == 6, calls
+    # campaign, replay, cov-delete replay, coverage, and lsan-control's four
+    # (C2A's reach, and the leak build's three legs).
+    assert len(calls) == 8, calls
     for x in calls:
         assert re.search(r'> "\$(d|priv)/[^"]*" 2>&1', x), x
     corpus = [x for x in calls if '/corpus"' in x]
@@ -1457,8 +1491,28 @@ def check_script(src):
     for want in ('fuzzer $b $t $((HR25_FUZZ_SECONDS + HR25_FUZZ_PAD_SECONDS / 2)) -max_total_time=',
                  'fuzzer $rb $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$a" ',
                  'fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" ',
-                 'fuzzer c2a $t "$HR25_FUZZ_COVERAGE_LIMIT" -runs=0 '):
+                 'fuzzer c2a $t "$HR25_FUZZ_COVERAGE_LIMIT" -runs=0 ',
+                 'fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" "$f/seeds/$t/$sd" ',
+                 'fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" "$f/seeds/$t/$sd" '):
         assert sum(want in x for x in calls) == 1, want
+    assert sum('fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$d/" ' in x
+               for x in calls) == 2
+    # lsan-control's legs (D6's ruling on #823, section 2): the third with
+    # libFuzzer's leak check off and ASan's kept; the fourth with both off,
+    # its ASan options set and unset around that one call.
+    leg = 'fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$d/" "$f/seeds/$t/$sd" > "$d/log" 2>&1'
+    assert ('"$f/seeds/$t/$sd" > "$d/log" 2>&1 || own=$?\n      ' + leg + " || end=$?\n      # sh may keep") in src
+    assert ("sed 's/detect_leaks=1/detect_leaks=0/')\n      " + leg + " || off=$?\n      unset ASAN\n") in src
+    # Each replay's own profile on C2A, kept apart from the leak build's.
+    assert ('      PROFILE=$d/%p.profraw\n      fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" '
+            '"$f/seeds/$t/$sd" > "$d/log" 2>&1 || c2a=$?\n      unset PROFILE\n      lcov_c2a "$d" $t\n') in src
+    # cov-delete's merged profiles per target (D6's finding, option (i)).
+    assert '    PROFILE=$d/%p.profraw\n    for sd in ' in src
+    assert '    unset PROFILE\n    lcov_c2a "$d" $t\n  done\n' in src
+    lc = src[src.index("\nlcov_c2a() {"):]
+    lc = lc[:lc.index("\n}\n")]
+    assert lc.count('timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n           llvm-') == 2
+    assert '"$lc_s/src/analyzer/protocol/dnp3/DNP3.cc" > "$1/lcov.info"' in lc
     tool = 'timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n               llvm-'
     assert src.count("      if ! { " + tool + "profdata-$V merge ") == 1
     assert src.count(" &&\n             " + tool + "cov-$V export ") == 1
@@ -1484,6 +1538,29 @@ def check_script(src):
             '"$f/bit1-harness.patch" \\\n    || fail "bit7-control: ') in src
     # The patches, in their order, per build.
     assert "case $b in c2|c2a|leak) patch" in src and "case $b in c2a|leak) patch" in src
+    # The kernel's log (D3's 7669411253): read once, into a variable, and
+    # counted; the count goes to the private folder and is never printed.
+    assert src.count("dmesg") == 1 and "  k=$(sudo -n dmesg 2> /dev/null) || { echo -; return 0; }\n" in src
+    assert "  printf '%s\\n' \"$k\" | grep -ci 'out of memory: killed process' || true\n" in src
+    for x in lines:
+        if re.search(r"\boom[01]\b", x) and not x.lstrip().startswith("#"):
+            assert (re.fullmatch(r"\s*oom[01]=\$\(oom_lines\)", x) or x.lstrip().startswith("if [ \"$oom0\"")
+                    or x.endswith('> "$priv/oom-$t"')), x
+    # The seed pass's end (D6's ruling on #823, section 2(c)): the log read
+    # only with grep -q, its watcher's output discarded.
+    w = src[src.index("\nwatch_inited() {"):]
+    w = w[:w.index("\n}\n")]
+    assert "    if grep -qs 'INITED' \"$1/log\"; then\n" in w and w.count("$1/log") == 1
+    assert src.count('      watch_inited "$d" "$s0" > /dev/null 2>&1 &\n') == 1
+    # The build job's checks run before the tar's hash is written out
+    # (D3's conditions 1 and 2; D6's B1).
+    assert ('  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" \\\n'
+            '    || fail ') in src
+    assert ('  python3 -I "$here/hr25_build.py" tar-check "$tarf" "$kind" "$work" \\\n'
+            '    || fail "the build tar failed its checks; nothing is uploaded"\n'
+            '  h=$(sha256sum < "$tarf" | cut -c1-64)\n') in src
+    assert ("(cd \"$work\" && tar -cf \"$tarf\" $(for b in \"$@\"; do printf 'fuzz/%s ' \"$b\"; done) "
+            "fuzz/glibc-src)") in src
 
 
 def test_script_sends_every_run_to_a_private_file():
@@ -1510,7 +1587,8 @@ SCRIPT_CONTROLS = [
     ("bit7-not-stopping", ('    || fail "the bit-7 check failed; no campaign runs"', '    || true')),
     ("replay-default-prefix", (' -artifact_prefix="$priv/replay-" "$a" ', ' "$a" ')),
     ("delete-default-prefix", (' -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" ', ' "$f/seeds/$t/$sd" ')),
-    ("lsan-default-prefix", (' -detect_leaks=0 -artifact_prefix="$priv/lsan-" ', ' -detect_leaks=0 ')),
+    ("lsan-default-prefix", ('fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" ',
+                             'fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" ')),
     ("json-export-unbounded", ('      if ! timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n'
                                '             llvm-cov-$V export -format=text', '      if ! llvm-cov-$V export -format=text')),
     ("json-export-every-file", (' \\\n             "$s/src/analyzer/protocol/dnp3/DNP3.cc" > "$d/branches.json"',
@@ -1518,6 +1596,27 @@ SCRIPT_CONTROLS = [
     ("bit7-control-any-refusal", ('hr25_judge.py" bit7-control "$f/bit7-control"', 'hr25_judge.py" bit7 "$f/bit7-control"')),
     ("campaign-without-bit7", ('  [ "$(cat "$f/bit7" 2> /dev/null)" = ok ] || fail "the bit-7 check has not passed"\n',
                                "")),
+    # D3's 7669411253: the OOM count or a kernel log line printed.
+    ("oom-count-printed", ('    echo $((oom1 - oom0)) > "$priv/oom-$t"', '    echo $((oom1 - oom0))')),
+    ("kernel-log-printed", ("  k=$(sudo -n dmesg 2> /dev/null) ||", "  sudo -n dmesg\n  k=$(sudo -n dmesg 2> /dev/null) ||")),
+    # The INITED watcher printing the log, or into the job's log.
+    ("inited-log-printed", ("    if grep -qs 'INITED' \"$1/log\"; then", "    if grep 'INITED' \"$1/log\"; then")),
+    ("watcher-to-the-job-log", ('      watch_inited "$d" "$s0" > /dev/null 2>&1 &', '      watch_inited "$d" "$s0" &')),
+    # lsan-control: the leak legs writing into C2A's profile, the end leg's
+    # ASan check off too, and no per-replay reach.
+    ("lsan-profile-kept", ('|| c2a=$?\n      unset PROFILE\n', '|| c2a=$?\n')),
+    ("lsan-third-leg-asan-off", ('2>&1 || own=$?\n', '2>&1 || own=$?\n      ASAN=detect_leaks=0\n')),
+    ("lsan-no-reach", ('      unset PROFILE\n      lcov_c2a "$d" $t\n', '      unset PROFILE\n')),
+    # cov-delete: no merge of its replays' profiles.
+    ("delete-no-merge", ('    unset PROFILE\n    lcov_c2a "$d" $t\n  done\n', '    unset PROFILE\n  done\n')),
+    ("lcov-unbounded", ('  if ! { timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \\\n           llvm-profdata',
+                        '  if ! { llvm-profdata')),
+    # The build job's checks: none on the links, or the hash before them.
+    ("no-links-check", ('python3 -I "$here/hr25_build.py" links', 'true')),
+    ("hash-before-tar-check", ('  python3 -I "$here/hr25_build.py" tar-check "$tarf" "$kind" "$work" \\\n'
+                               '    || fail "the build tar failed its checks; nothing is uploaded"\n',
+                               '')),
+    ("tar-of-fuzz", ("printf 'fuzz/%s ' \"$b\"; done) fuzz/glibc-src)", "printf 'fuzz/%s ' \"$b\"; done) fuzz)")),
 ]
 
 
@@ -1529,87 +1628,204 @@ def test_script_control_fails(name, edit):
         check_script(src.replace(*edit))
 
 
-# --- The workflow ----------------------------------------------------------
+# --- The workflows: the two jobs and the hand-over -------------------------
 
-def check_workflow(wf):
-    assert "upload-artifact" not in wf and "actions/cache" not in wf
-    assert re.search(r"^on:\n  workflow_dispatch:\npermissions:", wf, re.M)  # dispatch only, no input
-    assert "pull_request" not in wf and "push:" not in wf and "schedule:" not in wf and "inputs:" not in wf
-    assert "private" not in wf
-    assert re.search(r"^permissions:\n  contents: read\njobs:", wf, re.M)
+UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+PADDED = ("campaign", "replay", "coverage")
+
+
+def jobs_of(wf):
+    body = wf.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def steps_of(job):
+    return [x for x in re.split(r"^      - ", job.split("\n    steps:\n", 1)[1], flags=re.M) if x.strip()]
+
+
+def mode_of(step):
+    m = re.search(r'sh "\$FUZZ" ([\w-]+) ', step)
+    return m.group(1) if m else None
+
+
+def check_layout(wf, smoke=False):
+    """D1's ruling 7669590487 on #823, option C, with D3's conditions 1 to 5
+    on 7669411253, D7's pins and record conditions on 7669368152, and D6's
+    L1 to L3 on 7669580206: the build jobs, the fuzz job and the hand-over."""
+    if smoke:
+        assert re.search(r"^on:\n  push:\n    branches:\n      - smoke/hr25-b3\npermissions:", wf, re.M)
+        for trigger in ("workflow_dispatch", "tags:", "branches-ignore"):
+            assert trigger not in wf, trigger
+    else:
+        assert re.search(r"^on:\n  workflow_dispatch:\npermissions:", wf, re.M)
+        assert "push:" not in wf
+    for word in ("pull_request", "schedule:", "inputs:", "workflow_run", "secrets.", "GITHUB_TOKEN", "github-token",
+                 "actions/cache", "private", "run-id", "repository:", "pattern:", "merge-multiple"):
+        assert word not in wf, word
+    assert re.search(r"^permissions:\n  contents: read\n", wf, re.M) and wf.count("permissions:") == 1
     uses = re.findall(r"uses: (\S+)", wf)
     assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses
-    # One job, so that no step and no job's conclusion shows a target.
-    assert len(re.findall(r"^  [\w-]+:\n    runs-on:", wf, re.M)) == 1
-    assert wf.count("campaign \"$RUNNER_TEMP/hr25-fuzz\" ") == 2
+    assert {u.split("@")[0] for u in uses} == {"actions/checkout", "actions/upload-artifact",
+                                               "actions/download-artifact"}
+    jobs = jobs_of(wf)
+    builds = {"build": ("build", "hr25-build")}
+    if smoke:
+        builds["build-leak"] = ("build-leak", "hr25-build-leak")
+    assert set(jobs) == set(builds) | {"fuzz"}, set(jobs)
+    install = None
+    for name, job in jobs.items():
+        assert re.search(r"^    runs-on: ubuntu-24.04$", job, re.M), name
+        st = steps_of(job)
+        inst = [s for s in st if "apt-get install" in s]
+        assert len(inst) == 1 and "$HR25_FUZZ_PACKAGES" in inst[0], name
+        install = install or inst[0]
+        assert inst[0] == install, name  # D7's condition 2: one install, read by every job
+        # No job follows the fuzz job (D3's condition 5).
+        assert not re.search(r"^    needs: .*\bfuzz\b", job, re.M), name
+    for name, (mode, art) in builds.items():
+        job, st = jobs[name], steps_of(jobs[name])
+        # D3's condition 1: a build job runs its build mode and nothing else.
+        assert [mode_of(s) for s in st if mode_of(s)] == [mode], name
+        assert "\n    outputs:\n      sha256: ${{ steps.build.outputs.sha256 }}\n    steps:" in job, name
+        up = [s for s in st if "upload-artifact" in s]
+        # D3's condition 3: one file, the tar, kept a day, an error if absent.
+        assert len(up) == 1 and up[0] == (f"uses: {UPLOAD} # v7.0.2\n        with:\n          name: {art}\n"
+                                          f"          path: ${{{{ runner.temp }}}}/hr25-fuzz/{art}.tar\n"
+                                          f"          retention-days: 1\n          if-no-files-found: error\n"), name
+        assert "download-artifact" not in job, name
+    fz = jobs["fuzz"]
+    assert "\n    outputs:" not in fz and "upload-artifact" not in fz
+    assert re.search(r"^    needs: " + (r"\[build, build-leak\]" if smoke else "build") + "$", fz, re.M)
+    st = steps_of(fz)
+    downs = [s for s in st if "download-artifact" in s]
+    # D3's condition 4: by exact name, with nothing else but its path.
+    assert [d for d in downs] == [f"uses: {DOWNLOAD} # v8.0.2\n        with:\n          name: {art}\n"
+                                  f"          path: ${{{{ runner.temp }}}}/hr25-download\n"
+                                  for _, art in builds.values()], downs
+    modes = [mode_of(s) for s in st if mode_of(s)]
+    want = ["unpack"] * len(builds) + ["seeds"] + (["bit7-control"] if smoke else []) + [
+        "campaign", "campaign", "replay", "coverage"] + (["lsan-control"] if smoke else []) + ["summary"]
+    assert modes == want, modes
+    # Exactly one job holds both campaign steps and the rest.
+    assert fz.count('campaign "$RUNNER_TEMP/hr25-fuzz" ') == 2 and wf.count('campaign "$RUNNER_TEMP/hr25-fuzz" ') == 2
+    # D3's Q3: every unpadded step runs before the first padded step or
+    # after the last, with nothing between them.
+    i = [k for k, m in enumerate(modes) if m in PADDED]
+    assert modes[i[0]:i[-1] + 1] == [m for m in modes if m in PADDED] and i == list(range(i[0], i[-1] + 1))
+    # The downloads come before the unpacking, each with its own job's hash.
+    first_unpack = next(k for k, s in enumerate(st) if mode_of(s) == "unpack")
+    assert all(st.index(d) < first_unpack for d in downs)
+    for (name, (mode, art)), s in zip(builds.items(), [s for s in st if mode_of(s) == "unpack"]):
+        kind = "build" if name == "build" else "leak"
+        assert (f"TAR_SHA256: ${{{{ needs.{name}.outputs.sha256 }}}}\n" in s and
+                f'unpack "$RUNNER_TEMP/hr25-fuzz" {kind} "$RUNNER_TEMP/hr25-download/{art}.tar" "$TAR_SHA256"' in s), s
+    assert "        if: ${{ !cancelled() }}\n" in st[-1]
+    if smoke:
+        assert "sed -i 's/^HR25_FUZZ_SECONDS=1800$/HR25_FUZZ_SECONDS=900/' \"$FUZZ_ENV\"" in fz
+        assert "HR25_FUZZ_SECONDS" not in jobs["build"] + jobs["build-leak"]
     assert "hr25-fuzz" in wf and "fuzz/fuzz.sh" not in wf
 
 
-def test_workflow_uploads_nothing_and_is_dispatch_only():
-    check_workflow(read(WORKFLOW))
+def test_workflow_two_jobs_and_the_hand_over():
+    check_layout(read(WORKFLOW))
 
 
+def test_smoke_workflow_two_build_jobs_and_the_hand_over():
+    check_layout(read(SMOKE), smoke=True)
+
+
+UP_TAIL = "          retention-days: 1\n          if-no-files-found: error\n"
 WORKFLOW_CONTROLS = [
-    ("upload-artifact", ("      - name: Summary and verdict\n",
-                         "      - uses: actions/upload-artifact@v4\n        with:\n          path: x\n"
-                         "      - name: Summary and verdict\n")),
     ("push-trigger", ("on:\n  workflow_dispatch:\n", "on:\n  workflow_dispatch:\n  push:\n")),
     ("an-input", ("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      t:\n        type: string\n")),
     ("contents-write", ("  contents: read\n", "  contents: write\n")),
-    ("action-by-tag", ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7")),
+    ("action-by-tag", (UPLOAD, "actions/upload-artifact@v7")),
+    ("a-secret", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ secrets.K }}\n'
+                                                     '        run: sh "$FUZZ" replay ')),
+    ("the-token", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ github.token }}${{ env.GITHUB_TOKEN }}\n'
+                                                       '        run: sh "$FUZZ" replay ')),
+    ("a-cache", ("      - name: Summary and verdict\n", "      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809\n"
+                                                         "      - name: Summary and verdict\n")),
     ("a-job-per-target", ("      - name: dnp3_udp, 30 minutes on each build\n",
                           "  udp:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: dnp3_udp, 30 minutes on each build\n")),
+    # D3's condition 1: a seeds step moved into the build job.
+    ("seeds-in-the-build-job", ("        run: sh \"$FUZZ\" build \"$RUNNER_TEMP/hr25-fuzz\"\n",
+                                "        run: sh \"$FUZZ\" build \"$RUNNER_TEMP/hr25-fuzz\"\n"
+                                "      - run: sh \"$FUZZ\" seeds \"$RUNNER_TEMP/hr25-fuzz\"\n")),
+    # D3's condition 3: an upload from the fuzz job, another path, no or a
+    # longer retention, no error on no file.
+    ("upload-from-the-fuzz-job", ("      - name: Summary and verdict\n",
+                                  f"      - uses: {UPLOAD} # v7.0.2\n        with:\n          name: x\n"
+                                  "          path: ${{ runner.temp }}/hr25-fuzz/summary.md\n" + UP_TAIL +
+                                  "      - name: Summary and verdict\n")),
+    ("upload-another-path", ("          path: ${{ runner.temp }}/hr25-fuzz/hr25-build.tar\n",
+                             "          path: ${{ runner.temp }}/hr25-fuzz\n")),
+    ("retention-missing", ("          retention-days: 1\n", "")),
+    ("retention-longer", ("          retention-days: 1\n", "          retention-days: 2\n")),
+    ("no-error-on-no-file", ("          if-no-files-found: error\n", "")),
+    # D3's condition 4: a download with no name, or of every artifact.
+    ("download-no-name", ("        with:\n          name: hr25-build\n          path: ${{ runner.temp }}/hr25-download\n",
+                          "        with:\n          path: ${{ runner.temp }}/hr25-download\n")),
+    ("download-a-pattern", ("          name: hr25-build\n          path: ${{ runner.temp }}/hr25-download\n",
+                            "          pattern: hr25-*\n          path: ${{ runner.temp }}/hr25-download\n")),
+    # D3's condition 5: outputs on the fuzz job, or a job after it.
+    ("fuzz-job-outputs", ("    needs: build\n    runs-on: ubuntu-24.04\n",
+                          "    needs: build\n    outputs:\n      v: ${{ steps.s.outputs.v }}\n    runs-on: ubuntu-24.04\n")),
+    ("a-job-after-fuzz", ("\n      - name: Summary and verdict\n",
+                          "\n      - name: Summary and verdict\n        run: true\n  after:\n    needs: fuzz\n"
+                          "    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n      - name: Summary x\n")),
+    # D3's Q3: an unpadded step between two padded steps.
+    ("unpadded-between", ("      - name: Replay every input",
+                          "      - name: x\n        run: sh \"$FUZZ\" seeds \"$RUNNER_TEMP/hr25-fuzz\"\n"
+                          "      - name: Replay every input")),
+    # D7's condition 2: the jobs install different lists.
+    ("install-differs", ("  fuzz:\n    needs: build\n", "  fuzz:\n    needs: build\n    env:\n      X: y\n")),
+    ("runs-on-latest", ("  fuzz:\n    needs: build\n    runs-on: ubuntu-24.04\n",
+                        "  fuzz:\n    needs: build\n    runs-on: ubuntu-latest\n")),
+    ("unpack-another-hash", ("TAR_SHA256: ${{ needs.build.outputs.sha256 }}", "TAR_SHA256: x")),
 ]
 
 
 @pytest.mark.parametrize("name,edit", WORKFLOW_CONTROLS, ids=[c[0] for c in WORKFLOW_CONTROLS])
 def test_workflow_control_fails(name, edit):
     wf = read(WORKFLOW)
+    if name == "install-differs":
+        # The fuzz job's install step with one more package.
+        jobs = jobs_of(wf)
+        new = jobs["fuzz"].replace("$HR25_FUZZ_PACKAGES", "$HR25_FUZZ_PACKAGES gdb")
+        edit = (jobs["fuzz"], new)
     assert wf.count(edit[0]) == 1, edit[0]
     with pytest.raises(AssertionError):
-        check_workflow(wf.replace(*edit))
-
-
-def check_smoke_workflow(wf):
-    """D1's ruling 7253799891 on #823: the temporary smoke workflow runs on
-    a push to smoke/hr25-b3 only, and is held to the campaign's disclosure
-    rule (D3)."""
-    assert "upload-artifact" not in wf and "actions/cache" not in wf
-    assert re.search(r"^on:\n  push:\n    branches:\n      - smoke/hr25-b3\npermissions:", wf, re.M)
-    for trigger in ("pull_request", "workflow_dispatch", "schedule:", "inputs:", "tags:", "workflow_run",
-                    "branches-ignore"):
-        assert trigger not in wf, trigger
-    assert "private" not in wf and "secrets." not in wf and "GITHUB_TOKEN" not in wf
-    assert re.search(r"^permissions:\n  contents: read\njobs:", wf, re.M)
-    uses = re.findall(r"uses: (\S+)", wf)
-    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses
-    assert len(re.findall(r"^  [\w-]+:\n    runs-on:", wf, re.M)) == 1
-    assert wf.count("campaign \"$RUNNER_TEMP/hr25-fuzz\" ") == 2
-    # Only the summary prints results; every other step runs the script.
-    runs = re.findall(r"^        run: (.*)$", wf, re.M)
-    assert all(r.startswith('sh "$FUZZ" ') or r == "|" for r in runs), runs
-
-
-def test_smoke_workflow_runs_on_its_branch_only_and_uploads_nothing():
-    check_smoke_workflow(read(SMOKE))
+        check_layout(wf.replace(*edit))
 
 
 SMOKE_CONTROLS = [
-    ("upload-artifact", ("      - name: Summary (smoke)\n",
-                         "      - uses: actions/upload-artifact@v4\n        with:\n          path: x\n"
-                         "      - name: Summary (smoke)\n")),
     ("pr-branch", ("      - smoke/hr25-b3\n", "      - agent/telemetry-hr25-b3\n")),
     ("any-branch", ("    branches:\n      - smoke/hr25-b3\n", "")),
     ("pull-request", ("on:\n  push:\n", "on:\n  pull_request:\n  push:\n")),
     ("dispatch", ("on:\n  push:\n", "on:\n  workflow_dispatch:\n  push:\n")),
     ("contents-write", ("  contents: read\n", "  contents: write\n")),
-    ("a-secret", ("        run: sh \"$FUZZ\" replay ", "        env:\n          K: ${{ secrets.K }}\n"
-                                                    "        run: sh \"$FUZZ\" replay ")),
-    ("action-by-tag", ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@v7")),
+    ("a-secret", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ secrets.K }}\n'
+                                                     '        run: sh "$FUZZ" replay ')),
+    ("action-by-tag", (DOWNLOAD + " # v8.0.2\n        with:\n          name: hr25-build-leak",
+                       "actions/download-artifact@v8\n        with:\n          name: hr25-build-leak")),
     ("a-job-per-target", ("      - name: dnp3_udp, smoke\n",
                           "  udp:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: dnp3_udp, smoke\n")),
-    ("log-printed", ("        run: sh \"$FUZZ\" lsan-control ", "        run: cat \"$RUNNER_TEMP/hr25-fuzz/fuzz/x\"; sh "
+    ("log-printed", ("        run: sh \"$FUZZ\" lsan-control ", "        run: cat \"$RUNNER_TEMP/hr25-fuzz/fuzz/private/x\"; sh "
                                                                 "\"$FUZZ\" lsan-control ")),
+    # D3's condition 1: the leak build job runs another mode.
+    ("leak-job-runs-seeds", ("        run: sh \"$FUZZ\" build-leak \"$RUNNER_TEMP/hr25-fuzz\"\n",
+                             "        run: sh \"$FUZZ\" build-leak \"$RUNNER_TEMP/hr25-fuzz\"\n"
+                             "      - run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n")),
+    ("leak-upload-another-path", ("          path: ${{ runner.temp }}/hr25-fuzz/hr25-build-leak.tar\n",
+                                  "          path: ${{ runner.temp }}/hr25-fuzz/fuzz\n")),
+    # D3's Q3: lsan-control between the padded steps, as at 68871aed.
+    ("lsan-control-between-pads", ("      - name: Smoke only - the fuzz-lsan control's replays, compared replay by "
+                                   "replay, counts only\n        run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n", "")),
+    ("smoke-at-120", ("HR25_FUZZ_SECONDS=900/' \"$FUZZ_ENV\"", "HR25_FUZZ_SECONDS=120/' \"$FUZZ_ENV\"")),
+    ("fuzz-needs-one-build", ("    needs: [build, build-leak]\n", "    needs: build\n")),
 ]
 
 
@@ -1617,15 +1833,40 @@ SMOKE_CONTROLS = [
 def test_smoke_workflow_control_fails(name, edit):
     wf = read(SMOKE)
     assert wf.count(edit[0]) == 1, edit[0]
+    wf = wf.replace(*edit)
+    if name == "lsan-control-between-pads":
+        wf = wf.replace("      - name: Coverage of C2A's final corpus",
+                        "      - name: Smoke only - lsan\n        run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n"
+                        "      - name: Coverage of C2A's final corpus")
     with pytest.raises(AssertionError):
-        check_smoke_workflow(wf.replace(*edit))
+        check_layout(wf, smoke=True)
 
 
-# --- The pads and the job's time -------------------------------------------
+# --- The pads and each job's time ------------------------------------------
 
-def check_time(env, wf):
+def job_timeout(wf, job):
+    return int(re.search(r"^    timeout-minutes: (\d+)$", jobs_of(wf)[job], re.M).group(1))
+
+
+def required_minutes(env, wf, smoke=False):
+    """Each job's lower bound on its timeout-minutes (D6's build condition per
+    job, 7669580206): 1.25 times a build job's minutes; and the fuzz job's
+    campaigns, pads, set-up and 20 more."""
+    v = {k: int(x) for k, x in env.items() if x.isdigit()}
+    secs = int(re.search(r"HR25_FUZZ_SECONDS=(\d+)/' \"\$FUZZ_ENV\"", wf).group(1)) if smoke else v["HR25_FUZZ_SECONDS"]
+    out = {"build": 1.25 * (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_PACK_MINUTES"]),
+           "fuzz": (2 * (secs + v["HR25_FUZZ_PAD_SECONDS"]) + v["HR25_FUZZ_REPLAY_PAD_SECONDS"]
+                    + v["HR25_FUZZ_COVERAGE_PAD_SECONDS"]) / 60 + v["HR25_FUZZ_SETUP_MINUTES"] + 20
+           + (v["HR25_FUZZ_SMOKE_ONLY_MINUTES"] if smoke else 0)}
+    if smoke:
+        out["build-leak"] = 1.25 * (v["HR25_FUZZ_LEAK_BUILD_MINUTES"] + v["HR25_FUZZ_PACK_MINUTES"])
+    return out
+
+
+def check_time(env, wf, smoke=False):
     """Each pad exceeds what the runs in its step can take (HR-23's rule),
-    and the job's steps fit timeout-minutes, which is below GitHub's 360."""
+    and each job's minutes fit its own timeout-minutes, which is at most
+    340."""
     v = {k: int(x) for k, x in env.items() if x.isdigit()}
     overrun = 10 + 1.5 * v["HR25_FUZZ_TIMEOUT"] + 1
     kill = v["HR25_FUZZ_KILL_SECONDS"]
@@ -1633,27 +1874,34 @@ def check_time(env, wf):
     assert v["HR25_FUZZ_PAD_SECONDS"] - v["HR25_FUZZ_PAD_SECONDS"] // 2 > kill + 30
     assert v["HR25_FUZZ_RUN_LIMIT"] > overrun
     # At most one input per campaign (2 targets x 3 builds), each on 3
-    # builds, and the cov-delete seeds of both targets on C2A.
+    # builds, the cov-delete seeds of both targets on C2A, and per target the
+    # merge and export of those seeds' profiles (D6's finding, option (i)).
     replays = 2 * 3 * 3 + 2 * v["HR25_FUZZ_DELETE_SEEDS"]
     # D3's N1 on #823: strictly above the bound, by at least the margin for
     # what no limit bounds (sudo, unshare and setpriv per run, the
     # delete-seeds calls, the coverage judge), which is itself at least 60 s.
     margin = v["HR25_FUZZ_PAD_MARGIN_SECONDS"]
     assert margin >= 60
-    for pad, bound in ((v["HR25_FUZZ_REPLAY_PAD_SECONDS"], replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill)),
-                       (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 3 * (
-                           v["HR25_FUZZ_TOOL_LIMIT"] + kill)))):
+    tool = v["HR25_FUZZ_TOOL_LIMIT"] + kill
+    for pad, bound in ((v["HR25_FUZZ_REPLAY_PAD_SECONDS"], replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill) + 2 * 2 * tool),
+                       (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 3 * tool))):
         assert pad > bound and pad - bound >= margin, (pad, bound, margin)
-    minutes = (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_SETUP_MINUTES"]
-               + (2 * (v["HR25_FUZZ_SECONDS"] + v["HR25_FUZZ_PAD_SECONDS"]) + v["HR25_FUZZ_REPLAY_PAD_SECONDS"]
-                  + v["HR25_FUZZ_COVERAGE_PAD_SECONDS"]) / 60)
-    limit = int(re.search(r"^    timeout-minutes: (\d+)$", wf, re.M).group(1))
-    assert minutes < limit < 360, (minutes, limit)
-    return minutes
+    # The build condition: the three builds at least as smoke run
+    # 46253557550 measured them.
+    assert v["HR25_FUZZ_BUILD_MINUTES"] >= 162 and v["HR25_FUZZ_LEAK_BUILD_MINUTES"] >= 54
+    need = required_minutes(env, wf, smoke)
+    for job, low in need.items():
+        limit = job_timeout(wf, job)
+        assert low <= limit <= 340, (job, low, limit)
+    return need
 
 
-def test_pads_and_the_job_fit_360_minutes():
-    assert check_time(env_file(), read(WORKFLOW)) < 310
+def test_pads_and_each_job_fit_their_minutes():
+    check_time(env_file(), read(WORKFLOW))
+
+
+def test_smoke_pads_and_each_job_fit_their_minutes():
+    check_time(env_file(), read(SMOKE), smoke=True)
 
 
 TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
@@ -1662,10 +1910,14 @@ TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
                  ("coverage-pad-at-its-bound", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "3080"),
                  # The pad before the JSON export (D1's ruling on D6's B2).
                  ("coverage-pad-for-two-tools", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "2580"),
+                 # The replay pad at 68871aed, before cov-delete's tool runs.
+                 ("replay-pad-without-the-delete-tools", "HR25_FUZZ_REPLAY_PAD_SECONDS", "2220"),
                  ("no-margin", "HR25_FUZZ_PAD_MARGIN_SECONDS", "0"),
                  ("replay-pad-for-two-builds", "HR25_FUZZ_REPLAY_PAD_SECONDS", "1260"),
                  ("coverage-pad-short", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "600"),
-                 ("builds-longer", "HR25_FUZZ_BUILD_MINUTES", "200")]
+                 # Below smoke run 46253557550's three builds.
+                 ("builds-at-161", "HR25_FUZZ_BUILD_MINUTES", "161"),
+                 ("builds-as-estimated-at-68871aed", "HR25_FUZZ_BUILD_MINUTES", "134")]
 
 
 @pytest.mark.parametrize("name,key,value", TIME_CONTROLS, ids=[c[0] for c in TIME_CONTROLS])
@@ -1674,9 +1926,22 @@ def test_time_control_fails(name, key, value):
         check_time(dict(env_file(), **{key: value}), read(WORKFLOW))
 
 
-def test_time_control_timeout_at_360_fails():
-    with pytest.raises(AssertionError):
-        check_time(env_file(), read(WORKFLOW).replace("timeout-minutes: 340", "timeout-minutes: 360"))
+def set_timeout(wf, job, minutes):
+    jobs = jobs_of(wf)
+    new = re.sub(r"^    timeout-minutes: \d+$", f"    timeout-minutes: {minutes}", jobs[job], flags=re.M)
+    return wf.replace(jobs[job], new)
+
+
+@pytest.mark.parametrize("smoke,job", [(False, "build"), (False, "fuzz"), (True, "build"), (True, "build-leak"),
+                                       (True, "fuzz")])
+def test_time_control_one_minute_short_or_over_340_fails(smoke, job):
+    # D6's control: each job's timeout-minutes one minute below what its
+    # condition needs, and one above 340, fails.
+    wf = read(SMOKE if smoke else WORKFLOW)
+    low = required_minutes(env_file(), wf, smoke)[job]
+    for minutes in (math.ceil(low) - 1, 341):
+        with pytest.raises(AssertionError):
+            check_time(env_file(), set_timeout(wf, job, minutes), smoke)
 
 
 # --- The script's steps, run with stand-in tools ---------------------------
@@ -1686,11 +1951,12 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
     fuzz-lsan control's) and both targets, one seed each, a passed bit-7
     check, and stand-ins on PATH: `date` reads a clock file, `sleep` prints
     its argument and refuses a negative one, `sudo`, `unshare` and `setpriv`
-    run the command, `python3` runs python3_body (by default it does
-    nothing)."""
-    work, clock, bin_ = tmp_path / "w", tmp_path / "clock", tmp_path / "bin"
+    run the command, `dmesg` prints a kernel-log file (DMESG in a fuzzer's
+    body), `python3` runs python3_body (by default it does nothing)."""
+    work, clock, bin_, dmesg = tmp_path / "w", tmp_path / "clock", tmp_path / "bin", tmp_path / "dmesg"
     f = work / "fuzz"
     clock.write_text("1000\n")
+    dmesg.write_text("[0.1] booted\n")
     bin_.mkdir()
 
     def tool(path, body):
@@ -1702,13 +1968,15 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
     tool(bin_ / "setpriv", drop)
     tool(bin_ / "sudo", 'shift\nexec "$@"')
     tool(bin_ / "date", f"cat '{clock.as_posix()}'")
+    tool(bin_ / "dmesg", f"cat '{dmesg.as_posix()}'")
     tool(bin_ / "python3", python3_body)
     tool(bin_ / "sleep", 'case $1 in -*) echo "negative sleep $1" >&2; exit 1 ;; esac\necho "slept $1"')
     for b in ("c1p", "c2", "c2a", "leak"):
         d = f / b / "zeek-9.0.1" / "build" / "src" / "fuzzers"
         d.mkdir(parents=True)
         for t in ("dnp3_tcp", "dnp3_udp"):
-            tool(d / f"zeek-{t}-fuzzer", fuzzer_body.replace("CLOCK", clock.as_posix()))
+            tool(d / f"zeek-{t}-fuzzer", fuzzer_body.replace("CLOCK", clock.as_posix())
+                 .replace("DMESG", dmesg.as_posix()))
         (f / b / "zeekpath").write_text("/nonexistent")
         (f / b / "sharedlib").write_text("lib.so\n")
     for t in ("dnp3_tcp", "dnp3_udp"):
@@ -1837,18 +2105,69 @@ def test_script_hung_fuzzer_control_no_timeout_fails(tmp_path):
         check_hung_fuzzer_stopped(src, tmp_path)
 
 
+def check_campaign_counts(src, tmp_path):
+    """D4's 7669337290 section 2(a) as D3 and D6 conditioned it: each fuzzer
+    shows libFuzzer's INITED line and the kernel's log gains an OOM line
+    naming the target; the step writes the seed pass's second per campaign
+    and the step's OOM count into the private folder, and prints neither
+    the count nor any kernel-log line."""
+    run, work = step_rig(src, tmp_path, "echo '#5\tINITED cov: 1 ft: 1 corp: 1/1b exec/s: 1 rss: 1Mb'\n"
+                                        "echo '[9.9] Out of memory: Killed process 42 (zeek-dnp3_tcp-f)' >> 'DMESG'\n"
+                                        "echo 1040 > 'CLOCK'")
+    rc, out, err = run("campaign", "dnp3_tcp")
+    assert rc == 0, err
+    e = env_file()
+    assert out == (f"slept {int(e['HR25_FUZZ_SECONDS']) + int(e['HR25_FUZZ_PAD_SECONDS']) - 40}\n"
+                   "hr25_fuzz.sh: campaign dnp3_tcp done on the three builds\n"), out
+    for x in ("Killed process", "Out of memory", "zeek-dnp3_tcp-f"):
+        assert x not in out and x not in err, x
+    priv = work / "fuzz" / "private"
+    oom = priv / "oom-dnp3_tcp"
+    assert oom.exists() and oom.read_text().strip() == "3"
+    for b in ("c1p", "c2", "c2a"):
+        p = priv / b / "dnp3_tcp" / "inited"
+        assert p.exists() and p.read_text().strip().isdigit(), b
+
+
+@needs_sh
+def test_script_campaign_counts_seed_pass_and_oom_privately(tmp_path):
+    check_campaign_counts(read(SCRIPT), tmp_path)
+
+
+CAMPAIGN_COUNT_CONTROLS = [
+    ("oom-count-printed", ('    echo $((oom1 - oom0)) > "$priv/oom-$t"', '    echo $((oom1 - oom0))')),
+    ("kernel-log-printed", ("  k=$(sudo -n dmesg 2> /dev/null) ||", "  sudo -n dmesg\n  k=$(sudo -n dmesg 2> /dev/null) ||")),
+    ("no-watcher", ('      watch_inited "$d" "$s0" > /dev/null 2>&1 &\n', "")),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", CAMPAIGN_COUNT_CONTROLS, ids=[c[0] for c in CAMPAIGN_COUNT_CONTROLS])
+def test_script_campaign_counts_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_campaign_counts(src.replace(*edit), tmp_path)
+
+
 def check_lsan_control_sums(src, tmp_path):
-    """D3's B1 on #823: lsan-control prints its counts summed over both
-    targets, so no printed line names a target, here with a fuzzer that
-    reports on one target only."""
-    run, _ = step_rig(src, tmp_path, 'case $0 in *dnp3_tcp*) exit 1 ;; esac\nexit 0',
-                      python3_body='[ "$3" = delete-seeds ] && echo s1\nexit 0')
+    """D3's B1 on #823: lsan-control writes each replay's results to the
+    private folder and prints only what the judge prints, summed over both
+    targets, here with a fuzzer that reports on one target only; it does
+    not run without the leak build's hand-over."""
+    run, work = step_rig(src, tmp_path, 'case $0 in *dnp3_tcp*) exit 1 ;; esac\nexit 0',
+                         python3_body='[ "$3" = delete-seeds ] && echo s1\n'
+                                      '[ "$3" = lsan-control ] && echo "lsan-control, both targets: sums"\nexit 0')
+    rc, out, err = run("lsan-control")
+    assert rc != 0 and out == "", (out, err)
+    (work / "fuzz" / "handover-leak").write_text("ok\n")
     rc, out, err = run("lsan-control")
     assert rc == 0, err
     for t in ("dnp3_tcp", "dnp3_udp"):
         assert t not in out and t not in err, (out, err)
-    assert out == ("hr25_fuzz.sh: lsan-control, both targets: 2 seeds; reported under HR-25's options: 1; "
-                   "with detect_leaks=0: 1\n"), out
+    assert out == "lsan-control, both targets: sums\n", out
+    rows = (work / "fuzz" / "private" / "lsan.tsv").read_text().split("\n")
+    assert rows[:2] == ["dnp3_tcp\t1\t1\t1\t1\t1", "dnp3_udp\t1\t0\t0\t0\t0"], rows
 
 
 @needs_sh
@@ -1858,15 +2177,56 @@ def test_script_lsan_control_prints_sums_only(tmp_path):
 
 @needs_sh
 def test_script_lsan_control_per_target_control_fails(tmp_path):
-    # The control: the per-target line as it was at 456e6ae1.
-    src = read(SCRIPT).replace(
-        '      [ $rc = 0 ] || off=$((off + 1))\n    done\n  done\n',
-        '      [ $rc = 0 ] || off=$((off + 1))\n    done\n'
-        '    echo "hr25_fuzz.sh: lsan-control $t: $n seeds; reported under HR-25\'s options: $own; with '
-        'detect_leaks=0: $off"\n  done\n')
-    assert src != read(SCRIPT)
+    # The control: a per-target line, as at 456e6ae1.
+    edit = ('      echo "$t	$i	$c2a	$own	$end	$off" >> "$priv/lsan.tsv"\n',
+            '      echo "$t	$i	$c2a	$own	$end	$off" >> "$priv/lsan.tsv"\n'
+            '      echo "hr25_fuzz.sh: lsan-control $t: reported $own"\n')
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1
     with pytest.raises(AssertionError):
-        check_lsan_control_sums(src, tmp_path)
+        check_lsan_control_sums(src.replace(*edit), tmp_path)
+
+
+def check_unpack_refuses_before_unpacking(src, tmp_path):
+    """D3's condition 4 and D6's L3 on #823: a tar refused on its hash, on
+    the form of the hash it is given, or on the checks that read it whole
+    (here the member list, from the checker) is not unpacked, and the
+    hand-over file holds the refusal."""
+    run, work = step_rig(src, tmp_path, "exit 0", python3_body='[ "$3" = pre ] && { echo "the tar was refused on '
+                                                              'its member list"; exit 1; }\nexit 0')
+    tarf = tmp_path / "t.tar"
+    with tarfile.open(tarf, "w") as tf:
+        info = tarfile.TarInfo("fuzz/c1p/marker")
+        info.size = 1
+        tf.addfile(info, io.BytesIO(b"m"))
+    good = hashlib.sha256(tarf.read_bytes()).hexdigest()
+    marker = work / "fuzz" / "c1p" / "marker"
+    for want, reason in (("0" * 64, "the tar was refused on its hash"),
+                         (good[:63], "the tar's hash from the build job is not 64 hex digits"),
+                         (good.upper(), "the tar's hash from the build job is not 64 hex digits"),
+                         (good, "the tar was refused on its member list")):
+        rc, out, err = run("unpack", "build", tarf.as_posix(), want)
+        assert rc != 0, (want, out, err)
+        ho = work / "fuzz" / "handover-build"
+        assert ho.exists() and ho.read_text().strip() == reason, want
+        assert not marker.exists(), want
+        assert (work / "fuzz" / "c2a" / "zeekpath").exists(), want
+
+
+@needs_sh
+def test_script_unpack_refuses_before_unpacking(tmp_path):
+    check_unpack_refuses_before_unpacking(read(SCRIPT), tmp_path)
+
+
+@needs_sh
+def test_script_unpack_control_unpacked_before_the_check_fails(tmp_path):
+    # The control: the tar unpacked before its hash is checked.
+    src = read(SCRIPT)
+    first = '  printf \'%s\\n\' "$want" | grep -qx \'[0-9a-f]\\{64\\}\' || refuse'
+    assert src.count(first) == 1
+    src = src.replace(first, '  tar -xf "$tarf" -C "$work" --no-same-owner\n' + first)
+    with pytest.raises(AssertionError):
+        check_unpack_refuses_before_unpacking(src, tmp_path)
 
 
 # --- The pins move together ------------------------------------------------
@@ -1888,3 +2248,781 @@ def test_hr25_pins_are_their_files():
 def test_hr25_pins_control_one_kept_fails():
     with pytest.raises(AssertionError):
         check_pins(dict(env_file(), HR25_FUZZ_MUTATOR_SHA256=sha(read(os.path.join(HERE, "hr23-crc-mutator.cc")))))
+
+
+# --- The summary's campaign counts and the hand-over (#823's rulings) ------
+
+def summary_lines(judge, f):
+    out = summary_of(judge, f)
+    check_no_leak(out)
+    for t in judge.TARGETS:
+        assert t not in out or "| target | build |" in out, t
+    return out
+
+
+def check_count_line_missing(judge, f):
+    """D1's ruling 7669590487 item 4: a campaign that exits 0 without
+    libFuzzer's count line has no result, and the run reads `unknown`."""
+    run_judge(f, ("c2", "dnp3_udp", {"rc": 0, "stats": False}))
+    out = summary_lines(judge, f)
+    assert "campaigns with no result: 1." in out and "Verdict: **unknown**" in out, out
+
+
+def test_summary_count_line_missing_is_no_result(tmp_path):
+    check_count_line_missing(load(JUDGE, "j"), tmp_path)
+
+
+def test_summary_count_line_control_fails(tmp_path):
+    judge = load(JUDGE, "hr25_judge_cl", ("            if rc is None or ex is None:", "            if rc is None:"))
+    with pytest.raises(AssertionError):
+        check_count_line_missing(judge, tmp_path)
+
+
+def check_exit_counts(judge, f):
+    """TERM (124), KILL (137), libFuzzer's leak check turned off, and the
+    OOM kills, as totals over the six campaigns."""
+    run_judge(f, ("c1p", "dnp3_tcp", {"rc": 124, "stats": False, "inited": None}),
+              ("c2a", "dnp3_udp", {"rc": 137, "stats": False}), ("c2", "dnp3_tcp", {"leak_off": True}),
+              ("c1p", "dnp3_udp", {"rc": 137, "stats": False}), oom="1")
+    out = summary_lines(judge, f)
+    assert ("- Campaigns ended by `timeout`'s TERM (exit 124): 1; ended by KILL (exit 137): 2; OOM kills in the "
+            "kernel's log during the campaign steps: 2.") in out, out
+    assert "turned off its leak check after each input (counted; no verdict of its own): 1." in out, out
+    assert "Verdict: **unknown**" in out
+
+
+def test_summary_exit_and_oom_counts(tmp_path):
+    check_exit_counts(load(JUDGE, "j"), tmp_path)
+
+
+EXIT_COUNT_CONTROLS = [
+    ("kill-read-as-term", ("            kill += rc == 137", "            kill += rc == 124")),
+    ("leak-off-not-counted", ('            leak_off += "INFO: libFuzzer disabled leak detection after every '
+                              'mutation." in log', "            leak_off += 0")),
+    ("oom-per-target", ("        oom = oom + int(v) if oom is not None and v.isdigit() else None",
+                        "        oom = int(v) if v.isdigit() else None")),
+]
+
+
+@pytest.mark.parametrize("name,edit", EXIT_COUNT_CONTROLS, ids=[c[0] for c in EXIT_COUNT_CONTROLS])
+def test_summary_exit_count_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_ec_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_exit_counts(judge, tmp_path)
+
+
+def check_leak_off_no_verdict(judge, f):
+    """D6's ruling on #823 section 2(c): the leak check turned off is counted
+    in every campaign, with no verdict of its own."""
+    run_judge(f, *[(b, t, {"leak_off": True}) for t in judge.TARGETS for b in judge.BUILDS])
+    out = summary_lines(judge, f)
+    assert "Verdict: **pass**" in out and "(counted; no verdict of its own): 6." in out, out
+
+
+def test_summary_leak_check_off_has_no_verdict(tmp_path):
+    check_leak_off_no_verdict(load(JUDGE, "j"), tmp_path)
+
+
+def test_summary_leak_check_off_control_fails(tmp_path):
+    judge = load(JUDGE, "hr25_judge_lo", ("or seed_over or oom is None or oom):",
+                                         "or seed_over or oom is None or oom or leak_off):"))
+    with pytest.raises(AssertionError):
+        check_leak_off_no_verdict(judge, tmp_path)
+
+
+def check_seed_pass_bound(judge, f):
+    """D6's ruling on #823 section 2(c): a seed pass that ends at the bound
+    counts as within it; one second over, or a log with no INITED line,
+    is counted and reads `unknown`."""
+    bound = int(env_file()["HR25_FUZZ_SEED_PASS_SECONDS"])
+    for at, want, verdict in ((bound, 0, "pass"), (bound + 1, 1, "unknown"), (None, 1, "unknown")):
+        g = f / str(at)
+        run_judge(g, ("c2a", "dnp3_tcp", {"inited": at}))
+        out = summary_lines(judge, g)
+        assert f"did not end within {bound} s of the fuzzer's start (a log with no INITED line counts): {want}." \
+            in out, (at, out)
+        assert f"Verdict: **{verdict}**" in out, (at, out)
+
+
+def test_summary_seed_pass_bound(tmp_path):
+    check_seed_pass_bound(load(JUDGE, "j"), tmp_path)
+
+
+SEED_PASS_CONTROLS = [
+    ("off-by-one", ("or at > bound", "or at >= bound")),
+    ("count-ignored", (" or seed_over or oom is None", " or oom is None")),
+    ("no-inited-not-counted", ("            seed_over += not has_inited or at is None or bound is None or at > bound",
+                               "            seed_over += at is not None and at > bound")),
+]
+
+
+@pytest.mark.parametrize("name,edit", SEED_PASS_CONTROLS, ids=[c[0] for c in SEED_PASS_CONTROLS])
+def test_summary_seed_pass_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_sp_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_seed_pass_bound(judge, tmp_path)
+
+
+def check_inited_withheld(judge, f):
+    """D3's condition on 7669411253: the INITED count prints when no campaign
+    ended by the fuzzer's own report, and is withheld when one did (a report
+    exit, an input left, and no INITED line)."""
+    run_judge(f / "clean")
+    assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): 6." in summary_lines(judge, f / "clean")
+    g = f / "report"
+    run_judge(g, ("c2a", "dnp3_udp", {"rc": 77, "artifacts": (ART,), "inited": None}))
+    write_replay(g, ("dnp3_udp", "c2a", "0", "0", "77"))
+    out = summary_lines(judge, g)
+    assert ("- Campaigns whose seed pass ended (libFuzzer's INITED line): withheld, since a campaign ended by the "
+            "fuzzer's own report.") in out, out
+    assert "INITED line): 5" not in out
+
+
+def test_summary_inited_count_withheld_beside_a_report(tmp_path):
+    check_inited_withheld(load(JUDGE, "j"), tmp_path)
+
+
+INITED_CONTROLS = [
+    ("printed-anyway", ('"withheld, since a campaign ended by the fuzzer\'s own report." if own_report else',
+                        '"withheld, since a campaign ended by the fuzzer\'s own report." if False else')),
+    ("artifact-not-a-report", ("            own_report += (rc is not None and rc not in (0, 124, 137)) or n > 0",
+                               "            own_report += False")),
+]
+
+
+@pytest.mark.parametrize("name,edit", INITED_CONTROLS, ids=[c[0] for c in INITED_CONTROLS])
+def test_summary_inited_withheld_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_iw_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_inited_withheld(judge, tmp_path)
+
+
+def check_oom_unknown(judge, f):
+    # An OOM kill, or a kernel log that could not be read, reads `unknown`.
+    for oom, shown in (("2", "4"), ("-", "-")):
+        g = f / ("n" if oom == "-" else oom)
+        run_judge(g, oom=oom)
+        out = summary_lines(judge, g)
+        assert "Verdict: **unknown**" in out and f"during the campaign steps: {shown}." in out, (oom, out)
+
+
+def test_summary_oom_is_unknown(tmp_path):
+    check_oom_unknown(load(JUDGE, "j"), tmp_path)
+
+
+def test_summary_oom_control_fails(tmp_path):
+    judge = load(JUDGE, "hr25_judge_oom", (" or seed_over or oom is None or oom):", " or seed_over):"))
+    with pytest.raises(AssertionError):
+        check_oom_unknown(judge, tmp_path)
+
+
+def check_handover(judge, f):
+    """D6's L1 to L3 on #823: a hand-over refused, or not run, reads
+    `unknown`, stated; so does the smoke's leak build's."""
+    for name, build, leak, line in (("refused", "the tar was refused on its hash", None, "refused; no campaign ran."),
+                                    ("missing", None, None, "did not run; no campaign ran."),
+                                    ("leak", "ok", "the leak build's runner differs from the build job's",
+                                     "refused; no campaign ran.")):
+        g = f / name
+        run_judge(g, handover=build)
+        if leak:
+            (g / "handover-leak").write_text(leak + "\n")
+        out = summary_lines(judge, g)
+        assert "Verdict: **unknown**" in out and f"- Hand-over from the build job: {line}" in out, (name, out)
+        assert "runner differs" not in out and "refused on its hash" not in out
+    g = f / "ok"
+    run_judge(g)
+    (g / "handover-leak").write_text("ok\n")
+    assert "- Hand-over from the build job: ok." in summary_lines(judge, g)
+
+
+def test_summary_refused_hand_over_is_unknown(tmp_path):
+    check_handover(load(JUDGE, "j"), tmp_path)
+
+
+HANDOVER_CONTROLS = [
+    ("verdict-ignores-it", ('    if not hand_ok or b7 != "ok":', '    if b7 != "ok":')),
+    ("leak-ignored", ('hand["build"] == "ok" and hand["leak"] in (None, "ok")', 'hand["build"] == "ok"')),
+]
+
+
+@pytest.mark.parametrize("name,edit", HANDOVER_CONTROLS, ids=[c[0] for c in HANDOVER_CONTROLS])
+def test_summary_hand_over_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_ho_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_handover(judge, tmp_path)
+
+
+# --- cov-delete's reach, measured in the job (D6's finding, option (i)) -----
+
+def check_delete_reach(judge, tmp_path):
+    """On each target, the merged profile of its cov-delete replays on C2A
+    shows the remake site run; a target whose replays all exit 0 without it,
+    or with no profile, is `no`."""
+    got = coverage_of(tmp_path / "both", judge)
+    assert got[("cov-delete", "dnp3_tcp")] == "yes" and got[("cov-delete", "dnp3_udp")] == "yes", got
+    g = tmp_path / "udp-not"
+    (g / "private" / "del-dnp3_udp").mkdir(parents=True)
+    (g / "private" / "del-dnp3_udp" / "lcov.info").write_text(remake_lcov(judge, False))
+    got = coverage_of(g, judge)
+    assert got[("cov-delete", "dnp3_tcp")] == "yes" and got[("cov-delete", "dnp3_udp")] == "no", got
+    got = coverage_of(tmp_path / "no-profile", judge, no_delete={"dnp3_tcp"})
+    assert got[("cov-delete", "dnp3_tcp")] == "no" and got[("cov-delete", "dnp3_udp")] == "yes", got
+
+
+def test_coverage_cov_delete_needs_the_remake_reached(tmp_path):
+    check_delete_reach(load(JUDGE, "j"), tmp_path)
+
+
+DELETE_REACH_CONTROLS = [
+    ("exits-only", (" and dele[t][1] == want and reach\n", " and dele[t][1] == want\n")),
+    ("any-line", ("    return da.get(line, 0) >= 1\n", "    return any(v > 0 for v in da.values())\n")),
+]
+
+
+@pytest.mark.parametrize("name,edit", DELETE_REACH_CONTROLS, ids=[c[0] for c in DELETE_REACH_CONTROLS])
+def test_coverage_cov_delete_reach_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_dr_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_delete_reach(judge, tmp_path)
+
+
+# --- lsan-control, replay by replay (D6's ruling on #823, section 2) --------
+
+def lsan_case(judge, f, rows, missing=()):
+    """lsan.tsv from rows (target, n, reach, own, end, off), each replay's
+    lcov from its reach, and the judge's printed line and exit code."""
+    (f / "private").mkdir(parents=True)
+    cc = f / "DNP3.cc"
+    cc.write_text(synthetic_dnp3cc(judge))
+    tsv = ""
+    for t, n, reach, own, end, off in rows:
+        tsv += f"{t}\t{n}\t0\t{77 if own else 0}\t{77 if end else 0}\t{77 if off else 0}\n"
+        if (t, n) not in missing:
+            p = f / "private" / f"lsan-{t}-{n}" / "lcov.info"
+            p.parent.mkdir(parents=True)
+            p.write_text(remake_lcov(judge, reach))
+    (f / "private" / "lsan.tsv").write_text(tsv)
+    buf = io.StringIO()
+    old, sys.stdout = sys.stdout, buf
+    try:
+        rc = judge.lsan_control(str(f), str(cc), judge.SITEMAP_PATCH)
+    finally:
+        sys.stdout = old
+    out = buf.getvalue()
+    for t in judge.TARGETS:
+        assert t not in out, out
+    return rc, out
+
+
+def all_rows(over=None):
+    """Every replay reaching and reported on both leak legs, except those
+    `over` gives as (reach, own, end, off)."""
+    n = int(env_file()["HR25_FUZZ_DELETE_SEEDS"])
+    rows = [[t, k, True, True, True, False] for t in ("dnp3_tcp", "dnp3_udp") for k in range(1, n + 1)]
+    for (t, k), v in (over or {}).items():
+        rows[[r[:2] for r in rows].index([t, k])] = [t, k, *v]
+    return rows
+
+
+def check_lsan_control(judge, f):
+    rc, out = lsan_case(judge, f / "met", all_rows())
+    assert rc == 0 and out.endswith("reach unknown: 0. lsan-control: met\n"), out
+    assert "replays 12; reaching the remake site on C2A: 12; reported under HR-25's options: 12;" in out, out
+    # Equal totals that hide one mismatch each way: not met (D6: compare each
+    # replay, not the totals). The third leg follows the reach here.
+    rows = all_rows({("dnp3_tcp", 1): (True, False, True, False), ("dnp3_udp", 2): (False, True, False, False)})
+    rc, out = lsan_case(judge, f / "each-way", rows)
+    assert rc == 1 and "reaching and not reported: 1; reported and not reaching: 1;" in out, out
+    # A target with no reaching replay.
+    rows = all_rows({("dnp3_udp", k): (False, False, False, False) for k in range(1, 7)})
+    rc, out = lsan_case(judge, f / "no-target", rows)
+    assert rc == 1 and "targets with no reaching replay: 1;" in out, out
+    # The third leg (libFuzzer's leak check off, ASan's on) misses one.
+    rows = all_rows({("dnp3_tcp", 3): (True, True, False, False)})
+    rc, out = lsan_case(judge, f / "third", rows)
+    assert rc == 1 and "ASan's on, reaching and not reported: 1, reported and not reaching: 0;" in out, out
+    # A report under detect_leaks=0.
+    rows = all_rows({("dnp3_udp", 4): (True, True, True, True)})
+    rc, out = lsan_case(judge, f / "off", rows)
+    assert rc == 1 and "reported under detect_leaks=0: 1;" in out, out
+    # A replay with no profile: its reach is unknown.
+    rc, out = lsan_case(judge, f / "unknown", all_rows(), missing={("dnp3_tcp", 6)})
+    assert rc == 1 and "reach unknown: 1." in out, out
+    # Fewer replays than the pin.
+    rc, out = lsan_case(judge, f / "short", all_rows()[:-1])
+    assert rc == 1 and "replays 11;" in out, out
+
+
+def test_lsan_control_compares_each_replay(tmp_path):
+    check_lsan_control(load(JUDGE, "j"), tmp_path)
+
+
+LSAN_CONTROLS = [
+    ("totals", ("    met = (want > 0 and n == len(TARGETS) * want and a == 0 and b == 0 and t == 0",
+                "    met = (want > 0 and n == len(TARGETS) * want and r == p and t == 0")),
+    ("no-target-rule", (" and a == 0 and b == 0 and t == 0 and ", " and a == 0 and b == 0 and ")),
+    ("no-third-leg", (" and ea == 0 and eb == 0\n", "\n")),
+    ("off-ignored", ("           and off == 0 and unk == 0", "           and unk == 0")),
+    ("unknown-ignored", ("           and off == 0 and unk == 0", "           and off == 0")),
+    ("count-not-pinned", ("want > 0 and n == len(TARGETS) * want and", "want > 0 and")),
+]
+
+
+@pytest.mark.parametrize("name,edit", LSAN_CONTROLS, ids=[c[0] for c in LSAN_CONTROLS])
+def test_lsan_control_control_fails(tmp_path, name, edit):
+    judge = load(JUDGE, "hr25_judge_lc_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_lsan_control(judge, tmp_path)
+
+
+# --- The build tar: links, notices, record, glibc and the hand-over --------
+
+BUILD = os.path.join(HERE, "hr25_build.py")
+TEMPLATE = os.path.join(HERE, "hr25-build-README.txt")
+MANIFEST = os.path.join(HERE, "hr25-licence-files.sha256")
+RUN_ID, COMMIT = "46253557550", "68871aed799bae80f8e67d49427854d3b8ef8838"
+
+
+def h(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+NINJA = """rule CXX_COMPILER__zeek_Debug
+  command = clang++
+build src/CMakeFiles/zeek.dir/a.cc.o: CXX_COMPILER__zeek_Debug {tree}/src/a.cc || cmake_object_order_depends_target_zeek
+  FLAGS = -O1
+build auxil/c-ares/CMakeFiles/c-ares.dir/b.c.o: C_COMPILER__c-ares_Debug ../auxil/c-ares/src/lib/b.c
+build src/libzeek_fuzzer_shared.so: CXX_SHARED_LIBRARY_LINKER__zeek_fuzzer_shared_Debug src/CMakeFiles/zeek.dir/a.cc.o | auxil/c-ares/libcares.a /usr/lib/x86_64-linux-gnu/libpcap.so
+  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate
+  LINK_LIBRARIES = auxil/c-ares/libcares.a  /usr/lib/x86_64-linux-gnu/libpcap.so  /usr/lib/x86_64-linux-gnu/libssl.so  /usr/lib/x86_64-linux-gnu/libcrypto.so  -ldl  -lpthread  -lresolv
+  LINK_PATH = -L{tree}/build/auxil
+build src/fuzzers/zeek-dnp3_tcp-fuzzer: CXX_EXECUTABLE_LINKER__zeek-dnp3_tcp-fuzzer_Debug src/fuzzers/CMakeFiles/t.dir/x.cc.o | src/libzeek_fuzzer_shared.so
+  LINK_LIBRARIES = -Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so  -lstdc++
+build src/fuzzers/zeek-dnp3_udp-fuzzer: CXX_EXECUTABLE_LINKER__zeek-dnp3_udp-fuzzer_Debug src/fuzzers/CMakeFiles/u.dir/x.cc.o | src/libzeek_fuzzer_shared.so
+  LINK_LIBRARIES = -Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so
+"""
+NEEDED = """== ./src/libzeek_fuzzer_shared.so
+ 0x0000000000000001 (NEEDED)             Shared library: [libpcap.so.0.8]
+ 0x0000000000000001 (NEEDED)             Shared library: [libssl.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libcrypto.so.3]
+ 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+== src/fuzzers/zeek-dnp3_tcp-fuzzer
+ 0x0000000000000001 (NEEDED)             Shared library: [libzeek_fuzzer_shared.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+== src/fuzzers/zeek-dnp3_udp-fuzzer
+ 0x0000000000000001 (NEEDED)             Shared library: [libzeek_fuzzer_shared.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+"""
+
+
+def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None):
+    mod = mod or load(BUILD, "hr25_build_l")
+    b = tmp_path / "zeek-9.0.1" / "build"
+    b.mkdir(parents=True, exist_ok=True)
+    # The tree as the runner names it, so that the test reads the same on a
+    # host whose paths are not POSIX.
+    tree = "/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1"
+    (b / "build.ninja").write_text(ninja.replace("{tree}", tree))
+    (b / "needed.txt").write_text(needed)
+    try:
+        mod.links(str(b / "build.ninja"), str(b / "needed.txt"), tree)
+    except mod.Refused as r:
+        raise AssertionError(str(r))
+
+
+def test_links_compile_link_and_needed_within_the_statement(tmp_path):
+    check_links(tmp_path)
+
+
+LINK_CONTROLS = [
+    # D6's B1 (a): one added compile edge under a copyleft path.
+    ("copyleft-compiled", ("build auxil/c-ares/CMakeFiles", "build auxil/libunistd/CMakeFiles/u.dir/r.cpp.o: "
+                           "CXX_COMPILER__unistd_Debug ../auxil/libunistd/uuid/randutils.cpp\nbuild auxil/c-ares/CMakeFiles")),
+    # (b): one added archive from /usr/lib, or another runner library.
+    ("archive-from-usr-lib", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libfoo.a  -ldl  -lpthread")),
+    ("static-runner-library", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libpcap.a  -ldl  -lpthread")),
+    ("another-l-library", ("  -lstdc++\n", "  -lstdc++  -lfoo\n")),
+    ("an-outside-rpath", ("-Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so  -lstdc++",
+                          "-Wl,-rpath,/opt/x/lib:  src/libzeek_fuzzer_shared.so  -lstdc++")),
+    ("a-link-edge-missing", ("build src/fuzzers/zeek-dnp3_udp-fuzzer:", "build src/fuzzers/zeek-dnp3_udp-other:")),
+]
+
+
+@pytest.mark.parametrize("name,edit", LINK_CONTROLS, ids=[c[0] for c in LINK_CONTROLS])
+def test_links_control_fails(tmp_path, name, edit):
+    assert NINJA.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, ninja=NINJA.replace(*edit))
+
+
+@pytest.mark.parametrize("name,edit", [
+    # (c): one added NEEDED entry, or the entries not read.
+    ("one-added-entry", ("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n")),
+    ("one-binary-not-read", ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n", "")),
+], ids=["one-added-entry", "one-binary-not-read"])
+def test_needed_control_fails(tmp_path, name, edit):
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, needed=NEEDED.replace(*edit))
+
+
+def test_readme_is_the_template_with_two_fields():
+    """D3-b: the README is the committed template, with the run id (digits)
+    and the commit (40 hex digits) and nothing else; it names no target, no
+    seed, corpus, case or converter, no count or result, and states no hold."""
+    mod = load(BUILD, "hr25_build_r")
+    t = read(TEMPLATE)
+    got = mod.readme(TEMPLATE, RUN_ID, COMMIT)
+    assert got == t.replace("@RUN_ID@", RUN_ID).replace("@COMMIT@", COMMIT)
+    low = t.lower()
+    for word in ("dnp3", "seed", "corpus", "case", "converter", "hr25_seeds", "report", "crash", "held", "hold",
+                 "verdict", "result"):
+        assert not re.search(rf"\b{word}", low), word
+    for bad in (("x" + RUN_ID, COMMIT), (RUN_ID, COMMIT[:39]), (RUN_ID, COMMIT.upper()), ("", COMMIT)):
+        with pytest.raises(mod.Refused):
+            mod.readme(TEMPLATE, *bad)
+
+
+# The fixture tar: the build folders with a small licence manifest, the
+# notices, the record, and glibc's source with its .dsc.
+FAKE_LICENCES = {"COPYING": b"zeek copying\n", "COPYING-3rdparty": b"third party\n",
+                 "auxil/x/LICENSE": b"x licence\n", "auxil/vcpkg/NOTICE.txt": b"notice\n"}
+WORK = "/home/runner/work/_temp/hr25-fuzz"
+CRT = b"compiler-rt\nUniversity of Illinois/NCSA\nOpen Source License\n"
+GLIBC = {"glibc_2.39.orig.tar.xz": b"orig" * 10, "glibc_2.39-0ubuntu8.13.debian.tar.xz": b"deb" * 7}
+RUNNER = ("runner image: ubuntu24 20261201.1\nclang: Ubuntu clang version 18.1.3 (1ubuntu1)\n"
+          "llvm-profdata: Ubuntu LLVM version 18.1.3\nllvm-cov: Ubuntu LLVM version 18.1.3\n"
+          "gcc installation: /usr/lib/gcc/x86_64-linux-gnu/13\n"
+          "packages: clang-18=1:18.1.3-1ubuntu1 bison=2:3.8.2+dfsg-1build2 flex=2.6.4-8.2build1 "
+          "libc6-dev=2.39-0ubuntu8.13 \n")
+PACKAGES = "bison=2:3.8.2+dfsg-1build2\nlibc6-dev:amd64=2.39-0ubuntu8.13\nzlib1g:amd64=1:1.3.dfsg-3.1ubuntu2\n"
+
+
+def runner_text(packages=PACKAGES, runner=RUNNER):
+    return runner + f"package list: sha256 {h(packages.encode())} ({packages.count(chr(10))} packages)\n"
+
+
+def build_files(mod, tmp_path, kind="build"):
+    """{member name: bytes} of a good tar, and the paths the check reads."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    man = tmp_path / "manifest.sha256"
+    man.write_text("".join(f"{h(v)}  {k}\n" for k, v in sorted(FAKE_LICENCES.items())))
+    mod.MANIFEST = str(man)
+    mod.env = lambda: {"HR25_FUZZ_COMPILER_RT_LICENSE_SHA256": h(CRT)}
+    docs = {}
+    for n in mod.COPYRIGHT:
+        p = tmp_path / "doc" / n
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"Format: copyright\nFiles: *\n" + n.encode() + b"\n")
+        docs[n] = str(p)
+    lic = tmp_path / "LICENSE.md"
+    lic.write_bytes(b"All rights reserved.\n")
+    files, rec_notice = {}, ""
+    for b in mod.ROOTS[kind]:
+        for k, v in FAKE_LICENCES.items():
+            files[f"fuzz/{b}/zeek-9.0.1/{k}"] = v
+        files[f"fuzz/{b}/zeek-9.0.1/build/src/fuzzers/zeek-dnp3_tcp-fuzzer"] = b"\x7fELF" + b.encode()
+        notes = {"LICENSE.md": lic.read_bytes(), "README": mod.readme(TEMPLATE, RUN_ID, COMMIT).encode(),
+                 "compiler-rt-LICENSE.TXT": CRT}
+        notes.update({n: open(p, "rb").read() for n, p in docs.items()})
+        for n, v in notes.items():
+            files[f"fuzz/{b}/notices/{n}"] = v
+            rec_notice += f"notice: {b} {h(v)} {n}\n"
+    dsc = ("Format: 3.0 (quilt)\nSource: glibc\nChecksums-Sha256:\n" + "".join(
+        f" {h(v)} {len(v)} {k}\n" for k, v in GLIBC.items()) + "Files:\n x\n").encode()
+    for k, v in dict(GLIBC, **{"glibc_2.39-0ubuntu8.13.dsc": dsc}).items():
+        files[f"fuzz/glibc-src/{k}"] = v
+    rec = (runner_text() + f"work: {WORK}\nlibrary: libc.so.6 {'a' * 64}\nglibc source: glibc 2.39-0ubuntu8.13\n"
+           + "".join(f"glibc source file: {h(v)} {k.split('/')[-1]}\n" for k, v in files.items()
+                     if k.startswith("fuzz/glibc-src/")) + rec_notice)
+    first = mod.ROOTS[kind][0]
+    files[f"fuzz/{first}/record.txt"] = rec.encode()
+    files[f"fuzz/{first}/packages.txt"] = PACKAGES.encode()
+    return files, docs, str(lic)
+
+
+def write_tar(path, files, links=()):
+    with tarfile.open(path, "w") as tf:
+        for k, v in files.items():
+            info = tarfile.TarInfo(k)
+            info.size = len(v)
+            tf.addfile(info, io.BytesIO(v))
+        for name, target in links:
+            info = tarfile.TarInfo(name)
+            info.type = tarfile.SYMTYPE
+            info.linkname = target
+            tf.addfile(info)
+    return str(path)
+
+
+def check_tar(tmp_path, kind="build", mutate=None, links=(), docs_edit=None):
+    mod = load(BUILD, "hr25_build_t")
+    files, docs, lic = build_files(mod, tmp_path, kind)
+    if mutate:
+        mutate(files)
+    if docs_edit:
+        docs_edit(docs)
+    tar = write_tar(tmp_path / "t.tar", files, links)
+    try:
+        mod.tar_check(tar, kind, WORK, RUN_ID, COMMIT, copyright_sources=docs, license_md=lic)
+    except mod.Refused as r:
+        raise AssertionError(str(r))
+
+
+@pytest.mark.parametrize("kind", ["build", "leak"])
+def test_tar_check_passes_a_good_tar(tmp_path, kind):
+    check_tar(tmp_path, kind, links=[(f"fuzz/{'c2' if kind == 'build' else 'leak'}/zeek-9.0.1/build/l",
+                                      "../COPYING")])
+
+
+def drop(name):
+    return lambda fs: fs.pop(name)
+
+
+def change(name, data=None):
+    def go(fs):
+        fs[name] = data if data is not None else fs[name][:-1] + bytes([fs[name][-1] ^ 1])
+    return go
+
+
+def edit_record(old, new, first="c1p"):
+    def go(fs):
+        k = f"fuzz/{first}/record.txt"
+        assert fs[k].decode().count(old) == 1, old
+        fs[k] = fs[k].decode().replace(old, new).encode()
+    return go
+
+
+def add(name, data=b"x"):
+    return lambda fs: fs.__setitem__(name, data)
+
+
+TAR_CONTROLS = [
+    # D3's condition 2: a tar of fuzz/ (the private folder in it).
+    ("tar-of-fuzz", "build", add("fuzz/private/c2a/dnp3_tcp/log")),
+    ("a-root-outside", "build", add("fuzz/seeds/dnp3_tcp/x.pkt")),
+    ("a-path-up", "build", add("fuzz/c1p/../../etc/x")),
+    # D7's condition 1 with D6's N1.
+    ("copying-missing-in-the-last-folder", "build", drop("fuzz/c2a/zeek-9.0.1/COPYING")),
+    ("copying-missing-in-leak", "leak", drop("fuzz/leak/zeek-9.0.1/COPYING")),
+    ("copying-one-byte-changed", "build", change("fuzz/c2/zeek-9.0.1/COPYING")),
+    ("copying-3rdparty-missing", "build", drop("fuzz/c1p/zeek-9.0.1/COPYING-3rdparty")),
+    ("component-licence-removed", "build", drop("fuzz/c2/zeek-9.0.1/auxil/x/LICENSE")),
+    ("component-licence-changed", "leak", change("fuzz/leak/zeek-9.0.1/auxil/x/LICENSE")),
+    ("notice-file-removed", "build", drop("fuzz/c2a/zeek-9.0.1/auxil/vcpkg/NOTICE.txt")),
+    # D3-a: a sixth file in notices/.
+    ("a-sixth-notice", "build", add("fuzz/c2/notices/extra")),
+    # D3-b and D6's N2: the README with one extra word, or another commit.
+    ("readme-extra-word", "build", lambda fs: fs.__setitem__("fuzz/c1p/notices/README",
+                                                             fs["fuzz/c1p/notices/README"] + b"extra\n")),
+    ("readme-wrong-commit", "leak", lambda fs: fs.__setitem__("fuzz/leak/notices/README", fs[
+        "fuzz/leak/notices/README"].replace(COMMIT.encode(), b"0" * 40))),
+    ("license-md-another-file", "build", change("fuzz/c2/notices/LICENSE.md", b"MIT\n")),
+    ("copyright-another-text", "build", change("fuzz/c2a/notices/libc6-dev.copyright", b"Files: *\n")),
+    # D6's B3: LLVM's text not at its pin.
+    ("compiler-rt-other", "build", change("fuzz/c1p/notices/compiler-rt-LICENSE.TXT")),
+    # D6's N2: a notice's hash in the record that is not the file's.
+    ("record-notice-hash-other", "build", edit_record(f"notice: c2 {h(b'All rights reserved.' + chr(10).encode())}",
+                                                      "notice: c2 " + "0" * 64)),
+    # D6's N3 and D7's condition 3: the record's lines.
+    ("record-without-gcc", "build", edit_record("gcc installation: /usr/lib/gcc/x86_64-linux-gnu/13\n", "")),
+    ("record-gcc-not-a-path", "build", edit_record("gcc installation: /usr/lib/gcc/x86_64-linux-gnu/13",
+                                                   "gcc installation: gcc 13")),
+    ("record-without-libc6-dev", "build", edit_record("libc6-dev=2.39-0ubuntu8.13 ", "")),
+    ("record-without-flex", "leak", edit_record("flex=2.6.4-8.2build1 ", "", "leak")),
+    ("record-image-unknown", "build", edit_record("runner image: ubuntu24 20261201.1",
+                                                  "runner image: unknown unknown")),
+    ("record-missing", "build", drop("fuzz/c1p/record.txt")),
+    ("record-another-work", "build", edit_record(f"work: {WORK}", "work: /tmp/x")),
+    # D1's ruling 7669747140: glibc's source removed, changed, or another.
+    ("glibc-removed", "build", lambda fs: [fs.pop(k) for k in list(fs) if k.startswith("fuzz/glibc-src/")]),
+    ("glibc-dsc-removed", "leak", drop("fuzz/glibc-src/glibc_2.39-0ubuntu8.13.dsc")),
+    ("glibc-orig-changed", "build", change("fuzz/glibc-src/glibc_2.39.orig.tar.xz")),
+    ("glibc-extra-file", "build", add("fuzz/glibc-src/glibc_2.39.orig.tar.xz.asc")),
+    ("glibc-another-version", "build", edit_record("glibc source: glibc 2.39-0ubuntu8.13",
+                                                   "glibc source: glibc 2.39-0ubuntu8.12")),
+]
+
+
+@pytest.mark.parametrize("name,kind,mutate", TAR_CONTROLS, ids=[c[0] for c in TAR_CONTROLS])
+def test_tar_check_control_fails(tmp_path, name, kind, mutate):
+    with pytest.raises(AssertionError):
+        check_tar(tmp_path, kind, mutate)
+
+
+@pytest.mark.parametrize("kind,b", [("build", "c1p"), ("build", "c2"), ("build", "c2a"), ("leak", "leak")])
+@pytest.mark.parametrize("n", ["LICENSE.md", "README", "compiler-rt-LICENSE.TXT", "libc6-dev.copyright",
+                               "libclang-rt-18-dev.copyright"])
+def test_tar_check_control_a_notice_missing_fails(tmp_path, kind, b, n):
+    # D6's N2: each of the five files missing from each build folder.
+    with pytest.raises(AssertionError):
+        check_tar(tmp_path, kind, drop(f"fuzz/{b}/notices/{n}"))
+
+
+def test_tar_check_control_copyright_source_missing_fails(tmp_path):
+    # D6's N2: the copyright file's source path missing fails the check.
+    def gone(docs):
+        os.remove(docs["libc6-dev.copyright"])
+    with pytest.raises(AssertionError):
+        check_tar(tmp_path, docs_edit=gone)
+
+
+def test_tar_check_control_a_link_out_of_the_roots_fails(tmp_path):
+    with pytest.raises(AssertionError):
+        check_tar(tmp_path, links=[("fuzz/c1p/zeek-9.0.1/x", "/etc")])
+    with pytest.raises(AssertionError):
+        check_tar(tmp_path / "b", links=[("fuzz/c1p/zeek-9.0.1/x", "../../../private")])
+
+
+def check_pre(tmp_path, kind="build", mutate=None, runner=None, packages=PACKAGES, build_record=None):
+    """D6's L1 to L3 and D7's conditions: before unpacking, the member list,
+    the path, and the record's runner against this one's (and, for the leak
+    build, against the build job's record)."""
+    mod = load(BUILD, "hr25_build_p")
+    files, _, _ = build_files(mod, tmp_path, kind)
+    if mutate:
+        mutate(files)
+    tar = write_tar(tmp_path / "t.tar", files)
+    (tmp_path / "runner.txt").write_text(runner or runner_text(packages))
+    (tmp_path / "packages.txt").write_text(packages)
+    (tmp_path / "build-record.txt").write_text(build_record or runner_text())
+    buf = io.StringIO()
+    old, sys.stdout = sys.stdout, buf
+    try:
+        rc = mod.main(["pre", tar, kind, WORK, str(tmp_path / "runner.txt"), str(tmp_path / "packages.txt"),
+                       str(tmp_path / "build-record.txt")])
+    finally:
+        sys.stdout = old
+    return rc, buf.getvalue()
+
+
+@pytest.mark.parametrize("kind", ["build", "leak"])
+def test_hand_over_before_unpacking_passes(tmp_path, kind):
+    assert check_pre(tmp_path, kind) == (0, "")
+
+
+def test_hand_over_before_unpacking_refusals(tmp_path):
+    """Each refusal, with its fixed line; a changed package's lines name
+    packages only."""
+    moved = PACKAGES.replace("zlib1g:amd64=1:1.3.dfsg-3.1ubuntu2", "zlib1g:amd64=1:1.3.dfsg-3.1ubuntu3")
+    cases = {
+        "runner": ({"packages": moved}, "the build runner and the fuzz runner differ\n"
+                   "  zlib1g:amd64=1:1.3.dfsg-3.1ubuntu2\n  zlib1g:amd64=1:1.3.dfsg-3.1ubuntu3\n"),
+        "clang": ({"runner": runner_text().replace("(1ubuntu1)", "(1ubuntu2)")},
+                  "the build runner and the fuzz runner differ\n"),
+        "unknown-here": ({"runner": runner_text().replace("ubuntu24 20261201.1", "unknown unknown")},
+                         "a record field is empty or unknown\n"),
+        "path": ({"mutate": edit_record(f"work: {WORK}", "work: /tmp/w")}, "the tar was refused on its path\n"),
+        "members": ({"mutate": add("fuzz/private/x")}, "the tar was refused on its member list\n"),
+        "no-record": ({"mutate": drop("fuzz/c1p/record.txt")}, "the record is missing\n"),
+        "leak-vs-build": ({"kind": "leak", "build_record": runner_text().replace("20261201.1", "20261208.2")},
+                          "the leak build's runner differs from the build job's\n"),
+    }
+    for name, (kw, want) in cases.items():
+        rc, out = check_pre(tmp_path / name, **kw)
+        assert (rc, out) == (1, want), (name, out)
+
+
+@pytest.mark.parametrize("name,edit", [
+    # A runner compared only on its image, or the leak build not against the
+    # build job's record.
+    ("image-only", ('    for k in RUNNER_KEYS:\n', '    for k in RUNNER_KEYS[:1]:\n')),
+    ("leak-not-compared", ('    if kind == "leak":\n', '    if False:\n')),
+    ("unknown-equal", ('if len(v) != 1 or not v[0] or "unknown" in v[0].split():', 'if len(v) != 1:')),
+], ids=["image-only", "leak-not-compared", "unknown-equal"])
+def test_hand_over_before_unpacking_control_fails(tmp_path, monkeypatch, name, edit):
+    real = load
+
+    def edited(path, mod_name, e=None):
+        return real(path, mod_name, edit if path == BUILD else e)
+    monkeypatch.setitem(globals(), "load", edited)
+    with pytest.raises(AssertionError):
+        test_hand_over_before_unpacking_refusals(tmp_path)
+
+
+def test_hand_over_after_unpacking(tmp_path):
+    """D7's condition 4: the binaries and the runner libraries they load, as
+    recomputed after unpacking, against the record."""
+    mod = load(BUILD, "hr25_build_post")
+    rec = tmp_path / "record.txt"
+    rec.write_text(f"library: libc.so.6 {'a' * 64}\nbinary: c1p {'b' * 64} ./src/libzeek_fuzzer_shared.so\n")
+    for name, lib, binl, want in (
+            ("same", f"library: libc.so.6 {'a' * 64}\n", f"binary: c1p {'b' * 64} ./src/libzeek_fuzzer_shared.so\n",
+             None),
+            ("library", f"library: libc.so.6 {'c' * 64}\n", f"binary: c1p {'b' * 64} ./src/libzeek_fuzzer_shared.so\n",
+             "the runner libraries the binaries load differ from the record"),
+            ("binary", f"library: libc.so.6 {'a' * 64}\n", f"binary: c1p {'d' * 64} ./src/libzeek_fuzzer_shared.so\n",
+             "the binaries differ from the record"),
+            ("none", "", "", "the runner libraries the binaries load differ from the record")):
+        (tmp_path / "l.txt").write_text(lib)
+        (tmp_path / "b.txt").write_text(binl)
+        if want is None:
+            assert mod.post(str(rec), str(tmp_path / "l.txt"), str(tmp_path / "b.txt")) == 0
+        else:
+            with pytest.raises(mod.Refused, match=re.escape(want)):
+                mod.post(str(rec), str(tmp_path / "l.txt"), str(tmp_path / "b.txt"))
+
+
+def test_glibc_source_against_its_dsc(tmp_path):
+    """D1's ruling 7669747140: glibc's source package as fetched, checked
+    against its .dsc before any upload; a package removed, a file changed or
+    one more fails."""
+    mod = load(BUILD, "hr25_build_g")
+    files, _, _ = build_files(mod, tmp_path)
+    d = tmp_path / "glibc-src"
+    d.mkdir()
+    for k, v in files.items():
+        if k.startswith("fuzz/glibc-src/"):
+            (d / k.split("/")[-1]).write_bytes(v)
+    assert mod.dsc_dir(str(d)) == "glibc_2.39-0ubuntu8.13.dsc"
+    assert sorted(mod.dsc_files((d / "glibc_2.39-0ubuntu8.13.dsc").read_text())) == sorted(GLIBC)
+    for name, go in (("removed", lambda g: [os.remove(p) for p in g.iterdir()]),
+                     ("changed", lambda g: (g / "glibc_2.39.orig.tar.xz").write_bytes(b"other")),
+                     ("one-more", lambda g: (g / "x.patch").write_bytes(b"x"))):
+        g = tmp_path / name
+        shutil.copytree(d, g)
+        go(g)
+        with pytest.raises(mod.Refused):
+            mod.dsc_dir(str(g))
+
+
+def test_licence_manifest_is_d7s_reading():
+    """D7's statement 7669681360 with D6's N1: the pinned manifest of the
+    pinned tarball's licence files (each COPYING, LICENSE, NOTICE or
+    COPYRIGHT file at any depth, and the files under a LICENSES folder),
+    COPYING at build.env's pin, COPYING-3rdparty and each component's file at
+    the hash D7 read, and every NOTICE file in it."""
+    lines = [x.split("  ", 1) for x in read(MANIFEST).split("\n") if x]
+    got = {p: hv for hv, p in lines}
+    assert len(got) == len(lines) == 120 and [p for _, p in lines] == sorted(p for _, p in lines)
+    with open(os.path.join(HERE, "..", "build.env"), encoding="utf-8") as fh:
+        assert f"COPYING_SHA256={got['COPYING']}" in fh.read().replace("\r\n", "\n")
+    d7 = {"COPYING-3rdparty": ("b815419a", "8a4a"), "auxil/broker/COPYING": ("ee77dcf6", ""),
+          "auxil/broker/caf/LICENSE": ("69e2960b", ""), "auxil/c-ares/LICENSE.md": ("460f5e76", ""),
+          "auxil/highwayhash/LICENSE": ("8c6db340", ""), "auxil/libkqueue/LICENSE": ("dd05507c", ""),
+          "auxil/paraglob/COPYING": ("151ab49a", ""), "auxil/paraglob/auxil/libaca/LICENSE": ("d8f79e40", ""),
+          "auxil/prometheus-cpp/LICENSE": ("631da256", ""),
+          "auxil/prometheus-cpp/3rdparty/civetweb/LICENSE.md": ("bc24af9f", ""),
+          "auxil/rapidjson/license.txt": ("a140e5d4", ""), "auxil/expected-lite/LICENSE.txt": ("c9bff757", ""),
+          "auxil/out_ptr/LICENSE": ("fc11c112", ""), "auxil/spicy/LICENSE": ("3d28e0ca", ""),
+          "auxil/spicy/3rdparty/LICENSE.3rdparty": ("4d954b17", ""),
+          "src/cluster/websocket/auxil/IXWebSocket/LICENSE.txt": ("9cc46d42", ""),
+          "src/iosource/pcapng/auxil/LightPcapNg/LICENSE": ("c999c213", ""),
+          "src/cluster/backend/zeromq/auxil/cppzmq/LICENSE": ("7e6db90e", ""),
+          "auxil/zeek-aux/COPYING": ("47c023eb", "")}
+    for p, (pre, post) in d7.items():
+        assert got[p].startswith(pre) and got[p].endswith(post), p
+    assert {"auxil/vcpkg/NOTICE.txt", "auxil/vcpkg/NOTICE_pt.txt"} <= set(got)
+    assert all(re.fullmatch(r"[0-9a-f]{64}", v) for v in got.values())
+
+
+def test_compiler_rt_licence_pin_is_d7s_reading():
+    # D6's B3: LLVM's compiler-rt/LICENSE.TXT at the runner's LLVM tag, at
+    # the hash D7 read (1a8f1058...7e8d).
+    e = env_file()
+    assert e["HR25_FUZZ_COMPILER_RT_LICENSE_URL"] == (
+        "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-18.1.3/compiler-rt/LICENSE.TXT")
+    pin = e["HR25_FUZZ_COMPILER_RT_LICENSE_SHA256"]
+    assert re.fullmatch(r"[0-9a-f]{64}", pin) and pin.startswith("1a8f1058") and pin.endswith("7e8d")

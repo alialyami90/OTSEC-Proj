@@ -1,14 +1,31 @@
 #!/bin/sh
 # HR-25's sanitizer fuzz run (brief HR25-B3; docs/phase4/D4-hr25-design.md,
 # section 5). D4 wrote it; D1 dispatches it from
-# .github/workflows/d4-zeek-dnp3-hr25-fuzz.yml on a GitHub-hosted runner,
+# .github/workflows/d4-zeek-dnp3-hr25-fuzz.yml on GitHub-hosted runners,
 # never on the owner's PC, and a D6 instance judges it. HR-23's fuzz.sh is a
 # separate file and unchanged; this reads only hr25_fuzz.env and build.env.
 #
+# Two jobs (D1's ruling 7669590487 on #823, option C): the build job runs
+# `build` and nothing else, and uploads the one tar it makes; the fuzz job
+# runs `unpack` and the modes after it. The smoke's second build job runs
+# `build-leak` and nothing else.
+#
 # Usage: hr25_fuzz.sh build WORK   checks every input (build.sh verify, then
-#                                  hr25_fuzz.env's pins), builds C1p, C2 and
-#                                  C2A's two fuzz targets with ASan, UBSan
-#                                  and coverage, and writes the build record
+#                                  hr25_fuzz.env's pins), fetches glibc's
+#                                  source package and LLVM's compiler-rt
+#                                  licence, builds C1p, C2 and C2A's two fuzz
+#                                  targets with ASan, UBSan and coverage,
+#                                  checks their compile, link and NEEDED
+#                                  lines, writes notices/ and the build
+#                                  record, and packs and checks the build
+#                                  tar, WORK/hr25-build.tar, whose SHA-256 it
+#                                  writes to GITHUB_OUTPUT
+#        hr25_fuzz.sh unpack WORK KIND TAR SHA256
+#                                  checks TAR (KIND build, or leak in the
+#                                  smoke) against SHA256, its member list,
+#                                  its path and the record's runner, then
+#                                  unpacks it and checks the binaries and the
+#                                  libraries they load against the record
 #        hr25_fuzz.sh seeds WORK   writes the captures, converts them with
 #                                  hr25_seeds.py, checks the corpus pin, and
 #                                  runs the bit-7 check (row fuzz-bit7)
@@ -20,7 +37,8 @@
 #                                  HR25_FUZZ_PAD_SECONDS after it began
 #        hr25_fuzz.sh replay WORK  replays every input that gave a report,
 #                                  alone, on the three builds, then each
-#                                  cov-delete seed alone on C2A, and ends
+#                                  cov-delete seed alone on C2A with its
+#                                  profiles merged per target, and ends
 #                                  HR25_FUZZ_REPLAY_PAD_SECONDS after it began
 #        hr25_fuzz.sh coverage WORK
 #                                  replays C2A's final corpus of each target
@@ -32,14 +50,20 @@
 #   The smoke run's acceptance tests only (the PR's smoke workflow, never the
 #   campaign's):
 #        hr25_fuzz.sh build-leak WORK
-#                                  builds the fuzz-lsan control: C2A with
+#                                  builds the fuzz-lsan control (C2A with
 #                                  the interpreter's delete on remake left
-#                                  out of Drop
+#                                  out of Drop), and packs and checks its
+#                                  tar, WORK/hr25-build-leak.tar, as `build`
 #        hr25_fuzz.sh lsan-control WORK
-#                                  replays the cov-delete seeds on that
-#                                  build, under HR-25's options and under
-#                                  detect_leaks=0, and prints the counts,
-#                                  summed over both targets (D3's B1 on #823)
+#                                  replays each cov-delete seed alone on C2A
+#                                  with its own profile, for its reach of the
+#                                  remake site, and on that build under
+#                                  HR-25's options, with libFuzzer's leak
+#                                  check off and ASan's on, and under
+#                                  detect_leaks=0; the judge compares them
+#                                  replay by replay and prints the counts,
+#                                  summed over both targets (D6's ruling on
+#                                  #823, section 2)
 #        hr25_fuzz.sh bit7-control WORK
 #                                  runs the bit-7 check with a harness that
 #                                  reads bit 1, which must refuse, Zeek's
@@ -49,9 +73,12 @@
 # fuzzer, a replay or a sanitizer writes goes to WORK/fuzz/private, which no
 # step prints or uploads; every fuzzer call names an artifact prefix there,
 # since libFuzzer writes a crashing input to its prefix even when it runs one
-# file (D3's N2 on #823). Only `summary` prints results, and it prints only
-# what hr25_judge.py writes: fixed words, counts and pinned hashes
-# (test_hr25_fuzz.py). Every build, campaign and replay runs with no network
+# file (D3's N2 on #823). Only `summary` and `lsan-control` print results,
+# and they print only what hr25_judge.py writes: fixed words, counts and
+# pinned hashes (test_hr25_fuzz.py). The kernel's log is read only for a
+# count, into the private folder (D3's 7669411253). The build tar holds only
+# the build folders and glibc's source, made before any fuzzer runs
+# (hr25_build.py). Every build, campaign and replay runs with no network
 # (`nonet`). Nothing here captures traffic or contacts a device.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -114,6 +141,80 @@ fuzzer() {
     "$f/$fz_b/zeek-9.0.1/build/src/fuzzers/zeek-$fz_t-fuzzer" $fopts "$@"
 }
 
+# The lcov export, DNP3.cc only, of C2A's profiles in folder $1 for target
+# $2, each tool stopped at HR25_FUZZ_TOOL_LIMIT; a failure leaves no
+# lcov.info, which the judge reads as not reached or unknown.
+lcov_c2a() {
+  lc_s=$f/c2a/zeek-9.0.1
+  ls "$1/"*.profraw > /dev/null 2>&1 || return 0
+  if ! { timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \
+           llvm-profdata-$V merge -sparse "$1/"*.profraw -o "$1/merged.profdata" > "$1/tools.log" 2>&1 &&
+         timeout -k "$HR25_FUZZ_KILL_SECONDS" "$HR25_FUZZ_TOOL_LIMIT" \
+           llvm-cov-$V export -format=lcov -instr-profile="$1/merged.profdata" \
+           "$lc_s/build/src/fuzzers/zeek-$2-fuzzer" -object "$lc_s/build/$(cat "$f/c2a/sharedlib")" \
+           "$lc_s/src/analyzer/protocol/dnp3/DNP3.cc" > "$1/lcov.info" 2>> "$1/tools.log"; }; then
+    rm -f "$1/lcov.info"
+  fi
+}
+
+# The runner's state as each job reads it on its own runner (D7's
+# conditions 1 to 3 on #823): $1 is this runner's whole package list.
+dpkg_list() { dpkg-query -W -f '${binary:Package}=${Version}\n' | LC_ALL=C sort; }
+runner_state() {
+  echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+  echo "clang: $(clang-$V --version | head -1)"
+  echo "llvm-profdata: $(llvm-profdata-$V --version 2>&1 | grep -i 'llvm version' | head -1 | sed 's/^ *//')"
+  echo "llvm-cov: $(llvm-cov-$V --version 2>&1 | grep -i 'llvm version' | head -1 | sed 's/^ *//')"
+  echo "gcc installation: $(clang-$V -v 2>&1 | sed -n 's/^Selected GCC installation: //p' | head -1 | grep . || echo none)"
+  # shellcheck disable=SC2086
+  echo "packages: $(dpkg-query -W -f '${Package}=${Version} ' $HR25_FUZZ_PACKAGES libc6-dev 2> /dev/null)"
+  echo "package list: sha256 $(sha256sum < "$1" | cut -c1-64) ($(wc -l < "$1") packages)"
+}
+
+# The runner's shared libraries that the builds' binaries load, by soname
+# and SHA-256, the build tree's own left out (D6's L1).
+libraries() {
+  for b in "$@"; do
+    for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done); do
+      (cd "$f/$b/zeek-9.0.1/build" && ldd "$x")
+    done
+  done | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }' | LC_ALL=C sort -u | while read -r so p; do
+    case $p in "$f"/*) continue ;; esac
+    echo "library: $so $(sha256sum < "$p" | cut -c1-64)"
+  done
+}
+
+# Each build's two fuzzers and shared library, by SHA-256.
+binaries() {
+  for b in "$@"; do
+    (cd "$f/$b/zeek-9.0.1/build" && sha256sum "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done)) |
+      while read -r h p; do echo "binary: $b $h $p"; done
+  done
+}
+
+# The sources the tar carries beside the builds, fetched before any nonet
+# step: Ubuntu's glibc source package at libc6-dev's version, checked
+# against its .dsc (D1's ruling 7669747140 on #823), and LLVM's
+# compiler-rt licence at its pin (D6's B3).
+fetch_sources() {
+  gs=$f/glibc-src
+  rm -rf "$gs"
+  mkdir -p "$gs"
+  src=$(dpkg-query -W -f '${source:Package}' libc6-dev)
+  ver=$(dpkg-query -W -f '${source:Version}' libc6-dev)
+  [ "$src" = glibc ] || fail "libc6-dev's source package is not glibc"
+  printf '%s\n' "$ver" | grep -qx '[0-9A-Za-z.+~:-]\{1,\}' || fail "libc6-dev's source version is not in its form"
+  base=https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/glibc/$ver
+  dsc=glibc_${ver#*:}.dsc
+  curl -fsSL --retry 3 -o "$gs/$dsc" "$base/$dsc"
+  for x in $(python3 -I "$here/hr25_build.py" dsc-files "$gs/$dsc"); do
+    curl -fsSL --retry 3 -o "$gs/$x" "$base/$x"
+  done
+  python3 -I "$here/hr25_build.py" dsc "$gs" || fail "glibc's source package does not match its .dsc; nothing is uploaded"
+  curl -fsSL --retry 3 -o "$f/compiler-rt-LICENSE.TXT" "$HR25_FUZZ_COMPILER_RT_LICENSE_URL"
+  pin "$f/compiler-rt-LICENSE.TXT" "$HR25_FUZZ_COMPILER_RT_LICENSE_SHA256"
+}
+
 # One build, b: the tarball, its patches in their fixed order, the harness
 # and the mutator, then the two targets. Object files are removed after the
 # build, which the run does not read, so that three builds fit the runner.
@@ -152,29 +253,50 @@ build_one() {
   [ "$(wc -l < "$f/$b/sharedlib")" = 1 ] || fail "$b: not exactly one libzeek_fuzzer_shared.so in the build"
   python3 -I "$here/hr25_judge.py" flags "$s/build/build.ninja" "$HR25_FUZZ_SANITIZERS" "$HR25_FUZZ_UB_CHECKS" \
     || fail "$b: the compile lines of binpac's runtime or DNP3.cc lack the run's sanitizer flags"
+  # D6's B1 on #823: what is compiled, linked and loaded, before any upload.
+  (cd "$s/build" && for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done); do
+    echo "== $x"
+    readelf -d "$x"
+  done) > "$f/$b/needed.txt"
+  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" \
+    || fail "$b: a compile, link or NEEDED line is outside the licence statement's list; nothing is uploaded"
   (cd "$s" && sha256sum src/analyzer/protocol/dnp3/DNP3.cc src/analyzer/protocol/dnp3/DNP3.h $(cd "$s" && find build -name 'dnp3_pac.cc' -o -name 'dnp3_pac.h' | sort)) > "$f/$b/generated.sha256"
   find "$s/build" -name '*.o' -type f -delete
   df -h "$work" | tail -1
 }
 
-case $mode in
-build)
-  sh "$patchdir/build.sh" verify "$work"
-  pin "$here/hr25-fuzz-harness.patch" "$HR25_FUZZ_HARNESS_SHA256"
-  pin "$here/hr25-mutator.cc" "$HR25_FUZZ_MUTATOR_SHA256"
-  for p in clang-$V clang++-$V llvm-profdata-$V llvm-cov-$V; do
-    command -v $p > /dev/null || fail "$p is not installed"
-  done
-  for b in $BUILDS; do build_one $b; done
-  # The three builds differ in their DNP3 sources: C2 in option (i)'s
-  # parser and DNP3.cc, C2A in A's DNP3.cc and DNP3.h besides.
-  ! cmp -s "$f/c1p/generated.sha256" "$f/c2/generated.sha256" || fail "C1p and C2 have the same DNP3 sources"
-  ! cmp -s "$f/c2/generated.sha256" "$f/c2a/generated.sha256" || fail "C2 and C2A have the same DNP3 sources"
-  rec=$f/record.txt
+# notices/ in build folder $1 (D7's condition 2, D3-a and D3-b, D6's B3): the
+# two copyright files from their named paths only, the checkout's
+# LICENSE.md, LLVM's compiler-rt licence at its pin, and the README
+# template with the run id and the commit.
+notices() {
+  n=$f/$1/notices
+  rm -rf "$n"
+  mkdir -p "$n"
+  cp /usr/share/doc/libclang-rt-$V-dev/copyright "$n/libclang-rt-$V-dev.copyright"
+  cp /usr/share/doc/libc6-dev/copyright "$n/libc6-dev.copyright"
+  cp "$root/LICENSE.md" "$n/LICENSE.md"
+  cp "$f/compiler-rt-LICENSE.TXT" "$n/compiler-rt-LICENSE.TXT"
+  python3 -I "$here/hr25_build.py" readme "$here/hr25-build-README.txt" > "$n/README" \
+    || fail "the README's run id or commit is not in its form"
+}
+
+# The build record, inside the tar's first root $1 (D6's N4: it reaches the
+# fuzz job inside the tar, whose hash the build job's output carries), for
+# the builds after it; and the runner's whole package list beside it.
+record() {
+  rf=$1
+  shift
+  dpkg_list > "$f/$rf/packages.txt"
+  rec=$f/$rf/record.txt
   {
-    echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
-    echo "clang: $(clang-$V --version | head -1)"
-    echo "packages: $(dpkg-query -W -f '${Package}=${Version} ' clang-$V libclang-rt-$V-dev llvm-$V libpcap-dev libssl-dev flex libfl-dev bison cmake ninja-build libmaxminddb-dev libuv1-dev zlib1g-dev 2> /dev/null)"
+    runner_state "$f/$rf/packages.txt"
+    echo "kernel (recorded, not compared): $(uname -r)"
+    echo "work: $work"
+    libraries "$@"
+    echo "glibc source: glibc $(dpkg-query -W -f '${source:Version}' libc6-dev)"
+    (cd "$f/glibc-src" && for x in *; do echo "glibc source file: $(sha256sum < "$x" | cut -c1-64) $x"; done)
+    echo "compiler-rt licence: sha256 $HR25_FUZZ_COMPILER_RT_LICENSE_SHA256 ($HR25_FUZZ_COMPILER_RT_LICENSE_URL)"
     echo "tarball: sha256 $ZEEK_TARBALL_SHA256 (build.sh verify: signature by subkey $ZEEK_SIGNING_SUBKEY_FPR)"
     echo "option (i)'s patch: sha256 $HR23_PATCH_SHA256 (C2 and C2A)"
     echo "A's patch: sha256 $HR25_PATCH_SHA256 (C2A only)"
@@ -183,34 +305,134 @@ build)
     echo "sanitizers: $HR25_FUZZ_SANITIZERS, UB checks $HR25_FUZZ_UB_CHECKS, -fno-sanitize-recover for them; checked on the compile lines of binpac's runtime and DNP3.cc in each build"
     echo "coverage flags: $HR25_FUZZ_COVERAGE_FLAGS (all three)"
     echo "against the shipped image: clang $V, debug with -O1, the runner image above and its library versions. The result speaks for the source and the patches, not for the shipped binary (hr25_fuzz.env)"
-    for b in $BUILDS; do
+    for b in "$@"; do
       echo "## $b"
       echo "DNP3 sources:"
       cat "$f/$b/generated.sha256"
-      echo "binaries (sha256):"
-      (cd "$f/$b/zeek-9.0.1/build" && sha256sum "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done))
+      binaries "$b"
+      (cd "$f/$b/notices" && for x in *; do echo "notice: $b $(sha256sum < "$x" | cut -c1-64) $x"; done)
     done
   } > "$rec"
   cat "$rec"
-  ;;
-build-leak)
+}
+
+# The build tar, NAME.tar in WORK, of the build folders given and glibc's
+# source, checked before the upload (hr25_build.py tar-check); its SHA-256
+# is the build job's one output.
+pack() {
+  name=$1 kind=$2
+  shift 2
+  tarf=$work/$name.tar
+  rm -f "$tarf"
+  (cd "$work" && tar -cf "$tarf" $(for b in "$@"; do printf 'fuzz/%s ' "$b"; done) fuzz/glibc-src)
+  python3 -I "$here/hr25_build.py" tar-check "$tarf" "$kind" "$work" \
+    || fail "the build tar failed its checks; nothing is uploaded"
+  h=$(sha256sum < "$tarf" | cut -c1-64)
+  echo "build tar: sha256 $h, $(wc -c < "$tarf") octets"
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "sha256=$h" >> "$GITHUB_OUTPUT"
+}
+
+# Checks every input and fetches the sources the tar carries, before any
+# nonet step.
+inputs() {
+  sh "$patchdir/build.sh" verify "$work"
   pin "$here/hr25-fuzz-harness.patch" "$HR25_FUZZ_HARNESS_SHA256"
   pin "$here/hr25-mutator.cc" "$HR25_FUZZ_MUTATOR_SHA256"
+  for p in clang-$V clang++-$V llvm-profdata-$V llvm-cov-$V readelf curl; do
+    command -v $p > /dev/null || fail "$p is not installed"
+  done
+  fetch_sources
+}
+
+# The kernel's OOM-kill lines, counted and never printed (D3's 7669411253):
+# a number, or `-` when the log cannot be read.
+oom_lines() {
+  k=$(sudo -n dmesg 2> /dev/null) || { echo -; return 0; }
+  printf '%s\n' "$k" | grep -ci 'out of memory: killed process' || true
+}
+
+# The second, from the fuzzer's start, at which libFuzzer's INITED line
+# (the seed pass's end) first shows in folder $1's log (D6's ruling on #823,
+# section 2(c)); nothing when it never does. It reads the log only with
+# grep -q.
+watch_inited() {
+  while :; do
+    ended=0
+    [ ! -f "$1/exit-code" ] || ended=1
+    if grep -qs 'INITED' "$1/log"; then
+      echo $(($(date +%s) - $2)) > "$1/inited"
+      return 0
+    fi
+    [ $ended = 0 ] || return 0
+    sleep 1
+  done
+}
+
+case $mode in
+build)
+  inputs
+  for b in $BUILDS; do build_one $b; done
+  # The three builds differ in their DNP3 sources: C2 in option (i)'s
+  # parser and DNP3.cc, C2A in A's DNP3.cc and DNP3.h besides.
+  ! cmp -s "$f/c1p/generated.sha256" "$f/c2/generated.sha256" || fail "C1p and C2 have the same DNP3 sources"
+  ! cmp -s "$f/c2/generated.sha256" "$f/c2a/generated.sha256" || fail "C2 and C2A have the same DNP3 sources"
+  for b in $BUILDS; do notices $b; done
+  record c1p $BUILDS
+  pack hr25-build build $BUILDS
+  ;;
+build-leak)
+  inputs
   build_one leak
-  echo "hr25_fuzz.sh: the fuzz-lsan control build is done"
+  notices leak
+  record leak leak
+  pack hr25-build-leak leak leak
+  ;;
+unpack)
+  kind=$3 tarf=$4 want=$5
+  case $kind in build) roots=$BUILDS ;; leak) roots=leak ;; *) fail "unknown kind $kind" ;; esac
+  first=${roots%% *}
+  ho=$f/handover-$kind
+  rm -f "$ho"
+  refuse() { echo "$1" > "$ho"; fail "hand-over refused: $1"; }
+  # D3's condition 4, D6's L3: the hash first, before anything is unpacked.
+  printf '%s\n' "$want" | grep -qx '[0-9a-f]\{64\}' || refuse "the tar's hash from the build job is not 64 hex digits"
+  [ -f "$tarf" ] || refuse "the tar is missing"
+  [ "$(sha256sum < "$tarf" | cut -c1-64)" = "$want" ] || refuse "the tar was refused on its hash"
+  # D6's L1: the record's runner against this one, read from the tar before
+  # it is unpacked; the member list and the path are checked with it.
+  dpkg_list > "$f/packages-$kind.txt"
+  runner_state "$f/packages-$kind.txt" > "$f/runner-$kind.txt"
+  r=0
+  out=$(python3 -I "$here/hr25_build.py" pre "$tarf" "$kind" "$work" "$f/runner-$kind.txt" "$f/packages-$kind.txt" \
+    "$f/c1p/record.txt") || r=$?
+  if [ $r != 0 ]; then
+    printf '%s\n' "$out"
+    refuse "$(printf '%s\n' "$out" | head -1)"
+  fi
+  for b in $roots; do rm -rf "$f/$b"; done
+  tar -xf "$tarf" -C "$work" --no-same-owner
+  rm -f "$tarf"
+  # D7's condition 4: the binaries, and the libraries they load here.
+  libraries $roots > "$f/libraries-$kind.txt"
+  binaries $roots > "$f/binaries-$kind.txt"
+  r=0
+  out=$(python3 -I "$here/hr25_build.py" post "$f/$first/record.txt" "$f/libraries-$kind.txt" "$f/binaries-$kind.txt") || r=$?
+  [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
+  echo ok > "$ho"
+  echo "hr25_fuzz.sh: hand-over ($kind): the tar's hash, members, path, runner, binaries and libraries match"
   ;;
 seeds)
+  [ "$(cat "$f/handover-build" 2> /dev/null)" = ok ] || fail "the build's hand-over has not passed; no campaign runs"
   pin "$here/hr25_seeds.py" "$HR25_FUZZ_SEEDS_SHA256"
   caps=$f/caps
   rm -rf "$caps" "$f/seeds"
   mkdir -p "$caps/hr23" "$caps/resync"
   python3 "$root/tests/integration/gt_pcap/hr23_cases.py" "$caps/hr23" > /dev/null
   python3 "$root/tests/integration/gt_pcap/resync_cases.py" "$caps/resync" > /dev/null
-  rm -rf "$f/zeek-corpus"
-  mkdir -p "$f/zeek-corpus"
-  tar xzf "$work/zeek-src/$(basename "$ZEEK_TARBALL_URL")" -C "$f/zeek-corpus" zeek-9.0.1/src/fuzzers/corpora/dnp3_tcp-corpus.zip
+  # Zeek's corpus, from the pinned tarball as unpacked in C1p; the corpus
+  # pin below checks what is converted from it.
   python3 -I "$here/hr25_seeds.py" --max-len "$HR25_FUZZ_MAX_LEN" \
-    --zeek-corpus "$f/zeek-corpus/zeek-9.0.1/src/fuzzers/corpora/dnp3_tcp-corpus.zip" \
+    --zeek-corpus "$f/c1p/zeek-9.0.1/src/fuzzers/corpora/dnp3_tcp-corpus.zip" \
     "$f/seeds" "$caps/hr23" "$caps/resync"
   h=$(sha256sum < "$f/seeds/manifest.sha256" | cut -c1-64)
   echo "corpus: sha256 $h, $(wc -l < "$f/seeds/manifest.sha256") seeds"
@@ -236,17 +458,26 @@ campaign)
     mkdir -p "$d/corpus" "$d/artifacts"
     cp "$f/seeds/$t/"* "$d/corpus/"
   done
+  oom0=$(oom_lines)
   for b in $BUILDS; do
     d=$priv/$b/$t
     (
       s0=$(date +%s)
       rc=0
+      watch_inited "$d" "$s0" > /dev/null 2>&1 &
       fuzzer $b $t $((HR25_FUZZ_SECONDS + HR25_FUZZ_PAD_SECONDS / 2)) -max_total_time="$HR25_FUZZ_SECONDS" -artifact_prefix="$d/artifacts/" "$d/corpus" > "$d/log" 2>&1 || rc=$?
       echo $rc > "$d/exit-code"
       echo $(($(date +%s) - s0)) > "$d/seconds"
+      wait
     ) &
   done
   wait
+  oom1=$(oom_lines)
+  if [ "$oom0" = - ] || [ "$oom1" = - ]; then
+    echo - > "$priv/oom-$t"
+  else
+    echo $((oom1 - oom0)) > "$priv/oom-$t"
+  fi
   pad $((step0 + HR25_FUZZ_SECONDS + HR25_FUZZ_PAD_SECONDS))
   echo "hr25_fuzz.sh: campaign $t done on the three builds"
   ;;
@@ -268,39 +499,59 @@ replay)
       done
     done
   done
-  # Row cov-delete: each of its seeds alone on C2A, under ASan.
+  # Row cov-delete: each of its seeds alone on C2A, under ASan, with the
+  # replays' profiles of each target merged, so that the coverage judge
+  # reads whether one of them reaches the remake site (D6's finding on #823,
+  # option (i); D1's ruling 7669590487, item 7).
   for t in $TARGETS; do
+    d=$priv/del-$t
+    rm -rf "$d"
+    mkdir -p "$d"
+    PROFILE=$d/%p.profraw
     for sd in $(python3 -I "$here/hr25_judge.py" delete-seeds "$f/seeds/$t"); do
       rc=0
       fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/replay-" "$f/seeds/$t/$sd" > "$priv/replay.log" 2>&1 || rc=$?
       echo "$t	$sd	$rc" >> "$priv/delete.tsv"
     done
+    unset PROFILE
+    lcov_c2a "$d" $t
   done
   rm -f "$priv/replay.log"
   pad $((step0 + HR25_FUZZ_REPLAY_PAD_SECONDS))
   echo "hr25_fuzz.sh: replay done"
   ;;
 lsan-control)
-  # Sums over both targets only: a line per target would name the target
-  # of a report (D3's B1 on #823).
-  n=0 own=0 off=0
+  # Replay by replay (D6's ruling on #823, section 2; D1's ruling
+  # 7669590487, item 6): each cov-delete seed alone on C2A with its own
+  # profile, then on the leak build under HR-25's options, with libFuzzer's
+  # leak check off and ASan's kept, and under detect_leaks=0. Each replay's
+  # results go to the private folder; the judge prints only sums over both
+  # targets (D3's B1 on #823).
+  [ "$(cat "$f/handover-leak" 2> /dev/null)" = ok ] || fail "lsan-control: the leak build's hand-over has not passed; not run"
+  : > "$priv/lsan.tsv"
   for t in $TARGETS; do
+    i=0
     for sd in $(python3 -I "$here/hr25_judge.py" delete-seeds "$f/seeds/$t"); do
-      n=$((n + 1))
-      rc=0
-      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$priv/lsan-" "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
-      [ $rc = 0 ] || own=$((own + 1))
-      rc=0
+      i=$((i + 1))
+      d=$priv/lsan-$t-$i
+      rm -rf "$d"
+      mkdir -p "$d"
+      c2a=0 own=0 end=0 off=0
+      PROFILE=$d/%p.profraw
+      fuzzer c2a $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" "$f/seeds/$t/$sd" > "$d/log" 2>&1 || c2a=$?
+      unset PROFILE
+      lcov_c2a "$d" $t
+      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -artifact_prefix="$d/" "$f/seeds/$t/$sd" > "$d/log" 2>&1 || own=$?
+      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$d/" "$f/seeds/$t/$sd" > "$d/log" 2>&1 || end=$?
       # sh may keep an assignment made before a function call, so ASAN is
       # set and unset around the one call.
       ASAN=$(printf '%s' "$HR25_FUZZ_ASAN_OPTIONS" | sed 's/detect_leaks=1/detect_leaks=0/')
-      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$priv/lsan-" "$f/seeds/$t/$sd" > "$priv/lsan.log" 2>&1 || rc=$?
+      fuzzer leak $t "$HR25_FUZZ_RUN_LIMIT" -detect_leaks=0 -artifact_prefix="$d/" "$f/seeds/$t/$sd" > "$d/log" 2>&1 || off=$?
       unset ASAN
-      [ $rc = 0 ] || off=$((off + 1))
+      echo "$t	$i	$c2a	$own	$end	$off" >> "$priv/lsan.tsv"
     done
   done
-  echo "hr25_fuzz.sh: lsan-control, both targets: $n seeds; reported under HR-25's options: $own; with detect_leaks=0: $off"
-  rm -f "$priv/lsan.log"
+  python3 -I "$here/hr25_judge.py" lsan-control "$f" "$f/c2a/zeek-9.0.1/src/analyzer/protocol/dnp3/DNP3.cc" "$HR25_PATCH_SHA256"
   ;;
 coverage)
   step0=$(date +%s)
