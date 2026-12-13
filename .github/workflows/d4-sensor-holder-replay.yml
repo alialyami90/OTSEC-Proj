@@ -6,6 +6,8 @@
 # the overlap records over GT-PCAP's HR-24 cases with leg F, their mutants
 # and leg F's control, and the overlap path's two fuzz targets: the header
 # reader, and the frame order with CH-53's model as its oracle (#891's B1).
+# D4 (P4-4-SB-S4 part 2): job `agent`, the link agent's mutants and its
+# pipe 3 fuzz target with its coverage condition.
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -629,6 +631,89 @@ jobs:
           campaign $f FuzzFirstSight
           go test -count=1 -run '^(FuzzContent|FuzzFirstSight)$' -coverprofile="$RUNNER_TEMP/content.cov" "./$f"
           python3 -I "$cov" "$RUNNER_TEMP/content.cov" "$f/content.go" '// cover: ' "$f/l2.go" '// cover: '
+  # D4 (P4-4-SB-S4 part 2; D1's ruling 4 of 7665190161 on #920): the link
+  # agent's pipe 3 half (modules/telemetry/sensor/agent). The mutants its
+  # unit tests must kill, each shown failing a named test and not failing
+  # to build, and its fuzz target FuzzPipe3 with its coverage condition
+  # (SL-T25 (f); AP-30 under X-22). Constructed records only: no network,
+  # no capture, no device. Its own job, as replay runs near its limit.
+  # Evidence class: CI-Linux.
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Controls, the agent's mutants that its unit tests must kill (S4 part 2)
+        run: |
+          set -eu
+          a=modules/telemetry/sensor/agent
+          go test ./$a -count=1
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$a/$file"
+            if git diff --quiet -- "$a/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$a -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$a/$file"; exit 1
+            fi
+            if ! grep -q -- '--- FAIL: ' "$RUNNER_TEMP/mut.log"; then
+              echo "$name: no test failed"; cat "$RUNNER_TEMP/mut.log"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -o -- '--- FAIL: [^ ]*' "$RUNNER_TEMP/mut.log"), $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$a/$file"
+          done <<'MUTANTS'
+          B1 compaction as at b027d66d	join.go	s/len\(j\.queue\)-j\.live > j\.live/j.head > len(j.queue)\/2/
+          B1 the array kept at the reset	join.go	s/j\.queue, j\.head = nil, 0/j.queue, j.head = j.queue[:0], 0/
+          CH-64 removal by earliest start	join.go	s/(\t\tp := j\.oldest\(\)\n)/$1\t\tfor _, q := range j.queue[j.head:] {\n\t\t\tif !q.gone \&\& q.start < p.start {\n\t\t\t\tp = q\n\t\t\t}\n\t\t}\n/
+          CH-64 the removed record left in the index	join.go	s/\t\tj\.drop\(p\)\n(\t\tw, m := j\.bit\(p\.k\)\n\t\t\*w \|= m\n\t\tj\.refused)/\t\tp.gone = true\n\t\tj.live--\n$1/
+          CH-64 a removal counted in both	join.go	s/\t\tj\.refused\+\+\n/\t\tj.refused++\n\t\tj.unjoined++\n/
+          CH-64 the bound > for >=	join.go	s/if j\.live >= MaxOverlapJoinPending \{/if j.live > MaxOverlapJoinPending {/
+          Y-32 no bit on a removal	join.go	s/\t\t\*w \|= m\n\t\tj\.refused\+\+/\t\t_, _ = w, m\n\t\tj.refused++/
+          Y-33 the pair bound >= for >	join.go	s/n > MaxJoinPairs \{/n >= MaxJoinPairs {/
+          Y-33 bitmaps grown on demand	join.go	s/\t\t\t\tj\.bits\[p\] = new\(\[1024\]uint64\)/\t\t\t\tj.bits[p] = nil/; s/if j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\] == nil \{/if _, ok := j.bits[pairKey{k.node, k.pair()}]; !ok {/; s/(\tb := j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\]\n)/$1\tif b == nil {\n\t\tb = new([1024]uint64)\n\t\tj.bits[pairKey{k.node, k.pair()}] = b\n\t}\n/; s/if j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\] != nil \{/if _, ok := j.bits[pairKey{k.node, k.pair()}]; ok {/
+          Y-31 a step counted uncapped	join.go	s/j\.aged \+= min\(t-j\.frame, j\.idleNS\)/j.aged += t - j.frame/
+          Y-31 a step counted 0	join.go	s/j\.aged \+= min\(t-j\.frame, j\.idleNS\)/j.aged += 0/
+          Y-31 no bit on a leave by age	join.go	s/\t\tj\.drop\(p\)\n\t\tw, m := j\.bit\(p\.k\)\n\t\t\*w \|= m\n\t\tj\.unjoined\+\+/\t\tj.drop(p)\n\t\tj.unjoined++/
+          Y-34 the rule on client-server alone	join.go	s/\tif e\.Src\.Addr\(\)\.Unmap\(\) != k\.node \|\| e\.Src\.Port\(\) != k\.nport \{\n\t\treturn false \/\/ cover: the flag refuses an end whose src is not the node\n\t\}\n//
+          Y-34 the rule on src alone	join.go	s/\tif !e\.ClientServer \{\n\t\treturn false \/\/ cover: the flag refuses an end not client-server\n\t\}\n//
+          the span >= for > at last	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if !e.Close \&\& p.start >= e.LastUS {/
+          an unjoined end left unmarked	join.go	s/\tif joined == nil \{\n\t\treturn Result\{Incomplete: true\}/\tif joined == nil {\n\t\treturn Result{}/
+          an untracked end left unmarked	join.go	s/\tif !ok \{\n\t\treturn Result\{Incomplete: true\}/\tif !ok {\n\t\treturn Result{}/
+          Z-26 l2 from the ring's bytes	l2.go	s/(\trf := ring\.Frame\(w\[pipe3\.LNumber\]\)\n)/$1\tif rf.Held \&\& len(rf.Data) >= 12 {\n\t\tl2.SrcMAC = macOf(binary.BigEndian.Uint64(append([]byte{0, 0}, rf.Data[6:12]...)))\n\t}\n/
+          Z-27 the record dropped when the ring lacks the frame	l2.go	s/(\trf := ring\.Frame\(w\[pipe3\.LNumber\]\)\n)/$1\tif !rf.Held {\n\t\treturn nil\n\t}\n/
+          Z-27 the stage's number cited	l2.go	s/N:\s+int64\(rf\.N\),/N: int64(w[pipe3.LNumber]),/
+          Z-29 word 0 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += e/
+          Z-29 word 1 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += d/
+          the l2.vlan fault as at e555435e	l2.go	s/\touter := 0\n\tl2\.VLAN = &outer\n//; s/\t\t\touter = v\n/\t\t\tif v != 0 {\n\t\t\t\tl2.VLAN = \&v\n\t\t\t}\n/
+          MUTANTS
+      - name: Fuzz, the agent's pipe 3 target, with its coverage condition (S4 part 2)
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          a=modules/telemetry/sensor/agent
+          p3=modules/telemetry/sensor/internal/pipe3
+          go test -run '^$' -fuzz '^FuzzPipe3$' -fuzztime 3m "./$a"
+          mkdir -p "$a/testdata/fuzz/FuzzPipe3"
+          c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$a/FuzzPipe3"
+          if [ -d "$c" ]; then cp "$c"/* "$a/testdata/fuzz/FuzzPipe3/"; fi
+          echo "FuzzPipe3: $(ls "$a/testdata/fuzz/FuzzPipe3" | wc -l) inputs in the corpus"
+          # The condition: each line join.go and reader.go mark "cover:" (a
+          # pair off the lists, each half of the first-record flag's
+          # refusal, no start record, an end inside a record), and each
+          # ErrFalls of pipe3.go's stream, reached by the corpus.
+          go test -count=1 -run '^FuzzPipe3$' -coverpkg="./$a,./$p3" -coverprofile="$RUNNER_TEMP/agent.cov" "./$a"
+          python3 -I "$cov" "$RUNNER_TEMP/agent.cov" "$a/join.go" '// cover: ' "$a/reader.go" '// cover: ' "$p3/pipe3.go" 'return ErrFalls'
+          # Its control: a "cover:" line no input can reach must be reported.
+          perl -0pi -e 's/(\t\tx\.started = true\n)/$1\t\tif len(x.buf[:]) < 0 {\n\t\t\treturn pipe3.Record{}, pipe3.ErrShort \/\/ cover: never\n\t\t}\n/' "$a/reader.go"
+          if git diff --quiet -- "$a/reader.go"; then echo "the agent's coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzPipe3$' -coverpkg="./$a,./$p3" -coverprofile="$RUNNER_TEMP/agentctl.cov" "./$a"
+          if python3 -I "$cov" "$RUNNER_TEMP/agentctl.cov" "$a/join.go" '// cover: ' "$a/reader.go" '// cover: ' "$p3/pipe3.go" 'return ErrFalls'; then
+            echo "control: an unreachable site in reader.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in reader.go fails the coverage condition"
+          git checkout -- "$a/reader.go"
   # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
   # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
   # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
