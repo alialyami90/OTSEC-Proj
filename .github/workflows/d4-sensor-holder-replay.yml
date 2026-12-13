@@ -790,6 +790,29 @@ jobs:
           sh modules/telemetry/sensor/frames/z21/z21.sh "$RUNNER_TEMP/z21" "$ZEEK_IMAGE" || rc=$?
           cat "$RUNNER_TEMP/z21/z21.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit $rc
+      # The start line's id, measured (D1's ruling 7 of 7666773967 on #922):
+      # one raw start line and one raw conn log line from the stream, on
+      # z21's capture v4-t2-q (synthesized, 192.0.2.0/24, two tags), with
+      # the counted set then stream.zeek, as bytes.sh's stream arm runs
+      # them (in-container.sh, -C, -D), in a container with no network over
+      # files only. Both lines are printed whole; the agent's TestLinesZeekStart
+      # pins the start line. Evidence class: simulated, CI-Linux.
+      - name: The engine's raw start line (stream.zeek on the stock image)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          el=$PWD/modules/telemetry/experiments/engine-linux
+          es=$PWD/modules/telemetry/experiments/engine-stream
+          w=$RUNNER_TEMP/startline
+          mkdir -p "$w/pcaps" "$w/out"
+          cp "$RUNNER_TEMP/z21/pcaps/v4-t2-q.pcap" "$w/pcaps/"
+          docker run --rm --network none -v "$w/pcaps:/pcaps:ro" -v "$w/out:/out" -v "$el:/exp:ro" -v "$es:/stream:ro" \
+            "$ZEEK_IMAGE" sh /exp/in-container.sh zeek startline all -D /exp/probe.zeek /exp/zeek-patch/viol.zeek /stream/stream.zeek
+          f=$w/out/v4-t2-q/startline/zeek.stderr
+          [ "$(cat "$w/out/v4-t2-q/startline/exit-code")" = 0 ] || { echo "the engine failed"; exit 1; }
+          s=$(grep -m1 '^{"kind":"start",' "$f") || { echo "no start line"; exit 1; }
+          c=$(grep -m1 '^{"kind":"log","stream":"Conn::LOG",' "$f") || { echo "no conn line"; exit 1; }
+          { echo "Engine: $ZEEK_VERSION ($ZEEK_IMAGE)"; echo; echo '```'; echo "$s"; echo "$c"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
   # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
