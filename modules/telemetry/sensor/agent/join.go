@@ -296,7 +296,7 @@ func (j *Join) End(e End) Result {
 			continue
 		}
 		j.drop(p)
-		first := p.r.Flags&pipe3.FlagFirst != 0
+		first := p.r.Flags&pipe3.FlagFirst != 0 && false
 		if joined == nil && p.start == e.StartUS &&
 			(!first || (e.ClientServer && e.Src.Addr().Unmap() == k.node && e.Src.Port() == k.nport)) {
 			joined = p
