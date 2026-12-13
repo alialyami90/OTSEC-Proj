@@ -120,18 +120,19 @@ func TestL2FirstSight(t *testing.T) {
 
 // Z-26 (CH-70 §3.4, D3's 3c): the agent's l2 (both MACs, outer and inner
 // VIDs, ethertype) equals the pipe 3 record's, also when the ring's bytes
-// were altered after the record was written. An outer VID of 0 is read as
-// untagged, and inner_vlans is present exactly when more than one tag was
-// read. Control: an agent that re-parses the ring's bytes for l2.
+// were altered after the record was written. vlan is always written, 0
+// for an untagged frame and for the null VID (the channel requires it
+// from 0.2), and inner_vlans is present exactly when more than one tag
+// was read. Each untagged and tagged form is accepted by the node. Control: an agent that re-parses the ring's bytes for l2.
 func TestL2FromRecordOnly(t *testing.T) {
 	for _, tc := range []struct {
 		vids  []uint16
 		vlan  *int
 		inner []int
 	}{
-		{nil, nil, nil},
+		{nil, ptr(0), nil},
 		{[]uint16{10}, ptr(10), nil},
-		{[]uint16{0}, nil, nil},
+		{[]uint16{0}, ptr(0), nil},
 		{[]uint16{10, 20}, ptr(10), []int{20}},
 		{[]uint16{10, 20, 30, 40}, ptr(10), []int{20, 30, 40}},
 	} {
@@ -149,6 +150,9 @@ func TestL2FromRecordOnly(t *testing.T) {
 		}
 		if o.FirstSight {
 			t.Errorf("vids %v: other bytes made a first sight", tc.vids)
+		}
+		if err := accepted(t, envelope(o)); err != nil {
+			t.Errorf("vids %v: refused: %v", tc.vids, err)
 		}
 	}
 }

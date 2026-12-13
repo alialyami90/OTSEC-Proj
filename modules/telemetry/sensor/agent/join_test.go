@@ -136,7 +136,7 @@ func tcpEnd() *netobs.Observation {
 		FirstUTC:     "2026-11-07T10:00:00.000001Z",
 		LastUTC:      "2026-11-07T10:00:00.120001Z",
 		ResolutionNS: 1000,
-		L2:           netobs.L2{SrcMAC: "00:30:a7:00:00:01", DstMAC: "00:30:a7:00:00:02", EtherType: "0x0800"},
+		L2:           netobs.L2{SrcMAC: "00:30:a7:00:00:01", DstMAC: "00:30:a7:00:00:02", VLAN: ptr(10), EtherType: "0x0800"},
 		IP:           &netobs.IP{Src: "192.0.2.10", Dst: "192.0.2.20", L4: "tcp", Sport: ptr(50001), Dport: ptr(23)},
 		Direction:    netobs.DirectionClientServer,
 		Protocol:     "telnet",

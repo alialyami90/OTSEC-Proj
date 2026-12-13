@@ -40,7 +40,8 @@ func macOf(w uint64) string {
 
 // L2 maps a KindL2 record to its layer-2 first sight (C13 0.6 CH-70
 // §3.4): kind undecoded, basis ethertype, packets 1, no ip, direction
-// none, protocol unknown, l2 from the record alone (the ring's bytes are
+// none, protocol unknown, l2 from the record alone (vlan the outer VID, 0
+// when untagged) (the ring's bytes are
 // never parsed for it), and the frame cited by the record's number,
 // lengths, LAN and SHA-256. The record carries the frame's bytes and
 // first_sight true only when the ring holds bytes that hash to the
@@ -56,12 +57,14 @@ func L2(r pipe3.Record, run string, ring Ring) *netobs.Observation {
 		DstMAC:    macOf(w[pipe3.LTagsDst] & (1<<48 - 1)),
 		EtherType: fmt.Sprintf("0x%04x", w[pipe3.LTypeSrc]>>48),
 	}
+	// vlan is required on the channel from 0.2, 0 for an untagged frame
+	// and for the null VID; the node decodes 0 to untagged (C13 0.3 §15.4).
+	outer := 0
+	l2.VLAN = &outer
 	for i := range tags {
 		v := int(w[pipe3.LVIDs] >> (48 - 16*i) & 0xffff)
 		if i == 0 {
-			if v != 0 { // a VID of 0 is read as untagged (C13 0.3 §15.4)
-				l2.VLAN = &v
-			}
+			outer = v
 			continue
 		}
 		l2.InnerVLANs = append(l2.InnerVLANs, v)
