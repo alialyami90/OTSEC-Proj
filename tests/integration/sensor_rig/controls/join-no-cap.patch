@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/agent/join.go b/modules/telemetry/sensor/agent/join.go
+index cbefffa7..b6975705 100644
+--- a/modules/telemetry/sensor/agent/join.go
++++ b/modules/telemetry/sensor/agent/join.go
+@@ -220,7 +220,7 @@ func (j *Join) drop(p *pend) {
+ func (j *Join) Frame(ns uint64) {
+ 	t := int64(ns)
+ 	if j.frame != 0 && t > j.frame {
+-		j.aged += min(t-j.frame, j.idleNS)
++		j.aged += t - j.frame // join-no-cap: every step counted whole
+ 	}
+ 	if t > j.frame {
+ 		j.frame = t

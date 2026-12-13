@@ -1,0 +1,13 @@
+diff --git a/modules/telemetry/sensor/agent/join.go b/modules/telemetry/sensor/agent/join.go
+index cbefffa7..42a327e3 100644
+--- a/modules/telemetry/sensor/agent/join.go
++++ b/modules/telemetry/sensor/agent/join.go
+@@ -296,7 +296,7 @@ func (j *Join) trackedKey(e End) (jkey, bool) {
+ func (j *Join) End(e End) Result {
+ 	k, ok := j.trackedKey(e)
+ 	if !ok {
+-		return Result{Incomplete: true}
++		return Result{} // end-unmarked: an end off the lists left unmarked
+ 	}
+ 	var joined *pend
+ 	own := false // incomplete for an agent cause

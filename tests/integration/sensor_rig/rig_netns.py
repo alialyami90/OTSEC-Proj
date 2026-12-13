@@ -355,6 +355,16 @@ class Rig:
         sh("ip", "-n", ns, "addr", "add", MON_TEST_ADDR, "dev", name)
         sh("ip", "-n", ns, "link", "set", name, "arp", "on", "up")
 
+    def stack_macvlan(self, name="mv0"):
+        """Stack a macvlan on mon0 that has what mon0 itself lacks: IPv6,
+        ARP and an IPv4 address, as stack_vlan() does. Nothing is changed
+        on mon0. Call after up()."""
+        ns = self.sensor_ns
+        need("ip", "-n", ns, "link", "add", "link", MON, "name", name, "type", "macvlan")
+        sysctl(ns, f"net.ipv6.conf.{name}.disable_ipv6", 0)
+        sh("ip", "-n", ns, "addr", "add", MON_TEST_ADDR, "dev", name)
+        sh("ip", "-n", ns, "link", "set", name, "arp", "on", "up")
+
     def bridge_lans(self, name="brlans"):
         """The broken rig of item 1's control: both monitoring interfaces
         made ports of one bridge, with no address, which carries a frame
@@ -433,6 +443,35 @@ def reach_neighbour(ns, addr="192.0.2.1"):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     with s:
         s.sendto(b"otsec-rig", (addr, 9))
+
+
+def arp_probe(target, src_mac="020000000c11"):
+    """An ARP probe for `target` (RFC 5227: sender IP 0.0.0.0), broadcast
+    from a locally administered MAC and padded to 60 octets. A Linux host
+    answers it for any address it holds, on any interface that has ARP on
+    (arp_ignore 0, the default)."""
+    mac = bytes.fromhex(src_mac)
+    arp = struct.pack("!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 1, mac, b"\0" * 4, b"\0" * 6, socket.inet_aton(target))
+    return (b"\xff" * 6 + mac + struct.pack("!H", 0x0806) + arp).ljust(60, b"\0")
+
+
+def from_mon0(rig, stimulus, settle_s=1.0, tag="w2-end"):
+    """What mon0 sends while `stimulus()` runs: a capture on tap0, the
+    stimulus, a settle, then the rig's own marker from mon0, which the same
+    capture must see once (as c11() does). Returns (the frames that arrived
+    from mon0 but the marker, whether the marker was seen once). Call after
+    up()."""
+    cap = Capture(rig.rig_ns, TAP).start()
+    time.sleep(0.2)
+    stimulus()
+    time.sleep(settle_s)
+    marker = marker_frame(tag)
+    end = packet_socket(rig.sensor_ns, MON)
+    end.send(marker)
+    end.close()
+    cap.stop()
+    arrived = [f[3] for f in cap.arrived()]
+    return [d for d in arrived if d != marker], arrived.count(marker) == 1
 
 
 def classify(frame):
