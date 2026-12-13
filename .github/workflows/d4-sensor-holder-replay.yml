@@ -959,17 +959,6 @@ jobs:
               OTSEC_AGENT_BIN="$RUNNER_TEMP/otsec-sensor-agent" OTSEC_HOLDER_RIG_REQUIRED=1 \
               "${2:-$RUNNER_TEMP/frames.test}" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
           }
-          rc=0
-          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log" || rc=$?
-          {
-            echo "### Z-30's leg: the first-sight budget's check"
-            echo "Z-30 is not met by this job (D1's ruling 2 on #925): the agent here counts first sights and writes none. Z-30 is run whole in S4 part 2's PR 3, with the mapping."
-            grep -E "frames/s|attempt [0-9]+ of|budget not measured" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$rc" -ne 0 ]; then
-            if grep -qF "budget not measured" "$RUNNER_TEMP/z30.log"; then echo "Z-30's leg: budget not measured"; fi
-            exit "$rc"
-          fi
           # The clean-baseline rule's two controls (D1's ruling 7673586968
           # item 5 on #928), each a test binary with z30Clean replaced:
           # (1) no baseline is clean: the leg runs three baselines, no
@@ -977,7 +966,9 @@ jobs:
           # "budget not measured"; (2) the first two baselines count as
           # dropped: the budget is measured once, after the third. Control
           # (2) checks the order of the runs only, so the third baseline's
-          # own drops do not decide it.
+          # own drops do not decide it. Neither depends on the runner's
+          # drops, so they run first and are shown even when the leg is not
+          # measured.
           t=modules/telemetry/sensor/frames/z30_linux_test.go
           clean() { # clean NAME BODY: frames.test with z30Clean's body BODY
             perl -0pi -e "s/(func z30Clean\(base z30Result\) bool \{\n)\treturn base\.dropsDriver == 0\n/\$1\t$2\n/" "$t"
@@ -1005,6 +996,17 @@ jobs:
           fi
           echo "the clean-baseline controls: with no clean baseline the leg ran FFF and failed with \"budget not measured\"; with two dropped baselines it ran FFFT"
           echo "Controls, clean baseline: none clean gives runs FFF and \"budget not measured\"; two dropped give FFFT" >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log" || rc=$?
+          {
+            echo "### Z-30's leg: the first-sight budget's check"
+            echo "Z-30 is not met by this job (D1's ruling 2 on #925): the agent here counts first sights and writes none. Z-30 is run whole in S4 part 2's PR 3, with the mapping."
+            grep -E "frames/s|attempt [0-9]+ of|budget not measured" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            if grep -qF "budget not measured" "$RUNNER_TEMP/z30.log"; then echo "Z-30's leg: budget not measured"; fi
+            exit "$rc"
+          fi
           # The control: a frame stage with no first-sight budget.
           p=modules/telemetry/sensor/frames/l2.go
           perl -0pi -e 's/if t\.used >= FirstSightBudget \{/if false {/' "$p"
