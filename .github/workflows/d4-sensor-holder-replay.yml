@@ -1023,7 +1023,8 @@ jobs:
   # the project's script (probe.zeek, zeek-patch/viol.zeek, stream.zeek)
   # in a container with --network none over files only, at -C as
   # in-container.sh runs it and at the default (D4-150 item 3.21). Only the
-  # table is printed: no capture or engine log leaves the runner. The job
+  # table is printed, to the summary and the log: no capture or engine log
+  # leaves the runner. The job
   # fails only when the measurement is not sound (an engine run failed, or
   # the frame reader disagrees with a labelled flow row), never on a
   # finding. Evidence class: simulated, CI-Linux.
@@ -1038,7 +1039,8 @@ jobs:
           docker pull -q "$ZEEK_IMAGE"
           rc=0
           sh modules/telemetry/experiments/engine-cite/measure.sh "$RUNNER_TEMP/cite" "$ZEEK_IMAGE" "$ZEEK_VERSION" || rc=$?
-          cat "$RUNNER_TEMP/cite/cite.md" >> "$GITHUB_STEP_SUMMARY" || true
+          # In the log as well as the summary: the API serves the log only.
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/cite/cite.md" || true
           exit $rc
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
