@@ -5,7 +5,7 @@
 // octets, written here from the format's text in the package comment of
 // modules/telemetry/sensor/internal/pipe3 and not with its code, read by
 // agent.NewReader and dispatched by agent.Pipe. Their controls are the
-// patches join-step-zero, join-no-cap and end-unmarked in
+// patches join-step-zero, join-no-cap, end-unmarked and key-addr-only in
 // tests/integration/sensor_rig/controls, run in a6-sensor-rig.yml's rig
 // job on D4-85's four conditions. Ground truth: GT-HAND, from the
 // approved text. Evidence class: CI-Linux and CI-Windows, in ci.yml's go
@@ -151,10 +151,14 @@ func TestN19LeavesAtTheThirdSpell(t *testing.T) {
 // record joined, between the node and an endpoint not on the lists, reads
 // incomplete, with no overlap count, no password_lines and none of C13
 // 0.7's four content fields, so the node can read it only as unjudged on
-// M5 and M6b (N-8 (1)'s reading). The join holds and counts nothing for
-// it. The node's alert waits for the node detector's brief, and the rig
-// form, from the engine's conn line, for S4 part 2's PR 3. Control:
-// end-unmarked (an end off the lists left unmarked).
+// M5 and M6b (N-8 (1)'s reading). A record pending on the listed pair, the
+// node to the relay's port 23, with the end's start, stays pending and
+// uncounted: the end neither takes nor counts it (D4's N4 on #926). The
+// node's alert waits for the node detector's brief, and the rig form,
+// from the engine's conn line, for S4 part 2's PR 3. Controls:
+// end-unmarked (an end off the lists left unmarked) and key-addr-only
+// (trackedKey matching the endpoint by its address alone, so that the
+// relay's address on another port takes the listed record).
 func TestN8UnjoinedEndOffTheLists(t *testing.T) {
 	other := netip.MustParseAddrPort("192.0.2.21:23")
 	port := netip.MustParseAddrPort("192.0.2.20:2323")
@@ -170,17 +174,21 @@ func TestN8UnjoinedEndOffTheLists(t *testing.T) {
 		{"an end the engine cut by idle", agent.End{Src: node, Dst: other, StartUS: start, LastUS: last, ClientServer: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			p, _ := newFeed(t, frames.DefaultFlowIdleS)
+			p, take := newFeed(t, frames.DefaultFlowIdleS)
+			take(overlap(node, relay, uint64(start)))
+			if n := p.Join.Pending(); n != 1 {
+				t.Fatalf("%s: the listed record read: %d pending, want 1", c.name, n)
+			}
 			var f netobs.Flow
 			p.Join.End(c.e).Apply(&f)
+			if n, u := p.Join.Pending(), p.Join.Unjoined(); n != 1 || u != 0 {
+				t.Fatalf("%s: the end took or counted the listed record: %d pending and %d unjoined, want 1 and 0", c.name, n, u)
+			}
 			if f.Incomplete == nil || !*f.Incomplete {
 				t.Fatalf("%s: incomplete not set on an end no record joined", c.name)
 			}
 			if f.ToDeviceOverlapOctets != nil || f.PasswordLines != nil || f.ToDeviceDigest != nil || f.ToDeviceContent != nil || f.ToDeviceConflicts != nil || f.StageEntry != nil {
 				t.Fatalf("%s: an end no record joined carries a count or a content field: %+v", c.name, f)
-			}
-			if n, u := p.Join.Pending(), p.Join.Unjoined(); n != 0 || u != 0 {
-				t.Fatalf("%s: the join holds %d records and counts %d unjoined, want 0 and 0", c.name, n, u)
 			}
 		})
 	}

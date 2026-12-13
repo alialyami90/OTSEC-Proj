@@ -20,8 +20,9 @@ and the SHA-256 the citation gives for it.
   across a rotation too.
 - exact_problems(cited, row, total): the exact leg. With the ring one file
   larger than the replay and a case with no PRP pair, every cited frame is
-  in ring file 1, its n is the label's frame number for its hash, and the
-  list is the label row's first min(total, 8) frames, in order.
+  in ring file 1, its n is one of the label's frame numbers for its hash
+  (two byte-identical frames share a hash), and the list is the label
+  row's first min(total, 8) frames, in order.
 
 Stdlib only. Used by no product code. It reads files and sends nothing.
 """
@@ -74,10 +75,12 @@ def exact_problems(cited, row, total):
     hashes = row["frame_sha256"].split(",")
     want = list(zip(nums, hashes))[:min(total, MAX_CITED)]
     out = [f"frame {n} is cited from ring file {k}; the exact leg's ring has one file" for k, n, _ in cited if k != 1]
-    by_hash = dict(zip(hashes, nums))
+    by_hash = {}  # each hash to every frame number the label gives it: byte-identical frames share one
+    for h, n in zip(hashes, nums):
+        by_hash.setdefault(h, []).append(n)
     for _, n, sha in cited:
-        if sha in by_hash and by_hash[sha] != n:
-            out.append(f"frame {n} is cited, and the label has that frame as {by_hash[sha]}")
+        if sha in by_hash and n not in by_hash[sha]:
+            out.append(f"frame {n} is cited, and the label has that frame as {' or '.join(map(str, by_hash[sha]))}")
     got = [(n, sha) for _, n, sha in cited]
     if got != want:
         out.append(f"the citation lists {[n for n, _ in got]}; the label's first {len(want)} frames are "

@@ -8,20 +8,28 @@ slot 2 on LAN b, PRP's second LAN. The frame stage, cmd/otsec-sensor-frames,
 runs in a network namespace of its own with no interface but loopback, and
 reads both pipes 1. The engine is a process that copies pipe 2 into a file,
 so that it can be paused (SIGSTOP) and resumed (SIGCONT) as an engine
-process can be: that is how the rig forces drops_decoder. The real engine
-takes its place in the legs that read its lines. Pipe 3 is read here as the
-agent reads it, from the format's text in the package comment of
-modules/telemetry/sensor/internal/pipe3/pipe3.go, not with its code.
+process can be: that is how the rig forces drops_decoder. It runs in the
+stage's empty namespace, as SL-T19 has the engine run (D3's N1 on #926).
+The real engine takes its place in the legs that read its lines. Pipe 3 is
+read here as the agent reads it, from the format's text in the package
+comment of modules/telemetry/sensor/internal/pipe3/pipe3.go, not with its
+code.
 
 The binaries are the release form, CGO_ENABLED=0 go build -trimpath
 (docs/release.md section 1), built by the job as the runner's user and
-named by OTSEC_RIG_HOLDER and OTSEC_RIG_FRAMES. Every process runs as
-root, the test's user in the rig job: the holders' and the stage's own
-accounts are S6's, and are not what these legs test.
+named by OTSEC_RIG_HOLDER and OTSEC_RIG_FRAMES. Each process runs under
+the account and grant rig_holder.py gives it, as its unit would (D3's N2
+on #926): each holder as HOLDER_UID with GRANT, its unit's two
+capabilities, in its ambient and bounding sets; the stage and the engine
+as STAGE_UID with no capability in any set. Each FIFO takes holder doc.go's
+mode: owned by root, with a POSIX ACL for its writer and its reader alone.
+Chain refuses to run a leg until /proc shows every process in its own
+namespace and account (account_problems()). The accounts themselves, and
+the units that grant them, are S6's.
 
-pause_problems() and prp_problems() are the legs' checks. They are pure,
-so test_rig_idx_logic.py runs them on any machine, each with the defect it
-must report.
+pause_problems(), prp_problems(), holder_problems() and account_problems()
+are the legs' checks. They are pure, so test_rig_idx_logic.py runs them on
+any machine, each with the defect it must report.
 
 Linux and root only for the chain. Stdlib only. Used by no product code.
 Every frame comes from this rig; nothing touches a real NIC.
@@ -42,10 +50,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "gt_pcap"))
 
 import pcapfile  # noqa: E402
+import rig_caps  # noqa: E402
 import rig_netns  # noqa: E402
+from rig_holder import GRANT, HOLDER_UID, SETPRIV, STAGE_UID  # noqa: E402
 from rig_netns import MON, MON_B, TAP, TAP_B  # noqa: E402
 
 HOLDER_ENV, FRAMES_ENV = "OTSEC_RIG_HOLDER", "OTSEC_RIG_FRAMES"
+
+CAP_SETPCAP = 8
+HOLDER_CAPS = 1 << CAP_SETPCAP | 1 << rig_caps.CAP_NET_RAW  # GRANT's two capabilities
+CAP_SETS = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+
+# A POSIX access ACL as the kernel stores it in its extended attribute
+# (include/uapi/linux/posix_acl_xattr.h): version 2, then (tag, perm, id)
+# entries in tag order, the named users by id.
+ACL_XATTR, ACL_VERSION, ACL_NO_ID = "system.posix_acl_access", 2, 0xFFFFFFFF
+ACL_USER_OBJ, ACL_USER, ACL_GROUP_OBJ, ACL_MASK, ACL_OTHER = 0x01, 0x02, 0x04, 0x10, 0x20
+R, W = 4, 2
 
 # Pipe 3 (pipe3.go's package comment): a start record of 16 octets, the
 # magic and the version, then records of 128 octets: kind, slot and flags,
@@ -73,7 +94,88 @@ def binaries():
     for p in (holder, frames):
         if not (os.path.isabs(p) and os.access(p, os.X_OK)):
             return None, f"{p} is not an executable named by an absolute path"
+    if not SETPRIV:
+        return None, "setpriv is not on the PATH"
     return (holder, frames), ""
+
+
+def hand(path, users):
+    """Gives a FIFO holder doc.go's mode: owned by root:root, with the ACL
+    user::rw-, user:<uid>:<bits> for each uid of `users`, group::---, a
+    mask of their bits, other::---. A filesystem without POSIX ACLs refuses
+    it, and the chain does not start."""
+    os.chown(path, 0, 0)
+    mask = 0
+    for bits in users.values():
+        mask |= bits
+    entries = [(ACL_USER_OBJ, R | W, ACL_NO_ID), *((ACL_USER, b, u) for u, b in sorted(users.items())),
+               (ACL_GROUP_OBJ, 0, ACL_NO_ID), (ACL_MASK, mask, ACL_NO_ID), (ACL_OTHER, 0, ACL_NO_ID)]
+    os.setxattr(path, ACL_XATTR, struct.pack("<I", ACL_VERSION) + b"".join(struct.pack("<HHI", *e) for e in entries))
+
+
+def as_account(uid, grant):
+    """setpriv's prefix that runs a program as uid with only `grant` (''
+    for none) in its inheritable, ambient and bounding sets, as
+    rig_holder.Holder runs the holder."""
+    caps = (["--inh-caps", grant, "--ambient-caps", grant, "--bounding-set", "-all," + grant] if grant
+            else ["--inh-caps", "-all", "--bounding-set", "-all"])
+    return [SETPRIV, "--reuid", str(uid), "--regid", str(uid), "--clear-groups", *caps, "--"]
+
+
+def ns_id(name):
+    """A named network namespace's (st_dev, st_ino), as `ip netns
+    identify` compares them."""
+    st = os.stat(f"/run/netns/{name}")
+    return st.st_dev, st.st_ino
+
+
+def reading(pid, exe, timeout_s=5):
+    """What the kernel records of process pid once it runs exe: its
+    network namespace, its uid, gid and group lines, and its five
+    capability sets. Waits until /proc/<pid>/exe is exe, so that `ip` or
+    setpriv, before their exec, is never read for it."""
+    want, deadline = os.stat(exe), time.monotonic() + timeout_s
+    while True:
+        st = os.stat(f"/proc/{pid}/exe")
+        if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino):
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"process {pid} did not come to run {exe} within {timeout_s} s")
+        time.sleep(0.02)
+    ns, status = os.stat(f"/proc/{pid}/ns/net"), rig_caps.status(pid)
+    return {"netns": (ns.st_dev, ns.st_ino), **{k: status[k] for k in ("Uid", "Gid", "Groups", *CAP_SETS)}}
+
+
+def account_problems(name, got, netns, uid, caps):
+    """Why process `name`, as reading() read it, is not in the network
+    namespace netns ((st_dev, st_ino)), under account uid alone (real,
+    effective, saved and file uid and gid, no other group), holding no
+    capability outside the mask caps in any of its five sets. [] passes."""
+    out = []
+    if got["netns"] != netns:
+        out.append(f"{name}: in network namespace {got['netns'][1]}, not {netns[1]}")
+    if got["Uid"].split() != [str(uid)] * 4 or got["Gid"].split() != [str(uid)] * 4 or got["Groups"]:
+        out.append(f"{name}: uid {got['Uid'].split()}, gid {got['Gid'].split()}, groups {got['Groups']!r}; "
+                   f"want {uid} alone")
+    out += [f"{name}: {k} is {got[k]}, outside its grant {caps:#x}" for k in CAP_SETS if int(got[k], 16) & ~caps]
+    return out
+
+
+WHY = {"drops_holder": "the stage stopped reading pipe 1", "frames_outgoing": "the monitoring interface sent frames"}
+
+
+def holder_problems(ifaces, words):
+    """Each slot's holder words in `words`, read only under FlagHolder:
+    without it they are 0 and mean unknown, never zero (pipe 3's text,
+    CH-26; D4's N2 on #926). Each must be 0. [] passes."""
+    out = []
+    for slot, _, _, _ in SLOTS:
+        rec = ifaces.get(slot)
+        if not (rec and rec.get("holder")):
+            out.append(f"slot {slot}: no holder counts on pipe 3 (FlagHolder clear): {', '.join(words)} unknown")
+            continue
+        out += [f"slot {slot}: {w} {rec[w]}: {WHY[w]}" for w in words if rec[w]]
+    return out
 
 
 def decode_record(rec):
@@ -157,7 +259,7 @@ class Chain:
         self.rig, self.holder, self.frames_bin, self.args = rig, holder, frames, list(args)
         self.stage_ns = rig.sensor_ns.replace("otsec-sen-", "otsec-stg-")
         self.dir = tempfile.mkdtemp(prefix="otsec-chain-")
-        self.procs, self.engine, self.stage, self.p3 = {}, None, None, None
+        self.procs, self.want, self.engine, self.stage, self.p3 = {}, {}, None, None, None
         self.ip, self.cat = shutil.which("ip"), shutil.which("cat")
 
     def __enter__(self):
@@ -167,12 +269,17 @@ class Chain:
             self.__exit__()
             raise
 
-    def _run(self, name, ns, argv):
+    def _run(self, name, ns, uid, grant, argv, stdout=subprocess.DEVNULL):
+        """argv in namespace ns as uid with `grant` (GRANT, or '' for no
+        capability). `ip netns exec` and setpriv each exec in place, so the
+        process's pid is the program's, and a signal sent to it reaches the
+        program."""
         err = open(os.path.join(self.dir, name + ".err"), "wb")
-        p = subprocess.Popen([self.ip, "netns", "exec", ns, *argv], env={}, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=err)
+        p = subprocess.Popen([self.ip, "netns", "exec", ns, *as_account(uid, grant), *argv], env={},
+                             stdin=subprocess.DEVNULL, stdout=stdout, stderr=err)
         err.close()
         self.procs[name] = p
+        self.want[name] = (ns, uid, HOLDER_CAPS if grant else 0, argv[0])
         return p
 
     def status(self):
@@ -188,26 +295,40 @@ class Chain:
 
     def _start(self):
         rig_netns.sh(self.ip, "netns", "add", self.stage_ns)
+        os.chmod(self.dir, 0o711)
         p = {n: os.path.join(self.dir, n) for n in ("p1a", "p1b", "p2", "p3")}
         for path in p.values():
             os.mkfifo(path, 0o600)
+        for n in ("p1a", "p1b"):
+            hand(p[n], {HOLDER_UID: W, STAGE_UID: R})
+        hand(p["p2"], {STAGE_UID: R | W})  # the stage writes it and the engine reads it, both STAGE_UID here
+        hand(p["p3"], {STAGE_UID: W})  # the test reads it as root, its owner
         self.engine_out = os.path.join(self.dir, "engine.pcap")
         # Each open waits for its other end: the readers first, then the
         # holders, and the frame stage, which opens every pipe, last.
         self.p3 = Pipe3(p["p3"])
         with open(self.engine_out, "wb") as out:
-            self.engine = subprocess.Popen([self.cat, p["p2"]], stdin=subprocess.DEVNULL, stdout=out,
-                                           stderr=subprocess.DEVNULL)
-        self.procs["engine"] = self.engine
+            self.engine = self._run("engine", self.stage_ns, STAGE_UID, "", [self.cat, p["p2"]], stdout=out)
         for slot, _, mon, _ in SLOTS:
-            self._run(f"holder{slot}", self.rig.sensor_ns,
+            self._run(f"holder{slot}", self.rig.sensor_ns, HOLDER_UID, GRANT,
                       [self.holder, "-interface", mon, "-slot", str(slot), "-pipe", p["p1a" if slot == 1 else "p1b"]])
-        self.stage = self._run("stage", self.stage_ns,
+        self.stage = self._run("stage", self.stage_ns, STAGE_UID, "",
                                [self.frames_bin, "-in", f"1,a,{p['p1a']}", "-in", f"2,b,{p['p1b']}",
                                 "-engine", p["p2"], "-agent", p["p3"], *self.args])
         self.p3.wait("both holders' counters on pipe 3",
                      lambda st, ifs: all(ifs.get(s, {}).get("holder") for s, _, _, _ in SLOTS), why=self.status)
+        _, bad = self.accounts()
+        if bad:
+            raise RuntimeError(f"a process of the chain runs outside its namespace or account: {bad}")
         return self
+
+    def accounts(self):
+        """({name: reading()}, account_problems() of every process) now."""
+        got, bad = {}, []
+        for name, (ns, uid, caps, exe) in self.want.items():
+            got[name] = reading(self.procs[name].pid, exe)
+            bad += account_problems(name, got[name], ns_id(ns), uid, caps)
+        return got, bad
 
     def pause_engine(self):
         self.engine.send_signal(signal.SIGSTOP)
@@ -258,7 +379,9 @@ def is_clock(frame):
 
 def pause_problems(sent, engine, stage, ifaces, read_while_paused, paused_upto):
     """r3's frames half: the engine paused mid-flow forces drops_decoder,
-    and every frame read is either at the engine or counted there.
+    and every frame read is either at the engine or counted there. The
+    stage kept reading pipe 1, and neither monitoring interface sent a
+    frame (drops_holder and frames_outgoing 0 on both slots).
 
     sent: the frames sent on LAN A's tap, in order, each unique; engine:
     the frames the engine read, in order; stage and ifaces: pipe 3's last
@@ -273,9 +396,7 @@ def pause_problems(sent, engine, stage, ifaces, read_while_paused, paused_upto):
     if read_while_paused < paused_upto:
         out.append(f"while the engine was paused pipe 3 showed packets {read_while_paused}, below the {paused_upto} "
                    f"frames sent by then: the stage stalled")
-    for slot, _, _, _ in SLOTS:
-        if ifaces.get(slot, {}).get("drops_holder", 0):
-            out.append(f"slot {slot}: drops_holder {ifaces[slot]['drops_holder']}: the stage stopped reading pipe 1")
+    out += holder_problems(ifaces, ("drops_holder", "frames_outgoing"))
     index = {f: i for i, f in enumerate(sent)}
     data = [f for f in engine if f in index]
     other = [f for f in engine if f not in index]
@@ -296,7 +417,15 @@ def prp_problems(pairs, engine, stage, ifaces):
     """r4's frames half: each pair's LAN B copy is read on the second
     interface, slot 2 on LAN b, and judged against LAN A's copy as the
     pair's label says. A copy the label discards never reaches the engine,
-    and the kept copy is LAN A's.
+    and the kept copy is LAN A's. Neither monitoring interface sent a
+    frame (frames_outgoing 0 on both slots).
+
+    The kept copy is LAN A's because the stage reads it first, not by a
+    stage rule. The stage keeps the first copy it reads, and frames from
+    two interfaces are written in the order they are read, not in
+    capture-time order (frames/doc.go). The leg sends LAN A's copy 5 ms
+    before LAN B's, so LAN A's is read first. r4's owed citation half
+    (`lan: a`) depends on the same order.
 
     pairs: GT-PCAP's prp_pairs.pairs(), [(name, [(LAN, frame)] with LAN
     A's copy first, claim)]; engine: the frames the engine read; stage and
@@ -318,6 +447,7 @@ def prp_problems(pairs, engine, stage, ifaces):
         if got != want:
             out.append(f"slot {slot} ({mon}, LAN {lan}) read {got} frames, want the {want} copies whose RCT names "
                        f"LAN {lan.upper()}")
+    out += holder_problems(ifaces, ("frames_outgoing",))
     seen = collections.Counter(engine)
     for name, cs, claim in pairs:
         (_, a), (_, b) = cs

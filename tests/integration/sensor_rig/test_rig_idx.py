@@ -11,11 +11,17 @@ rulings 7669458626 on #925).
 - The engine paused mid-flow, to force drops_decoder (r3's frames half).
   Controls: the same run with no pause, and a frame removed from what the
   engine read.
+- The chain's processes: each in its namespace and account, the engine in
+  the stage's empty namespace (D3's N1 and N2 on #926), and the holder
+  words read under FlagHolder (D3's N4, D4's N2). Controls: the engine in
+  the runner's namespace, the engine as root, and a frame sent from each
+  monitoring interface.
 - W-2's C-11 frames half: each arrangement that W-2 reads as `bound` (an
   IPv4 address, ARP on, a bridge master, a VLAN sub-interface with an
   address, a macvlan) is shown sending frames from mon0, which the rig's
-  capture on tap0 sees; restored, the same stimulus draws none. The
-  agent's half, `bound` and `ok`, is D4's (TestRigInterfaceCheck).
+  capture on tap0 sees; restored, the same stimulus draws none. While a
+  master or upper device is applied, mon0's own settings read quiet (D3's
+  N3). The agent's half, `bound` and `ok`, is D4's (TestRigInterfaceCheck).
 
 Owed, and not here: anything that reads the ring or its index (r2's exact
 leg and r5's rotation leg, marked in test_rig_idx_logic.py), the
@@ -33,6 +39,7 @@ class when they pass in CI: CI-Linux, simulated.
 
 import os
 import struct
+import subprocess
 import sys
 import time
 
@@ -45,7 +52,8 @@ import prp  # noqa: E402
 import prp_pairs  # noqa: E402
 import rig_chain  # noqa: E402
 import rig_netns  # noqa: E402
-from rig_netns import MON, MON_TEST_ADDR, TAP, TAP_B  # noqa: E402
+from rig_holder import STAGE_UID  # noqa: E402
+from rig_netns import MON, MON_B, MON_TEST_ADDR, TAP, TAP_B  # noqa: E402
 
 REQUIRED = os.environ.get("OTSEC_RIG_REQUIRED") == "1"
 
@@ -213,24 +221,91 @@ def test_engine_pause_control_no_pause():
     assert len(got) == 1 and got[0].startswith("drops_decoder 0"), got
 
 
+# D3's N1, N2 and N4 on #926: each process of the chain in its namespace
+# and account, and frames_outgoing read where the monitoring interfaces send.
+
+def test_chain_namespaces_accounts_and_frames_outgoing():
+    """Every leg's Chain refuses to start unless /proc shows each process
+    in its own namespace and account; here the reading is printed, and the
+    two checks are shown failing. N1's control: the engine started as
+    before, in the runner's namespace, under its own account, is reported
+    for its namespace alone. N2's control: the engine as root with every
+    capability, in the stage's namespace, is reported for its account and
+    capabilities, and not for its namespace. N4's control: one frame sent
+    from mon0 and one from mon1 through the holders' interfaces, so the
+    holder words that pause_problems and prp_problems read must report
+    frames_outgoing 1 on each slot, and nothing else."""
+    with rig_netns.Rig(lans=2) as rig:
+        rig.up()
+        with rig_chain.Chain(rig, *bins()) as ch:
+            got, bad = ch.accounts()
+            for name, r in got.items():
+                print(f"MEASURED {name} ({ch.want[name][0]}): netns {r['netns'][1]}, uid {r['Uid'].split()}, "
+                      f"gid {r['Gid'].split()}, groups {r['Groups']!r}, "
+                      + ", ".join(f"{k} {r[k]}" for k in rig_chain.CAP_SETS))
+            assert bad == []
+            stage_ns = rig_chain.ns_id(ch.stage_ns)
+            controls = {
+                "N1": subprocess.Popen([*rig_chain.as_account(STAGE_UID, ""), ch.cat], env={}, stdin=subprocess.PIPE,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+                "N2": subprocess.Popen([ch.ip, "netns", "exec", ch.stage_ns, ch.cat], env={}, stdin=subprocess.PIPE,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL),
+            }
+            try:
+                found = {k: rig_chain.account_problems("engine", rig_chain.reading(p.pid, ch.cat), stage_ns,
+                                                       STAGE_UID, 0) for k, p in controls.items()}
+            finally:
+                for p in controls.values():
+                    p.kill()
+                    p.wait()
+            for k, v in found.items():
+                print(f"CONTROL {k}, the engine {'in the runner' if k == 'N1' else 'as root'}: the check reports {v}")
+            assert [p.split(" network namespace ")[0] for p in found["N1"]] == ["engine: in"], found["N1"]
+            assert found["N2"] and all(p.split(" ")[1] in ("uid", *rig_chain.CAP_SETS) for p in found["N2"]), found["N2"]
+            assert any(p.startswith("engine: uid ") for p in found["N2"]), found["N2"]
+            assert any(p.startswith("engine: CapEff ") for p in found["N2"]), found["N2"]
+            _, before = ch.p3.snapshot()
+            quiet = rig_chain.holder_problems(before, ("drops_holder", "frames_outgoing"))
+            print(f"MEASURED holder words before any send: {quiet}")
+            assert quiet == []
+            for i, mon in enumerate((MON, MON_B)):
+                s = rig_netns.packet_socket(rig.sensor_ns, mon)
+                s.send(numbered(10_000 + i))
+                s.close()
+            _, after = ch.p3.wait("frames_outgoing on both slots", lambda st, ifs: all(
+                ifs.get(s, {}).get("frames_outgoing", 0) for s in (1, 2)), why=ch.status)
+            sent = rig_chain.holder_problems(after, ("drops_holder", "frames_outgoing"))
+            print(f"CONTROL a frame sent from {MON} and from {MON_B}: the check reports {sent}")
+            assert sent == [f"slot {s}: frames_outgoing 1: {rig_chain.WHY['frames_outgoing']}" for s in (1, 2)], sent
+            ch.stop()
+
+
 # W-2's C-11 frames half.
 
 MGMT_IP = "198.51.100.99"  # TEST-NET-2: the sensor host's management address, here on lo
+QUIET = {"ipv4_address": False, "ipv6_off": True, "arp_off": True}  # C-11's quiet mon0, as mon0_own_settings() reads it
 
 
 def w2_arrangements(rig):
-    """[(W-2's name, apply, restore)]. Each upper device or master gets
-    an address, IPv6 and ARP, as a host's would, which is what makes it
-    send; W-2's reading of `bound` needs only its presence."""
+    """[(W-2's name, apply, restore, mon0's own settings while applied)].
+    Each upper device or master gets an address, IPv6 and ARP, as a host's
+    would, which is what makes it send; W-2's reading of `bound` needs only
+    its presence. While a master or an upper device is applied, mon0's own
+    settings still read quiet (D3's N3 on #926): a check of mon0's address,
+    ARP and IPv6 alone would read `ok` while it sends, which is why CH-27
+    has its master and upper-device checks. The read's control is the two
+    arrangements on mon0 itself, where it must show the one setting each
+    changes."""
     ns = rig.sensor_ns
     ip = lambda *a: rig_netns.sh("ip", "-n", ns, *a)  # noqa: E731
     return [
         ("an IPv4 address", lambda: ip("addr", "add", MON_TEST_ADDR, "dev", MON),
-         lambda: ip("addr", "del", MON_TEST_ADDR, "dev", MON)),
-        ("ARP on", lambda: ip("link", "set", MON, "arp", "on"), lambda: ip("link", "set", MON, "arp", "off")),
-        ("a bridge master", rig.enslave_to_bridge, lambda: ip("link", "del", "br0")),
-        ("a VLAN sub-interface with an address", rig.stack_vlan, lambda: ip("link", "del", "monv10")),
-        ("a macvlan", rig.stack_macvlan, lambda: ip("link", "del", "mv0")),
+         lambda: ip("addr", "del", MON_TEST_ADDR, "dev", MON), dict(QUIET, ipv4_address=True)),
+        ("ARP on", lambda: ip("link", "set", MON, "arp", "on"), lambda: ip("link", "set", MON, "arp", "off"),
+         dict(QUIET, arp_off=False)),
+        ("a bridge master", rig.enslave_to_bridge, lambda: ip("link", "del", "br0"), QUIET),
+        ("a VLAN sub-interface with an address", rig.stack_vlan, lambda: ip("link", "del", "monv10"), QUIET),
+        ("a macvlan", rig.stack_macvlan, lambda: ip("link", "del", "mv0"), QUIET),
     ]
 
 
@@ -265,35 +340,39 @@ def test_w2_c11_frames_each_bound_arrangement_sends_and_restored_sends_nothing()
         go = w2_stimulus(rig)
         time.sleep(0.5)
         quiet, seen = rig_netns.from_mon0(rig, go)
-        results.append(("quiet, before any", len(quiet), [], seen))
+        results.append(("quiet, before any", len(quiet), [], seen, ""))
         if quiet or not seen:
             bad.append(f"the quiet mon0 sent {len(quiet)} frames under the stimulus, marker seen {seen}")
-        for name, apply, restore in w2_arrangements(rig):
+        for name, apply, restore, want in w2_arrangements(rig):
             try:
                 apply()
             except rig_netns.Unavailable as e:
-                results.append((name, "UNKNOWN", str(e), False))
+                results.append((name, "UNKNOWN", str(e), False, ""))
                 bad.append(f"UNKNOWN {name}: {e}")
                 continue
             time.sleep(0.5)
             sent, seen = rig_netns.from_mon0(rig, go)
+            during = rig.mon0_own_settings()
             kinds = sorted({rig_netns.classify(d) for d in sent})
-            results.append((name, len(sent), kinds, seen))
+            results.append((name, len(sent), kinds, seen, f"; mon0's own settings while applied {during}"
+                            + ("" if want == QUIET else " (the read's control)")))
             if not sent or not seen:
                 bad.append(f"{name}: {len(sent)} frames from mon0, marker seen {seen}: C-11's negative control "
                            "sees nothing")
+            if during != want:
+                bad.append(f"{name}: mon0's own settings read {during} while applied, want {want}")
             restore()
             time.sleep(0.5)
             after, seen = rig_netns.from_mon0(rig, go)
-            results.append((name + ", restored", len(after), sorted({rig_netns.classify(d) for d in after}), seen))
+            results.append((name + ", restored", len(after), sorted({rig_netns.classify(d) for d in after}), seen, ""))
             if after or not seen:
                 bad.append(f"{name}, restored: {len(after)} frames from mon0, marker seen {seen}")
         own = rig.mon0_own_settings()
     for r in results:
-        print(f"MEASURED W-2 {r[0]}: {r[1]} frames from mon0 {r[2]}, end marker seen {r[3]}")
+        print(f"MEASURED W-2 {r[0]}: {r[1]} frames from mon0 {r[2]}, end marker seen {r[3]}{r[4]}")
     print(f"MEASURED mon0's own settings at the end: {own}")
     unknown = [b for b in bad if b.startswith("UNKNOWN")]
     assert [b for b in bad if not b.startswith("UNKNOWN")] == []
-    assert own == {"ipv4_address": False, "ipv6_off": True, "arp_off": True}
+    assert own == QUIET
     if unknown:
         pytest.skip("UNKNOWN on this runner, not measured: " + "; ".join(unknown))

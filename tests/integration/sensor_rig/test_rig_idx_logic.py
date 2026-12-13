@@ -1,6 +1,7 @@
 """The rules of the ring-index rig legs on any machine (D6, brief
-P4-4-RIG-IDX, PR 2): the engine-pause and PRP checks of rig_chain.py, the
-ring checks of rig_ring.py and the ARP probe of rig_netns.py, each shown
+P4-4-RIG-IDX, PR 2): the engine-pause, PRP, holder-word and account checks
+of rig_chain.py, the ring checks of rig_ring.py and the ARP probe of
+rig_netns.py, each shown
 passing what it must pass and reporting each defect it is there to catch.
 No socket, no namespace and no root. The legs themselves run in
 test_rig_idx.py, as root, in a6-sensor-rig.yml's rig job.
@@ -36,13 +37,19 @@ def numbered(i):
 CLOCK = (bytes.fromhex("ffffffffffff020000000c13") + struct.pack("!H", 0x88B5)).ljust(60, b"\0")
 
 
+def iface(packets=0, **words):
+    """A slot's last interface record from pipe 3, its holder words 0 and
+    FlagHolder set, with `words` over them."""
+    return {**dict.fromkeys(rig_chain.IFACE_WORDS, 0), "packets": packets, "holder": True, **words}
+
+
 def pause_case():
     """An honest run: 10 frames sent, frames 4 to 6 dropped at the full
     pipe, one clock frame written."""
     sent = [numbered(i) for i in range(10)]
     engine = sent[:4] + [CLOCK] + sent[7:]
     stage = dict(ZERO_STAGE, packets=10, drops_decoder=3, clock_frames=1)
-    ifaces = {1: {"drops_holder": 0}, 2: {"drops_holder": 0}}
+    ifaces = {1: iface(10), 2: iface()}
     return sent, engine, stage, ifaces
 
 
@@ -56,6 +63,9 @@ def test_pause_check_passes_an_honest_run():
     ("silent-loss", "a frame lost without a count"),
     ("twice", "twice or out of the order"),
     ("holder", "slot 2: drops_holder 5"),
+    ("outgoing", "slot 1: frames_outgoing 2"),
+    ("no-flag", "slot 2: no holder counts on pipe 3 (FlagHolder clear)"),
+    ("no-record", "slot 2: no holder counts on pipe 3 (FlagHolder clear)"),
     ("stalled", "the stage stalled"),
     ("not-sent", "not sent"),
 ])
@@ -70,7 +80,13 @@ def test_pause_check_reports_each_defect_and_only_it(defect, want):
         engine = engine + [sent[0]]
         stage = dict(stage, drops_decoder=2)
     elif defect == "holder":
-        ifaces = {1: {"drops_holder": 0}, 2: {"drops_holder": 5}}
+        ifaces = {1: iface(10), 2: iface(drops_holder=5)}
+    elif defect == "outgoing":  # D3's N4 on #926
+        ifaces = {1: iface(10, frames_outgoing=2), 2: iface()}
+    elif defect == "no-flag":  # D4's N2 on #926: the words are 0, and without the flag 0 is unknown
+        ifaces = {1: iface(10), 2: iface(holder=False)}
+    elif defect == "no-record":
+        ifaces = {1: iface(10)}
     elif defect == "stalled":
         paused = 5
     elif defect == "not-sent":
@@ -86,12 +102,23 @@ def prp_case():
     for _, ((_, a), (_, b)), claim in pairs:
         engine += [a] if claim["verdict"] == "second-discarded" else [a, b]
     stage = dict(ZERO_STAGE, prp_discards=5, prp_tag_differs=4, prp_mismatched=1, lans_seen=3)
-    ifaces = {1: {"packets": 8}, 2: {"packets": 6}}
+    ifaces = {1: iface(8), 2: iface(6)}
     return pairs, engine, stage, ifaces
 
 
 def test_prp_check_passes_an_honest_run():
     assert rig_chain.prp_problems(*prp_case()) == []
+
+
+@pytest.mark.parametrize("slot2, want", [
+    (iface(6, frames_outgoing=1), "slot 2: frames_outgoing 1: the monitoring interface sent frames"),
+    (iface(6, holder=False), "slot 2: no holder counts on pipe 3 (FlagHolder clear): frames_outgoing unknown"),
+])
+def test_prp_check_reads_frames_outgoing_under_the_holder_flag(slot2, want):
+    """D3's N4 and D4's N2 on #926: a frame mon1 sent is reported, and so
+    is a slot whose words are 0 without FlagHolder, where 0 means unknown."""
+    pairs, engine, stage, ifaces = prp_case()
+    assert rig_chain.prp_problems(pairs, engine, stage, {**ifaces, 2: slot2}) == [want]
 
 
 def test_prp_labels_hold_five_discards_and_two_controls():
@@ -104,7 +131,7 @@ def test_prp_check_control_lan_b_on_the_first_interface():
     """The interface control's outcome: LAN B's copies come in on slot 1,
     where each is a wrong-LAN frame and still discarded."""
     pairs, engine, stage, _ = prp_case()
-    got = rig_chain.prp_problems(pairs, engine, dict(stage, prp_wrong_lan=6), {1: {"packets": 14}, 2: {"packets": 0}})
+    got = rig_chain.prp_problems(pairs, engine, dict(stage, prp_wrong_lan=6), {1: iface(14), 2: iface(0)})
     assert len(got) == 3, got
     assert got[0].startswith("prp_wrong_lan 6")
     assert got[1].startswith("slot 1 (mon0, LAN a) read 14 frames")
@@ -178,6 +205,17 @@ def test_exact_check():
     assert "frame 5 is cited, and the label has that frame as 4" in got, got
     assert rig_ring.exact_problems(good[1:], row, 3) == [
         "the citation lists [4, 7]; the label's first 3 frames are [3, 4, 7]"]
+    # D4's N1 on #926: the label's frames 3 and 4 are byte-identical. Cited
+    # correctly, it passes; swapped, the order check reports it; and a
+    # number the label gives neither copy is reported against both.
+    twin = numbered(3)
+    row2 = {"frames": "3,4,7", "frame_sha256": ",".join(sha(f) for f in (twin, twin, fs[7]))}
+    right = [(1, 3, sha(twin)), (1, 4, sha(twin)), (1, 7, sha(fs[7]))]
+    assert rig_ring.exact_problems(right, row2, 3) == []
+    assert rig_ring.exact_problems([right[1], right[0], right[2]], row2, 3) == [
+        "the citation lists [4, 3, 7]; the label's first 3 frames are [3, 4, 7]"]
+    assert "frame 7 is cited, and the label has that frame as 3 or 4" in rig_ring.exact_problems(
+        right[:2] + [(1, 7, sha(twin))], row2, 3)
 
 
 def test_exact_check_cites_at_most_eight():
@@ -190,6 +228,49 @@ def test_exact_check_cites_at_most_eight():
     assert rig_ring.exact_problems(cite[:9], row, 10) != []
     assert rig_ring.exact_problems(cite[:7], row, 10) != []
     assert rig_ring.exact_problems(cite[:7], row, 7) == []
+
+
+NS, OTHER_NS = (4, 4026532001), (4, 4026531840)
+HELD = f"{rig_chain.HOLDER_CAPS:016x}"
+
+
+def proc(uid=rig_chain.STAGE_UID, netns=NS, **sets):
+    """A reading() of a process in NS under uid alone, holding no
+    capability, with `sets` over it."""
+    ids = "\t".join([str(uid)] * 4)
+    return {"netns": netns, "Uid": ids, "Gid": ids, "Groups": "", **dict.fromkeys(rig_chain.CAP_SETS, "0" * 16),
+            **sets}
+
+
+def test_account_check_passes_each_process_as_its_unit_runs_it():
+    """D3's N1 and N2 on #926: the stage and the engine in the stage's
+    namespace as STAGE_UID with nothing; a holder as HOLDER_UID with GRANT's
+    two capabilities at most."""
+    assert rig_chain.HOLDER_CAPS == 0x2100  # CAP_SETPCAP (8) and CAP_NET_RAW (13)
+    assert rig_chain.account_problems("engine", proc(), NS, rig_chain.STAGE_UID, 0) == []
+    holder = proc(rig_chain.HOLDER_UID, CapInh=HELD, CapPrm=HELD, CapEff=HELD, CapBnd=HELD, CapAmb=HELD)
+    assert rig_chain.account_problems("holder1", holder, NS, rig_chain.HOLDER_UID, rig_chain.HOLDER_CAPS) == []
+
+
+@pytest.mark.parametrize("got, want", [
+    (proc(netns=OTHER_NS), "engine: in network namespace 4026531840, not 4026532001"),
+    (proc(uid=0), "engine: uid ['0', '0', '0', '0'], gid ['0', '0', '0', '0'], groups ''; want 64992 alone"),
+    (dict(proc(), Groups="64991"), "engine: uid ['64992', '64992', '64992', '64992'], gid "
+                                   "['64992', '64992', '64992', '64992'], groups '64991'; want 64992 alone"),
+    (proc(CapEff=f"{1 << 24:016x}"), "engine: CapEff is 0000000001000000, outside its grant 0x0"),
+    (proc(CapBnd=HELD), "engine: CapBnd is 0000000000002100, outside its grant 0x0"),
+])
+def test_account_check_reports_each_defect_and_only_it(got, want):
+    """The engine in the runner's namespace (N1's defect), as root, with a
+    group, holding CAP_SYS_RESOURCE, or with the holder's grant left in its
+    bounding set (N2's)."""
+    assert rig_chain.account_problems("engine", got, NS, rig_chain.STAGE_UID, 0) == [want]
+
+
+def test_account_check_holds_a_holder_to_its_grant():
+    got = proc(rig_chain.HOLDER_UID, CapPrm=f"{rig_chain.HOLDER_CAPS | 1 << 12:016x}")
+    assert rig_chain.account_problems("holder2", got, NS, rig_chain.HOLDER_UID, rig_chain.HOLDER_CAPS) == [
+        "holder2: CapPrm is 0000000000003100, outside its grant 0x2100"]
 
 
 def test_arp_probe():

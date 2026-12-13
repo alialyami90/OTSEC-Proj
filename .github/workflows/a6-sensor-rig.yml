@@ -189,7 +189,7 @@ jobs:
             rc=0
             go test -count=1 -v -run "^$test\$" "$pkg" > "$RUNNER_TEMP/m.txt" 2>&1 || rc=$?
             git apply -R "$patch"
-            grep -E -- '--- (PASS|FAIL)|spell|incomplete' "$RUNNER_TEMP/m.txt" | head -20
+            grep -E -- '--- (PASS|FAIL)|spell|incomplete|listed record' "$RUNNER_TEMP/m.txt" | head -20
             if [ "$rc" -ne 0 ] && grep -qF -- "$want" "$RUNNER_TEMP/m.txt"; then
               echo "CONDITION 3 holds: the kill is $test's own failure: $want"
               echo "CONTROL $name KILLED"
@@ -200,6 +200,7 @@ jobs:
           join-step-zero|TestN19LeavesAtTheThirdSpell|spell 3: 1 pending, overlap_unjoined 0
           join-no-cap|TestN19LeavesAtTheThirdSpell|spell 1: 0 pending, overlap_unjoined 1
           end-unmarked|TestN8UnjoinedEndOffTheLists|incomplete not set on an end no record joined
+          key-addr-only|TestN8UnjoinedEndOffTheLists|the relay's address on another port: the end took or counted the listed record
           EOF
           git diff --exit-code -- modules/telemetry/sensor/agent
   long:
