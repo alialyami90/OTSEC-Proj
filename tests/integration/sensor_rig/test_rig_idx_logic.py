@@ -180,6 +180,18 @@ def test_exact_check():
         "the citation lists [4, 7]; the label's first 3 frames are [3, 4, 7]"]
 
 
+def test_exact_check_cites_at_most_eight():
+    """A flow of 10 frames cites its first 8: a ninth is reported, and so
+    is a seventh short."""
+    fs = {n: numbered(n) for n in range(1, 11)}
+    row = {"frames": ",".join(map(str, fs)), "frame_sha256": ",".join(sha(f) for f in fs.values())}
+    cite = [(1, n, sha(fs[n])) for n in fs]
+    assert rig_ring.exact_problems(cite[:8], row, 10) == []
+    assert rig_ring.exact_problems(cite[:9], row, 10) != []
+    assert rig_ring.exact_problems(cite[:7], row, 10) != []
+    assert rig_ring.exact_problems(cite[:7], row, 7) == []
+
+
 def test_arp_probe():
     f = rig_netns.arp_probe("198.51.100.99")
     assert len(f) == 60 and rig_netns.classify(f) == "arp"
