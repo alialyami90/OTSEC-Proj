@@ -77,9 +77,10 @@ func (a *agentLog) last(t *testing.T) (pipe3.Record, map[uint8]pipe3.Record) {
 		if err := s.Add(r); err != nil {
 			t.Fatalf("pipe 3 stream: %v", err)
 		}
-		if r.Kind == pipe3.KindStage {
+		switch r.Kind {
+		case pipe3.KindStage:
 			st = r
-		} else {
+		case pipe3.KindInterface:
 			in[r.Slot] = r
 		}
 	}

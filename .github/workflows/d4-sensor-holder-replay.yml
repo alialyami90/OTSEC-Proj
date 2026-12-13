@@ -69,7 +69,9 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45, not 30: S4 part 1 adds the content path and the first sights
+    # to the frame stage's tests and fuzz targets (D4-149 item 8.1).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -240,7 +242,7 @@ jobs:
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
           sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$RUNNER_TEMP/otsec-sensor-frames" \
             OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=20m \
-            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2)$'
+            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2|TestRigFirstSightFlood)$'
       - name: Controls, the frame stage's mutants that its unit tests must kill (S3a)
         run: |
           set -eu
@@ -352,6 +354,10 @@ jobs:
           expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
           mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
           expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
+          # The flood leg (P4-4-SB-S4 part 1): a stage with no first-sight
+          # budget fills pipe 3 under the flood and stalls the engine.
+          mutant modules/telemetry/sensor/frames/l2.go frames-no-budget 's/if t\.used >= FirstSightBudget \{/if false {/'
+          expect_fail "$RUNNER_TEMP/frames-no-budget" TestRigFirstSightFlood "the stage stalled"
       - name: The overlap records over GT-PCAP's HR-24 cases, and leg F (S3b)
         run: |
           set -eu
@@ -366,7 +372,7 @@ jobs:
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
-          tests='^(TestOverlap.*|TestReadOverlapConfig)$'
+          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*)$'
           go test ./$d -run "$tests" -count=1
           while IFS='	' read -r name file expr; do
             perl -0pi -e "$expr" "$d/$file"
@@ -437,7 +443,7 @@ jobs:
           Y-23 the wrap mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.wrapped = false, 0, false\n/
           Y-24 the key branch toward the device only	overlap.go	s/if k, _, ok := o\.key\(&s\); ok \{/if k, toDev, ok := o.key(\&s); ok \&\& toDev {/
           Y-24 the address branch toward the device only	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between/\t\tif s.addrs \&\& o.nodes[s.src.Unmap()] {\n\t\t\treturn o.between/
-          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(overlapRecord\{key: k, start: e\.synT, incomplete: true\}\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(o\.out\(e, overlapRecord\{key: k, start: e\.synT, incomplete: true\}\)\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
           Y-27 the flag at the completing ACK's time	overlap.go	s/overlapRecord\{key: k, start: e\.synT, incomplete: true\}/overlapRecord{key: k, start: e.frameT, incomplete: true}/
           Y-28 both from the first SYN	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(e.isn) + 1, hi: int64(e.isn) + 1}/
           Y-28 only the reference from the completing ACK	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(seq), hi: int64(e.isn) + 1}/
@@ -446,6 +452,54 @@ jobs:
           IPv4 options not skipped	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[20:total])/
           IPv6 hop-by-hop and routing headers not walked	overlap.go	s/case 0, 43, 60, 51:/case 60, 51:/
           a later IPv6 fragment naming another protocol dropped	overlap.go	s/(\t\tdefault:\n\t\t\tif frag \{\n\t\t\t\ts\.kind = )segFrag/${1}segNone/
+          X-11 the keep-alive exemption kept	content.go	s/(\t\tcase p < c\.ce \|\| c\.held\(p\):)/\t\tcase len(pay) == 1 \&\& p+1 == c.ce:\n$1/
+          X-11 no conflict count	content.go	s/c\.conflicts = min\(c\.conflicts\+1, maxConflicts\)/_ = 0/
+          X-12 the held copy replaced unread	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case p < c.ce:/
+          X-13 no ACK-ahead rule	content.go	s/if a > end \{/if false \&\& a > end {/
+          X-13 the FIN not counted	content.go	s/if c\.finSet && c\.fin == c\.ce \{/if false {/
+          X-14 an unbounded hold	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case false:/
+          X-14 allocation at the half-open entry	overlap.go	s/e = &oentry\{state: half, made: t, frameT: t, synT: t\}/e = \&oentry{state: half, made: t, frameT: t, synT: t, c: newContent(0, 0)}/
+          X-14 no zeroing at free	content.go	s/\tclear\(c\.ring\)\n//
+          X-15 URG ignored	content.go	s/if s\.flags&tcpURG != 0 \{/if false {/
+          X-15 a state that is not sticky	content.go	s/\tif incomplete \{\n\t\tc\.incomplete = true\n\t\}\n\tswitch \{\n\tcase c\.incomplete:/\tswitch {\n\tcase c.incomplete || incomplete:/
+          X-15 comparison stopped at incomplete	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case !c.incomplete \&\& (p < c.ce || c.held(p)):/
+          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n\}/\tc.h.Write(pay)\n\tc.hash()\n}/
+          X-16 payload from the frame's length	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[ihl:])/
+          X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tc.h.Write(bytes.ReplaceAll(c.ring[i:i+n], []byte{0xff, 0xfe, 0x01}, nil))/
+          X-18 the credential left in the hash	content.go	s/(\t+)c\.hashed, c\.slot = c\.scan\+2, slotNone/$1c.write(c.lineAt, c.scan+2)\n$1c.hashed, c.slot = c.scan+2, slotNone/
+          X-18 an overlap count that reads payload	overlap.go	s/(\t\te\.count = min\(e\.count\+uint64\(ov\), pipe3\.MaxCount\)\n)/\t\tif e.c.conflicts == 0 {\n\t\t\tov = 0\n\t\t}\n$1/
+          X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot = false, slotCmd/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
+          X-19 a slot over any line through LF	content.go	s/if b < 0x20 \|\| b > 0x7E \{/if false {/
+          X-20 an unfilled slot read as open	content.go	s/case c\.hashed < c\.top:/case c.hashed < c.top || c.armed:/
+          X-21 the serial kept for a replacing entry	overlap.go	s/\to\.serial\+\+\n/\tif !replaced {\n\t\to.serial++\n\t}\n/
+          X-21 a per-portion delta	overlap.go	s/(\tr\.conflicts, r\.content, r\.digest = e\.c\.state\(r\.incomplete\)\n)/$1\te.c.conflicts = 0\n/
+          Z-17 clock frames known by their bytes	stage.go	s/(\t\/\/ A layer-2 first sight, from what pipe 1 carried)/\tif string(f) == string(clockFrame) {\n\t\treturn nil\n\t}\n$1/
+          Z-18 first sights from what the stage writes on pipe 2	stage.go	s/(\ts\.clockFrames\+\+\n)/$1\tif err := s.firstSight(1, uint64(t), clockFrame, uint64(len(clockFrame))); err != nil {\n\t\treturn err\n\t}\n/
+          Z-19 evictions not counted	l2.go	s/\t\tt\.Evictions\+\+\n//
+          Z-19 a full table refuses new keys	l2.go	s/\t\tdelete\(t\.keys, t\.order\[0\]\)\n\t\tt\.order = t\.order\[1:\]\n\t\tt\.Evictions\+\+\n/\t\treturn\n/
+          Z-19 evictions added to overlap_table_full	stage.go	s/st\.W\[pipe3\.SOverlapTableFull\] = s\.ovl\.TableFull/st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull + s.l2.Evictions/
+          CH-71 no budget	l2.go	s/if t\.used >= FirstSightBudget \{/if false {/
+          Z-21 0x88b8 on the decoded list	l2.go	s/return et == 0x0800 \|\| et == 0x86dd \}/return et == 0x0800 || et == 0x86dd || et == 0x88b8 }/
+          Z-23 HSR read as a tag	l2.go	s/if \(et != 0x8100 && et != 0x88a8\) \|\| tags == maxTags \{/if (et != 0x8100 \&\& et != 0x88a8 \&\& et != 0x892f) || tags == maxTags {/
+          Z-23 the two-tag read	l2.go	s/\|\| tags == maxTags \{/|| tags == 2 {/
+          Z-24 raw keying	l2.go	s/\t\tet = 0 \/\/ cover: a length, keyed 0x0000\n//
+          Z-24 the length bound <= for <	l2.go	s/if et <= 0x05dc \{/if et < 0x05dc {/
+          Z-24 the length bound at 0x05dd	l2.go	s/if et <= 0x05dc \{/if et <= 0x05dd {/
+          CH-71 the budget >= for >	l2.go	s/if t\.used >= FirstSightBudget \{/if t.used > FirstSightBudget {/
+          Z-19 the table bound >= for >	l2.go	s/if len\(t\.keys\) >= t\.max \{/if len(t.keys) > t.max {/
+          X-14 the hold bound >= for >	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case p > c.hashed+ContentHoldBytes:/
+          X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
+          X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
+          N1 the tail not zeroed at free	content.go	s/\tclear\(c\.tail\[:cap\(c\.tail\)\]\)\n//
+          B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
+          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 \{/if false \&\& int32(a-end) > 0 {/
+          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) >= 0 {/
+          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) > 1 {/
+          B1 (b) the device's FIN not counted	content.go	s/if c\.devFinSet && c\.devFin == c\.devNext \{/if false {/
+          B1 (c) no device gap rule	content.go	s/(\tcase d > 0:\n)\t\tc\.incomplete = true/$1\t\t_ = c/
+          Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
+          Y-34 FlagFirst kept across a replacement	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: replaced, firstDone: replaced,/
+          D2 N1 a command inside SB kept in SB	content.go	s/\t\t\tc\.tst = 1\n\t\t\tc\.device\(b\)\n/\t\t\tc.tst = 3\n/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -458,6 +512,45 @@ jobs:
           grep -F "written before M" "$RUNNER_TEMP/legf.log" || { cat "$RUNNER_TEMP/legf.log"; echo "control L before M: failed without the order"; exit 1; }
           echo "control L before M: fails as it must"
           git checkout -- "$d/overlap.go"
+      - name: Controls, pipe 3's strict decoder on the first-sight kinds (Z-22)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe3
+          tests='^(TestRefusals|TestStream)$'
+          go test ./$p -run "$tests" -count=1
+          # Each mutant removes one of the decoder's checks on KindL2 or
+          # KindL2Counts (C13 0.6 section 3.6, Z-22); the tests must then fail.
+          while IFS='	' read -r name expr; do
+            perl -0pi -e "$expr" "$p/pipe3.go"
+            if git diff --quiet -- "$p/pipe3.go"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$p -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$p/pipe3.go"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$p/pipe3.go"
+          done <<'MUTANTS'
+          Z-22 l2 reserved words unchecked	s/used = l2Words/used = Words/
+          Z-22 l2 counts reserved words unchecked	s/used = l2CountWords/used = Words/
+          Z-22 l2 flags unchecked	s/case r\.Flags != 0, w\[LTimeNS\] == 0,/case w[LTimeNS] == 0,/
+          Z-22 l2 time 0 unchecked	s/, w\[LTimeNS\] == 0, /, /
+          Z-22 l2 tag count unchecked	s/, tags > 4,\n/,\n/
+          Z-22 l2 LAN unchecked	s/\t\t\tw\[LLAN\] > 2, /\t\t\t/
+          Z-22 l2 captured_len above wire_len	s/lens&0xffffffff > lens>>32, //
+          Z-22 l2 captured_len above 2,048	s/, lens&0xffffffff > MaxCapturedLen,/,/
+          Z-22 l2 key 0x0800	s/\t\t\tet == 0x0800, /\t\t\t/
+          Z-22 l2 key 0x86dd	s/et == 0x86dd, //
+          Z-22 l2 key a length	s/, et >= 0x0001 && et <= 0x05dc:/:/
+          Z-22 l2 VID below the tag count	s/\(i < tags && v > 0x0fff\) \|\| //
+          Z-22 l2 VID field at or above the tag count	s/ \|\| \(i >= tags && v != 0xffff\)//
+          Z-22 l2 counts slot	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Flags != 0 {$1/
+          Z-22 l2 counts flags	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Slot != 0 {$1/
+          Z-22 l2 counts fall	s/\tcase KindL2Counts:\n\t\tprev = s\.counts\n//
+          Z-22 l2 tag count > 4 for >= 4	s/tags > 4,/tags >= 4,/
+          Z-22 l2 LAN > 2 for >= 2	s/w\[LLAN\] > 2,/w[LLAN] >= 2,/
+          Z-22 l2 captured_len > 2,048 for >=	s/lens&0xffffffff > MaxCapturedLen,/lens\&0xffffffff >= MaxCapturedLen,/
+          Z-22 l2 length bound <= 0x05dc for <	s/et <= 0x05dc:/et < 0x05dc:/
+          Z-22 l2 length bound >= 0x0001 for >	s/et >= 0x0001 /et > 0x0001 /
+          MUTANTS
       - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a), and the overlap path (S3b)
         run: |
           set -eu
@@ -529,6 +622,32 @@ jobs:
           fi
           echo "control: an unreachable site in overlap.go fails the coverage condition"
           git checkout -- "$f/overlap.go"
+          # S4 part 1: the content path (C13 0.7, CH-73 and CH-74) and the
+          # layer-2 first sight (C13 0.6, CH-70), each line content.go and
+          # l2.go mark "cover:" reached by their targets' corpora (SL-T25 (f)).
+          campaign $f FuzzContent
+          campaign $f FuzzFirstSight
+          go test -count=1 -run '^(FuzzContent|FuzzFirstSight)$' -coverprofile="$RUNNER_TEMP/content.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/content.cov" "$f/content.go" '// cover: ' "$f/l2.go" '// cover: '
+  # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
+  # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
+  # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
+  # container with no network over files only (frames/z21/z21.sh). The job
+  # fails if IP behind three or four tags is silent: S4's stop. Only the
+  # table is printed.
+  z21:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Z-21's engine leg on the stock image (z21.sh)
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          rc=0
+          sh modules/telemetry/sensor/frames/z21/z21.sh "$RUNNER_TEMP/z21" "$ZEEK_IMAGE" || rc=$?
+          cat "$RUNNER_TEMP/z21/z21.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
   # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
   # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
   # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16

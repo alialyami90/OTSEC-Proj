@@ -40,15 +40,24 @@ var golden = []struct {
 	{"interface-no-holder", "02" + "00" + "00" + "0000000000" + words(5, 300),
 		Record{Kind: KindInterface, W: [Words]uint64{5, 300}}},
 	// An IPv4 flow, 192.0.2.10:49152 to 192.0.2.30:23, IPv4-mapped, with
-	// an exact password_lines; and an IPv6 flow flagged incomplete.
-	{"overlap-v4", "03" + "00" + "02" + "0000000000" + words(1_764_547_200_000_001, 7, 2, 49152<<16|23,
-		0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e),
-		Record{Kind: KindOverlap, Flags: FlagPasswordLines, W: [Words]uint64{1_764_547_200_000_001, 7, 2, 49152<<16 | 23,
-			0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e}}},
-	{"overlap-v6-incomplete", "03" + "00" + "01" + "0000000000" + words(9, 0, 0, 1<<16|65535,
-		0x20010db800000000, 0x10, 0x20010db800000000, 0x30),
-		Record{Kind: KindOverlap, Flags: FlagIncomplete, W: [Words]uint64{9, 0, 0, 1<<16 | 65535,
-			0x20010db800000000, 0x10, 0x20010db800000000, 0x30}}},
+	// an exact password_lines, B′'s flag and a complete digest; and an
+	// IPv6 flow flagged incomplete, its content incomplete with no digest.
+	{"overlap-v4", "03" + "00" + "06" + "0000000000" + words(1_764_547_200_000_001, 7, 2, 49152<<16|23,
+		0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e, 0xe3b0c44298fc1c14, 0x9afbf4c8996fb924, 0x27ae41e4649b934c, 0xa495991b7852b855, 1, 0),
+		Record{Kind: KindOverlap, Flags: FlagPasswordLines | FlagFirst, W: [Words]uint64{1_764_547_200_000_001, 7, 2, 49152<<16 | 23,
+			0, 0x0000ffffc000020a, 0, 0x0000ffffc000021e, 0xe3b0c44298fc1c14, 0x9afbf4c8996fb924, 0x27ae41e4649b934c, 0xa495991b7852b855, 1, 0}}},
+	{"overlap-v6-incomplete", "03" + "00" + "11" + "0000000000" + words(9, 0, 0, 1<<16|65535,
+		0x20010db800000000, 0x10, 0x20010db800000000, 0x30, 0, 0, 0, 0, 2, 3),
+		Record{Kind: KindOverlap, Flags: FlagIncomplete | FlagContentIncomplete, W: [Words]uint64{9, 0, 0, 1<<16 | 65535,
+			0x20010db800000000, 0x10, 0x20010db800000000, 0x30, 0, 0, 0, 0, 2, 3}}},
+	// A GOOSE first sight on slot 1, behind one 802.1Q tag (VID 100), on
+	// LAN A; and the table's counts.
+	{"l2", "04" + "01" + "00" + "0000000000" + words(1_764_547_200_000_000_001, 7, 0x88b8<<48|0x020000000001,
+		1<<48|0x010ccd010001, 0x0064<<48|0xffff<<32|0xffff<<16|0xffff, 64<<32|60, 1, 1, 2, 3, 4),
+		Record{Kind: KindL2, Slot: 1, W: [Words]uint64{1_764_547_200_000_000_001, 7, 0x88b8<<48 | 0x020000000001,
+			1<<48 | 0x010ccd010001, 0x0064<<48 | 0xffff<<32 | 0xffff<<16 | 0xffff, 64<<32 | 60, 1, 1, 2, 3, 4}}},
+	{"l2-counts", "05" + "00" + "00" + "0000000000" + words(3, 9),
+		Record{Kind: KindL2Counts, W: [Words]uint64{3, 9}}},
 }
 
 func unhex(s string) []byte {
@@ -63,7 +72,7 @@ func unhex(s string) []byte {
 // written into a buffer of 0xFF so a reserved octet Encode does not clear
 // shows. Control: a layout change (a word moved) changes the octets.
 func TestGolden(t *testing.T) {
-	start := unhex("4f5453454350330a" + "0200" + "000000000000")
+	start := unhex("4f5453454350330a" + "0300" + "000000000000")
 	buf := bytes.Repeat([]byte{0xff}, RecordLen)
 	if n, err := EncodeStart(buf); err != nil || !bytes.Equal(buf[:n], start) {
 		t.Errorf("EncodeStart = %x, %v; want %x", buf[:n], err, start)
@@ -99,7 +108,7 @@ type refusal struct {
 
 func set(b []byte, i int, v byte) []byte { c := bytes.Clone(b); c[i] = v; return c }
 
-var startGood = unhex("4f5453454350330a" + "0200" + "000000000000")
+var startGood = unhex("4f5453454350330a" + "0300" + "000000000000")
 
 // startRefusals are DecodeStart's refusals and recordRefusals Decode's.
 // Both are TestRefusals' cases and FuzzDecode's seeds, so each refusal
@@ -109,7 +118,8 @@ func startRefusals() []refusal {
 		{"start short", startGood[:StartLen-1], ErrShort},
 		{"start magic", set(startGood, 6, '1'), ErrMagic},
 		{"start version 1 (S3a's)", set(startGood, 8, 1), ErrVersion},
-		{"start version 3", set(startGood, 8, 3), ErrVersion},
+		{"start version 2 (S3b's)", set(startGood, 8, 2), ErrVersion},
+		{"start version 4", set(startGood, 8, 4), ErrVersion},
 		{"start version 0", set(startGood, 8, 0), ErrVersion},
 		{"start reserved 10", set(startGood, 10, 1), ErrReserved},
 		{"start reserved 15", set(startGood, 15, 1), ErrReserved},
@@ -123,7 +133,7 @@ func recordRefusals() []refusal {
 	return []refusal{
 		{"short", good[:RecordLen-1], ErrShort},
 		{"kind 0", set(good, 0, 0), ErrKind},
-		{"kind 4", set(good, 0, 4), ErrKind},
+		{"kind 6", set(good, 0, 6), ErrKind},
 		{"kind O (a start record)", set(good, 0, 'O'), ErrKind},
 		{"reserved octet 3", set(good, 3, 1), ErrReserved},
 		{"reserved octet 7", set(good, 7, 1), ErrReserved},
@@ -151,7 +161,38 @@ func recordRefusals() []refusal {
 		{"overlap endpoint address 0", setWord(ov4, OEndpointLo, 0), ErrField},
 		{"overlap node ::ffff:0.0.0.0", setWord(setWord(ov4, ONodeHi, 0), ONodeLo, 0xffff<<32), ErrField},
 		{"overlap endpoint ::ffff:0.0.0.0", setWord(setWord(ov4, OEndpointHi, 0), OEndpointLo, 0xffff<<32), ErrField},
-		{"overlap reserved word 8", set(ov4, 8+8*overlapWords, 1), ErrReserved},
+		{"overlap reserved word 14", set(ov4, 8+8*overlapWords, 1), ErrReserved},
+		// C13 0.7 section 2.4 and B′'s flag (X-22).
+		{"overlap flag 32", set(ov4, 2, 0x26), ErrField},
+		{"overlap both content flags", set(ov6, 2, 0x19), ErrField},
+		{"overlap incomplete without content incomplete", set(ov6, 2, 0x01), ErrField},
+		{"overlap digest beside content incomplete", setWord(ov6, ODigest+3, 1), ErrField},
+		{"overlap no digest beside complete", setWord(setWord(setWord(setWord(ov4, ODigest, 0), ODigest+1, 0), ODigest+2, 0), ODigest+3, 0), ErrField},
+		{"overlap no digest beside open", set(setWord(setWord(setWord(setWord(ov4, ODigest, 0), ODigest+1, 0), ODigest+2, 0), ODigest+3, 0), 2, 0x0a), ErrField},
+		{"overlap stage_entry 0", setWord(ov4, OEntry, 0), ErrField},
+		{"overlap stage_entry 2^63", setWord(ov4, OEntry, 1<<63), ErrField},
+		{"overlap conflicts 2^63", setWord(ov6, OConflicts, 1<<63), ErrField},
+		// C13 0.6's Z-22.
+		{"l2 flags", set(l2, 2, 1), ErrField},
+		{"l2 time 0", setWord(l2, LTimeNS, 0), ErrField},
+		{"l2 time 2^63", setWord(l2, LTimeNS, 1<<63), ErrField},
+		// Every VID field at most 0x0fff, so that only the tag count refuses.
+		{"l2 five tags", setWord(setWord(l2, LTagsDst, 5<<48|0x010ccd010001), LVIDs, 1<<48|2<<32|3<<16|4), ErrField},
+		{"l2 word 3 bit 51", setWord(setWord(l2, LTagsDst, 1<<51|1<<48|0x010ccd010001), LVIDs, 1<<48|2<<32|3<<16|4), ErrField},
+		{"l2 a VID above 0x0fff below the tag count", setWord(l2, LVIDs, 0x1000<<48|0xffff<<32|0xffff<<16|0xffff), ErrField},
+		{"l2 a field above the tag count not 0xffff", setWord(l2, LVIDs, 0x0064<<48|0x0065<<32|0xffff<<16|0xffff), ErrField},
+		{"l2 LAN 3", setWord(l2, LLAN, 3), ErrField},
+		{"l2 captured_len above wire_len", setWord(l2, LLens, 60<<32|61), ErrField},
+		{"l2 captured_len 2049", setWord(l2, LLens, 4000<<32|2049), ErrField},
+		{"l2 ethertype 0x0800", setWord(l2, LTypeSrc, 0x0800<<48|0x020000000001), ErrField},
+		{"l2 ethertype 0x86dd", setWord(l2, LTypeSrc, 0x86dd<<48|0x020000000001), ErrField},
+		{"l2 ethertype 0x0001", setWord(l2, LTypeSrc, 0x0001<<48|0x020000000001), ErrField},
+		{"l2 ethertype 0x05dc", setWord(l2, LTypeSrc, 0x05dc<<48|0x020000000001), ErrField},
+		{"l2 reserved word 11", set(l2, 8+8*l2Words, 1), ErrReserved},
+		{"l2 reserved word 14", set(l2, RecordLen-1, 1), ErrReserved},
+		{"l2 counts slot", set(l2c, 1, 1), ErrField},
+		{"l2 counts flags", set(l2c, 2, 1), ErrField},
+		{"l2 counts reserved word 2", set(l2c, 8+8*l2CountWords, 1), ErrReserved},
 	}
 }
 
@@ -165,6 +206,8 @@ func setWord(b []byte, i int, v uint64) []byte {
 var (
 	ov4 = unhex(golden[3].hex)
 	ov6 = unhex(golden[4].hex)
+	l2  = unhex(golden[5].hex)
+	l2c = unhex(golden[6].hex)
 )
 
 func TestRefusals(t *testing.T) {
@@ -192,12 +235,24 @@ func TestRefusals(t *testing.T) {
 		"overlap count 2^63 - 1":             setWord(ov6, OOverlap, MaxCount),
 		"overlap password_lines 2^63 - 1":    setWord(ov4, OPasswordLines, MaxCount),
 		"overlap password_lines 0 and exact": setWord(ov4, OPasswordLines, 0),
-		"overlap neither flag":               set(ov6, 2, 0),
+		"overlap neither flag":               setWord(set(ov4, 2, 0), OPasswordLines, 0),
 		"overlap ports 1 and 1":              setWord(ov4, OPorts, 1<<16|1),
 		"overlap start 1":                    setWord(ov6, OStartUS, 1),
 		"overlap start 2^63 - 1":             setWord(ov6, OStartUS, MaxCount),
 		"overlap node ::ffff:0.0.0.1":        setWord(setWord(ov4, ONodeHi, 0), ONodeLo, 0xffff<<32|1),
 		"overlap node high word only":        setWord(setWord(ov6, ONodeLo, 0), ONodeHi, 1),
+		"overlap content open":               set(ov4, 2, 0x0a),
+		"overlap without the first flag":     set(ov4, 2, 0x02),
+		"overlap stage_entry 2^63 - 1":       setWord(ov4, OEntry, MaxCount),
+		"overlap conflicts 2^63 - 1":         setWord(ov6, OConflicts, MaxCount),
+		"overlap digest one word set":        setWord(setWord(setWord(ov4, ODigest, 0), ODigest+1, 0), ODigest+2, 0),
+		"l2 ethertype 0x0000":                setWord(l2, LTypeSrc, 0x020000000001),
+		"l2 ethertype 0x05dd":                setWord(l2, LTypeSrc, 0x05dd<<48|0x020000000001),
+		"l2 four tags":                       setWord(setWord(l2, LTagsDst, 4<<48|0x010ccd010001), LVIDs, 0x0fff<<48|1<<32|2<<16|3),
+		"l2 no tag":                          setWord(setWord(l2, LTagsDst, 0x010ccd010001), LVIDs, 0xffff<<48|0xffff<<32|0xffff<<16|0xffff),
+		"l2 captured_len 2048":               setWord(l2, LLens, 4000<<32|2048),
+		"l2 LAN 2":                           setWord(l2, LLAN, 2),
+		"l2 counts at 2^64 - 1":              setWord(l2c, CDeferred, 1<<64-1),
 	} {
 		if _, err := Decode(b); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -275,6 +330,24 @@ func TestStream(t *testing.T) {
 	if err := s.Add(r); err != ErrFalls {
 		t.Errorf("control, OverlapTableFull fell after overlap records: %v", err)
 	}
+	// Z-22's fall: each KindL2Counts word is a run total; a KindL2 record
+	// is not one.
+	for i := range l2CountWords {
+		s = started()
+		c := golden[6].rec
+		s.Add(c)
+		if err := s.Add(golden[5].rec); err != nil {
+			t.Errorf("a first sight between counts: %v", err)
+		}
+		c.W[i]--
+		if err := s.Add(c); err != ErrFalls {
+			t.Errorf("l2 counts word %d fell by one: %v", i, err)
+		}
+		c.W[i]++
+		if err := s.Add(c); err != nil {
+			t.Errorf("control, l2 counts word %d equal: %v", i, err)
+		}
+	}
 }
 
 // started is a Stream after its start record.
@@ -326,7 +399,7 @@ func TestImportsOnlyBinary(t *testing.T) {
 // condition (d4-sensor-holder-replay.yml) is that every refusal site of
 // pipe3.go is reached.
 func FuzzDecode(f *testing.F) {
-	start := unhex("4f5453454350330a" + "0200" + "000000000000")
+	start := unhex("4f5453454350330a" + "0300" + "000000000000")
 	f.Add(start)
 	var all []byte
 	for _, g := range golden {

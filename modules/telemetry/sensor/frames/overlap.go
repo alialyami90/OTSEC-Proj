@@ -164,6 +164,12 @@ type oentry struct {
 	count      uint64
 	incomplete bool
 	fin        uint8 // 1: the node sent a FIN; 2: the endpoint did
+
+	// C13 0.7 and B′: the entry's serial (stage_entry), whether its first
+	// record has been written (FlagFirst), and its content path.
+	serial    uint64
+	firstDone bool
+	c         *content
 }
 
 // overlapRecord is one record for pipe 3.
@@ -172,6 +178,20 @@ type overlapRecord struct {
 	start      int64
 	count      uint64
 	incomplete bool
+	// C13 0.7 (CH-72) and B′ (D4-148 item 1.3).
+	first     bool
+	entry     uint64
+	conflicts uint64
+	content   uint8
+	digest    [32]byte
+}
+
+// out fills a record's entry fields from the entry it is written for.
+func (o *overlap) out(e *oentry, r overlapRecord) overlapRecord {
+	r.first, e.firstDone = !e.firstDone, true
+	r.entry = e.serial
+	r.conflicts, r.content, r.digest = e.c.state(r.incomplete)
+	return r
 }
 
 // overlap is CH-53's table: the overlap count per portion of each tracked
@@ -186,6 +206,7 @@ type overlap struct {
 	next      int64 // no timer is due before this
 	TableFull uint64
 	emit      func(overlapRecord) error
+	serial    uint64 // the last entry's serial (stage_entry), from 1 at the stage's start
 }
 
 func newOverlap(c OverlapConfig, emit func(overlapRecord) error) *overlap {
@@ -264,10 +285,12 @@ func (o *overlap) advance(t int64) error {
 	o.next = 1<<63 - 1
 	for k, e := range o.table {
 		if connectFree(e) && t-e.made >= MaxConnectTimeoutUS {
+			e.c.release()
 			delete(o.table, k) // cover: the MaxConnectTimeoutMS free
 			continue
 		}
 		if t-e.frameT >= 2*o.idleUS {
+			e.c.release()
 			delete(o.table, k) // cover: the free after 2 x flow_idle_s
 			continue
 		}
@@ -279,7 +302,7 @@ func (o *overlap) advance(t int64) error {
 // write writes the portion's record and clears its counts. The record is
 // incomplete when the portion is, or when the entry carries a mark.
 func (o *overlap) write(k okey, e *oentry, start int64) error {
-	err := o.emit(overlapRecord{key: k, start: start, count: e.count, incomplete: e.incomplete || e.marked || e.wrapped})
+	err := o.emit(o.out(e, overlapRecord{key: k, start: start, count: e.count, incomplete: e.incomplete || e.marked || e.wrapped}))
 	e.count, e.incomplete, e.recorded = 0, false, true
 	return err
 }
@@ -331,6 +354,9 @@ type seg struct {
 	seq, ack uint32
 	flags    uint8
 	plen     int // the payload length, from the IP and TCP lengths
+	// pay is the payload, for the content path only (CH-73 section 3.1):
+	// the overlap count never reads it.
+	pay []byte
 }
 
 // parse reads f, a frame with its tags put back: Ethernet, at most two
@@ -454,6 +480,7 @@ func tcp(s seg, t []byte) seg {
 	s.kind = segTCP
 	s.seq, s.ack, s.flags = binary.BigEndian.Uint32(t[4:]), binary.BigEndian.Uint32(t[8:]), t[13]
 	s.plen = len(t) - doff
+	s.pay = t[doff:]
 	return s
 }
 
@@ -522,6 +549,7 @@ func (o *overlap) late(k okey, e *oentry, t int64) error {
 	if err := o.write(k, e, t); err != nil {
 		return err
 	}
+	e.c.release()
 	delete(o.table, k) // cover: a kept entry freed after its late record
 	return nil
 }
@@ -636,12 +664,16 @@ func (o *overlap) frame(f []byte, t int64) error {
 func (o *overlap) complete(k okey, e *oentry, seq uint32) error {
 	replaced := e.state == kept
 	if replaced {
-		if err := o.emit(overlapRecord{key: k, start: e.synT, incomplete: true}); err != nil {
+		if err := o.emit(o.out(e, overlapRecord{key: k, start: e.synT, incomplete: true})); err != nil {
 			return err
 		}
+		e.c.release()
 	}
+	dev := e.devISN + 1
 	*e = oentry{state: tracked, made: e.synT, frameT: e.frameT, payload: e.payload, recorded: replaced, marked: replaced,
 		open: true, start: e.synT, ref: int64(seq), hi: int64(seq)}
+	o.serial++
+	e.serial, e.c = o.serial, newContent(int64(seq), dev)
 	o.due(e)
 	return nil
 }
@@ -650,6 +682,7 @@ func (o *overlap) complete(k okey, e *oentry, seq uint32) error {
 // device, a SYN's payload from seq + 1, and the close at fin both ways or
 // rst, which writes the portion's record and keeps the entry.
 func (o *overlap) tracked(k okey, e *oentry, s *seg, toDev, syn bool) error {
+	e.c.segment(e.hi, s, toDev, syn)
 	if toDev && s.plen > 0 {
 		seq := s.seq
 		if syn {
@@ -699,6 +732,21 @@ func (r *overlapRecord) encode() pipe3.Record {
 	if r.incomplete {
 		p.Flags = pipe3.FlagIncomplete
 	}
+	if r.first {
+		p.Flags |= pipe3.FlagFirst
+	}
+	switch r.content {
+	case contentOpen:
+		p.Flags |= pipe3.FlagContentOpen
+	case contentIncomplete:
+		p.Flags |= pipe3.FlagContentIncomplete
+	}
+	if r.content != contentIncomplete {
+		for i := range 4 {
+			p.W[pipe3.ODigest+i] = binary.BigEndian.Uint64(r.digest[8*i:])
+		}
+	}
+	p.W[pipe3.OEntry], p.W[pipe3.OConflicts] = r.entry, r.conflicts
 	p.W[pipe3.OStartUS], p.W[pipe3.OOverlap] = uint64(r.start), r.count
 	p.W[pipe3.OPorts] = uint64(r.key.nport)<<16 | uint64(r.key.eport)
 	n, e := r.key.node.As16(), r.key.ep.As16()

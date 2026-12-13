@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -244,14 +245,18 @@ func (r *engineReader) snapshot() []pcapRec {
 }
 
 // agentReader reads pipe 3 as the agent would, with pipe3's decoder and
-// stream rules; any refusal is an error of the leg.
+// stream rules; any refusal is an error of the leg. While hold is set it reads
+// nothing, as an agent that has stopped reading.
 type agentReader struct {
-	mu    sync.Mutex
-	stage pipe3.Record
-	iface map[uint8]pipe3.Record
-	n     int
-	done  chan struct{}
-	err   error
+	mu     sync.Mutex
+	stage  pipe3.Record
+	iface  map[uint8]pipe3.Record
+	l2     []pipe3.Record // the first sights, in order
+	counts pipe3.Record   // the last KindL2Counts
+	n      int
+	hold   atomic.Bool
+	done   chan struct{}
+	err    error
 }
 
 func readAgent(fifo string) *agentReader {
@@ -275,6 +280,9 @@ func readAgent(fifo string) *agentReader {
 			return
 		}
 		for {
+			for r.hold.Load() {
+				time.Sleep(time.Millisecond)
+			}
 			if _, err := io.ReadFull(f, b); err != nil {
 				if err != io.EOF {
 					r.err = err
@@ -290,10 +298,15 @@ func readAgent(fifo string) *agentReader {
 				return
 			}
 			r.mu.Lock()
-			if rec.Kind == pipe3.KindStage {
+			switch rec.Kind {
+			case pipe3.KindStage:
 				r.stage = rec
-			} else {
+			case pipe3.KindInterface:
 				r.iface[rec.Slot] = rec
+			case pipe3.KindL2:
+				r.l2 = append(r.l2, rec)
+			case pipe3.KindL2Counts:
+				r.counts = rec
 			}
 			r.n++
 			r.mu.Unlock()
@@ -1091,4 +1104,84 @@ func (c *chain) state() string {
 		st = "exited"
 	}
 	return fmt.Sprintf("the frame stage %s; pipe 3: stage %v, slot 1 %v; stderr %q", st, c.agt.stageW(), c.agt.ifaceW(1), c.stage.stderr.String())
+}
+
+// TestRigFirstSightFlood: the flood leg of brief P4-4-SB-S4 part 1, Z-19's
+// rig form (C13 0.6, CH-71). With the agent not reading pipe 3, a flood of
+// frames from distinct source MACs on an unlisted ethertype, each a new
+// first-sight key, goes through the holder on LAN A in bursts of 50, each
+// burst waited for at the engine. The stage never stalls on pipe 3: the
+// engine reads every frame of the flood while pipe 3 is unread, which holds
+// only because the budget keeps the first sights to FirstSightBudget per
+// SensorTickInterval. Once the agent reads again: at most that many first
+// sights per interval the flood spanned, first_sights_deferred exactly the
+// rest, no eviction, and no frame dropped by the holder or the decoder's
+// pipe. The rate the flood reached is logged. Control: a stage with no
+// budget writes a first sight for each frame, fills pipe 3 within its
+// first 512 records, and stalls (the frames-no-budget mutant in
+// d4-sensor-holder-replay.yml).
+func TestRigFirstSightFlood(t *testing.T) {
+	r := newFrig(t)
+	c := r.startChain(t, chainOpts{})
+	const n, burst, et = 5000, 50, 0x88b6
+	flood := func(i int) []byte {
+		f := make([]byte, 60)
+		copy(f, []byte{2, 0, 0, 0, 0, 1, 2, 0x5a})
+		binary.BigEndian.PutUint32(f[8:], uint32(i))
+		binary.BigEndian.PutUint16(f[12:], et)
+		return f
+	}
+	read := func() int {
+		got := 0
+		for _, rec := range c.eng.snapshot() {
+			if len(rec.data) >= 14 && binary.BigEndian.Uint16(rec.data[12:]) == et {
+				got++
+			}
+		}
+		return got
+	}
+	c.agt.hold.Store(true)
+	t.Cleanup(func() { c.agt.hold.Store(false) })
+	start := time.Now()
+	for i := 0; i < n; i += burst {
+		for j := i; j < i+burst; j++ {
+			send(t, c.taps[0], flood(j))
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for read() < i+burst {
+			if time.Now().After(deadline) {
+				t.Fatalf("the stage stalled: the engine read %d of the %d flood frames sent within 5 s, with pipe 3 not read; %s",
+					read(), i+burst, c.state())
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	took := time.Since(start)
+	c.agt.hold.Store(false)
+	c.agt.waitStage(t, "the flood's counts", 15*time.Second, func(st pipe3.Record, in map[uint8]pipe3.Record) bool {
+		return st.W[pipe3.SPackets] >= n && in[1].W[pipe3.IReceived] >= n
+	})
+	c.stop(t)
+	c.agt.mu.Lock()
+	sights, counts := 0, c.agt.counts
+	for _, rec := range c.agt.l2 {
+		if rec.W[pipe3.LTypeSrc]>>48 == et {
+			sights++
+		}
+	}
+	c.agt.mu.Unlock()
+	st, in := c.agt.snapshot()
+	intervals := int(took/SensorTickInterval) + 2
+	t.Logf("flood: %d frames in %v (%.0f frames/s), pipe 3 unread; first sights %d over at most %d intervals, deferred %d, evictions %d",
+		n, took, float64(n)/took.Seconds(), sights, intervals, counts.W[pipe3.CDeferred], counts.W[pipe3.CEvictions])
+	if sights == 0 || sights > FirstSightBudget*intervals {
+		t.Errorf("%d first sights of the flood, want 1 to %d", sights, FirstSightBudget*intervals)
+	}
+	if counts.W[pipe3.CDeferred] != uint64(n-sights) || counts.W[pipe3.CEvictions] != 0 {
+		t.Errorf("first_sights_deferred %d, evictions %d; want %d and 0", counts.W[pipe3.CDeferred], counts.W[pipe3.CEvictions], n-sights)
+	}
+	if in[1].W[pipe3.IDropsHolder] != 0 || st.W[pipe3.SDropsDecoder] != 0 || st.W[pipe3.SPackets] != n {
+		t.Errorf("drops_holder %d, drops_decoder %d, packets %d; want 0, 0 and %d",
+			in[1].W[pipe3.IDropsHolder], st.W[pipe3.SDropsDecoder], st.W[pipe3.SPackets], n)
+	}
 }

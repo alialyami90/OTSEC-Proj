@@ -133,6 +133,7 @@ type Stage struct {
 	slots  []uint8
 	prp    *prp
 	ovl    *overlap // nil when no flow is tracked
+	l2     *l2table // the layer-2 first sights (CH-70, CH-71)
 	tagbuf []byte
 	recbuf []byte
 	p3     []byte
@@ -161,6 +162,7 @@ func NewStage(cfg Config, now func() time.Time, engine Engine, agent Agent) (*St
 	}
 	s.ovl = newOverlap(cfg.Overlap, s.overlapRecord)
 	t := now()
+	s.l2 = newL2Table(t)
 	s.nextClock, s.nextCounters = t.Add(cfg.ClockTick), t
 	return s, nil
 }
@@ -320,6 +322,11 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
 	}
+	// A layer-2 first sight, from what pipe 1 carried after the discard,
+	// whether or not the engine's pipe takes the frame (CH-70 section 3.1).
+	if err := s.firstSight(in.cfg.Slot, r.TimeNS, f, wl); err != nil {
+		return err
+	}
 	// The overlap records due at this frame, and its own, before the
 	// frame is written (CH-53, "The order of a record and its end").
 	if s.ovl != nil {
@@ -429,6 +436,11 @@ func (s *Stage) Finish() error {
 		st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull
 	}
 	if err := s.send(&st); err != nil {
+		return err
+	}
+	lc := pipe3.Record{Kind: pipe3.KindL2Counts}
+	lc.W[pipe3.CEvictions], lc.W[pipe3.CDeferred] = s.l2.Evictions, s.l2.Deferred
+	if err := s.send(&lc); err != nil {
 		return err
 	}
 	for _, slot := range s.slots {

@@ -38,7 +38,7 @@ func (a logAgent) Write(b []byte) error {
 // item is one write, read back: a frame to the engine (with its time in
 // microseconds, as written), a counters record, or an overlap record.
 type item struct {
-	kind string // "frame", "stage", "interface", "overlap", "header", "start"
+	kind string // "frame", "stage", "interface", "overlap", "l2", "l2counts", "header", "start"
 	us   int64  // a frame's time
 	data []byte // a frame's octets
 	rec  pipe3.Record
@@ -77,7 +77,8 @@ func (l *wlog) items(t *testing.T) []item {
 			if r.Kind == pipe3.KindOverlap && r.Flags&pipe3.FlagPasswordLines != 0 {
 				t.Fatalf("an overlap record claims password_lines %d: part (1) places no slot", r.W[pipe3.OPasswordLines])
 			}
-			k := map[pipe3.Kind]string{pipe3.KindStage: "stage", pipe3.KindInterface: "interface", pipe3.KindOverlap: "overlap"}[r.Kind]
+			k := map[pipe3.Kind]string{pipe3.KindStage: "stage", pipe3.KindInterface: "interface", pipe3.KindOverlap: "overlap",
+				pipe3.KindL2: "l2", pipe3.KindL2Counts: "l2counts"}[r.Kind]
 			out = append(out, item{kind: k, rec: r})
 		}
 	}
@@ -139,21 +140,37 @@ func ovlConfig() OverlapConfig {
 		Endpoints: []netip.AddrPort{relay, netip.AddrPortFrom(relay6, 23)}, FlowIdleS: 10}
 }
 
-// ostage is a stage under test with one input, its log and its clock.
+// ostage is a stage under test with one input, its log and its clock; or,
+// with pb set, with a slot on each PRP LAN.
 type ostage struct {
 	t   *testing.T
 	s   *Stage
 	log *wlog
 	p   *p1
 	c   *clock
+	pb  *p1    // slot 2, LAN B, when the stage has two
+	rct uint16 // the last PRP sequence number sent
 }
 
 func newOStage(t *testing.T, oc OverlapConfig) *ostage {
+	return newOStageWith(t, Config{Slots: []Slot{{1, "single"}}, PRPWindowMS: DefaultPRPWindow, PRPEntries: DefaultPRPEntries,
+		Overlap: oc})
+}
+
+// newPRPOStage is a stage with slot 1 on LAN A and slot 2 on LAN B and a
+// PRP table of entries: send puts each frame on both, with one RCT.
+func newPRPOStage(t *testing.T, oc OverlapConfig, entries int) *ostage {
+	o := newOStageWith(t, Config{Slots: []Slot{{1, "a"}, {2, "b"}}, PRPWindowMS: DefaultPRPWindow, PRPEntries: entries,
+		Overlap: oc})
+	o.pb = newP1(2)
+	return o
+}
+
+func newOStageWith(t *testing.T, cfg Config) *ostage {
 	t.Helper()
 	l := &wlog{}
 	c := &clock{t0}
-	s, err := NewStage(Config{Slots: []Slot{{1, "single"}}, PRPWindowMS: DefaultPRPWindow, PRPEntries: DefaultPRPEntries,
-		Overlap: oc}, c.now, logEngine{l}, logAgent{l})
+	s, err := NewStage(cfg, c.now, logEngine{l}, logAgent{l})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +180,20 @@ func newOStage(t *testing.T, oc OverlapConfig) *ostage {
 	return &ostage{t: t, s: s, log: l, p: newP1(1), c: c}
 }
 
-// send reads one frame at us microseconds after t0.
+// send reads one frame at us microseconds after t0; on a PRP stage, its
+// LAN A copy on slot 1, then its LAN B copy on slot 2.
 func (o *ostage) send(us int64, f []byte) {
 	o.t.Helper()
-	o.p.frame(t0.UnixNano()+us*1e3, f)
+	if o.pb == nil {
+		o.p.frame(t0.UnixNano()+us*1e3, f)
+		mustRead(o.t, o.s, 1, o.p.take())
+		return
+	}
+	o.rct++
+	o.p.frame(t0.UnixNano()+us*1e3, withRCT(f, o.rct, lanA))
 	mustRead(o.t, o.s, 1, o.p.take())
+	o.pb.frame(t0.UnixNano()+us*1e3, withRCT(f, o.rct, lanB))
+	mustRead(o.t, o.s, 2, o.pb.take())
 }
 
 // end ends the input: the open portions' records, then the last counts.
