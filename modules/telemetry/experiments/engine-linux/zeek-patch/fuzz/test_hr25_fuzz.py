@@ -58,11 +58,12 @@ def read(path):
 
 
 def load(path, name, edit=None):
-    """A module from a source file, after an optional (old, new) edit."""
+    """A module from a source file, after an optional (old, new) edit, or a
+    list of them."""
     src = read(path)
-    if edit:
-        assert src.count(edit[0]) == 1, edit[0]
-        src = src.replace(*edit)
+    for e in (edit if isinstance(edit, list) else [edit] if edit else []):
+        assert src.count(e[0]) == 1, e[0]
+        src = src.replace(*e)
     spec = importlib.util.spec_from_loader(name, loader=None)
     mod = importlib.util.module_from_spec(spec)
     mod.__file__ = path
@@ -1240,6 +1241,7 @@ def test_summary_disclosure_control_fails(tmp_path, name, edit):
 
 
 # One case per branch of deliverable 7: (campaign specs, replay rows, verdict, a line the summary holds).
+# A held class reads `unknown`, not `pass`: a report leaves the seed-pass condition not shown (D3's B2 on #823).
 REPORT = {"rc": 77, "secs": 1800, "artifacts": (ART,)}
 BRANCHES = {
     "a-against-a": ([("c2a", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2a", "0", "0", "77")], "fail",
@@ -1252,11 +1254,11 @@ BRANCHES = {
                     "also a finding against HR-23's patch): 1."),
     "b-against-i-not-a": ([("c2", "dnp3_udp", REPORT)], [("dnp3_udp", "c2", "0", "77", "0")], "fail",
                           "also a finding against HR-23's patch): 1."),
-    "c-stock": ([("c1p", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c1p", "77", "77", "77")], "pass",
+    "c-stock": ([("c1p", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c1p", "77", "77", "77")], "unknown",
                 "disclosure decision): 1."),
-    "c-stock-not-a": ([("c2", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2", "77", "77", "0")], "pass",
+    "c-stock-not-a": ([("c2", "dnp3_tcp", REPORT)], [("dnp3_tcp", "c2", "77", "77", "0")], "unknown",
                       "- Reproduces on C1p and C2, not on C2A (held likewise): 1."),
-    "c-c1p-only": ([("c1p", "dnp3_udp", REPORT)], [("dnp3_udp", "c1p", "77", "0", "0")], "pass",
+    "c-c1p-only": ([("c1p", "dnp3_udp", REPORT)], [("dnp3_udp", "c1p", "77", "0", "0")], "unknown",
                    "- Reproduces on C1p only (held likewise): 1."),
     "c-none": ([("c2a", "dnp3_udp", REPORT)], [("dnp3_udp", "c2a", "0", "0", "0")], "unknown",
                "(`unknown`, counted): 1."),
@@ -1286,6 +1288,9 @@ def test_summary_branch(tmp_path, name):
     check_branch(load(JUDGE, "j"), tmp_path, name)
 
 
+# These three cases leave a report, which reads `unknown` by itself (D3's B2 on #823); their controls drop that
+# term too, so each shows its own term still decides.
+OWN_REPORT_OFF = ("(seed_over or own_report)", "seed_over")
 BRANCH_CONTROLS = [
     ("a-against-a", ('    if r["c2a"] and not r["c2"]:\n        return "against-a"\n', "")),
     ("a-against-a-and-stock", ('                a_c1p += k == "against-a" and r["c1p"]\n', "")),
@@ -1293,9 +1298,9 @@ BRANCH_CONTROLS = [
     ("c-stock", ('    if r["c1p"] and r["c2"] and r["c2a"]:\n        return "stock"\n', "")),
     ("c-stock-not-a", ('    if r["c1p"] and r["c2"]:\n        return "stock-not-a"\n', "")),
     ("c-not-on-own", ("    if not r[own]:\n", '    if not r["c2a"] and not r["c2"] and not r["c1p"]:\n')),
-    ("e-early", ("unknown or early or cov_bad", "unknown or cov_bad")),
-    ("no-input", ("classes[\"unknown\"] or no_input or", "classes[\"unknown\"] or")),
-    ("not-replayed", ("or replayed + no_input < total or seed_over", "or seed_over")),
+    ("e-early", [("unknown or early or cov_bad", "unknown or cov_bad"), OWN_REPORT_OFF]),
+    ("no-input", [("classes[\"unknown\"] or no_input or", "classes[\"unknown\"] or"), OWN_REPORT_OFF]),
+    ("not-replayed", [("or replayed + no_input < total or (seed_over", "or (seed_over"), OWN_REPORT_OFF]),
 ]
 
 
@@ -2476,8 +2481,7 @@ def test_summary_leak_check_off_has_no_verdict(tmp_path):
 
 
 def test_summary_leak_check_off_control_fails(tmp_path):
-    judge = load(JUDGE, "hr25_judge_lo", ("or seed_over or oom is None or oom):",
-                                         "or seed_over or oom is None or oom or leak_off):"))
+    judge = load(JUDGE, "hr25_judge_lo", ("or oom is None or oom):", "or oom is None or oom or leak_off):"))
     with pytest.raises(AssertionError):
         check_leak_off_no_verdict(judge, tmp_path)
 
@@ -2502,7 +2506,7 @@ def test_summary_seed_pass_bound(tmp_path):
 
 SEED_PASS_CONTROLS = [
     ("off-by-one", ("or at > bound", "or at >= bound")),
-    ("count-ignored", (" or seed_over or oom is None", " or oom is None")),
+    ("count-ignored", (" or (seed_over or own_report)", " or own_report")),
     ("no-inited-not-counted", ("            seed_over += not has_inited or at is None or bound is None or at > bound",
                                "            seed_over += at is not None and at > bound")),
 ]
@@ -2521,7 +2525,9 @@ def check_inited_withheld(judge, f):
     report, and both are withheld when one did (a report exit and an input
     left). No printed line is read from an INITED line or an `inited` file
     then: the summary is the same whether the reporting campaign's log has
-    its INITED line or not, and whatever second its `inited` file holds."""
+    its INITED line or not, and whatever second its `inited` file holds.
+    D3's B2 on #823: the verdict too, so a report at or after its pinned
+    time, in a held class, with all else clean, reads `unknown` each way."""
     run_judge(f / "clean")
     out = summary_lines(judge, f / "clean")
     assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): 6." in out, out
@@ -2537,6 +2543,16 @@ def check_inited_withheld(judge, f):
         assert "(a log with no INITED line counts): " + withheld in out, out
         outs.append(out)
     assert outs[0] == outs[1] == outs[2], outs
+    outs = []
+    for name, at in (("none", None), ("in-time", 40), ("late", 9999)):
+        g = f / ("held-" + name)
+        run_judge(g, ("c2a", "dnp3_udp", {"rc": 77, "artifacts": (ART,), "inited": at}))
+        write_replay(g, ("dnp3_udp", "c2a", "77", "77", "77"))
+        out = summary_lines(judge, g)
+        assert "Verdict: **unknown**" in out and "- Campaigns ended by a report before their time: 0;" in out, out
+        assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): " + withheld in out, out
+        outs.append(out)
+    assert outs[0] == outs[1] == outs[2], outs
 
 
 def test_summary_inited_count_withheld_beside_a_report(tmp_path):
@@ -2549,6 +2565,7 @@ INITED_CONTROLS = [
     ("seed-pass-count-printed-anyway", (
         '"withheld, since a campaign ended by the fuzzer\'s own report." if own_report else f"{seed_over}."',
         '"withheld, since a campaign ended by the fuzzer\'s own report." if False else f"{seed_over}."')),
+    ("verdict-reads-seed-pass", ("(seed_over or own_report)", "seed_over")),
     ("artifact-not-a-report", ("            own_report += (rc is not None and rc not in (0, 124, 137)) or n > 0",
                                "            own_report += False")),
 ]
@@ -2575,7 +2592,7 @@ def test_summary_oom_is_unknown(tmp_path):
 
 
 def test_summary_oom_control_fails(tmp_path):
-    judge = load(JUDGE, "hr25_judge_oom", (" or seed_over or oom is None or oom):", " or seed_over):"))
+    judge = load(JUDGE, "hr25_judge_oom", ("\n          or oom is None or oom):", "):"))
     with pytest.raises(AssertionError):
         check_oom_unknown(judge, tmp_path)
 

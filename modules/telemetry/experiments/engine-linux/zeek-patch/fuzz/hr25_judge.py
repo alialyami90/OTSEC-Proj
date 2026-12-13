@@ -714,7 +714,8 @@ def summary(f):
     elif classes["against-a"] or classes["against-i"] or reached:
         verdict = "fail"
     elif (unknown or early or cov_bad or del_bad or classes["unknown"] or no_input or not cov_ok or site != "ok"
-          or reached is None or replayed + no_input < total or seed_over or oom is None or oom):
+          or reached is None or replayed + no_input < total or (seed_over or own_report)
+          or oom is None or oom):
         verdict = "unknown"
     else:
         verdict = "pass"
