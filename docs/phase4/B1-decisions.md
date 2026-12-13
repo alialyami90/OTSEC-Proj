@@ -4864,3 +4864,25 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   5. D3's HR-26 row, under P4-4-SL3-IDX or its own records PR.
   6. D4-153 item 7.3 and D4-152 items 5.3 to 5.5, unchanged.
 - **Next decision number:** D4-155.
+
+## D4-155: three rules that cut the agents' token use (the owner, 2026-12-14)
+
+Evidence: `desk`. D1 read the token use in this project's 30 Claude Code sessions and their 1,454 subagent runs (2026-11-10 to 2026-12-13). On 2026-12-14 the owner approved items 1 to 3 of D1's seven proposals. The other four are not adopted. The rules hold for work started after this entry merges.
+
+- **What was measured.**
+  - At API list prices, subagents carried 86% of the cost, and D6 alone 37.5%. Cached context, read and written, was 78% of it. Output, thinking included, was 22%.
+  - A subagent's prompt cache lasts 5 minutes. When it lapses, the agent's next request writes its whole context again. That happened 1,311 times, about 16% of the cost:
+    - about half when D1 continued a finished agent more than 5 minutes after its report;
+    - most of the rest while an agent waited inside its own task on CI, a `Monitor` watch or a long command.
+  - Every role agent's request also carried about 11,000 tokens of definitions for three tools the role agents did not use (`Artifact`, `Agent`, `Skill`). That is about 4% of the cost.
+- **1. Waiting.**
+  - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each.
+  - An implementer does not wait for CI after its last push. It reports the head and the jobs that have already finished, then ends.
+  - D1 watches the head's runs, and starts the reviewers once `ci.yml`'s jobs have finished. Self-check item 7's job URLs are then cited by the reviewers.
+  - An agent whose next step needs a run's result, such as a control run or a re-run, waits for it under the first bullet.
+- **2. Continuing a finished agent.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
+  - D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
+  - Otherwise the work goes to a fresh agent of the role. Its brief gives the review comments' IDs and the diff range.
+  - D4-99's other limit stands: work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens.
+- **3. Tools.** The role files of D2 to D7 deny `Artifact`, `Agent` and `Skill` (`disallowedTools` in their frontmatter). D1's and D8's files are unchanged, and D8 keeps `Skill` for the impeccable skill.
+- **Next decision number:** D4-156.
