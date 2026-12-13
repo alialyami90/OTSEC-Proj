@@ -8,6 +8,8 @@
 # reader, and the frame order with CH-53's model as its oracle (#891's B1).
 # D4 (P4-4-SB-S4 part 2): job `agent`, the link agent's mutants and its
 # pipe 3 and engine-line fuzz targets, each with its coverage condition.
+# D4 (P4-4-SB-S4 part 2, PR 4): in job `agent`, W-2, W-4 and W-6 on the
+# rig with their controls; job `z30`, Z-30 with its control.
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -39,6 +41,7 @@ on:
       - 'go.sum'
       - 'cmd/otsec-sensor-holder/**'
       - 'cmd/otsec-sensor-frames/**'
+      - 'cmd/otsec-sensor-agent/**'
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
@@ -56,6 +59,7 @@ on:
       - 'go.sum'
       - 'cmd/otsec-sensor-holder/**'
       - 'cmd/otsec-sensor-frames/**'
+      - 'cmd/otsec-sensor-agent/**'
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
@@ -647,6 +651,58 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # S4 part 2, PR 4: C13 0.2's W-2 and W-4 (interface_check, CH-27, and
+      # CH-31's carrier) in a network namespace of the test's own, and W-6
+      # (whether an unprivileged agent can read the egress rule), each with
+      # its control. They change only that namespace and read nf_tables.
+      - name: W-2, W-4 and W-6 on the rig, with their controls (S4 part 2, PR 4)
+        run: |
+          set -eu
+          a=modules/telemetry/sensor/agent
+          go build -o "$RUNNER_TEMP/otsec-sensor-agent" ./cmd/otsec-sensor-agent
+          go test -c -o "$RUNNER_TEMP/agent.test" "./$a"
+          leg() { # leg NS BINARY TEST [VAR=VALUE...]: TEST as root, in NS when NS is not -
+            ns=$1 bin=$2 test=$3; shift 3
+            if [ "$ns" = - ]; then
+              sudo env OTSEC_AGENT_RIG=1 OTSEC_AGENT_RIG_REQUIRED=1 "$@" "$bin" -test.v -test.count=1 -test.run "^$test\$"
+            else
+              sudo ip netns exec "$ns" env OTSEC_AGENT_RIG=1 OTSEC_AGENT_RIG_REQUIRED=1 "$@" "$bin" -test.v -test.count=1 -test.run "^$test\$"
+            fi
+          }
+          # expect_fail LOG MESSAGE LEG...: the leg must fail, printing MESSAGE.
+          expect_fail() {
+            log=$1 msg=$2; shift 2
+            if leg "$@" > "$log" 2>&1; then cat "$log"; echo "control: the leg passed"; exit 1; fi
+            grep -F -- "$msg" "$log" || { cat "$log"; echo "control: the leg failed without \"$msg\""; exit 1; }
+            echo "control fails as it must: $msg"
+          }
+          sudo ip netns add otsec-agent-w2
+          leg otsec-agent-w2 "$RUNNER_TEMP/agent.test" TestRigInterfaceCheck
+          leg - "$RUNNER_TEMP/agent.test" TestRigW6EgressUnread
+          # W-2's control (C13 0.2's row): the master and upper-device checks removed.
+          perl -0pi -e 's/\t\tcase err == nil:\n\t\t\tv\.add\(true, nil\)\n//; s/"upper_"/"upper-"/' "$a/iface.go"
+          if git diff --quiet -- "$a/iface.go"; then echo "W-2's control did not apply"; exit 1; fi
+          go test -c -o "$RUNNER_TEMP/agent-w2ctl.test" "./$a"
+          git checkout -- "$a/iface.go"
+          sudo ip netns add otsec-agent-w2ctl
+          expect_fail "$RUNNER_TEMP/w2ctl.log" "a bridge master: interface_check ok" otsec-agent-w2ctl "$RUNNER_TEMP/agent-w2ctl.test" TestRigInterfaceCheck
+          # D2's B1 on #925, its control: only conf/all's forwarding switch read.
+          perl -0pi -e 's/(\t\tall = all \|\| e\.Name\(\) == "all"\n)/$1\t\tif e.Name() != "all" {\n\t\t\tcontinue\n\t\t}\n/' "$a/iface.go"
+          if git diff --quiet -- "$a/iface.go"; then echo "B1's control did not apply"; exit 1; fi
+          go test -c -o "$RUNNER_TEMP/agent-fwdctl.test" "./$a"
+          git checkout -- "$a/iface.go"
+          sudo ip netns add otsec-agent-fwdctl
+          expect_fail "$RUNNER_TEMP/fwdctl.log" "IPv4 forwarding on peer0: interface_check ok" otsec-agent-fwdctl "$RUNNER_TEMP/agent-fwdctl.test" TestRigInterfaceCheck
+          # D3's N3 on #925, its control: the uid 65534 child given a procfs root it cannot read.
+          sudo ip netns add otsec-agent-childctl
+          expect_fail "$RUNNER_TEMP/childctl.log" "the check as uid 65534 with no capability, as set up: not ok" otsec-agent-childctl "$RUNNER_TEMP/agent.test" TestRigInterfaceCheck OTSEC_W2_CHILD_CONTROL=1
+          grep -F "CHECK-CHILD check unknown" "$RUNNER_TEMP/childctl.log" || { cat "$RUNNER_TEMP/childctl.log"; echo "the child's control did not read unknown"; exit 1; }
+          # W-6's control (C13 0.2's row): the agent's user given CAP_NET_ADMIN; its read must be answered.
+          expect_fail "$RUNNER_TEMP/w6ctl.log" "W6-CHILD read" - "$RUNNER_TEMP/agent.test" TestRigW6EgressUnread OTSEC_W6_CONTROL=1
+          sudo ip netns del otsec-agent-w2
+          sudo ip netns del otsec-agent-w2ctl
+          sudo ip netns del otsec-agent-fwdctl
+          sudo ip netns del otsec-agent-childctl
       - name: Controls, the agent's mutants that its unit tests must kill (S4 part 2)
         run: |
           set -eu
@@ -673,6 +729,53 @@ jobs:
             fi
             git checkout -- "$a/$file"
           done <<'MUTANTS'
+          W-2 the master check removed	iface.go	s/\t\tcase err == nil:\n\t\t\tv\.add\(true, nil\)\n//	TestCheck
+          W-2 the upper-device check removed	iface.go	s/"upper_"/"upper-"/	TestCheck
+          CH-27 ARP never read as on	iface.go	s/fl&iffNoARP == 0/fl\&iffNoARP == 1/	TestCheck
+          CH-27 one address not counted	iface.go	s/v\.add\(a > 0, err\)/v.add(a > 1, err)/	TestCheck
+          CH-27 IPv6 on not read	iface.go	s/v\.add\(d != 1, err\)/v.add(d > 1, err)/	TestCheck
+          CH-27 IPv4 forwarding of 1 not read	iface.go	s/v\.add\(f != 0, err\)/v.add(f > 1, err)/	TestCheck
+          D2 B1 a forwarding switch under conf of 1 not read	iface.go	s/(\t\tf, err := readUint\(filepath\.Join\(conf, e\.Name\(\), "forwarding"\), 10\)\n\t\tv\.add\()f != 0/${1}f > 1/	TestCheck
+          D2 B1 only conf/all's forwarding read	iface.go	s/(\t\tall = all \|\| e\.Name\(\) == "all"\n)/$1\t\tif e.Name() != "all" {\n\t\t\tcontinue\n\t\t}\n/	TestCheck
+          D2 B1 force_forwarding of 1 not read	iface.go	s/(\t\t\tif !errors\.Is\(err, fs\.ErrNotExist\) \{\n\t\t\t\tv\.add\()f != 0/${1}f > 1/	TestCheck
+          D2 B1 force_forwarding read only on a kernel without it	iface.go	s/if !errors\.Is\(err, fs\.ErrNotExist\) \{/if errors.Is(err, fs.ErrNotExist) {/	TestCheck
+          D2 B1 a conf directory with no all taken as read	iface.go	s/if err == nil && !all \{/if false \&\& !all {/	TestCheck
+          W-4 a condition not read taken as ok	iface.go	s/\t\tv\.unknown = true\n/\t\tv.unknown = false\n/	TestCheck
+          CH-27 unknown given before bound	iface.go	s/case v\.bound:\n\t\treturn CheckBound\n\tcase v\.unknown:\n\t\treturn CheckUnknown/case v.unknown:\n\t\treturn CheckUnknown\n\tcase v.bound:\n\t\treturn CheckBound/	TestCheck
+          CH-27 a kernel with no IPv6 read as one with it	iface.go	s/\t\treturn false, nil\n/\t\treturn true, nil\n/	TestCheck
+          CH-27 an empty value read as 0	iface.go	s/(\ts := strings\.TrimSuffix\(string\(b\), "\\n"\)\n)/$1\tif s == "" {\n\t\treturn 0, nil\n\t}\n/	TestCheck
+          CH-31 no operstate fallback	iface.go	s/err == nil && string\(b\) == "down\\n"/false \&\& err == nil \&\& string(b) == "down\\n"/	TestCarrier
+          D6 N1 the first-sight counts read live, not from the batch	run.go	s/r\.batch\.lastIn, r\.batch\.lastCounts/r.batch.lastIn, r.Pipe.Counts/	TestHeartbeatWholeBatch
+          D6 N2 a heartbeat the node refuses written	run.go	s/(netobs\.DecodeFromSensorIn\(b, netobs\.SelfIdentifier\(\)\); err != nil)/$1 \&\& false/	TestLoop
+          D6 N2 the start's coverage not checked	run.go	s/\t_, err = encodeHeartbeat\(h\)\n\treturn err/\t_, _ = encodeHeartbeat(h)\n\treturn nil/	TestCheckStart
+          CH-31 a part batch taken as whole	run.go	s/if len\(b\.in\) == len\(b\.slots\) \{/if len(b.in) >= 1 {/	TestHeartbeatWholeBatch
+          CH-26 a holder's counts not required	run.go	s/\t\tif x\.Flags&pipe3\.FlagHolder == 0 \{\n\t\t\treturn nil, ErrNoBatch\n\t\t\}\n//	TestHeartbeatWholeBatch
+          an interface record outside a batch taken	run.go	s/if !b\.open \|\| !slices/if !slices/	TestBatchRefusals
+          an interface record of a slot not configured taken	run.go	s/!slices\.Contains\(b\.slots, r\.Slot\)/!slices.Contains(append(b.slots, r.Slot), r.Slot)/	TestBatchRefusals
+          degraded on an equal count	run.go	s/now\[d\] > r\.prev\[d\]/now[d] >= r.prev[d]/	TestHeartbeatDegraded
+          degraded against the run's start	run.go	s/\tr\.prev = now\n//	TestHeartbeatDegraded
+          interface-bound not read	run.go	s/if check == CheckBound \{/if check == CheckUnknown {/	TestHeartbeatDegraded
+          drops_driver from one slot	run.go	s/drv \+= x/drv = x/	TestHeartbeatAccepted
+          drops_holder from one slot	run.go	s/hold \+= x/hold = x/	TestHeartbeatAccepted
+          W-6 egress_check written	run.go	s/(\th\.Agent = a\n)/$1\th.EgressCheck = "absent"\n/	TestHeartbeatAccepted
+          a tick before a whole batch ends the run	run.go	s/err != nil && !errors\.Is\(err, ErrNoBatch\)/err != nil/	TestLoop
+          no heartbeat at the end of pipe 3	run.go	s/\t\t\t\treturn beat\(\)\n/\t\t\t\treturn nil\n/	TestLoop
+          CH-32 M not sorted	manifest.go	s/\tslices\.Sort\(lines\)\n//	TestManifest
+          SL-T12 the agent's own file not in M	manifest.go	s/map\[string\]string\{"agent": agentExe\}/map[string]string{}/	TestManifest
+          CH-32 the configuration file not in M	manifest.go	s/append\(\[\]string\{self\}, c\.Files\.\.\.\)/append([]string{}, c.Files...)/	TestManifest
+          CH-32 CH-53's lists not in M	manifest.go	s/\t\tfiles = append\(files, c\.Lists\)\n//	TestManifest
+          SL-T12 the redaction slots not in M	manifest.go	s/\t\tlines = append\(lines, "redaction "\+s\+" "\+v\)\n/\t\t_ = v\n/	TestManifest
+          D6 N3 a configuration over 64 KiB cut	manifest.go	s/io\.LimitReader\(r, MaxConfig\+1\)/io.LimitReader(r, MaxConfig)/	TestConfigSize
+          D6 N3 a configuration of 64 KiB refused	manifest.go	s/if len\(all\) > MaxConfig \{/if len(all) >= MaxConfig {/	TestConfigSize
+          D6 N4 no egress line taken	manifest.go	s/"decodes", "egress"\}/"decodes"}/	TestConfigRefusals
+          D6 N4 the egress rule set not in M	manifest.go	s/\tfiles = append\(files, c\.Egress\)\n//	TestManifest
+          D3 N4 -config opened before its path is checked	manifest.go	s/\tif err := checkPath\(path\); err != nil \{\n\t\treturn nil, err\n\t\}\n//	TestReadConfigAt
+          CH-32 a .. segment taken	manifest.go	s/ \|\| slices\.Contains\(strings\.Split\(p, "\/"\), "\.\."\)//	TestConfigRefusals
+          CH-32 a path of 255 octets refused	manifest.go	s/len\(p\) > 255/len(p) >= 255/	TestConfigRefusals
+          CH-32 a path named twice taken	manifest.go	s/if slices\.Index\(files, p\) != i \{/if false \&\& slices.Index(files, p) != i {/	TestManifestRefusals
+          CH-32 a setting missing taken	manifest.go	s/if _, ok := c\.Settings\[s\]; !ok \{/if _, ok := c.Settings[s]; !ok \&\& false {/	TestConfigRefusals
+          eight interfaces refused	manifest.go	s/len\(c\.Interfaces\) == netobs\.MaxInterfaces/len(c.Interfaces) == netobs.MaxInterfaces-1/	TestConfigRefusals
+          CH-77 a name of 15 octets refused	manifest.go	s/len\(f\[2\]\) > netobs\.MaxInterfaceName/len(f[2]) >= netobs.MaxInterfaceName/	TestConfigRefusals
           B1 compaction as at b027d66d	join.go	s/len\(j\.queue\)-j\.live > j\.live/j.head > len(j.queue)\/2/
           B1 the array kept at the reset	join.go	s/j\.queue, j\.head = nil, 0/j.queue, j.head = j.queue[:0], 0/
           CH-64 removal by earliest start	join.go	s/(\t\tp := j\.oldest\(\)\n)/$1\t\tfor _, q := range j.queue[j.head:] {\n\t\t\tif !q.gone \&\& q.start < p.start {\n\t\t\t\tp = q\n\t\t\t}\n\t\t}\n/
@@ -786,6 +889,87 @@ jobs:
           fi
           echo "control: an unreachable site in lines.go fails the coverage condition"
           git checkout -- "$a/lines.go"
+  # Z-30 (C13 0.6 section 9; P4-4-SB-S4 part 2, PR 4): the first-sight
+  # flood beside an IP session and a DNP3 write, with the link agent's
+  # command reading pipe 3, on the frame stage's rig (two veth pairs, two
+  # holders, the frame stage in a namespace of its own); and its control,
+  # a frame stage with no first-sight budget. Every frame comes from the
+  # test; nothing touches a real NIC. Z-30 is not met by this job (D1's
+  # ruling 2 on #925): the agent here counts first sights and writes
+  # none, so the leg is the first-sight budget's check; Z-30 is run whole
+  # in S4 part 2's PR 3, with the mapping.
+  z30:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Z-30 on the rig, with its control
+        env:
+          # The rate the leg sets, frames a second (C13 0.6 section 9). Every
+          # run of this job on #925 before this rate (budgeted run; baseline,
+          # the flood from one MAC; control, no budget):
+          # - 50,000, 86819013, job 150968865080: all 100,013 frames read in
+          #   both runs, no IP frame lost; the control lost no IP frame.
+          #   interface_check read bound; the leg did not yet set the
+          #   namespace's forwarding off or check that field.
+          # - 200,000, 8d71cb2e, job 150970301774 (failed): the baseline
+          #   read 94,801; the budgeted run read 98,417 and lost one IP
+          #   frame with drops_holder 0. The control did not run.
+          # - 200,000, 7caefe2a, job 150970688057: the baseline read 100,004
+          #   (9 lost before the stage); the budgeted run read all 100,013,
+          #   drops_holder 0, no IP frame lost; the control lost IP
+          #   visibility: drops_holder 7,120 against 0, one IP frame lost.
+          # - 50,000, aabbd7fd, job 150973013469: all 100,013 read in both
+          #   runs, nothing lost; the control lost no IP frame.
+          # - 50,000, 0e60c48c, job 150982141685 (failed): the baseline
+          #   read 95,212 (drops_driver 4,801, one IP frame lost); the
+          #   budgeted run read 98,169 (drops_driver 1,844), no IP frame
+          #   lost. The control did not run.
+          # - 20,000, f11f187b, job 150991826774: all 100,013 read in both
+          #   runs, nothing lost; the control lost no IP frame.
+          # At 20,000 the control loses no IP visibility, so this rate does
+          # not meet Z-30's rate condition; the rig reached one that does
+          # (job 150970688057). The leg checks the budget here.
+          Z30_RATE: '20000'
+        run: |
+          set -eu -o pipefail
+          for c in holder frames agent; do
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-$c" "./cmd/otsec-sensor-$c"
+          done
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
+          z30() { # z30 STAGE: TestRigZ30 with the frame stage STAGE
+            sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" OTSEC_Z30_RATE="$Z30_RATE" \
+              OTSEC_AGENT_BIN="$RUNNER_TEMP/otsec-sensor-agent" OTSEC_HOLDER_RIG_REQUIRED=1 \
+              "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
+          }
+          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log"
+          {
+            echo "### Z-30's leg: the first-sight budget's check"
+            echo "Z-30 is not met by this job (D1's ruling 2 on #925): the agent here counts first sights and writes none. Z-30 is run whole in S4 part 2's PR 3, with the mapping."
+            grep -F "frames/s" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # The control: a frame stage with no first-sight budget.
+          p=modules/telemetry/sensor/frames/l2.go
+          perl -0pi -e 's/if t\.used >= FirstSightBudget \{/if false {/' "$p"
+          if git diff --quiet -- "$p"; then echo "Z-30's control did not apply"; exit 1; fi
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/frames-no-budget" ./cmd/otsec-sensor-frames
+          git checkout -- "$p"
+          if z30 "$RUNNER_TEMP/frames-no-budget" > "$RUNNER_TEMP/z30ctl.log" 2>&1; then
+            cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control passed"; exit 1
+          fi
+          grep -F "frames/s" "$RUNNER_TEMP/z30ctl.log" || echo "Z-30's control printed no frames/s line"
+          grep -F "first sights over at most" "$RUNNER_TEMP/z30ctl.log" || { cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control failed without the budget's failure"; exit 1; }
+          if grep -F "lost IP visibility" "$RUNNER_TEMP/z30ctl.log"; then
+            v="with no budget the frame stage lost IP visibility at $Z30_RATE frames/s"
+          else
+            v="with no budget the frame stage did not lose IP visibility at $Z30_RATE frames/s, so this run does not meet Z-30's rate condition; at 200,000 it did once (job 150970688057)"
+          fi
+          echo "Z-30's control: $v"
+          { echo "Control, no budget: $v"; grep -F "frames/s" "$RUNNER_TEMP/z30ctl.log" | sed 's/^ *//'; } >> "$GITHUB_STEP_SUMMARY"
   # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
   # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
   # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
