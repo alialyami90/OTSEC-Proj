@@ -934,6 +934,19 @@ jobs:
           # At 20,000 the control loses no IP visibility, so this rate does
           # not meet Z-30's rate condition; the rig reached one that does
           # (job 150970688057). The leg checks the budget here.
+          # The rate stays 20,000, chosen from the runs with no driver drops
+          # (D1's ruling 7673586968 item 5 on #928). Every z30 job at 20,000
+          # from f11f187b to 1b33d21d read all 100,013 frames with
+          # drops_driver 0 in every half it ran (the leg's and its
+          # control's): jobs 150991826774, 151009335439, 151019347247,
+          # 151061598512, 151075000364, 151075454799, 151087075191 and
+          # 151093689940, 15 baselines. Four jobs failed, each on a
+          # baseline that dropped at the driver: 151043217649 (5,148),
+          # 151076170082 (6,211), 151089241757 (5,479) and 151100550414
+          # (5,644). At 50,000 two of three jobs were clean (150968865080,
+          # 150973013469) and the third dropped 4,801 (150982141685), so the
+          # drops did not fall with the rate in what was measured; 20,000
+          # has the most clean runs.
           Z30_RATE: '20000'
         run: |
           set -eu -o pipefail
@@ -941,17 +954,57 @@ jobs:
             CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-$c" "./cmd/otsec-sensor-$c"
           done
           CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
-          z30() { # z30 STAGE: TestRigZ30 with the frame stage STAGE
+          z30() { # z30 STAGE [TEST]: TestRigZ30 from TEST (default frames.test) with the frame stage STAGE
             sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" OTSEC_Z30_RATE="$Z30_RATE" \
               OTSEC_AGENT_BIN="$RUNNER_TEMP/otsec-sensor-agent" OTSEC_HOLDER_RIG_REQUIRED=1 \
-              "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
+              "${2:-$RUNNER_TEMP/frames.test}" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
           }
-          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log"
+          rc=0
+          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log" || rc=$?
           {
             echo "### Z-30's leg: the first-sight budget's check"
             echo "Z-30 is not met by this job (D1's ruling 2 on #925): the agent here counts first sights and writes none. Z-30 is run whole in S4 part 2's PR 3, with the mapping."
-            grep -F "frames/s" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'
+            grep -E "frames/s|attempt [0-9]+ of|budget not measured" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -ne 0 ]; then
+            if grep -qF "budget not measured" "$RUNNER_TEMP/z30.log"; then echo "Z-30's leg: budget not measured"; fi
+            exit "$rc"
+          fi
+          # The clean-baseline rule's two controls (D1's ruling 7673586968
+          # item 5 on #928), each a test binary with z30Clean replaced:
+          # (1) no baseline is clean: the leg runs three baselines, no
+          # budgeted run and none of the budget's checks, and fails with
+          # "budget not measured"; (2) the first two baselines count as
+          # dropped: the budget is measured once, after the third. Control
+          # (2) checks the order of the runs only, so the third baseline's
+          # own drops do not decide it.
+          t=modules/telemetry/sensor/frames/z30_linux_test.go
+          clean() { # clean NAME BODY: frames.test with z30Clean's body BODY
+            perl -0pi -e "s/(func z30Clean\(base z30Result\) bool \{\n)\treturn base\.dropsDriver == 0\n/\$1\t$2\n/" "$t"
+            grep -qF -- "$2" "$t" || { echo "the clean-baseline control $1 did not apply"; exit 1; }
+            CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames-$1.test" ./modules/telemetry/sensor/frames
+            git checkout -- "$t"
+          }
+          clean never 'return false'
+          perl -0pi -e 's/(\nconst z30Attempts = 3\n)/$1\nvar z30Seen int\n/' "$t"
+          clean third 'z30Seen++; return z30Seen > 2'
+          z30ctl() { # z30ctl NAME: TestRigZ30 from frames-NAME.test with the stage that has a budget
+            z30 "$RUNNER_TEMP/otsec-sensor-frames" "$RUNNER_TEMP/frames-$1.test" > "$RUNNER_TEMP/z30-$1.log" 2>&1
+          }
+          runs() { # runs NAME: the runs in order, F for a baseline and T for a budgeted run
+            grep -oE "distinct (true|false):" "$RUNNER_TEMP/z30-$1.log" | sed -e 's/distinct false:/F/' -e 's/distinct true:/T/' | tr -d '\n'
+          }
+          if z30ctl never; then cat "$RUNNER_TEMP/z30-never.log"; echo "the clean-baseline control (1) passed"; exit 1; fi
+          if [ "$(runs never)" != FFF ] || ! grep -qF "budget not measured" "$RUNNER_TEMP/z30-never.log" \
+            || grep -qE "first sights over|first_sights_deferred|lost IP visibility|rate is above" "$RUNNER_TEMP/z30-never.log"; then
+            cat "$RUNNER_TEMP/z30-never.log"; echo "the clean-baseline control (1): want runs FFF, \"budget not measured\" and no budget check; got runs $(runs never)"; exit 1
+          fi
+          z30ctl third || true
+          if [ "$(runs third)" != FFFT ] || ! grep -qF "attempt 3 of 3: the baseline dropped no frame at the driver" "$RUNNER_TEMP/z30-third.log"; then
+            cat "$RUNNER_TEMP/z30-third.log"; echo "the clean-baseline control (2): want runs FFFT, measured on attempt 3; got runs $(runs third)"; exit 1
+          fi
+          echo "the clean-baseline controls: with no clean baseline the leg ran FFF and failed with \"budget not measured\"; with two dropped baselines it ran FFFT"
+          echo "Controls, clean baseline: none clean gives runs FFF and \"budget not measured\"; two dropped give FFFT" >> "$GITHUB_STEP_SUMMARY"
           # The control: a frame stage with no first-sight budget.
           p=modules/telemetry/sensor/frames/l2.go
           perl -0pi -e 's/if t\.used >= FirstSightBudget \{/if false {/' "$p"
@@ -961,6 +1014,7 @@ jobs:
           if z30 "$RUNNER_TEMP/frames-no-budget" > "$RUNNER_TEMP/z30ctl.log" 2>&1; then
             cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control passed"; exit 1
           fi
+          if grep -qF "budget not measured" "$RUNNER_TEMP/z30ctl.log"; then cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control: budget not measured"; exit 1; fi
           grep -F "frames/s" "$RUNNER_TEMP/z30ctl.log" || echo "Z-30's control printed no frames/s line"
           grep -F "first sights over at most" "$RUNNER_TEMP/z30ctl.log" || { cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control failed without the budget's failure"; exit 1; }
           if grep -F "lost IP visibility" "$RUNNER_TEMP/z30ctl.log"; then
