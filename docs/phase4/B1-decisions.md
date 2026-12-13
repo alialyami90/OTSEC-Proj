@@ -4656,3 +4656,70 @@ Evidence: `desk` for D1's and the reviewers' readings; `CI-Linux` and `CI-Window
   4. Before part 2's last PR merges: D4-150 items 3.17 (the OSPF and wrong-version lines) and 3.21 (the engine's checksum setting).
   5. D4-150 item 4's items 3 to 6, unchanged, and item 7, D7's pins check due 2026-12-22, without #917's workflow diff, which item 5.5 closes.
 - **Next decision number:** D4-152.
+
+## D4-152: S4 part 2's PRs 2 and 4, the measurement's GT-PCAP set, and #823's layout (D1, 2026-12-13)
+
+Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for the runs named; `simulated` for the engine and rig legs.
+
+- **1. Merged.**
+  1. **#922 (S4 part 2, PR 2: the engine-line reader)** merged as `55decd62` at `eb9027c7`.
+     - D1's rulings on its reviews: 7666773967.
+     - The fixes:
+       - `otsec_viol` came off the allow-list, since its `reason` is free analyzer text;
+       - the resync fields were added;
+       - `ParseInterval` refuses values that are not finite;
+       - every field has one form;
+       - every refusal has a coverage marker.
+     - **The start line's `id` was measured, not assumed** (job `z21` 150950186344, `simulated`). Zeek 9.0.1 writes `orig_h`, `orig_p`, `resp_h`, `resp_p`, `proto` and `ctx`, and the reader accepts exactly those. Without the measurement, a strict reader would have refused every honest start line.
+     - Acceptances: D2 (review 6318306181), D3 (7667371505), D6 (7667386988) and D7 (7667366348).
+     - D1's merge check: 44 `success`, including the twenty `integration-long` legs.
+  2. **#923 (D1's records for D4-151)** merged as `65c80a45` at `02aa9a5f`, on D6's acceptance (7667018211), after records-auditor's read.
+  3. **#924 (P4-4-RIG-IDX PR 1: the `idx` GT-PCAP set)** merged as `efb3be56` at `f0218b4c`.
+     - It holds 18 synthesized captures for P4-4-C13-08's measurement, and their ids are given out in D1's rulings 7667990801.
+     - D2's N2 was taken in the PR rather than left open, since ruling 7665992939 item 2 binds A6.
+     - Acceptances: D2 (7668801337), D3 (7668802658), D4 (7669391238) and D7 (7668802257).
+     - D1's merge check: 43 `success`, including the twenty legs and `kinds`.
+  4. **#925 (S4 part 2, PR 4: heartbeats, `interface_check`, carrier, the manifest, `cmd/otsec-sensor-agent`)** merged as `ab9239c6` at `e314cd77`.
+     - D1's rulings: 7669458626.
+     - `interface_check` reads forwarding per interface (D2's B1).
+     - **Z-30 is recorded as not met in PR 4** (D6's B1). At 200,000 frames/s the leg without the budget lost IP visibility (job 150970688057), and this PR's agent only counts first sights. Z-30 runs whole in PR 3, and N = 64 stands.
+     - `egress_check` stays out, as CH-27's fail-closed design (D3, D6).
+     - Acceptances: D2 (7670523894), D3 (7670534225), D6 (7670541886) and D7 (7670525095).
+     - D1's merge check: 45 `success`. One leg was re-run (item 3.1).
+- **2. #823 (HR25-B3).**
+  1. **Owner item 27 is answered** (the owner, 2026-12-13: "yes"). A fresh D4 re-diagnosed smoke run 46253557550. D1 vetted the draft privately against the held rows, and D4 posted it unchanged (7669337290).
+  2. **D1's rulings:**
+     - 7669590487 adopts layout option C: one build job, then one fuzz job. Its conditions come from D3 (7669411253), D6 (7669580206) and D7 (7669368152).
+     - The build tar is a distribution (D4-114 item 4.3). D7's licence statement is 7669681360. D3 accepts it with D3-a and D3-b (7669692517). D6's B1 to B3 and N1 to N4 (7669719128) bind the fix commit (addendum 7669723340).
+     - On D6's B2, D1 rules option (a) (7669742396, 7669747140): the tar carries Ubuntu's `glibc` source package. Two start files carry LGPL-2.1 without the linking exception.
+     - The campaign ends by libFuzzer's own clock. D6 found that Zeek's SIGTERM handler keeps `timeout`'s TERM from libFuzzer.
+  3. **Waiting on the owner:** the tar also publishes the project's own harness code in compiled form, under `LICENSE.md`, for one day (D7's note). D1 asked the owner on 2026-12-13. Nothing is uploaded before the owner answers.
+  4. A fresh D4 writes the fix commit. D3 checks it at its head before D1 pushes it to `smoke/hr25-b3`.
+- **3. Open items:**
+  1. **Owner D6: `test_slice_rsyslog_interruptions_e2e.py`'s "killed mid-burst" check fails on timing.** A kill lands between bursts:
+     - on `main` at `efb3be56`, job 151014877039;
+     - on #925 at `e314cd77`, job 151030282114.
+
+     Both re-runs passed (job 151040105996 and `main`'s run 49093425834). D6 makes the leg's kill timing deterministic, or its check robust.
+  2. **Owner D7, from #925 (7669266157):** `docs/release.md` gains:
+     - `cmd/otsec-sensor-agent` as a fifth binary;
+     - each program's SHA-256 per `sensor_version` (CH-32's `program` lines);
+     - the agent in the sensor's rollback unit.
+  3. **From #925 (D1's rulings 7669458626):**
+     - D2's N1 (owner D4): no build wires or starts the command before PR 3 maps the engine counts, and its heartbeat files are not evidence for those keys.
+     - D2's N2 (owner D1 with D4, C13 0.8): `drops_holder` and `frames_overlong` have no `degraded` value.
+     - D3's N5 and D6's N5 (owners D4 with D5, for S6): the agent's unit runs as its own account with no capability and `no_new_privs`, and M's settings come from the frame stage's source.
+     - D3's N6: W-6 settles A9 and SL-3's rig-owed line on the runner's kernel only, and D3 updates SL-3.
+     - D6's N6 (owners D4 with D3; CH-27's text through D1): two ways to transmit that the check cannot see.
+  4. **For PR 3 and C13 0.8:**
+     - PR 3 never keys a flow on the resync overflow row's empty uid (D3, 7667371505).
+     - `idx-gre-on-plain-tuple`'s frames 8 and 9 share a sequence range, and the measurement records which PDU the engine keeps (D3, D2).
+     - The rig's `frames_total` check uses C13 0.8's rule on the fragment and encapsulation captures (D4, 7669391238).
+  5. **#924's two surviving checker mutants** are accepted: no frame sits on either boundary (D6; D2, D3 and D4 accepted the head).
+- **4. In review:** #926, P4-4-RIG-IDX PR 2 (D6): the second interface for LAN B, the engine pause, W-2's C-11 frames half, N-8 (3)'s agent half and N-19 (3).
+- **5. Next, in order:**
+  1. This records PR, #926 and #823's fix commit.
+  2. P4-4-C13-08's measurement and C13 0.8's draft (D4), then P4-4-SL3-IDX (D3), then S3b part (3)'s index writer, then S4 part 2's PR 3.
+  3. Before part 2's last PR merges: D4-150 items 3.17 and 3.21, and the allow-list's one source (D4-151 item 5.6).
+  4. D7's pins check, due 2026-12-22.
+- **Next decision number:** D4-153.
