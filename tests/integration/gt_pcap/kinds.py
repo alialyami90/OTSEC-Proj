@@ -36,10 +36,10 @@ import tlsrec
 from gtlabel import COLUMNS
 
 KINDS = ("telnet", "ftp", "http", "tls", "snmp", "modbus")
-# The kinds of G1's later parts, each built by its own module, kinds_<kind>.py
-# (a hyphen in the kind is an underscore in the module's name), from its
-# cases() function.
-MORE = ("secret", "undecoded", "ap30", "r6-benign", "r6-pairs")
+# The kinds of G1's later parts, and P4-4-RIG-IDX's ring-index cases (idx),
+# each built by its own module, kinds_<kind>.py (a hyphen in the kind is an
+# underscore in the module's name), from its cases() function.
+MORE = ("secret", "undecoded", "ap30", "r6-benign", "r6-pairs", "idx")
 ALL = KINDS + MORE
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEL751_DOC = os.path.join(HERE, "..", "..", "safety", "recording_simulator", "documented", "sel-751")
@@ -638,7 +638,9 @@ def tshark_options(cap):
 
 
 def header(cap):
-    assets = ", ".join(f"{ip} {cap.names[ip]} {a}" for ip, a in cap.assets.items())
+    if hasattr(cap, "head"):  # a capture with its own header (kinds_idx.py)
+        return cap.head()
+    assets =", ".join(f"{ip} {cap.names[ip]} {a}" for ip, a in cap.assets.items())
     return [
         f"# GT-PCAP labels for {cap.name}.pcap (D6, brief P4-4-SB-G1; plan sections 1, 2B and 2D). desk until D4 "
         "accepts it and D2 reviews it.",
