@@ -4404,3 +4404,187 @@ Evidence class: `desk` for the rulings and records. The in-process model runs th
   8. D7's check of the pins, due on 2026-12-22.
 - **5. Paused at the owner's word.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." #902, #900 and D1's records PR for this entry are merged. #823 waits on owner item 27 and stays open. No agent is running. On resume, start with item 4.1.
 - **Next decision number:** D4-149.
+
+## D4-149: S4's threads settled (issue #903); C13 0.6 and C4 0.8 approved (#907); the release record's C13 0.5 rows (#906); the forged-receipt test without a hardware fault (#905); HR-24 stage 2 part 5b in review (#908) (D1, 2026-12-12)
+
+Evidence class: `desk` for the rulings and records. D6's model runs on #903 and #908 are `simulated`. #905's tests are `CI-Linux` and `CI-Windows`. Nothing was run against a device. It follows D4-148.
+
+- **1. The owner's word.** "continue work" (2026-12-12). The work resumed at D4-148 item 4.1. HR25-B3 (#823) still waits on owner item 27.
+- **2. S4's threads, issue #903, settled and closed.** The positions were D4's proposal 7650132927, D2's 7651524139, D3's 7651525218 and D6's 7651667050. D1's ruling is 7651697316. In the written text the two rules are "functions by sender" and "services by content".
+  1. **HR-23's mapping.** It takes no cause and is never mapped to `undecoded`.
+     - A function's `src` is the fragment's sender, never the DIR bit (D3's 1a).
+     - The function's key gains the sender (D6's B1: a reversed decoy sent first hid or turned round a write in D6's model).
+     - Services follow the HR-23 design §3's per-frame rule (D6's B2, D2's C1-1).
+     - These are text corrections to 0.1 and 0.3, made in #907.
+  2. **`dnp3-decode-stopped` takes C13 0.6.**
+     - It is keyed under both ends' assets (D3's 2a: whoever spends the budget chooses the end).
+     - The `dnp3_resync_overflow` alarm is required for HR-25 to close, at most one per coalesce window with a rise (D6).
+     - Q-9 is kept.
+  3. **The layer-2 first sight is made by the frame stage,** with a budget of N records per tick (D3's option (B)), because the frame stage waits on pipe 3 and a fresh-MAC flood would otherwise stall it.
+  4. **`direction` and Q-18** were already carried by Y-9 and Y-10.
+- **3. C13 0.6 and C4 0.8: #907 (brief P4-4-C13-06-DRAFT) merged as `9713ce7a` at `6ef7ac88`,** documents only. records-auditor read `8569f2f9`. D1's ruling on the reviews is 7652481074, and D1's approval is 7653661328.
+  1. **The `degraded` value must not switch protections off** (D5's B1, D6's B1).
+     - The hold, the own-session check and the learner ignore `first-sights-deferred`. They land in the merge that moves `self` to 0.6 (D7's B3).
+     - The frame stage's evictions set no `degraded` value and are counted in `agent.first_sight_evictions`.
+     - The node raises an alarm when `not-covered` rises.
+  2. **The overflow alarm** (D3's B1, D5's B2): a re-raise after the window, a first heartbeat judged against 0, and a new run closes the window. **The 96-window eviction** applies to the rule's window (D3's B2).
+  3. **HSR: option (a).**
+     - The sensor is never placed on an HSR ring. It taps the RedBox interlink or the SAN side, and never a QuadBox (D2's N6).
+     - The node raises an alarm on the first `0x892f` record received each run, before the unresolved budget. This is D1's item 6.2 as corrected on D6's R3.
+     - Option (b) is its own later decision. D1 wrote the placement rule into ADR-0009's limits.
+  4. **C4 0.8, option (A):** `diff.first_sights_deferred` (D7, D5).
+  5. **The Modbus both-502 rule** applies only to midstream flows (D3's B3).
+  6. **Acceptances at `6ef7ac88`:** D3 7653657586, D2 7653657569, D5 7653657587, D6 7653658257 and D7 7653657822.
+  7. **Approved here:** C13 0.6, C4 0.8, and the corrections marked D4-149 in C13 0.1, 0.3 and 0.5. Their status lines say so in this PR.
+- **4. #906 (brief P4-D7-C1305) merged as `0a93c876` at `1dd6456c`,** documents only.
+  - What it adds: `docs/release.md` §7's C13 0.5 and C4 0.7 rows, the C6 pair entry, readers-before-writers at `effc4fef`, `sensorrun.json`'s move at `fcba3f53`, and §7.3's first-parent check, whose output the first release records as pass or fail (D3's N1).
+  - D6's B1 bounded the held `prp_unchecked` loss to targets at or above `fcba3f53`.
+  - The reviews: records-auditor read `53393751`; D3 (7651607440, 7651852100, 7651917333) and D6 (7651766066, 7651874707, 7651903694) accept `1dd6456c`.
+- **5. #905 (brief P4-STORE-NILRECV, widened by D1) merged as `05dc966f` at `39068d7f`.**
+  - `TestForgedReceiptIsUnusable` checks the seal with `reflect`, with two permanent negative shapes, and no longer recovers a nil dereference (golang/go#81238).
+  - `TestGapLockReleasedAtPanic` raises its own panic through `New()`'s options.
+  - `Receipt`'s doc comment states the seal as it is: no type outside `contracts/store` may embed `Receipt`, as a review rule (D3, D6). D1 corrected `docs/phase1/A5-store-semantics.md` to match.
+  - The controls: `f997972d` (run 48977414654) and `90489a36` (run 48977568109, `gap_test.go:1980: gmu held after the panic`; D1's 7652311477).
+  - D3 (7651798166, 7652327559) and D6 (7652004278, 7652383529) accept `39068d7f`.
+  - The merge check passed: all twenty `integration-long` legs, `test_slice_date_orders_e2e.py` on its second attempt after `packages.microsoft.com` returned 403 to `apt-get update` (infrastructure; no test ran).
+- **6. #908 (D6, brief P4-4-HR24-S2 part 5b) merged as `434be112` at `06d20f48`.**
+  - D6's reading 7651866575 on #888 found no case moot.
+  - What it holds: `bound-39` to `-50` and `ovl-43` to `-50`, and model rule 17.
+  - D4 changed its own `TestHR24Records` on the branch, on D1's authorization. The fresh D6 instance on that commit accepts it (7653545940), and D2 accepts the PR (7653561144).
+  - D3 (7653555870, B1) and D4 (7653585690, B1, labels all accepted) did not accept. D1 ruled D4's B1 option (a): `ovl-44` expects a partial count of 0 beside `incomplete`.
+  - D1 ruled that stage 2 owes a self-funded substitution case. **`ovl-51` and `ovl-52` measure it (`simulated`): every command of a Telnet run but the credential can be substituted with no M6b alert.** No cut is needed, and a 2 s hold suffices. Issue #910 settles the fix (D4-150).
+  - The timer sentence: D2 and D3 differed on whether `ovl-52` needs the 1 s restart. D1 ruled the sentence states only what is built, with both readings as `inference`. D3 then withdrew its reading, and D4 agreed with D2.
+  - Every reviewer accepts `06d20f48`: D3 7654771815, D2 7654768995, D4 7654871597 (labels), and the D6 instance on D4's commit 7654769768.
+  - The merge check passed: 20 `integration-long` legs, `replay`, and `a6-gt-pcap` with `hr24` and the four `hr24-ownrun` shards.
+- **7. Briefs issued in D1's records PR for this entry:** P4-D7-C1305, P4-STORE-NILRECV (widened on #905), P4-4-HR24-S2 part 5b, P4-4-C13-06-DRAFT (widened on #907), P4-4-C13-06-CODE, and P4-4-SB-S4 parts 1 and 2.
+- **8. Open items.**
+  1. **Owner D4: the `replay` job's margin.** `d4-sensor-holder-replay`'s `replay` runs about 25.7 minutes against a 30-minute limit. On #908 the `frames-outlives` control stalled for 300 s (its test timeout) against 12 s elsewhere, and cancelled attempt 1. The cause is not established, and it was not a flake. S4 part 1's brief makes any PR that adds time raise the limit or split the job.
+  2. **Owner D6, before item 4's gate:** the GT-PCAP HSR case's run 1 through the engine (C13 0.6 §3.3a).
+  3. **Owner D3, with S4's records:** HR-23's row (functions by sender, services by content, and their limits), the placement line, and SL-3, SL-T25 (b) and AP-30's text. **Owners D3 and D4:** HR-24's row and the design's §5 item 2 on the Telnet credit's scale (D3's B1 on #908), once `ovl-51` measures it.
+  4. **Owner D7, after 0.6's code merges:** §1.4's row and the §7.2 entries.
+  5. **The node-detector brief after S4 (D4 and D5):**
+     - the rule's detector logic;
+     - the three alarms (overflow, `not-covered` and HSR);
+     - the proposal to align `engine_lines_refused`'s alarm rate with the new rule (D6's point on #903).
+  6. **Owner D5, with D3:** D4-147 item 4.8's wider audit of production `recover`s. No test under `contracts/`, `platform/`, `modules/` or `cmd/` still recovers a hardware fault (#905's grep). `fairlock_test.go`'s nil-map write is a software panic.
+  7. **D1's slips:**
+     - the D4 fix round on #907 was sent a moment before the label-reviewing D4's completion notice arrived, though it had handed back;
+     - **D1 resumed D4's label reviewer on #908 while another D4 instance answered #910, against the one-instance rule.** D1 stopped it at once, and it had posted nothing. It confirmed after the other instance finished;
+     - a fresh D5 was started for #909 a moment before the #910 D5's completion notice arrived, though it had handed back;
+     - **P4-4-C13-06-CODE's brief told the reviewing D6 to read D6's own moved tests, against D4-91.** The reviewing instance declined, rightly. D4's review (7655602573) covers those tests;
+     - D2 ran one `python -I` one-liner outside a named test on #908, to read a committed template's lengths. It is recorded and harmless.
+  8. Still open: D4-148 items 3.1 to 3.3 and 3.6 (now item 4 here), and D4-147 item 4's remainder.
+- **9. Next, in order:**
+  1. #908's fix round, its reviews and the merge.
+  2. P4-4-C13-06-CODE (D4 and D5, in progress).
+  3. S4 part 1, then part 2.
+  4. S3b part (2) with D4-147 item 4.3.
+  5. The node-detector brief after S4.
+  6. PR 7 and PR 8 after S5.
+  7. HR25-B3: the owner's choice (owner item 27).
+  8. D7's check of the pins, due on 2026-12-22.
+- **Next decision number:** D4-150.
+
+## D4-150: the self-funded substitution's fix settled (issue #910): M7′ with C13 0.7 and C2 0.11 (D1, 2026-12-12)
+
+Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's head are `simulated`. The merges and the measurements on #917 are `CI-Linux` and `CI-Windows`, on D1's merge check where a merge is named. It follows D4-149.
+
+- **1. The miss.** `ovl-51` and `ovl-52` (#908) measure a flaw in M6b's design: M6b compares flow totals, so resends the sensor never saw pay for a line's substitution. D3's drop-and-replace and D4's inline rewrite inside the collector's own segment (`inference`) defeat every count and timing rule. HR-24 does not close on M6b and M3 alone.
+- **2. The positions:** D3's 7654600595 (M7) and 7654949468, D4's 7654847769 (M7′), D2's 7655003950, D6's 7655527322 and D5's 7655618864. **D1's ruling is 7655633553,** and the issue is closed.
+  1. **M7′ is adopted, judged beside M6b and M3.** It is one `sent_digest` per Telnet session in the C2 result, and the stream digest on each TCP `end`.
+     - In D6's model it alerts on `ovl-51` and `ovl-52` and on both new miss forms.
+     - On 444,000 own runs with the collector's keep-alive off, it raises an alert only on the 84,000 runs labelled to alert, and on none of the others. With the exemption removed and the keep-alive on, 8,070 of `tel-15`'s 12,000 runs alert.
+  2. **The comparison runs on the node, and only the verdict `node.sent_match` is stored.** The digest is removed before the store write.
+     - D3's sensor-side option is refused: it needs a third node-to-sensor message (SL-19, SL-T12), and it gives a compromised node an online guessing channel.
+     - D5 checks before any code that no spill path writes a held body to disk.
+  3. **D4-95's terms.** The digest crossing the link is a contract change that came back to D1 first, as D4-95 requires. HR-24 still closes only on the counted run, with its control.
+  4. **The conditions** are D3's, D6's, D2's and D4's, listed in the ruling's item 4. Among them: no keep-alive exemption, and the collector's TCP keep-alive off for Telnet.
+  5. **The contracts:** C13 0.7 (D4) and C2 0.11 (D2) were drafted together as proposals under brief P4-4-C13-07-DRAFT. Collectors are upgraded first.
+     - **#911 merged as `70783fb6` at `b9f5f584`. C13 0.7 and C2 0.11 are approved here,** in D1's 7656343030.
+     - records-auditor read `939da43b`.
+     - Acceptances at `b9f5f584`: D3 7656338540, D5 7656338831, D6 7656340124 and D7 7656339115.
+     - The rounds: D7's B1 (the release rule), D3's and D5's B1 (the spill path failed for the first text: `hold.save` writes the held body to the configuration database, so the digest is stripped in `observe` and held in memory only), and D5's B2 (the stored check on the final body, which makes the `self` 0.7 merge the reader node).
+     - **The release rule:** no release carries the node-detector merge without the C2 0.11 collector merge, or the release check names both merges (C13 0.7 §1.4; C2 0.11 §7).
+     - D7's note on X-21's parenthetical is dropped.
+  6. **Where it is built:** S4 parts 1 and 2 if 0.7 is approved before each part's build starts, otherwise an S4 part 3. The collector's half goes into a D2 brief, and the node's into the node-detector brief.
+  7. **The cases:** `ovl-53` (drop-and-replace) and `ovl-54` (inline rewrite), D6's, as known misses before the fix.
+- **3. Open items.**
+  1. **Owner D3, with S4's records:** HR-24's row names M7′'s residuals, as the ruling's item 8 lists them.
+  2. **The SNMPv3 form of the check** is its own later thread. HR-24 does not close for SNMPv3 sessions until it is settled or ruled not needed.
+  3. **Owner D4, with the next C13 minor:** bound the interface token at 15 octets in the contract, or raise `MaxCoverageBytes`. This is D1's Z-5 ruling on #909: Z-5 asserts at Linux's 15-octet interface-name bound, and C13 0.6 §8's "longest tokens" means that bound (corrected, D4-150).
+  4. **Owner D6, with D7, under a later brief:** C2 0.11 §9 test 10's Windows leg. It needs a workflow outside D6's two and a WinDivert row in D7's §4.1, and C2 0.10 test 8's Windows leg is still owed too. It does not block #912 (P4-IED-C211). D6's Linux leg lands on #912.
+  5. **C2 0.11 §9 test 11 moves to C13 0.7's X-24** (D6, against S4's frame stage). No sensor digest or M7 exists in code yet, so on #912 the test could only be a model checking itself.
+  6. **D2 ran the owner's local `gofmt.exe`** on its changed files for #912. It downloads nothing, but it breaks owner item 28's rule, as D4-148 item 3.4 recorded before.
+  7. **D1's readings of C13 0.7 for #913 (P4-4-C13-07-CODE), both as D4 built them:**
+     - CH-72 §2.2's placement rules bind the channel record. The stored form drops `to_device_digest` (§0, row 1), so it cannot carry the digest-and-content tie. A stored record is written only from a channel record the node has checked.
+     - CH-77's 15-octet bound applies to a record or heartbeat stamped 0.7 or later, as its rule says. Coverage that an alert or checkpoint copies from an older record keeps that record's form.
+     - The reviewers judge both.
+  8. **#909 merged as `9abf1e93` at `8ce96737`** (P4-4-C13-06-CODE): C13 0.6 and C4 0.8 in code.
+     - Acceptances at `8ce96737`: D6 7656131497, D3 7656126822, D2 7656123846, D7 7656127081, D4 7656127433 (D5's and D6's legs) and D5 7656126541 (D4's part).
+     - D1's merge check passed, `a6-gt-pcap` run 49001432158 included.
+     - D4-149 item 9's next steps are superseded by D4-150 item 4.
+  8a. **#914 merged as `77330f96` at `f309ec2c`** (P4-D7-C1306): the release record's C13 0.6 and C4 0.8 rows.
+     - records-auditor read `0b548375`.
+     - Acceptances: D3 7657154143 and D6 7657228156 at `56bbb3cf`; confirms at `f309ec2c`, D3 7657247381 and D6 7657247628.
+  9. **#912 merged as `9f36bbf7` at `55125b36`** (P4-IED-C211): C2 0.11 in the collector, by D2, with D3's dialer and test 9's runner leg and D6's moved tests and test 10's Linux leg.
+     - Acceptances at `ac40ba43`: D3 7658030969, D2 7657971717 and D6 7658111499.
+     - Confirms at `55125b36`, after D6's two own-minor cases for D3's N1: D3 7658508252, D2 7658503935 and D6 7658505549.
+     - Each control failed in CI for its stated reason, read by D1 from runs 49014957012 and 49015016976.
+     - D3's `dd9c106e` is titled "Revert" but carries the control; `6351ed9e` is the real revert.
+  10. **#913's reviewers accept at `54b33475`** (P4-4-C13-07-CODE): D2 7658637803, D5 7658656918, D4 7658657231, D7 7658661617, D3 7658685191 and D6 7658813772.
+      - D4's `9e0d05db` is a merge titled as batch 1's revert; `8b645c25` restored the files.
+      - D7's list of branch commits no release may be built from goes into its owed §7 rows for 0.7.
+  11. **#913 merged as `227c5c1f` at `54b33475`.** `main`'s push CI on it was all green (41 runs).
+  12. **#916 merged as `f6daeda1` at `e7112f1d`** (P4-D7-C1307): the release record's C13 0.7 and C2 0.11 rows.
+      - records-auditor read `64511a25`.
+      - Acceptances at `25313a12`: D3 7659552229 and D6 7659653356.
+      - Confirms at `e7112f1d`: D3 7659666496 and D6 7659666667.
+  13. **D1's rulings on #917's four readings** (P4-4-SB-S4 part 1, draft; D4's first cut at `e71fbcbb`):
+      1. **The first-sight table holds 4,096 entries** (C13 0.6 §3.5 left the size to S4's brief). It is a fixed bound, not a setting, and equals `MaxOverlapFlows`. Z-19 runs at 4,096 + 1.
+      2. **A first sight's frame number** is the stage's own frame number, the one every other pipe 3 kind cites, so that the agent's join and the later ring agree. **Its hash** stands in until the redactor exists: every octet after the last parsed header reads as `0x2A`. The stand-in fails closed: a hash that does not match the ring's bytes reads as missing, and the first sight is written with `first_sight: false` and its citation (C13 0.6 §3.4). Owed: once the redactor's shared function is on `main`, the hash is taken through it, in S3b part (2) or in S4 part 1, whichever merges second.
+      3. **The hold bound stays positional at 2,048 octets** (`ContentHoldBytes`), and the window stays at 2,048. The presence maps are bookkeeping outside those octet bounds. X-14 asserts two figures: the octets at most 16 MiB at 4,096 entries, and all the content path's memory (octets, maps and hash states) measured and stated in the PR. D1 corrects C13 0.7 §3.3's and §8's memory sentence to the measured total in its records PR, and #917's reviewers judge the figure.
+      4. **A gap in the from-device stream makes the entry's content `incomplete`** (0.1 §3.2), because the slot placement reads that stream (CH-74) and a missed prompt could misplace the slot. An `incomplete` reads `unjudged M7:incomplete` and is counted, and M3 and M6b still run. D3 judges in review whether induced loss on that stream gives an evasion worth a further alarm.
+  14. **#917 (S4 part 1) at `b37f7ba0`.**
+      1. **D7 accepts the workflow change** (7661641430): the `replay` limit goes from 30 to 45 minutes, and the job ran 34.6 at the head. The Z-22 mutant step on `internal/pipe3/pipe3.go` is inside the brief, because pipe 3 is a brief path. The brief that adds more than about three further fuzz campaigns splits the job.
+      2. **D3 does not accept** (7661779987):
+         - **B1:** the password slot is placed on a view the stage knows is incomplete, so the secret reaches the hash. Three cases: (a) an attacker's octet held above a gap moves the slot's arming; (b) two capture interfaces read out of order; (c) ruling 4's device-gap rule has no test or control. The fix uses CH-73 §3.4 item 8 causes, with no contract change.
+         - **B2:** the window's lower bound has no boundary test.
+         - **N1:** `release` leaves `c.tail` uncleared, to be fixed in this PR.
+         - **D3 on ruling 4:** no further alarm is needed, and the cause joins HR-24's residual 5.
+      3. **D1's rulings:**
+         - **Z-21's engine leg runs in #917 before it merges** (three and four tags, and OSPF). C13 0.6 §3.2 says S4 "stops and brings it to D1 before merging" if IP behind those tags is silent.
+         - **D3's text for S4 merges before #917.** That is SL-3's "What crosses it" and its stall paragraph, SL-T25 (b) and AP-30. C13 0.6 §3.6 places it "before S4's pipe code merges", and the approved text wins over the brief, which put it with part 2's records. That was D1's error.
+         - **Review order:** D4 fixes B1, B2 and N1. D3 re-reviews that diff, then D6 and D2 review the head together.
+  15. **#917 (S4 part 1) at `358f9464`:** D4 fixed D3's B1 (a) to (c), B2 and N1 in `content.go` and its tests, with no contract change.
+      - Controls: `99fedf34` (job 150846731491) and `2c06435a` (job 150850280589). Each revert's tree equals `6c7527f0`.
+      - D3 accepts (7662915050).
+      - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line at the engine, which corrects C13 0.6 §3.2's inference about the engine. No record reaches the node from it, so the paragraph's decision stays open (item 3.17). D1 notes the correction in the 0.6 text.
+      - **The content path's memory** was first measured at `358f9464`, at 4,096 entries: 20,320,544 octets (`CI-Linux`, job 150853838978) and 20,325,512 (`CI-Windows`, job 150853838859). It varies by about 5 KB between runs: 20,325,864 is X-14's own line in #917's control jobs and in `replay`. That figure leaves out the 64-octet device tail per entry, 262,144 octets in all (D6's B1 on #917, 7663122181). The figure D1 corrects C13 0.7 CH-73 §3.3 and §8 to is X-14's at #917's merge head, every allocation counted. The octet bounds are unchanged.
+      - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
+  16. **D2 accepts #917 at `358f9464`** (7662995460). Its notes:
+      - **N1, to be fixed in #917:** the stage's device-side decoder stays in a subnegotiation after IAC followed by any octet other than SE, where C2's `stSBIAC` ends it.
+      - **N3, to be fixed in #917:** "OSPF is not silent" says "at the engine".
+      - **N2, recorded as an open item, owner D4, for the next C13 minor:** urgent data from the device. The collector's socket drops the urgent octet and the stage keeps it, so an honest run with urgent data reads `comparison M7`. The fix is a new CH-73 §3.4 cause, which is contract text. Until then the outcome is a false alert, not a missed one.
+  17. **D6 does not accept #917 at `358f9464`** (7663122181). Every run is green, every control fails for its stated reason, and every revert restores its pre-control tree. Its findings:
+      - **B1:** X-14 leaves out the 64-octet device tail per entry, so the figure is stale.
+      - **B2:** B′'s flag has no control, so a flag on every record passes.
+      - **N1:** X-16 lacks its full-PRP-table and PRP-duplicates legs.
+      - **N2:** the prompt rule's comment misstates "first".
+      - **N3:** Z-21's four discarded-IP forms.
+
+      A fresh D4 fixes these with D2's N1 and N3 in #917. D1's rulings:
+      - **Z-30 lands with S4 part 2, on D6's rig.** Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3, so it needs the agent. N = 64 may change on its result, through D1 (C13 0.6 §4).
+      - **The OSPF line** (D6's B1 on #915): whether an engine line for an IP protocol C13 has no `flow` for becomes a `basis: none` record is open. Owner D1 with D4, decided before S4 part 2 merges.
+- **4. Next, in order:**
+  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
+  2. S4 part 2, the agent, with X-22 and Z-20 (D4).
+  3. The node-detector brief: the M7 comparison, the verdict, the stored check on the final body, X-5 to X-8 and X-27 (D4 with D5).
+  4. S3b part (2), the redactor, carrying the shared slot function and the first sight's hash (D4-150 item 3.13.2).
+  5. The open items of D4-150 item 3 and D4-149 item 8:
+     - C2 0.11 test 10's Windows leg;
+     - X-24's out-of-order rate;
+     - D3's HR-23 and HR-24 rows;
+     - D6's `ovl-53` and `ovl-54` and the HSR run.
+  6. HR25-B3 (#823), after owner item 27.
+  7. D7's check of the pins, due 2026-12-22.
+- **Next decision number:** D4-151.

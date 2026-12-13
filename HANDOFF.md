@@ -26,7 +26,21 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-12-12 (D4-148), PAUSED at the owner's word.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." No agent is running.
+**CHECKPOINT (D1), 2026-12-13 (D4-149, D4-150), work continuing.** The owner said "continue work".
+- **Merged:**
+  - #905 to #908 (D4-149), and #909 (D4-150 item 3.8);
+  - #911, the C13 0.7 and C2 0.11 contracts (D4-150);
+  - #912, C2 0.11 in the collector;
+  - #913, C13 0.7's contract half;
+  - #914 and #916, the release record.
+- **Open PRs:**
+  - this records PR (#915), which merges before #918;
+  - #918, D3's text for S4, which merges before #917;
+  - #917, S4 part 1, in review, with D6's and D2's findings being fixed (D4-150 items 3.13 to 3.17);
+  - #823, which waits on owner item 27.
+- **Next, in order:** D4-150 item 4. Open items: D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+
+**Earlier checkpoint (D1), 2026-12-12 (D4-148), PAUSED at the owner's word, superseded by the checkpoint above.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." No agent is running.
 - **Merged:** #902 (the join's rule as text), #900 (C13 0.5 and C4 0.7 in code) and D1's records PR for D4-148 (D4-148 items 1 and 2).
 - **Open PRs:** #823 only, which waits on owner item 27. Issue #903 holds S4's threads, with D4's proposal and no other answer yet (D4-148 item 3.7).
 - **Resume with D4-148 item 4, in order.** Open items: D4-148 item 3, with D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand. For the owner: whether to delete the branch `agent/d1-records-d4-147` (D4-148 item 3.8).
