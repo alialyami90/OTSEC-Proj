@@ -4487,7 +4487,7 @@ Evidence class: `desk` for the rulings and records. D6's model runs on #903 and 
 
 ## D4-150: the self-funded substitution's fix settled (issue #910): M7′ with C13 0.7 and C2 0.11 (D1, 2026-12-12)
 
-Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It follows D4-149.
+Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's head are `simulated`. The merges and the measurements on #917 are `CI-Linux` and `CI-Windows`, on D1's merge check where a merge is named. It follows D4-149.
 
 - **1. The miss.** `ovl-51` and `ovl-52` (#908) measure a flaw in M6b's design: M6b compares flow totals, so resends the sensor never saw pay for a line's substitution. D3's drop-and-replace and D4's inline rewrite inside the collector's own segment (`inference`) defeat every count and timing rule. HR-24 does not close on M6b and M3 alone.
 - **2. The positions:** D3's 7654600595 (M7) and 7654949468, D4's 7654847769 (M7′), D2's 7655003950, D6's 7655527322 and D5's 7655618864. **D1's ruling is 7655633553,** and the issue is closed.
