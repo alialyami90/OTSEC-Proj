@@ -149,6 +149,42 @@ type Agent struct {
 	// leaves out nil only, never 0.
 	OverlapJoinRefused *uint64 `json:"overlap_join_refused,omitempty"`
 	OverlapUnjoined    *uint64 `json:"overlap_unjoined,omitempty"`
+
+	// New in 0.4 and required in a 0.4 heartbeat, status only and never in
+	// Counters (C13 0.4 §8): the resync rows HR-25's script held back
+	// (CH-62 §6.2). Absent below 0.4, so omitempty. An overlong engine line
+	// (CH-58) is counted once, in counters.engine_lines_refused (CH-34;
+	// D1's ruling in D4-144).
+	DNP3ResyncOverflow *uint64 `json:"dnp3_resync_overflow,omitempty"`
+
+	// New in 0.6, required in a 0.6 heartbeat and refused below it by its
+	// presence, status only and never in Counters (CH-70): the frame
+	// stage's layer-2 first-sight table's evictions. They set no degraded
+	// value and are never folded into counters.table_evictions. A run
+	// total, never decreasing.
+	FirstSightEvictions *uint64 `json:"first_sight_evictions,omitempty"`
+}
+
+// counts06 lists the agent's count new in 0.6 by its field name (CH-70).
+func (a *Agent) counts06() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"first_sight_evictions", a.FirstSightEvictions}}
+}
+
+// counts04 lists the agent's counts new in 0.4 by their field names.
+func (a *Agent) counts04() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"dnp3_resync_overflow", a.DNP3ResyncOverflow}}
 }
 
 // counts03 lists the agent's counts new in 0.3 by their field names.
@@ -226,6 +262,17 @@ type Counters struct {
 	PRPTagDiffers      *uint64 `json:"prp_tag_differs,omitempty"`
 	PRPWrongLAN        *uint64 `json:"prp_wrong_lan,omitempty"`
 	EngineLinesRefused *uint64 `json:"engine_lines_refused,omitempty"`
+
+	// New in 0.5, required in a 0.5 heartbeat and refused below it by its
+	// presence: frames with a valid RCT that the PRP discard passed
+	// without judging them (CH-63). A run total, never decreasing.
+	PRPUnchecked *uint64 `json:"prp_unchecked,omitempty"`
+
+	// New in 0.6, required in a 0.6 heartbeat and refused below it by its
+	// presence: the layer-2 first sights the frame stage did not write
+	// because its budget for the interval was spent (CH-71). A run total,
+	// never decreasing; its degraded form is first-sights-deferred.
+	FirstSightsDeferred *uint64 `json:"first_sights_deferred,omitempty"`
 }
 
 // counters01 names the 0.1 counts a heartbeat always carries: every 0.1
@@ -250,6 +297,28 @@ func (k *Counters) counts02() []struct {
 	}
 }
 
+// counts05 lists the counter new in 0.5 by name (CH-63).
+func (k *Counters) counts05() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"prp_unchecked", k.PRPUnchecked}}
+}
+
+// counts06 lists the counter new in 0.6 by name (CH-71).
+func (k *Counters) counts06() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{{"first_sights_deferred", k.FirstSightsDeferred}}
+}
+
 // Carrier values of a heartbeat's interfaces (CH-31). Closed.
 var carriers = []string{"up", "down", "unknown"}
 
@@ -272,6 +341,7 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 	c.seq("seq", h.Seq)
 	c.utc("at_utc", h.AtUTC)
 	h.Coverage.check(c, "coverage")
+	h.Coverage.checkInterfaceNames(c, "coverage")
 	if h.RingOldestUTC != "" {
 		c.utc("ring_oldest_utc", h.RingOldestUTC)
 	}
@@ -296,6 +366,16 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 			c.fail(CodeForm, "counters."+x.name, "null is not a count")
 		}
 	}
+	for _, x := range h.Counters.counts05() {
+		if c.new05("counters."+x.name, x.v != nil) {
+			c.null("counters."+x.name, x.v == nil)
+		}
+	}
+	for _, x := range h.Counters.counts06() {
+		if c.new06("counters."+x.name, x.v != nil) {
+			c.null("counters."+x.name, x.v == nil)
+		}
+	}
 	// egress_check is optional at 0.2 (CH-27), so it is only refused at 0.1.
 	if h.EgressCheck != "" || c.keys["egress_check"] {
 		if c.new02("egress_check", true) && h.EgressCheck != "ok" && h.EgressCheck != "absent" {
@@ -316,6 +396,16 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 		}
 		for _, x := range h.Agent.counts03() {
 			if c.new03("agent."+x.name, x.v != nil) {
+				c.null("agent."+x.name, x.v == nil)
+			}
+		}
+		for _, x := range h.Agent.counts04() {
+			if c.new04("agent."+x.name, x.v != nil) {
+				c.null("agent."+x.name, x.v == nil)
+			}
+		}
+		for _, x := range h.Agent.counts06() {
+			if c.new06("agent."+x.name, x.v != nil) {
 				c.null("agent."+x.name, x.v == nil)
 			}
 		}
@@ -415,6 +505,15 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 	for i := range pc {
 		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
 	}
+	// The count new in 0.5 (CH-63), and the one new in 0.6 (CH-71).
+	pc, nc = a.counts05(), b.counts05()
+	for i := range pc {
+		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
+	}
+	pc, nc = a.counts06(), b.counts06()
+	for i := range pc {
+		fall("counters."+pc[i].name, pc[i].v, nc[i].v)
+	}
 	for _, p := range prev.Interfaces {
 		for _, n := range h.Interfaces {
 			if n.Name == p.Name {
@@ -428,6 +527,14 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}
 		pa, na = prev.Agent.counts03(), h.Agent.counts03()
+		for i := range pa {
+			fall("agent."+pa[i].name, pa[i].v, na[i].v)
+		}
+		pa, na = prev.Agent.counts04(), h.Agent.counts04()
+		for i := range pa {
+			fall("agent."+pa[i].name, pa[i].v, na[i].v)
+		}
+		pa, na = prev.Agent.counts06(), h.Agent.counts06()
 		for i := range pa {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}

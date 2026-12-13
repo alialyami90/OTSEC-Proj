@@ -11,10 +11,10 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 | 0 to 3 | Accepted by the owner |
 | 4, items 1 and 2: configuration baselines, the event-behaviour baseline | Accepted (D4-48) |
 | 4, item 3: vulnerability applicability with the asset module | Accepted (D4-62); report in `docs/phase-4-item3-exit.md` |
-| 4, item 4: network IDS | **In progress.** Contracts approved (D4-68). The node side is merged (D4-70 to D4-76). The sensor is not briefed |
+| 4, item 4: network IDS | **In progress.** Contracts approved (D4-68). The node side is merged (D4-70 to D4-76). The sensor's first briefs are issued (D4-140) |
 | 4, items 5 and 6: secure engineering access, the central role | Not briefed |
 
-**What is on `main`.** Two Go binaries: `cmd/otsec` (the site node) and `cmd/otsec-collector` (the privileged collector). For item 4 the node has the sensor intake with its hold for the node's own sessions, the two network store classes, the detector consumer and its checkpoints, alert retention, alert drop counts by rule and asset, `sensor-unreachable`, the network baseline acknowledgement (C7 0.10, C8 0.12), and one full alarm per fill. C13 `otsec.netobs/0.1`, C4 0.3, C5 0.9 and C2 0.9 are coded. No sensor process exists yet, and nothing captures traffic.
+**What is on `main`.** Two Go binaries: `cmd/otsec` (the site node) and `cmd/otsec-collector` (the privileged collector). For item 4 the node has the sensor intake with its hold for the node's own sessions, the two network store classes, the detector consumer and its checkpoints, alert retention, alert drop counts by rule and asset, `sensor-unreachable`, the network baseline acknowledgement (C7 0.10, C8 0.12), and one full alarm per fill. C13 0.2 and 0.3, C4 0.6 and C2 0.10 are coded, as CLAUDE.md's current state gives them. No sensor process exists yet, and nothing captures traffic.
 
 **Evidence ceiling.** Every result is `desk`, `simulated`, `CI-Linux` or `CI-Windows`. No device has been contacted, nothing is `hardware-verified`, and no SEL family may be called supported.
 
@@ -26,7 +26,64 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-11-29, later (D4-134).** S5 concludes with no bound; HR25-B3 is briefed (D4-134 items 2 and 5). Open PRs: #820, #821 and the records PR that carries this checkpoint; #819 merged as `6a2a5fa5`. **Next, in order: D4-134 item 6.** Open items: D4-133 item 8 and D4-134 item 4. Owner items 1, 18, 20 and 21 stand.
+**CHECKPOINT (D1), 2026-12-13, later (D4-151), work continuing.**
+- **Merged since the checkpoint below:** #919 (D1's records) and #920 (S4 part 2's first PR) (D4-151 items 1 and 2).
+- **Ruled:** #921, how an engine line names its ring frames: a ring index, with C13 0.8 to come (D4-151 item 4). Briefs P4-4-C13-08, P4-4-SL3-IDX and P4-4-RIG-IDX are issued.
+- **Open PRs:** the records PR that carries this checkpoint; #922 (S4 part 2's PR 2, in progress); #823, which waits on owner item 27.
+- **Next, in order:** D4-151 item 6. Open items: D4-151 item 5, D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+
+**Earlier checkpoint (D1), 2026-12-13 (D4-149, D4-150), superseded by the checkpoint above.** The owner said "continue work".
+- **Merged:**
+  - #905 to #908 (D4-149), and #909 (D4-150 item 3.8);
+  - #911, the C13 0.7 and C2 0.11 contracts (D4-150);
+  - #912, C2 0.11 in the collector;
+  - #913, C13 0.7's contract half;
+  - #914 and #916, the release record;
+  - #915 (D1's records), #918 (D3's text for S4) and #917 (S4 part 1) (D4-150 items 3.18 and 3.19).
+- **Open PRs:** the records PR that carries this checkpoint, and #823, which waits on owner item 27.
+- **Next, in order:** D4-150 item 4, from item 4.2 (S4 part 2). Open items: D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+
+**Earlier checkpoint (D1), 2026-12-12 (D4-148), PAUSED at the owner's word, superseded by the checkpoint above.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." No agent is running.
+- **Merged:** #902 (the join's rule as text), #900 (C13 0.5 and C4 0.7 in code) and D1's records PR for D4-148 (D4-148 items 1 and 2).
+- **Open PRs:** #823 only, which waits on owner item 27. Issue #903 holds S4's threads, with D4's proposal and no other answer yet (D4-148 item 3.7).
+- **Resume with D4-148 item 4, in order.** Open items: D4-148 item 3, with D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand. For the owner: whether to delete the branch `agent/d1-records-d4-147` (D4-148 item 3.8).
+
+**Earlier checkpoint (D1), 2026-12-12 (D4-147), superseded by the checkpoint above.** The work resumed at the owner's word, with D4-146 item 5.2.
+- **Merged:** #894, #898, #896, #897, #895 and #891 (D4-147 item 2).
+- **Open PRs:** #899 (this records PR), #900 (C13 0.5's code, a draft) and #823 (owner item 27). Issue #901 is the join's thread (D4-147 item 4.1).
+- **Next, in order:** D4-147 item 5. Open items: D4-147 item 4. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+
+**Earlier checkpoint (D1), 2026-12-01, PAUSED at the owner's word (D4-146), superseded by the checkpoint above.** The owner said: "Merge prs after review then pause and update handoff.md". No agent is running.
+- **Merged since D4-145:** #889 (D4-145), #890 (C13 0.5 and C4 0.7, approved), #887 (INT-D5b) and #892 (R2a's flood-race fix; D4-146 item 2).
+- **Open PRs** (the order to resume is D4-146 item 5, where HR25-B3 comes first):
+  1. **#891 (S3b part 1, the overlap records, D4) at `22566c2d`.** B2, B3 and N1 are fixed. D3's B1, the handshake payload, is ruled (D4-146 item 3.3) and not built. On resume: CH-53's correction is approved first; then D4 builds B1 and its tests, including `FuzzOverlap`'s five additions, and D6 adds `ovl-40` to `ovl-42` (D4-146 items 3.3 and 5); then D3, D6 and D2 re-review.
+  2. **#823 (HR25-B3)** waits on the owner (owner item 27).
+- **Not started:** S3b part (2), redaction, under D4-146 item 3.2; CH-53's correction and C13 0.5's code brief (D4-146 item 4.3).
+- **Resume with D4-146 item 5, in order.** Open items: D4-146 item 4, with the earlier items it lists. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-145), superseded by the checkpoint above.** Merged since D4-144: #885 (the Windows shard rebalance), #879 (R2a), #882 (C13 0.4 and C6 0.4 in code), #886 (their release record) and #884 (S3a, the frame stage; D4-145 item 1). The PRP discard and the overlap join are ruled (items 2.1 and 2.2). INT-D5b (#887) and C13 0.5's proposal (#890) are in review, and S3b (#891) is in progress (item 3). #823 waits on the owner (owner item 27). **Next, in order: D4-145 item 5.** Open items: D4-145 item 4, with the earlier items it lists in item 4.14. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-144), superseded by the checkpoint above.** Merged since D4-143: #875 and #880 (HR-24's row and design edits), #876 (the Windows 2 s bound), #881 (HR-24 stage 2 part 3) and #878 (INT-D4b; D4-144 item 1). C13 0.4's `engine_lines_refused` is corrected (item 2.1). C13 0.4's code (#882), R2a (#879) and S3a (#884) are in progress. #823 waits on the owner (owner item 27). **Next, in order: D4-144 item 5.** Open items: D4-144 item 4, D4-143 item 5 as D4-144 item 4.10 lists it, D4-142 items 4.4 to 4.7 and 4.9's D5 and D6 texts, D4-141 item 5 (less items 5.1 and 5.3) and D4-139 item 4 (less item 4.1). Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-143), superseded by the checkpoint above.** Merged since D4-142: #866 (the O-6 text), #860 to #862 (G1's later sets), #868 (C13 0.4's proposal), #865 (S2, the socket holder), #872, #869 (W0) and #870 (S2's rig legs; D4-143 item 1). G4, C13 0.4 and C6 0.4 are approved (item 2). INT-D4b, P4-NODE-WIN2S, HR-24 stage 2 part 3, R2a and the HR-24 row (#875) are issued (item 4). #823 waits on the owner (owner item 27). **Next, in order: D4-143 item 6.** Open items: D4-143 item 5, D4-142 item 4 as D4-143 item 5.8 lists it, D4-141 item 5 (less items 5.1 and 5.3) and D4-139 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-142), superseded by the checkpoint above.** Merged since D4-141: eleven PRs, among them 6d, S1, S2-D3, R1, G1 part 1 and HR-24 stage 2's parts 1, 2 and 4 (D4-142 item 1). P4-4-DE's PRs 1 to 5, 6a, 6b, 6c-1 to 6c-4 and 6d are on `main`, unwired. G4's open points are ruled (item 2). S2, W0 and the O-6 text are in progress (item 3). #823 waits on the owner (owner item 27). **Next, in order: D4-142 item 5.** Open items: D4-142 item 4, D4-141 item 5 (less items 5.1 and 5.3, closed by #859) and D4-139 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-141), superseded by the checkpoint above.** Merged since D4-140: #843 (P4-4-DE PR 6c-4) and #847 (F-027's record; D4-141 item 1). P4-4-DE's PRs 1 to 5, 6a, 6b and 6c-1 to 6c-4 are on `main`, unwired. F-027's unplaced tests are placed and 6d is issued (item 2); INT-D4b waits only on G4 (item 3); W0-1 and S6-1 are ruled and W0 is issued (items 4 and 7). The sensor's first cuts are in review (item 6). #823 waits on the owner (owner item 27). **Next, in order: D4-141 item 8.** Open items: D4-141 item 5 and D4-139 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-12-01 (D4-140), superseded by the checkpoint above.** The sensor's build plan is adopted (#841; D4-140 item 1), and its first briefs are issued (item 3). 6c-4 is in progress (D5). #823 waits on the owner (owner item 27). **Next, in order: D4-140 item 7.** Open items: D4-139 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-11-30 (D4-139), superseded by the checkpoint above.** Merged since D4-138: #839 (P4-4-DE PR 6c-3, the link key's records) and #840 (C8-5's start-hold exemption for `run_forked`, at C8 0.13; D4-139 items 1 and 2). P4-4-DE's PRs 1 to 5, 6a, 6b, 6c-1, 6c-2, 6c-2b and 6c-3 are on `main`, unwired; 6c-4 is in progress (D5). The sensor's build plan is opened as #841 (D4-139 item 3). #823 waits on the owner (owner item 27). **Next, in order: D4-139 item 5.** Open items: D4-139 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-11-30 (D4-138), superseded by the checkpoint above.** Merged since D4-137: #834 (Windows `platform/node` in two shards, each with the 720 s budget) and #837 (P4-4-DE PR 6c-2b, the node's fork hold; D4-138 item 1). P4-4-DE's PRs 1 to 5, 6a, 6b, 6c-1, 6c-2 and 6c-2b are on `main`, unwired. #823 waits on the owner (owner item 27). **Next, in order: D4-138 item 4.** Open items: D4-138 item 3. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-11-30 (D4-137), superseded by the checkpoint above.** Merged since D4-136: #833 (P4-4-DE PR 6c-2; D4-137 item 1). P4-4-DE's PRs 1 to 5, 6a, 6b, 6c-1 and 6c-2 are on `main`, unwired. Windows `platform/node` is being split into two shards, with its budget applied to each shard (D4-137 item 2.3; P4-NODE-SHARD, #834, in progress). #823 waits on the owner (owner item 27). **Next, in order: D4-137 item 5.** Open items: D4-137 item 4. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-11-30 (D4-136), superseded by the checkpoint above.** Work resumed at the owner's word. Merged since D4-135: #830 and #831 (D4-136 item 2); P4-4-DE's PRs 1 to 5, 6a, 6b and 6c-1 are on `main`, unwired, and 6c-2 is in progress (D4-136 item 3). #823 (HR25-B3) is reopened; D4's diagnosis of its smoke run waits for the owner to post it (D4-136 item 4). **Next, in order: D4-136 item 7.** Open items: D4-136 item 5. Owner items 1, 18, 20, 21 and 27 stand.
+
+**Earlier checkpoint (D1), 2026-11-29, end of day (D4-135), the pause, superseded by the checkpoint above.** Merged since D4-134: #820, #821, #824, #825, #827 and #828 (D4-135 item 2); P4-4-DE's PRs 1 to 5 and 6a are on `main`, unwired. #823 (HR25-B3) is closed unmerged with its branch kept, and its smoke run's result is in D4-135 item 5. **Resume with D4-135 item 8, in order.** Open items: D4-135 item 7. Owner items 1, 18, 20 and 21 stand.
+
+**Earlier checkpoint (D1), 2026-11-29, later (D4-134), superseded by the checkpoint above.** S5 concludes with no bound; HR25-B3 is briefed (D4-134 items 2 and 5). Open PRs: #820, #821 and the records PR that carries this checkpoint; #819 merged as `6a2a5fa5`. **Next, in order: D4-134 item 6.** Open items: D4-133 item 8 and D4-134 item 4. Owner items 1, 18, 20 and 21 stand.
 
 **Earlier checkpoint (D1), 2026-11-29 (D4-133), superseded by the checkpoint above.** Merged since D4-132: #808, #810 (P4-D6-S5ROWS), #811 and #813 (P4-4-DE PRs 1 and 2), #812 (HR25-S5) and #817 (S5's harness fix) (D4-133 item 2). S5's first dispatch ended in a harness fault, and the second is running (D4-133 item 6). **Next, in order: D4-133 item 11.** Open items: D4-133 item 8. Owner items 1, 18 and 21 stand.
 
@@ -237,6 +294,9 @@ What D4-98 leaves with the owner:
 24. **Nothing: you chose the first path for #793's merge.** #794 raised the diagnostic's limit and #793 is merged (D4-127 items 1, 2 and 4).
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
+27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
+28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.10). It is left there for you to remove or keep.
+29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2): D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
 
 ## Test policy
 
@@ -246,15 +306,18 @@ What D4-98 leaves with the owner:
 
 Limits on the PC:
 
+- **Run no Go command on the PC until owner item 28 is done** (D4-147 item 4.10). `main` needs Go 1.27.5 and `tools/go` is 1.27.3, and a local run fetched a toolchain outside the project folder.
+
 - **Run no package in full that holds a listener on an address other than loopback** (`tests/security`, `tests/integration/syslogreceive`). Each run raises a Windows Firewall prompt for the owner, and one test listens on the PC's own LAN address. Run tests by name with `-run`, and never with a pattern that matches `TestD210CollectorRefusesNonLoopback` (`tests/security/collector_lock_test.go`) or `TestDualStackKeysByIPv4` (`tests/integration/syslogreceive/receive_test.go`); GitHub Actions runs the full set (D4-84). D6 owes a change so that those tests bind off loopback only on CI, and fail there if skipped, before the next local run of either package.
 - A run that is not elevated skips 162 of `platform/node`'s tests. State the skip count with any result from the PC (D4-84).
 - Install nothing beyond what the owner approved: a portable Go inside the project folder, and a Python venv inside it with `pytest` and `asyncssh==2.24.1`. No installer, no admin rights requested, no system settings, no permanent PATH change, no pip install outside the venv.
 - A run that creates Windows services happens only in the owner's own elevated session, with the owner present, or on the GitHub-hosted runner.
 - Every endpoint is the simulator on loopback. No device, and no site network.
+- Download no third-party binary to the PC. A pin is read from the release's metadata or computed on a GitHub runner (D4-141 item 5.10).
 
 Other rules that hold: re-run a failing job at most once (one exception, for D1 alone: a job that failed in a set-up step before any project code ran, with its failing line quoted on the PR, may be re-run again once the same step has passed in another run in this repository, or 60 minutes after it last failed, at most three times by the clock for one head; each such re-run is recorded on the PR, D4-85; and a job in which project code ran counts as a set-up failure under that exception when all of these hold: a set-up step of that job failed, and its failing line is quoted on the PR; every test that failed in the job failed on its own required-and-missing check for what that step installs, and the message that names the missing thing is quoted on the PR; and nothing else in the job failed: no assertion, timeout, panic, build error or connection error. A test that fails in any other way is a first result and gets the ordinary single re-run, and D6 confirms the three points from the job's log when it reviews the green run (D6 on #629, D4-88)); never push an empty commit to retrigger CI; never call a timeout or a property failure a flake; a failure in code the PR doesn't touch is a finding to reproduce against `main`; before opening a code PR, check the latest scheduled run on `main`.
 
-The toolchain is Go 1.27.3 (`go.mod`), 64-bit. A 32-bit build is not a declared target (D4-72).
+The toolchain is Go 1.27.5 (`go.mod`, D4-147), 64-bit. A 32-bit build is not a declared target (D4-72).
 
 ## Working in the CLI
 
@@ -273,7 +336,7 @@ The toolchain is Go 1.27.3 (`go.mod`), 64-bit. A 32-bit build is not a declared 
 ```text
 OTSEC-Proj/          the only checkout of this repository; start `claude` here
 ├── reference/       files that records cite; ignored by Git, never committed
-└── tools/           portable Go 1.27.3 for 64-bit Windows in `tools/go`, the Go caches, and the Python venv; ignored by Git
+└── tools/           portable Go for 64-bit Windows in `tools/go` (1.27.3 until owner item 28), the Go caches, and the Python venv; ignored by Git
 ```
 
 | In `reference/` | What it holds |
@@ -299,8 +362,8 @@ OTSEC-Proj/          the only checkout of this repository; start `claude` here
 ## First session in the CLI
 
 1. In `OTSEC-Proj`, run `git status` and `git log -1`, and compare with `origin/main`.
-2. Check the toolchain: `go version` must report 1.27.3 on `windows/amd64`. Use `$(go env GOROOT)/bin/gofmt`.
+2. Check the toolchain: `go version` must report 1.27.5 on `windows/amd64`. If it reports 1.27.3, owner item 28 is not done: run no Go command. Use `$(go env GOROOT)/bin/gofmt`.
 3. If `tools/venv` is missing, create it with `python -m venv tools/venv` and install `pytest` and `asyncssh==2.24.1` into it. Nothing else is installed.
-4. The owner lifted D4-12 on 2026-11-11 (D4-83). Make the `go list` check above, then run `go vet ./...` and `gofmt` in the forms given above for the PC. Run `go test` by package or by name, never `./...`: the limits above keep `tests/security` and `tests/integration/syslogreceive` from running in full here (D4-84). State the skip count with the result.
+4. After owner item 28 only (D4-147 item 4.10): the owner lifted D4-12 on 2026-11-11 (D4-83). Make the `go list` check above, then run `go vet ./...` and `gofmt` in the forms given above for the PC. Run `go test` by package or by name, never `./...`: the limits above keep `tests/security` and `tests/integration/syslogreceive` from running in full here (D4-84). State the skip count with the result.
 5. Check the latest `ci` and `govulncheck` runs on `main`.
 6. Follow the next action above. The owner answered the ADR-0009 question on 2026-11-10 (D4-78).

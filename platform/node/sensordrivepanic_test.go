@@ -43,7 +43,7 @@ func TestSensorPanicContained(t *testing.T) {
 	begun := m.begun
 	m.stepMu.Unlock()
 	// No Tick and no kick: the manager's drive ticker drives the detector.
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -67,10 +67,8 @@ func TestSensorPanicContained(t *testing.T) {
 	}
 	ticked := make(chan struct{})
 	go func() { r.Tick(bg); close(ticked) }()
-	select {
-	case <-ticked:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Tick did not return within 2 s after the drive's panic")
+	if _, err := awaitReturn(t.Logf, "Tick after the drive's panic", 2*time.Second, heldWindow, ticked); err != nil {
+		t.Fatal(err)
 	}
 	runSent(t, r)
 	appendWithin(t, HealthStream, func() (c5.Record, error) {
@@ -80,16 +78,21 @@ func TestSensorPanicContained(t *testing.T) {
 	if m := r.Mode(EvidenceDB); m != c5.ModeCollecting {
 		t.Fatalf("the evidence database: %s", m)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(3))); err == nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(3))); err == nil {
 		t.Fatal("the sensor was served after its work failed")
 	}
 	if n, a := calls.Load(), countAlarms(st, AlarmSensorFailed); n != 1 || a != 1 {
 		t.Fatalf("%d drives into the seam, %d sensor-failed alarms", n, a)
 	}
+	// The restart leg (P4-4-DE PR 6d; sensor6d_test.go).
+	t.Run("restart", func(t *testing.T) {
+		withControl(t, "poisonNotKept", &poisonNotKept, func() error { return panicRestartLeg(t) })
+	})
 }
 
 // appendWithin builds a record with rec and appends it to stream, which
-// must commit within 2 s.
+// must commit within 2 s, or within heldWindow more with its F-016 reading
+// logged (awaitReturn).
 func appendWithin(t *testing.T, stream c5.StreamID, rec func() (c5.Record, error), r *Runtime) {
 	t.Helper()
 	done := make(chan error, 1)
@@ -100,13 +103,12 @@ func appendWithin(t *testing.T, stream c5.StreamID, rec func() (c5.Record, error
 		}
 		done <- err
 	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("an append to %s: %v", stream, err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("an append to %s did not commit within 2 s", stream)
+	err, held := awaitReturn(t.Logf, "an append to "+string(stream), 2*time.Second, heldWindow, done)
+	if held != nil {
+		t.Fatal(held)
+	}
+	if err != nil {
+		t.Fatalf("an append to %s: %v", stream, err)
 	}
 }
 
@@ -167,7 +169,7 @@ func TestSensorPanicContainedFinalStep(t *testing.T) {
 	cancelled := make(chan struct{})
 	closed := make(chan error, 1)
 	m.run.Lock()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		m.run.Unlock()
 		t.Fatal(err)
 	}

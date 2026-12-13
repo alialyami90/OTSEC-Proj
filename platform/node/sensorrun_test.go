@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -57,7 +58,7 @@ func interruptRelease(t *testing.T, r *Runtime, seq int) {
 	if s.dispatchHold(bg, r.cfg.Schedule[0], s.newID()) == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(seq))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(seq))); err != nil {
 		t.Fatal(err)
 	}
 	_, docs := intakeDocs(t, r)
@@ -203,35 +204,37 @@ func heldResume() (SensorSeams, chan struct{}, func()) {
 // runSent runs one scheduled run through the test collector and checks
 // that it is sent within 2 s and stores its SER rows.
 //
-// A failure says which it was (D4-111 item 6.4): a run that returns within
-// 30 s more was slow, or held for less than 32 s; one that has not returned by then is held.
-// The 2 s is the test's wait for a run that nothing holds; RunOnce itself
-// has no deadline.
+// A run past 2 s that returns within heldWindow more passes and logs its
+// F-016 reading; one that has not returned by then fails as held
+// (P4-NODE-WIN2S; awaitReturn). The 2 s is the test's wait for a run that
+// nothing holds; RunOnce itself has no deadline.
 func runSent(t *testing.T, r *Runtime) {
+	t.Helper()
+	if err := runSentErr(t, r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runSentErr is runSent's check, returned as an error rather than failing
+// the test, for a leg whose control must fail on it (SL-T13 (d)).
+func runSentErr(t *testing.T, r *Runtime) error {
 	t.Helper()
 	var seq uint64
 	s := newScheduler(t, r, wireCollector(t, func(*authz.CollectorRequest) {}, &seq))
 	done := make(chan Report, 1)
-	from := time.Now()
 	go func() { done <- s.RunOnce(bg, 0) }()
-	var rep Report
-	select {
-	case rep = <-done:
-	case <-time.After(2 * time.Second):
-		select {
-		case <-done:
-			t.Fatalf("the run did not return within 2 s: it was slow, or held for less than 32 s; it took %s", time.Since(from))
-		case <-time.After(30 * time.Second):
-			t.Fatalf("the run did not return within 2 s: it was held; it had not returned %s after it began", time.Since(from))
-		}
+	rep, err := awaitReturn(t.Logf, "the scheduled run", 2*time.Second, heldWindow, done)
+	if err != nil {
+		return err
 	}
 	if !rep.Sent || rep.Outcome != "ok" || rep.Events == 0 {
-		t.Fatalf("run: %+v", rep)
+		return fmt.Errorf("the scheduled SER run was not sent: %+v", rep)
 	}
 	ser, err := r.Store(SERStream(relayID)).Read(bg, SERStream(relayID), 0, 1000)
 	if err != nil || len(ser) != rep.Events {
-		t.Fatalf("SER: %d, %v; the run says %d", len(ser), err, rep.Events)
+		return fmt.Errorf("SER: %d, %v; the run says %d", len(ser), err, rep.Events)
 	}
+	return nil
 }
 
 // F5's scheduled-run leg (D6 on #663): while the network database's Resume

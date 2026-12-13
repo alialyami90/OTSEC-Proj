@@ -366,9 +366,9 @@ func TestEgressDroppedAfterNodeRestart(t *testing.T) {
 	p.end()
 	r.loseDatabase()
 	r.restart()
-	h := hello02()
-	h.FirstSeq = "5" // the agent's oldest record held
-	p = r.accepted(h)
+	// The run file's copy names run 5 at seq 0 (H-9), so the agent resumes
+	// it from its oldest record held.
+	p = r.accepted(resume(5, 20))
 	r.beat(p, hb(5, noEgress))
 	if r.al.count(AlarmEgressAbsent) != 1 {
 		t.Fatalf("(e): raises %v", r.al.list)

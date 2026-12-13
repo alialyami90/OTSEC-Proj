@@ -1,0 +1,858 @@
+# D4 (P4-4-SB-S2): the socket holder's toolchain-bump guard, and its rig
+# legs that run with the holder alone. D4 (P4-4-SB-S3a): the frame stage's
+# rig legs, on two veth pairs with two holders, its mutants, and its two
+# fuzz targets with their coverage conditions (the last four steps of
+# `replay`); and job `q16`, Q-16 leg (i) over the engine. D4 (P4-4-SB-S3b):
+# the overlap records over GT-PCAP's HR-24 cases with leg F, their mutants
+# and leg F's control, and the overlap path's two fuzz targets: the header
+# reader, and the frame order with CH-53's model as its oracle (#891's B1).
+# D4 (P4-4-SB-S4 part 2): job `agent`, the link agent's mutants and its
+# pipe 3 and engine-line fuzz targets, each with its coverage condition.
+#
+# The holder is built as docs/release.md §1 builds a release
+# (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
+# under its call filter (modules/security/sensorconfine) over a full
+# GT-PCAP replay on a veth pair between two network namespaces. A Go
+# version that makes a call the filter refuses kills the holder, and the
+# job fails. The replay runs no garbage collection under the filter: each
+# leg ends inside the runtime's two-minute forced collection, so the calls
+# a collection makes on a Go bump are covered by sensorconfine's
+# TestRuntimeLivesUnderFilter in ci.yml's Linux go job, which calls
+# runtime.GC and debug.FreeOSMemory under the filter (D6's N7 and D3's N1
+# on #865). Every go.mod
+# change runs it before it merges (D3's answer 1 on #841; brief
+# P4-4-SB-S2).
+#
+# GT-PCAP is rebuilt by its own builders and checked against its committed
+# hashes, as a6-gt-pcap.yml does, and a guard fails if any committed set
+# is not checked (D3's N2 on #865); the PRP-derived set needs the public
+# captures, fetched at their pinned SHA-256s by D4's fetch script. Nothing
+# is uploaded. No secrets, read-only token. Nothing captures a real network:
+# the holder reads mon0, one end of a veth pair the test makes, and every
+# frame comes from a file. Evidence class: CI-Linux, simulated.
+name: d4-sensor-holder-replay
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/otsec-sensor-holder/**'
+      - 'cmd/otsec-sensor-frames/**'
+      - 'modules/telemetry/sensor/**'
+      - 'modules/security/sensorconfine/**'
+      - '.github/workflows/d4-sensor-holder-replay.yml'
+      # What the guard and q16 read (D6's N5 on #884): a new GT-PCAP set,
+      # or a change to the engine's harness, runs them before it merges.
+      - 'tests/integration/gt_pcap/**'
+      - 'tests/fixtures/network/gt-pcap/**'
+      - 'modules/telemetry/experiments/engine-linux/**'
+      - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
+  push:
+    branches: [main]
+    paths:
+      - 'go.mod'
+      - 'go.sum'
+      - 'cmd/otsec-sensor-holder/**'
+      - 'cmd/otsec-sensor-frames/**'
+      - 'modules/telemetry/sensor/**'
+      - 'modules/security/sensorconfine/**'
+      - '.github/workflows/d4-sensor-holder-replay.yml'
+      # What the guard and q16 read (D6's N5 on #884): a new GT-PCAP set,
+      # or a change to the engine's harness, runs them before it merges.
+      - 'tests/integration/gt_pcap/**'
+      - 'tests/fixtures/network/gt-pcap/**'
+      - 'modules/telemetry/experiments/engine-linux/**'
+      - 'modules/telemetry/experiments/engine-stream/**'
+      - 'modules/telemetry/experiments/ids-coverage/fetch_captures.sh'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    # 45, not 30: S4 part 1 adds the content path and the first sights
+    # to the frame stage's tests and fuzz targets (D4-149 item 8.1).
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Runner and kernel
+        run: |
+          uname -r
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          go version
+          ip -V
+      - name: Fetch the public captures (pinned SHA-256s)
+        run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps"
+      - name: Rebuild GT-PCAP and check it against the committed hashes
+        run: |
+          set -eu
+          g="$RUNNER_TEMP/gt"
+          gt=tests/integration/gt_pcap
+          pins="$GITHUB_WORKSPACE/tests/fixtures/network/gt-pcap"
+          : > "$RUNNER_TEMP/checked"
+          # chk DIR HASHFILE: the set in DIR equals its committed hash file,
+          # and the hash file is recorded as checked for the guard below.
+          chk() {
+            (cd "$1" && sha256sum -c --quiet "$pins/$2")
+            echo "$2" >> "$RUNNER_TEMP/checked"
+          }
+          for f in dnp3-read dnp3-write dnp3-select-operate dnp3-malformed dnp3-digitalbond-part1 dnp3-digitalbond-part2 modbus modbus-digitalbond-part1 modbus-digitalbond-part2; do
+            python3 "$gt/prp.py" "$RUNNER_TEMP/caps/$f.pcap" "$g/prp"
+          done
+          chk "$g/prp" prp-derived.sha256
+          python3 "$gt/dnp3_cases.py" "$g/dnp3"
+          chk "$g/dnp3" dnp3/dnp3.sha256
+          python3 "$gt/prp_pairs.py" "$g/prp-pairs"
+          chk "$g/prp-pairs" prp-pairs/prp-pairs.sha256
+          python3 "$gt/movedport.py" "$RUNNER_TEMP/caps/modbus.pcap" "$g/modbus"
+          chk "$g/modbus" modbus/modbus-moved-port.sha256
+          python3 "$gt/resync_cases.py" "$g/resync"
+          chk "$g/resync" resync/resync.sha256
+          python3 "$gt/hr23_cases.py" "$g/hr23"
+          chk "$g/hr23" hr23/hr23.sha256
+          python3 "$gt/fp_set.py" "$g/fp"
+          chk "$g/fp" fp/fp.sha256
+          python3 "$gt/hr24_cases.py" "$g/hr24"
+          chk "$g/hr24" hr24/hr24.sha256
+          # HR-24's own runs (#881): the pinned hashes are its generator's
+          # files, and the first run of every cell is replayed.
+          (cd "$GITHUB_WORKSPACE" && sha256sum -c --quiet "$pins/hr24/hr24-ownrun.sha256")
+          echo hr24/hr24-ownrun.sha256 >> "$RUNNER_TEMP/checked"
+          python3 "$gt/hr24_ownrun.py" sample "$g/hr24-own"
+          # P4-4-SB-G1's sets and P4-4-RIG-IDX's idx set, as a6-gt-pcap.yml's
+          # kinds job writes them (its KINDS list).
+          python3 "$gt/kinds.py" "$g/kinds"
+          for k in telnet ftp http tls snmp modbus secret undecoded ap30 r6-benign r6-pairs idx; do
+            chk "$g/kinds/$k" "$k/$k.sha256"
+          done
+          for d in prp dnp3 prp-pairs modbus resync hr23 fp hr24 hr24-own kinds/telnet kinds/ftp kinds/http kinds/tls kinds/snmp kinds/modbus kinds/secret kinds/undecoded kinds/ap30 kinds/r6-benign kinds/r6-pairs kinds/idx; do
+            echo "$d: $(ls "$g/$d"/*.pcap | wc -l) captures"
+          done
+      - name: Guard, every committed GT-PCAP set is checked and replayed
+        run: |
+          set -eu
+          # Fails when a hash file under the fixtures was not checked above,
+          # so a new set cannot go unreplayed. Control: the same comparison
+          # with the last checked set left out must fail.
+          (cd tests/fixtures/network/gt-pcap && find . -name '*.sha256' | sed 's|^\./||' | sort) > "$RUNNER_TEMP/committed"
+          sort "$RUNNER_TEMP/checked" > "$RUNNER_TEMP/checked.sorted"
+          diff -u "$RUNNER_TEMP/committed" "$RUNNER_TEMP/checked.sorted"
+          echo "guard: $(wc -l < "$RUNNER_TEMP/committed") sets committed, all checked"
+          sed '$d' "$RUNNER_TEMP/checked" | sort > "$RUNNER_TEMP/control"
+          if diff -q "$RUNNER_TEMP/committed" "$RUNNER_TEMP/control" > /dev/null; then
+            echo "control: a set left out was not found"; exit 1
+          fi
+          echo "control: a set left out is found"
+      - name: Build the holder in its release form, and the tests
+        run: |
+          set -eu
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-holder" ./cmd/otsec-sensor-holder
+          go version -m "$RUNNER_TEMP/otsec-sensor-holder"
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder.test" ./modules/telemetry/sensor/holder
+      - name: The holder under its filter over GT-PCAP, and its rig legs
+        run: |
+          sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" \
+            OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=20m \
+            -test.run '^(TestRigGTPCAP|TestRigPausedReader|TestRigStoppedHolder|TestRigContinuation|TestRigFullPipe|TestRigOverlongOutgoing|TestRigDriverDrops|TestRigEPIPE|TestCheckPipe)$'
+      - name: Controls, pipe 1's mutants that its unit tests must kill (D6's N1 on #865)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe1/pipe1.go
+          tests='^(TestGolden|TestRefusals|TestAcceptedEdges)$'
+          go test ./modules/telemetry/sensor/internal/pipe1 -run "$tests" -count=1
+          # NAME<TAB>perl substitution on pipe1.go. Each must change the
+          # file, and the tests must then fail.
+          while IFS='	' read -r name expr; do
+            perl -0pi -e "$expr" "$p"
+            if git diff --quiet -- "$p"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./modules/telemetry/sensor/internal/pipe1 -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$p"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E 'pipe1_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$p"
+          done <<'MUTANTS'
+          Encode leaves start octet 11	s/b\[10\], b\[11\] = r\.Slot, 0/b[10] = r.Slot/
+          Encode leaves frame octets 26 and 27	s/b\[26\], b\[27\] = 0, 0/_ = 0/
+          Encode leaves continuation octets 1 to 3	s/byte\(KindCont\), 0, 0, 0/byte(KindCont), b[1], b[2], b[3]/
+          Encode leaves continuation octets 10 and 11	s/b\[10\], b\[11\] = 0, 0/_ = 0/
+          Encode leaves counters octets 2 to 7	s/for i := 2; i < 8; i\+\+/for i := 2; i < 2; i++/
+          Encode drops FramesOutgoing	s/le\.PutUint64\(b\[32:\], r\.FramesOutgoing\)/_ = r.FramesOutgoing/
+          Decode skips frame octet 27	s/if b\[26\] != 0 \|\| b\[27\] != 0/if b[26] != 0/
+          Decode skips continuation octets 10 and 11	s/ \|\| b\[10\] != 0 \|\| b\[11\] != 0//
+          Decode skips counters octet 2	s/range b\[2:8\]/range b[3:8]/
+          check has no MaxCapLen rule on CapLen	s/r\.CapLen == 0 \|\| r\.CapLen > MaxCapLen \|\| /r.CapLen == 0 || /
+          check has no TPID-alone rule	s/ \|\| r\.Flags == FlagTPID//
+          Decode has no MaxRecord bound on a continuation	s/(le\.Uint16\(b\[8:\]\)\)\r?\n\t\tif n > )MaxRecord/${1}1<<20/
+          check refuses CapLen MaxCapLen	s/r\.CapLen > MaxCapLen/r.CapLen >= MaxCapLen/
+          check refuses a continuation ending at MaxCapLen	s/r\.Offset > MaxCapLen-d/r.Offset >= MaxCapLen-d/
+          check refuses MaxCap MaxCapLen	s/r\.MaxCap > MaxCapLen/r.MaxCap >= MaxCapLen/
+          check refuses PktType 7	s/r\.PktType > maxPktType/r.PktType >= maxPktType/
+          MUTANTS
+      - name: Controls, the new rig legs fail on the holders they must catch (D6's N2, N3 and N5 on #865)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe1/pipe1.go
+          hl=modules/telemetry/sensor/holder/holder_linux.go
+          # mutant SRC NAME EXPR: a holder built in release form from SRC
+          # changed by the perl substitution EXPR, at $RUNNER_TEMP/NAME.
+          mutant() {
+            perl -0pi -e "$3" "$1"
+            if git diff --quiet -- "$1"; then echo "$2: the mutation did not apply"; exit 1; fi
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$2" ./cmd/otsec-sensor-holder
+            git checkout -- "$1"
+          }
+          # expect_fail BIN PCAPS TEST MESSAGE: TEST fails with MESSAGE.
+          expect_fail() {
+            if sudo env OTSEC_HOLDER_RIG="$1" OTSEC_HOLDER_PCAPS="$2" OTSEC_HOLDER_RIG_REQUIRED=1 \
+              "$RUNNER_TEMP/holder.test" -test.v -test.count=1 -test.timeout=5m -test.run "^$3\$" > "$RUNNER_TEMP/ctl.log" 2>&1; then
+              cat "$RUNNER_TEMP/ctl.log"; echo "control $3: passed"; exit 1
+            fi
+            grep -F -- "$4" "$RUNNER_TEMP/ctl.log" || { cat "$RUNNER_TEMP/ctl.log"; echo "control $3: failed without \"$4\""; exit 1; }
+            echo "control $3: fails as it must"
+          }
+          # N2: a continuation's reserved octets 1 to 3 left as the shared
+          # buffer holds them (the counters record's slot octet).
+          mutant "$p" holder-stale-cont 's/byte\(KindCont\), 0, 0, 0/byte(KindCont), b[1], b[2], b[3]/'
+          expect_fail "$RUNNER_TEMP/holder-stale-cont" "$RUNNER_TEMP/gt" TestRigContinuation "reserved octet not zero"
+          # N3: TimeNS from the holder's own clock when it reads the socket.
+          mutant "$hl" holder-own-clock 's/TimeNS: uint64\(ts\)/TimeNS: uint64(time.Now().UnixNano()) + 0*uint64(ts)/'
+          expect_fail "$RUNNER_TEMP/holder-own-clock" "$RUNNER_TEMP/gt" TestRigStoppedHolder "from its send time"
+          # N5: the holder as built, over a set with no tagged frame.
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt/dnp3" TestRigGTPCAP "no VLAN-tagged frame"
+          # D1's ruling 7301564247 on #872: the leg with no frame named as
+          # dropped by the kernel. The VLAN runt is then a dropped frame
+          # like any other, and the leg must fail naming its hash (D6's N2).
+          rt=modules/telemetry/sensor/holder/rig_linux_test.go
+          perl -0pi -e 's/const kernelDropped = "[0-9a-f]{64}"/const kernelDropped = ""/' "$rt"
+          if git diff --quiet -- "$rt"; then echo "kernelDropped: the mutation did not apply"; exit 1; fi
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/holder-none-named.test" ./modules/telemetry/sensor/holder
+          git checkout -- "$rt"
+          cp "$RUNNER_TEMP/holder.test" "$RUNNER_TEMP/holder.test.orig"
+          cp "$RUNNER_TEMP/holder-none-named.test" "$RUNNER_TEMP/holder.test"
+          expect_fail "$RUNNER_TEMP/otsec-sensor-holder" "$RUNNER_TEMP/gt" TestRigGTPCAP "ap30-vlan-runt.pcap frame 2, 7a130fa01734508b24cd83bff0b4c4f634111d5a67db38feff0783a5c3caac64"
+          mv "$RUNNER_TEMP/holder.test.orig" "$RUNNER_TEMP/holder.test"
+      - name: The frame stage in its release form, and its rig legs (S3a)
+        run: |
+          set -eu
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-frames" ./cmd/otsec-sensor-frames
+          go version -m "$RUNNER_TEMP/otsec-sensor-frames"
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
+          sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$RUNNER_TEMP/otsec-sensor-frames" \
+            OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=20m \
+            -test.run '^(TestRigFramesInOrder|TestRigPRPPairs|TestRigPRPTableFull|TestRigDropsDecoder|TestRigDropsDecoderJumbo|TestRigJumboWhole|TestRigPause|TestRigClockFrames|TestRigSLT2|TestRigFirstSightFlood)$'
+      - name: Controls, the frame stage's mutants that its unit tests must kill (S3a)
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          tests='^(TestPutTag|TestFindRCT|TestPRPPairs|TestPRPWindow|TestPRPTableFull|TestStrictReader|TestCounts|TestDropsDecoder|TestClockFrames|TestClockFrameNeedsAnUnchangedHolder|TestClockFrameD2|TestLinkFrameLikeAClockFrame|TestClockFrameNotAtLastTime|TestBehindClockCountsWrittenFrames|TestConfig|TestPRPOutcomes|TestPRPReadOutOfOrder|TestPRPStepBack|TestPRPLateInput|TestPRPOrderBoundHeldHead|TestPRPFlood|TestPRPQuietLAN|TestPRPFallback|TestPRPUncheckedInPipe3|TestPRPExpiryBound|TestPRPBehindClockNoEntry)$'
+          go test ./$d -run "$tests" -count=1
+          # NAME<TAB>FILE<TAB>perl substitution. Each must change the file,
+          # and the tests must then fail.
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$d/$file"
+          done <<'MUTANTS'
+          compares the tag	prp.go	s/h\.Write\(f\[12\+r\.tags : r\.end-4\]\)/h.Write(f[12 : r.end-4])/
+          compares the octets after the RCT	prp.go	s/if len\(f\) <= 64 \{/if len(f) <= 0 {/
+          padding only below 64 octets	prp.go	s/if len\(f\) <= 64 \{/if len(f) < 64 {/
+          ignores the content	prp.go	s/if digest\(f, r\) != e\.digest \{/if false \&\& digest(f, r) != e.digest {/
+          judges by the interface	prp.go	s/\tp\.expire\(c\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(c)\n/
+          window boundary < for <=	prp.go	s/if c-s\.e\.ns <= p\.window \{/if c-s.e.ns < p.window {/
+          window one ns wider	prp.go	s/window: int64\(windowMS\) \* 1e6,/window: int64(windowMS)*1e6 + 1,/
+          discards when full	prp.go	s/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/
+          table bound > for >=	prp.go	s/if len\(p\.table\) >= p\.max \{/if len(p.table) > p.max {/
+          wrong LAN not counted	prp.go	s/\t\tp\.WrongLAN\+\+/\t\t_ = 0/
+          tag differs not counted	prp.go	s/\t\t\tp\.TagDiffers\+\+/\t\t\t_ = 0/
+          RCT size one off	prp.go	s/size == end-hdr/size == end-hdr+1/
+          expiry on the newest time read	prp.go	s/\treturn lo, true\n/\treturn hi, true\n/
+          no fallback with no a or b interface	prp.go	s/return hi, false \/\/ no interface/return lo, false \/\/ no interface/
+          a late frame inserted	prp.go	s/\tif ns < c-p\.window \{\n\t\tp\.Unchecked\+\+[^\n]*\n\t\treturn true\n\t\}\n//
+          a late frame not counted	prp.go	s/\t\tp\.Unchecked\+\+/\t\t_ = 0/
+          delete and reinsert	prp.go	s/(\tk\.seq = r\.seq\n)/$1\tif e := p.table[k]; e != nil \&\& c-e.ns > p.window {\n\t\tdelete(p.table, k)\n\t}\n/
+          a copy past the window taken as a duplicate	prp.go	s/ \|\| ns-e\.ns > p\.window \|\| e\.ns-ns > p\.window//
+          behind the clock with no entry not counted	prp.go	s/if held && ns < c \{/if false \&\& held \&\& ns < c {/
+          behind the clock counted in the fallback	prp.go	s/if held && ns < c \{/if (held || !held) \&\& ns < c {/
+          progress without the watermark	stage.go	s/\t\t\t\ts\.prp\.advance\(in\.idx, m\)\n//
+          prp_unchecked not in pipe 3	stage.go	s/st\.W\[pipe3\.SPRPUnchecked\] = p\.LANsSeen, s\.lastFrameNS, p\.Unchecked/st.W[pipe3.SPRPUnchecked] = p.LANsSeen, s.lastFrameNS, 0/
+          no stamp margin	stage.go	s/in\.before\.UnixNano\(\) - StampMargin\.Nanoseconds\(\)/in.before.UnixNano()/
+          watermark at the counters record	stage.go	s/m := in\.before\.UnixNano\(\) - StampMargin/m := s.now().UnixNano() - StampMargin/
+          watermark with Received moved	stage.go	s/r\.Received == p\.Received && in\.beforeSet/in.beforeSet/
+          watermark from the empty read before C2	stage.go	s/r\.Received == p\.Received && in\.beforeSet/r.Received == p.Received \&\& in.emptySet \&\& at >= in.emptyOff/; s/in\.before\.UnixNano\(\)/in.emptyAt.UnixNano()/
+          wire length unchecked	stage.go	s/\tif wl > math\.MaxUint32 \{/\tif false {/
+          wire length bound > for >=	stage.go	s/if wl > math\.MaxUint32 \{/if wl >= math.MaxUint32 {/
+          BehindClock counted before the write	stage.go	s/(\tok, err := s\.write\(r\.TimeNS, wl, f\)\n)/\tif r.TimeNS < s.lastClockTS {\n\t\ts.behindClock++\n\t}\n$1/; s/\tif r\.TimeNS < s\.lastClockTS \{\n\t\ts\.behindClock\+\+ \/\/ a frame written behind a clock frame\n\t\}\n//
+          clock frame stamped with the clock now	stage.go	s/if t <= 0 \|\| uint64\(t\) <= s\.lastTS \{/if t = s.now().UnixNano(); uint64(t) <= s.lastTS {/
+          clock frame at the last time	stage.go	s/uint64\(t\) <= s\.lastTS \{/uint64(t) < s.lastTS {/
+          clock due read as After	stage.go	s/s\.cfg\.ClockTick > 0 && !now\.Before\(s\.nextClock\)/s.cfg.ClockTick > 0 \&\& now.After(s.nextClock)/
+          clock frames counted as frames	stage.go	s/\ts\.clockFrames\+\+\n/\ts.clockFrames++\n\ts.packets++\n/
+          clock frames known by their bytes	stage.go	s/\tif !s\.prp\.judge\(/\tif string(f) == string(clockFrame) {\n\t\treturn nil\n\t}\n\tif !s.prp.judge(/
+          drops_decoder not counted	stage.go	s/\t\ts\.dropsDecoder\+\+\n/\t\t_ = 0\n/
+          tag not put back	stage.go	s/f, ok := putTag\(s\.tagbuf, r, r\.Data\)/f, ok := r.Data, len(r.Data) >= 0/
+          a falling holder count taken	stage.go	s/r\.Received < p\.Received \|\| //
+          the start record's slot unchecked	stage.go	s/if st\.Slot != slot \{/if false {/
+          end inside a record taken	stage.go	s/if len\(in\.buf\) != 0 \{/if false {/
+          MUTANTS
+      - name: Controls, the frame stage's rig legs fail on the stages they must catch (S3a)
+        run: |
+          set -eu
+          st=modules/telemetry/sensor/frames/stage.go
+          rl=modules/telemetry/sensor/frames/run_linux.go
+          # mutant SRC NAME EXPR: a frame stage built in release form from
+          # SRC changed by the perl substitution EXPR, at $RUNNER_TEMP/NAME.
+          mutant() {
+            perl -0pi -e "$3" "$1"
+            if git diff --quiet -- "$1"; then echo "$2: the mutation did not apply"; exit 1; fi
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/$2" ./cmd/otsec-sensor-frames
+            git checkout -- "$1"
+          }
+          # expect_fail BIN TEST MESSAGE: TEST fails with MESSAGE.
+          expect_fail() {
+            if sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" \
+              OTSEC_HOLDER_RIG_REQUIRED=1 "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=5m -test.run "^$2\$" > "$RUNNER_TEMP/ctl.log" 2>&1; then
+              cat "$RUNNER_TEMP/ctl.log"; echo "control $2: passed"; exit 1
+            fi
+            grep -F -- "$3" "$RUNNER_TEMP/ctl.log" || { cat "$RUNNER_TEMP/ctl.log"; echo "control $2: failed without \"$3\""; exit 1; }
+            echo "control $2: fails as it must"
+          }
+          mutant "$st" frames-bare 's/f, ok := putTag\(s\.tagbuf, r, r\.Data\)/f, ok := r.Data, len(r.Data) >= 0/'
+          expect_fail "$RUNNER_TEMP/frames-bare" TestRigFramesInOrder "differs from what was replayed"
+          mutant "$st" frames-read-clock 's/s\.prp\.judge\(f, int64\(r\.TimeNS\), in\.cfg\.LAN\)/s.prp.judge(f, s.now().UnixNano(), in.cfg.LAN)/; s/ok, err := s\.write\(r\.TimeNS, wl, f\)/ok, err := s.write(uint64(s.now().UnixNano()), wl, f)/'
+          expect_fail "$RUNNER_TEMP/frames-read-clock" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
+          mutant "$rl" frames-waits 's/if unix\.SetNonblock\(efd, true\) != nil \{/if unix.SetNonblock(efd, false) != nil {/'
+          expect_fail "$RUNNER_TEMP/frames-waits" TestRigDropsDecoder "within"
+          # D6's B4 on #884: a record over PIPE_BUF let through by the
+          # reckoning from FIONREAD's octets, as at 4fceb4c6.
+          mutant "$rl" frames-pipe-octets 's/if used != 0 \|\| pagesOf\(len\(rec\)\) > e\.pages \{/if pagesOf(len(rec))+pagesOf(used)+1 > e.pages {/'
+          expect_fail "$RUNNER_TEMP/frames-pipe-octets" TestRigDropsDecoderJumbo "the 9,000-octet frame into a pipe holding 15 records"
+          # D6's N10 on #884: a stage that drops every record over PIPE_BUF.
+          mutant "$rl" frames-drops-jumbo 's/if used != 0 \|\| pagesOf\(len\(rec\)\) > e\.pages \{/if true || used != 0 || pagesOf(len(rec)) > e.pages {/'
+          expect_fail "$RUNNER_TEMP/frames-drops-jumbo" TestRigJumboWhole "the 9,000-octet frame into an empty pipe"
+          # D6's N3 on #884: a clock frame stamped with the clock now.
+          mutant "$st" frames-clock-now 's/if t <= 0 \|\| uint64\(t\) <= s\.lastTS \{/if t = s.now().UnixNano(); uint64(t) <= s.lastTS {/'
+          expect_fail "$RUNNER_TEMP/frames-clock-now" TestRigClockFrames "before the engine read it"
+          # D6's N4 on #884: the rig's PRP legs fail on a release-form
+          # stage that compares the tag, judges by the interface, or
+          # discards when the table is full.
+          pr=modules/telemetry/sensor/frames/prp.go
+          mutant "$pr" frames-prp-tag 's/h\.Write\(f\[12\+r\.tags : r\.end-4\]\)/h.Write(f[12 : r.end-4])/'
+          expect_fail "$RUNNER_TEMP/frames-prp-tag" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
+          mutant "$pr" frames-prp-iface 's/\tp\.expire\(c\)\n/\tif ifLAN == "a" { r.lan = lanA } else if ifLAN == "b" { r.lan = lanB }\n\tp.expire(c)\n/'
+          expect_fail "$RUNNER_TEMP/frames-prp-iface" TestRigPRPPairs "discards, tag_differs, mismatched, wrong_lan"
+          # D4-145 (D1's ruling on #884): PRP entries that expire on the
+          # newest time read, as at 4fceb4c6, lose the pause's pair.
+          mutant "$pr" frames-prp-newest 's/\treturn lo, true\n/\treturn hi, true\n/'
+          expect_fail "$RUNNER_TEMP/frames-prp-newest" TestRigPause "the pair sent 5 ms apart during the pause: discards 0"
+          mutant "$pr" frames-prp-full 's/p\.TableFull\+\+\n\t\treturn true/p.TableFull++\n\t\treturn false/'
+          expect_fail "$RUNNER_TEMP/frames-prp-full" TestRigPRPTableFull "copies reached the engine"
+          mutant "$rl" frames-outlives 's/\t\t\t\tcase n == 0:\n\t\t\t\t\treturn code\(s\.End\(slot\)\)/\t\t\t\tcase n == 0:\n\t\t\t\t\tbreak reads/'
+          expect_fail "$RUNNER_TEMP/frames-outlives" TestRigPRPTableFull "did not end when its inputs ended"
+          # The flood leg (P4-4-SB-S4 part 1): a stage with no first-sight
+          # budget fills pipe 3 under the flood and stalls the engine.
+          mutant modules/telemetry/sensor/frames/l2.go frames-no-budget 's/if t\.used >= FirstSightBudget \{/if false {/'
+          expect_fail "$RUNNER_TEMP/frames-no-budget" TestRigFirstSightFlood "the stage stalled"
+      - name: The overlap records over GT-PCAP's HR-24 cases, and leg F (S3b)
+        run: |
+          set -eu
+          # In process, each case's pcap read at its own times under its own
+          # lists. TestLegF: M before L on ovl-26 to -29 (D1's ruling
+          # 7318765646 on #888, item 2). TestHR24Records: a development
+          # check against hr24_model.py's rule 5, both ways (D6 on #897),
+          # counting for nothing.
+          OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 \
+            go test ./modules/telemetry/sensor/frames -run '^(TestLegF|TestHR24Records)$' -count=1 -v
+      - name: Controls, the overlap records' mutants that their tests must kill (S3b)
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*)$'
+          go test ./$d -run "$tests" -count=1
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$d/$file"
+          done <<'MUTANTS'
+          idle cut < for <=	overlap.go	s/return usTime\(last\)\+float64\(o\.idleS\) <= usTime\(t\)/return usTime(last)+float64(o.idleS) < usTime(t)/
+          idle cut only on the key's own frames	stage.go	s/\t\tif err := s\.ovl\.advance\(us\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          record after the frame it closes	stage.go	s/(\t\/\/ The overlap records due at this frame.*?\n\t\}\n)(\tok, err := s\.write\(r\.TimeNS, wl, f\)\n(?:.*\n)*?\ts\.lastTS = max\(s\.lastTS, r\.TimeNS\)\n)/$2$1/s
+          no counters before an overlap record	stage.go	s/\tif err := s\.Finish\(\); err != nil \{\n\t\treturn err\n\t\}\n\tp := r\.encode\(\)/\tp := r.encode()/
+          no cut before a clock frame	stage.go	s/\t\tif err := s\.ovl\.advance\(t \/ 1e3\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          overlap_table_full not in pipe 3	stage.go	s/st\.W\[pipe3\.SOverlapTableFull\] = s\.ovl\.TableFull/st.W[pipe3.SOverlapTableFull] = 0/
+          no keep-alive exclusion	overlap.go	s/if s\.plen == 1 && below == 1 \{/if false {/
+          keep-alive read from the clamped count	overlap.go	s/s\.plen == 1 && below == 1/s.plen == 1 \&\& ov == 1/
+          sequence numbers not unwrapped	overlap.go	s/st := e\.hi \+ int64\(int32\(seq-uint32\(e\.hi\)\)\)/st := int64(seq)/
+          the device's direction counted	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tseq := s\.seq/\tif s.plen > 0 {\n\t\tseq := s.seq/
+          entry freed at the close	overlap.go	s/e\.state, e\.open, e\.fin, e\.heldSyn, e\.devISNOK = kept, false, 0, false, false/delete(o.table, k)/
+          kept wait > for >=	overlap.go	s/t-e\.frameT >= 2\*o\.idleUS/t-e.frameT > 2*o.idleUS/
+          kept entry freed at the delay bound	overlap.go	s/t-e\.frameT >= 2\*o\.idleUS/t-e.frameT >= 5_000_000/
+          late record with the portion's start	overlap.go	s/if err := o\.write\(k, e, t\); err != nil \{/if err := o.write(k, e, e.start); err != nil {/
+          late record not flagged	overlap.go	s/e\.count, e\.incomplete = 0, true/e.count = 0/
+          a SYN on a kept entry makes it half-open	overlap.go	s/if e\.state == kept && !e\.heldSyn \{\n\t\t\te\.heldSyn, e\.synT, e\.devISNOK = true, t, false\n\t\t\}/if e.state == kept {\n\t\t\to.table[k] = \&oentry{state: half, made: t, frameT: t, synT: t}\n\t\t}/
+          the last SYN's time kept	overlap.go	s/(\t\tif e\.state == kept && !e\.heldSyn \{)/\t\tif e.state == half {\n\t\t\te.synT = t\n\t\t}\n$1/
+          a SYN ends a live entry with a record	overlap.go	s/(func \(o \*overlap\) tracked\(k okey, e \*oentry, s \*seg, toDev, syn bool\) error \{\n)/$1\tif syn \&\& s.flags\&tcpACK == 0 \&\& toDev {\n\t\tif err := o.write(k, e, e.start); err != nil {\n\t\t\treturn err\n\t\t}\n\t\te.state = kept\n\t\treturn nil\n\t}\n/
+          a SYN dropped silently at the bound	overlap.go	s/\t\t\to\.TableFull\+\+ \/\/ refused, never evicting \(CH-53\)\n/\t\t\t_ = 0\n/
+          table bound > for >=	overlap.go	s/if len\(o\.table\) >= o\.max \{/if len(o.table) > o.max {/
+          a kept entry evicted for a new one	overlap.go	s/(\t\tif len\(o\.table\) >= o\.max \{\n)/\t\tfor kk, ee := range o.table {\n\t\t\tif len(o.table) >= o.max \&\& ee.state == kept {\n\t\t\t\tdelete(o.table, kk)\n\t\t\t}\n\t\t}\n$1/
+          connect timeout > for >=	overlap.go	s/t-e\.made >= MaxConnectTimeoutUS/t-e.made > MaxConnectTimeoutUS/
+          a half-open entry with payload never freed	overlap.go	s/\(e\.state == half \|\| \(e\.state == tracked && !e\.payload\)\)/(e.state != kept \&\& !e.payload)/
+          a record claims password_lines	overlap.go	s/(\t\tp\.Flags = pipe3\.FlagIncomplete\n\t\})/$1 else {\n\t\tp.Flags = pipe3.FlagPasswordLines\n\t}/
+          a fragment marks only its own entry	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between\(s\.src, s\.dst, t\)\n\t\t\}\n//
+          a first fragment read as the segment	overlap.go	s/\tif mf \|\| off != 0 \{/\tif off != 0 \&\& mf == mf {/
+          a fragment or malformed header on a tracked entry not marked	overlap.go	s/\tcase e\.state == tracked:\n\t\te\.incomplete = true\n/\tcase e.state == tracked:\n/
+          data offset unchecked	overlap.go	s/if doff < 20 \|\| doff > len\(t\) \{/if doff < 20 {/
+          the next portion keeps the old start	overlap.go	s/e\.open, e\.start = true, t/e.open = true/
+          the handshake's ACK number unchecked	overlap.go	s/s\.ack == e\.devISN\+1/true/
+          a SYN-ACK toward the device completes the handshake	overlap.go	s/s\.flags&\(tcpSYN\|tcpFIN\|tcpRST\) == 0 && e\.devISNOK/s.flags\&(tcpFIN|tcpRST) == 0 \&\& e.devISNOK/
+          a list line with trailing text taken	overlap.go	s/case len\(f\) == 2 && f\[0\] == "node":/case len(f) >= 2 \&\& f[0] == "node":/
+          Y-14 payload on a half-open entry ignored	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, payload toward the device/\t\t_ = k/
+          Y-14 a one-octet payload on a half-open entry let through	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tif syn \{/\tif toDev \&\& s.plen > 1 {\n\t\tif syn {/
+          Y-14 freed only once the SYN-ACK is seen	overlap.go	s/(case e\.state == half && f == formPayload:\n)\t\tdelete\(o\.table, k\)/$1\t\tif e.devISNOK {\n\t\t\tdelete(o.table, k)\n\t\t}/
+          Y-14 SYN payload ignored on a half-open entry	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a SYN with payload/\t\t_ = k/
+          Y-14 the creating SYN's payload ignored	overlap.go	s/if !syn \|\| ack \|\| !toDev \|\| s\.plen > 0 \{/if !syn || ack || !toDev {/
+          Y-14 the key branch skips half-open entries	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a fragment or malformed header on the key/\t\t_ = k/
+          Y-14 the address branch skips half-open entries	overlap.go	s/\t\tdelete\(o\.table, k\) \/\/ cover: half-open, a fragment or malformed header between the addresses/\t\t_ = k/
+          Y-14 kept payload ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, payload toward the device/\t\treturn nil/
+          Y-14 kept SYN payload ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a SYN with payload/\t\treturn nil/
+          Y-14 kept key branch ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a fragment or malformed header on the key/\t\treturn nil/
+          Y-14 kept address branch ignored	overlap.go	s/\t\treturn o\.late\(k, e, t\) \/\/ cover: kept, a fragment or malformed header between the addresses/\t\treturn nil/
+          Y-14 a free on payload in either direction	overlap.go	s/\tif toDev && s\.plen > 0 \{\n\t\tif syn \{/\tif s.plen > 0 {\n\t\tif syn {/
+          Y-14 a kept entry freed with no record	overlap.go	s/\tif err := o\.write\(k, e, t\); err != nil \{\n\t\treturn err\n\t\}\n//
+          Y-18 the MaxConnectTimeoutMS free after a record	overlap.go	s/ && !e\.recorded\n/\n/
+          Y-18 no MaxConnectTimeoutMS free	overlap.go	s/if connectFree\(e\) && t-e\.made >= MaxConnectTimeoutUS \{/if false {/
+          Y-18 payload read toward the device only	overlap.go	s/\to\.touch\(e, t, s\.plen > 0\)\n/\to.touch(e, t, toDev \&\& s.plen > 0)\n/
+          Y-19 a SYN's payload from seq	overlap.go	s/\t\tif syn \{\n\t\t\tseq\+\+\n\t\t\}\n//
+          Y-20 a replacing entry never freed	overlap.go	s/if t-e\.frameT >= 2\*o\.idleUS \{/if t-e.frameT >= 2*o.idleUS \&\& !e.marked {/
+          Y-20 a replacing entry's record forgotten	overlap.go	s/recorded: replaced, marked: replaced,/recorded: false, marked: replaced,/
+          Y-20 the old flow's payload flag not carried over	overlap.go	s/payload: e\.payload, recorded: replaced,/payload: false, recorded: replaced,/
+          Y-21 the record forgotten when the next portion opens	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.recorded = true, t, false/
+          Y-22 the frame time the last read	overlap.go	s/e\.frameT = max\(e\.frameT, t\)/e.frameT = t/
+          Y-22 the largest for the cut, the last for the free	overlap.go	s/(\tframeT   int64[^\n]*\n)/$1\tlastT int64\n/; s/(\te\.frameT = max\(e\.frameT, t\)\n)/$1\te.lastT = t\n/; s/if t-e\.frameT >= 2\*o\.idleUS \{/if t-e.lastT >= 2*o.idleUS {/
+          Y-23 the wrap bound >= for >	overlap.go	s/if e\.hi-e\.ref > 1<<30 \{/if e.hi-e.ref >= 1<<30 {/
+          Y-23 the reference taken from each portion	overlap.go	s/e\.open, e\.start = true, t/e.open, e.start, e.ref = true, t, e.hi/
+          Y-23 the wrap mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.wrapped = false, 0, false\n/
+          Y-24 the key branch toward the device only	overlap.go	s/if k, _, ok := o\.key\(&s\); ok \{/if k, toDev, ok := o.key(\&s); ok \&\& toDev {/
+          Y-24 the address branch toward the device only	overlap.go	s/\t\tif s\.addrs \{\n\t\t\treturn o\.between/\t\tif s.addrs \&\& o.nodes[s.src.Unmap()] {\n\t\t\treturn o.between/
+          Y-27 no flag at the replacement	overlap.go	s/\t\tif err := o\.emit\(o\.out\(e, overlapRecord\{key: k, start: e\.synT, incomplete: true\}\)\); err != nil \{\n\t\t\treturn err\n\t\t\}\n//
+          Y-27 the flag at the completing ACK's time	overlap.go	s/overlapRecord\{key: k, start: e\.synT, incomplete: true\}/overlapRecord{key: k, start: e.frameT, incomplete: true}/
+          Y-28 both from the first SYN	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(e.isn) + 1, hi: int64(e.isn) + 1}/
+          Y-28 only the reference from the completing ACK	overlap.go	s/(\tsynT     int64\n)/$1\tisn uint32\n/; s/synT: t\}/synT: t, isn: s.seq}/; s/e\.heldSyn, e\.synT, e\.devISNOK = true, t, false/e.heldSyn, e.synT, e.devISNOK, e.isn = true, t, false, s.seq/; s/ref: int64\(seq\), hi: int64\(seq\)\}/ref: int64(seq), hi: int64(e.isn) + 1}/
+          Y-29 the replacing entry not marked	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: false,/
+          Y-29 the mark cleared at an idle cut	overlap.go	s/\t\te\.open, e\.fin = false, 0\n/\t\te.open, e.fin, e.marked = false, 0, false\n/
+          IPv4 options not skipped	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[20:total])/
+          IPv6 hop-by-hop and routing headers not walked	overlap.go	s/case 0, 43, 60, 51:/case 60, 51:/
+          a later IPv6 fragment naming another protocol dropped	overlap.go	s/(\t\tdefault:\n\t\t\tif frag \{\n\t\t\t\ts\.kind = )segFrag/${1}segNone/
+          X-11 the keep-alive exemption kept	content.go	s/(\t\tcase p < c\.ce \|\| c\.held\(p\):)/\t\tcase len(pay) == 1 \&\& p+1 == c.ce:\n$1/
+          X-11 no conflict count	content.go	s/c\.conflicts = min\(c\.conflicts\+1, maxConflicts\)/_ = 0/
+          X-12 the held copy replaced unread	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case p < c.ce:/
+          X-13 no ACK-ahead rule	content.go	s/if a > end \{/if false \&\& a > end {/
+          X-13 the FIN not counted	content.go	s/if c\.finSet && c\.fin == c\.ce \{/if false {/
+          X-14 an unbounded hold	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case false:/
+          X-14 allocation at the half-open entry	overlap.go	s/e = &oentry\{state: half, made: t, frameT: t, synT: t\}/e = \&oentry{state: half, made: t, frameT: t, synT: t, c: newContent(0, 0)}/
+          X-14 no zeroing at free	content.go	s/\tclear\(c\.ring\)\n//
+          X-15 URG ignored	content.go	s/if s\.flags&tcpURG != 0 \{/if false {/
+          X-15 a state that is not sticky	content.go	s/\tif incomplete \{\n\t\tc\.incomplete = true\n\t\}\n\tswitch \{\n\tcase c\.incomplete:/\tswitch {\n\tcase c.incomplete || incomplete:/
+          X-15 comparison stopped at incomplete	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case !c.incomplete \&\& (p < c.ce || c.held(p)):/
+          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n\}/\tc.h.Write(pay)\n\tc.hash()\n}/
+          X-16 payload from the frame's length	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[ihl:])/
+          X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tc.h.Write(bytes.ReplaceAll(c.ring[i:i+n], []byte{0xff, 0xfe, 0x01}, nil))/
+          X-18 the credential left in the hash	content.go	s/(\t+)c\.hashed, c\.slot = c\.scan\+2, slotNone/$1c.write(c.lineAt, c.scan+2)\n$1c.hashed, c.slot = c.scan+2, slotNone/
+          X-18 an overlap count that reads payload	overlap.go	s/(\t\te\.count = min\(e\.count\+uint64\(ov\), pipe3\.MaxCount\)\n)/\t\tif e.c.conflicts == 0 {\n\t\t\tov = 0\n\t\t}\n$1/
+          X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot = false, slotCmd/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
+          X-19 a slot over any line through LF	content.go	s/if b < 0x20 \|\| b > 0x7E \{/if false {/
+          X-20 an unfilled slot read as open	content.go	s/case c\.hashed < c\.top:/case c.hashed < c.top || c.armed:/
+          X-21 the serial kept for a replacing entry	overlap.go	s/\to\.serial\+\+\n/\tif !replaced {\n\t\to.serial++\n\t}\n/
+          X-21 a per-portion delta	overlap.go	s/(\tr\.conflicts, r\.content, r\.digest = e\.c\.state\(r\.incomplete\)\n)/$1\te.c.conflicts = 0\n/
+          Z-17 clock frames known by their bytes	stage.go	s/(\t\/\/ A layer-2 first sight, from what pipe 1 carried)/\tif string(f) == string(clockFrame) {\n\t\treturn nil\n\t}\n$1/
+          Z-18 first sights from what the stage writes on pipe 2	stage.go	s/(\ts\.clockFrames\+\+\n)/$1\tif err := s.firstSight(1, uint64(t), clockFrame, uint64(len(clockFrame))); err != nil {\n\t\treturn err\n\t}\n/
+          Z-19 evictions not counted	l2.go	s/\t\tt\.Evictions\+\+\n//
+          Z-19 a full table refuses new keys	l2.go	s/\t\tdelete\(t\.keys, t\.order\[0\]\)\n\t\tt\.order = t\.order\[1:\]\n\t\tt\.Evictions\+\+\n/\t\treturn\n/
+          Z-19 evictions added to overlap_table_full	stage.go	s/st\.W\[pipe3\.SOverlapTableFull\] = s\.ovl\.TableFull/st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull + s.l2.Evictions/
+          CH-71 no budget	l2.go	s/if t\.used >= FirstSightBudget \{/if false {/
+          Z-21 0x88b8 on the decoded list	l2.go	s/return et == 0x0800 \|\| et == 0x86dd \}/return et == 0x0800 || et == 0x86dd || et == 0x88b8 }/
+          Z-23 HSR read as a tag	l2.go	s/if \(et != 0x8100 && et != 0x88a8\) \|\| tags == maxTags \{/if (et != 0x8100 \&\& et != 0x88a8 \&\& et != 0x892f) || tags == maxTags {/
+          Z-23 the two-tag read	l2.go	s/\|\| tags == maxTags \{/|| tags == 2 {/
+          Z-24 raw keying	l2.go	s/\t\tet = 0 \/\/ cover: a length, keyed 0x0000\n//
+          Z-24 the length bound <= for <	l2.go	s/if et <= 0x05dc \{/if et < 0x05dc {/
+          Z-24 the length bound at 0x05dd	l2.go	s/if et <= 0x05dc \{/if et <= 0x05dd {/
+          CH-71 the budget >= for >	l2.go	s/if t\.used >= FirstSightBudget \{/if t.used > FirstSightBudget {/
+          Z-19 the table bound >= for >	l2.go	s/if len\(t\.keys\) >= t\.max \{/if len(t.keys) > t.max {/
+          X-14 the hold bound >= for >	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case p > c.hashed+ContentHoldBytes:/
+          X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
+          X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
+          N1 the tail not zeroed at free	content.go	s/\tclear\(c\.tail\[:cap\(c\.tail\)\]\)\n//
+          B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
+          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 \{/if false \&\& int32(a-end) > 0 {/
+          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) >= 0 {/
+          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) > 1 {/
+          B1 (b) the device's FIN not counted	content.go	s/if c\.devFinSet && c\.devFin == c\.devNext \{/if false {/
+          B1 (c) no device gap rule	content.go	s/(\tcase d > 0:\n)\t\tc\.incomplete = true/$1\t\t_ = c/
+          Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
+          Y-34 FlagFirst kept across a replacement	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: replaced, firstDone: replaced,/
+          D2 N1 a command inside SB kept in SB	content.go	s/\t\t\tc\.tst = 1\n\t\t\tc\.device\(b\)\n/\t\t\tc.tst = 3\n/
+          MUTANTS
+          # Leg F's control (D1's ruling 7318765646 on #888): the close's
+          # record (M) written only after the late one (L). TestLegF must
+          # fail on the same GT-PCAP cases.
+          perl -0pi -e 's/\t\tif err := o\.write\(k, e, e\.start\); err != nil \{\n\t\t\treturn err\n\t\t\}\n\t\te\.state, e\.open/\t\te.state, e.open/; s/(\tif err := o\.write\(k, e, t\); err != nil \{\n\t\treturn err\n\t\}\n)/$1\tif err := o.write(k, e, e.start); err != nil {\n\t\treturn err\n\t}\n/' "$d/overlap.go"
+          if git diff --quiet -- "$d/overlap.go"; then echo "L before M: the mutation did not apply"; exit 1; fi
+          if OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 go test ./$d -run '^TestLegF$' -count=1 -v > "$RUNNER_TEMP/legf.log" 2>&1; then
+            cat "$RUNNER_TEMP/legf.log"; echo "control L before M: passed"; exit 1
+          fi
+          grep -F "written before M" "$RUNNER_TEMP/legf.log" || { cat "$RUNNER_TEMP/legf.log"; echo "control L before M: failed without the order"; exit 1; }
+          echo "control L before M: fails as it must"
+          git checkout -- "$d/overlap.go"
+      - name: Controls, pipe 3's strict decoder on the first-sight kinds (Z-22)
+        run: |
+          set -eu
+          p=modules/telemetry/sensor/internal/pipe3
+          tests='^(TestRefusals|TestStream)$'
+          go test ./$p -run "$tests" -count=1
+          # Each mutant removes one of the decoder's checks on KindL2 or
+          # KindL2Counts (C13 0.6 section 3.6, Z-22); the tests must then fail.
+          while IFS='	' read -r name expr; do
+            perl -0pi -e "$expr" "$p/pipe3.go"
+            if git diff --quiet -- "$p/pipe3.go"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$p -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$p/pipe3.go"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$p/pipe3.go"
+          done <<'MUTANTS'
+          Z-22 l2 reserved words unchecked	s/used = l2Words/used = Words/
+          Z-22 l2 counts reserved words unchecked	s/used = l2CountWords/used = Words/
+          Z-22 l2 flags unchecked	s/case r\.Flags != 0, w\[LTimeNS\] == 0,/case w[LTimeNS] == 0,/
+          Z-22 l2 time 0 unchecked	s/, w\[LTimeNS\] == 0, /, /
+          Z-22 l2 tag count unchecked	s/, tags > 4,\n/,\n/
+          Z-22 l2 LAN unchecked	s/\t\t\tw\[LLAN\] > 2, /\t\t\t/
+          Z-22 l2 captured_len above wire_len	s/lens&0xffffffff > lens>>32, //
+          Z-22 l2 captured_len above 2,048	s/, lens&0xffffffff > MaxCapturedLen,/,/
+          Z-22 l2 key 0x0800	s/\t\t\tet == 0x0800, /\t\t\t/
+          Z-22 l2 key 0x86dd	s/et == 0x86dd, //
+          Z-22 l2 key a length	s/, et >= 0x0001 && et <= 0x05dc:/:/
+          Z-22 l2 VID below the tag count	s/\(i < tags && v > 0x0fff\) \|\| //
+          Z-22 l2 VID field at or above the tag count	s/ \|\| \(i >= tags && v != 0xffff\)//
+          Z-22 l2 counts slot	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Flags != 0 {$1/
+          Z-22 l2 counts flags	s/if r\.Slot != 0 \|\| r\.Flags != 0 \{(\n\t\t\treturn ErrField\n\t\t\}\n\t\tused = l2CountWords)/if r.Slot != 0 {$1/
+          Z-22 l2 counts fall	s/\tcase KindL2Counts:\n\t\tprev = s\.counts\n//
+          Z-22 l2 tag count > 4 for >= 4	s/tags > 4,/tags >= 4,/
+          Z-22 l2 LAN > 2 for >= 2	s/w\[LLAN\] > 2,/w[LLAN] >= 2,/
+          Z-22 l2 captured_len > 2,048 for >=	s/lens&0xffffffff > MaxCapturedLen,/lens\&0xffffffff >= MaxCapturedLen,/
+          Z-22 l2 length bound <= 0x05dc for <	s/et <= 0x05dc:/et < 0x05dc:/
+          Z-22 l2 length bound >= 0x0001 for >	s/et >= 0x0001 /et > 0x0001 /
+          MUTANTS
+      - name: Fuzz, the pipe 1 reader and the pipe 3 decoder, with their coverage conditions (S3a), and the overlap path (S3b)
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          # campaign DIR TARGET: TARGET fuzzed for 3 minutes, and its corpus
+          # (seeds and finds) put where go test replays it.
+          campaign() {
+            go test -run '^$' -fuzz "^$2\$" -fuzztime 3m "./$1"
+            mkdir -p "$1/testdata/fuzz/$2"
+            c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$1/$2"
+            if [ -d "$c" ]; then cp "$c"/* "$1/testdata/fuzz/$2/"; fi
+            echo "$2: $(ls "$1/testdata/fuzz/$2" | wc -l) inputs in the corpus"
+          }
+          f=modules/telemetry/sensor/frames
+          p1=modules/telemetry/sensor/internal/pipe1
+          p3=modules/telemetry/sensor/internal/pipe3
+          # pipe1.go's refusal sites; the four that no decoded record can
+          # reach say "not from Decode" and are left out.
+          p1rx='^\s*return .*Err(Magic|Version|Kind|Reserved|Field)\b(?!.*not from Decode)'
+          # The pipe 1 reader is Stage.Read with pipe1's Decode and
+          # Assembler (D3's B2 and D6's B3 on #884): the stage's target is
+          # measured over both packages, and pipe1's own targets, which
+          # carry the round-trip oracle, run as campaigns of their own.
+          campaign $f FuzzStageRead
+          go test -count=1 -run '^FuzzStageRead$' -coverpkg="./$f,./$p1" -coverprofile="$RUNNER_TEMP/stage.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/stage.cov" "$f/stage.go" 'return refused\(' "$p1/pipe1.go" "$p1rx"
+          campaign $p1 FuzzDecode
+          campaign $p1 FuzzStream
+          go test -count=1 -run '^(FuzzDecode|FuzzStream)$' -coverprofile="$RUNNER_TEMP/pipe1.cov" "./$p1"
+          python3 -I "$cov" "$RUNNER_TEMP/pipe1.cov" "$p1/pipe1.go" "$p1rx"
+          # Its control: without the exclusion, the sites only Encode's
+          # check reaches must be reported as not reached.
+          if python3 -I "$cov" "$RUNNER_TEMP/pipe1.cov" "$p1/pipe1.go" '^\s*return .*Err(Magic|Version|Kind|Reserved|Field)\b'; then
+            echo "control: pipe1.go's sites that Decode cannot reach passed the coverage condition"; exit 1
+          fi
+          echo "control: pipe1.go's sites that Decode cannot reach fail the coverage condition"
+          campaign $p3 FuzzDecode
+          go test -count=1 -run '^FuzzDecode$' -coverprofile="$RUNNER_TEMP/pipe3.cov" "./$p3"
+          python3 -I "$cov" "$RUNNER_TEMP/pipe3.cov" "$p3/pipe3.go" 'return .*Err(Short|Magic|Version|Kind|Reserved|Field|Falls|Start)'
+          # The condition's control: a refusal site no input can reach,
+          # added to the reader, must be reported as not reached.
+          st=modules/telemetry/sensor/frames/stage.go
+          perl -0pi -e 's/\tin\.read \+= uint64\(len\(b\)\)\n/\tif len(b) < 0 {\n\t\treturn refused(slot, "never")\n\t}\n\tin.read += uint64(len(b))\n/' "$st"
+          if git diff --quiet -- "$st"; then echo "the coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzStageRead$' -coverpkg="./$f,./$p1" -coverprofile="$RUNNER_TEMP/ctl.cov" "./$f"
+          if python3 -I "$cov" "$RUNNER_TEMP/ctl.cov" "$st" 'return refused\('; then
+            echo "control: an unreachable refusal site passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable refusal site fails the coverage condition"
+          git checkout -- "$st"
+          # S3b: the overlap path's header reader and its frame order, under
+          # one condition over both targets' corpora: every site that reads a
+          # header as malformed or as a fragment, every form of overlap.form
+          # on a half-open entry and on a kept one, and the events (a
+          # completion, a replacement, the wrap mark, each free), each marked
+          # "cover:" (D4-146 item 3.3; D3's N2 on #891).
+          campaign $f FuzzOverlap
+          campaign $f FuzzOverlapOps
+          go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/overlap.cov" "./$f"
+          ovrx='s\.kind = seg(Malformed|Frag)|return bad6\(|// cover: '
+          python3 -I "$cov" "$RUNNER_TEMP/overlap.cov" "$f/overlap.go" "$ovrx"
+          # Its control (Y-15): a "cover:" line no input can reach must be
+          # reported, so the condition is shown to count those lines.
+          perl -0pi -e 's/(\tcase 0x86DD:\n\t\treturn parse6\(b\)\n)/$1\tcase 0:\n\t\tif len(b) < 0 {\n\t\t\treturn seg{} \/\/ cover: never\n\t\t}\n/' "$f/overlap.go"
+          if git diff --quiet -- "$f/overlap.go"; then echo "the overlap coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^(FuzzOverlap|FuzzOverlapOps)$' -coverprofile="$RUNNER_TEMP/ovctl.cov" "./$f"
+          if python3 -I "$cov" "$RUNNER_TEMP/ovctl.cov" "$f/overlap.go" "$ovrx"; then
+            echo "control: an unreachable site in overlap.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in overlap.go fails the coverage condition"
+          git checkout -- "$f/overlap.go"
+          # S4 part 1: the content path (C13 0.7, CH-73 and CH-74) and the
+          # layer-2 first sight (C13 0.6, CH-70), each line content.go and
+          # l2.go mark "cover:" reached by their targets' corpora (SL-T25 (f)).
+          campaign $f FuzzContent
+          campaign $f FuzzFirstSight
+          go test -count=1 -run '^(FuzzContent|FuzzFirstSight)$' -coverprofile="$RUNNER_TEMP/content.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/content.cov" "$f/content.go" '// cover: ' "$f/l2.go" '// cover: '
+  # D4 (P4-4-SB-S4 part 2; D1's ruling 4 of 7665190161 on #920): the link
+  # agent's pipe 3 half (modules/telemetry/sensor/agent). The mutants its
+  # unit tests must kill, each shown failing a named test and not failing
+  # to build, and its fuzz target FuzzPipe3 with its coverage condition
+  # (SL-T25 (f); AP-30 under X-22). Constructed records only: no network,
+  # no capture, no device. Its own job, as replay runs near its limit.
+  # Evidence class: CI-Linux.
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Controls, the agent's mutants that its unit tests must kill (S4 part 2)
+        run: |
+          set -eu
+          a=modules/telemetry/sensor/agent
+          go test ./$a -count=1
+          # A row's optional fourth field names a test that must be among
+          # the failures, so a later test is shown killing the mutant too.
+          while IFS='	' read -r name file expr want; do
+            perl -0pi -e "$expr" "$a/$file"
+            if git diff --quiet -- "$a/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$a -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$a/$file"; exit 1
+            fi
+            if ! grep -q -- '--- FAIL: ' "$RUNNER_TEMP/mut.log"; then
+              echo "$name: no test failed"; cat "$RUNNER_TEMP/mut.log"; exit 1
+            fi
+            if [ -n "$want" ]; then
+              if ! grep -q -- "--- FAIL: $want " "$RUNNER_TEMP/mut.log"; then
+                echo "$name: $want did not fail"; cat "$RUNNER_TEMP/mut.log"; exit 1
+              fi
+              echo "$name: killed, --- FAIL: $want, $(grep -A4 -- "--- FAIL: $want " "$RUNNER_TEMP/mut.log" | grep -m1 -E '_test.go:[0-9]+:' | sed 's/^ *//')"
+            else
+              echo "$name: killed, $(grep -m1 -o -- '--- FAIL: [^ ]*' "$RUNNER_TEMP/mut.log"), $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            fi
+            git checkout -- "$a/$file"
+          done <<'MUTANTS'
+          B1 compaction as at b027d66d	join.go	s/len\(j\.queue\)-j\.live > j\.live/j.head > len(j.queue)\/2/
+          B1 the array kept at the reset	join.go	s/j\.queue, j\.head = nil, 0/j.queue, j.head = j.queue[:0], 0/
+          CH-64 removal by earliest start	join.go	s/(\t\tp := j\.oldest\(\)\n)/$1\t\tfor _, q := range j.queue[j.head:] {\n\t\t\tif !q.gone \&\& q.start < p.start {\n\t\t\t\tp = q\n\t\t\t}\n\t\t}\n/
+          CH-64 the removed record left in the index	join.go	s/\t\tj\.drop\(p\)\n(\t\tw, m := j\.bit\(p\.k\)\n\t\t\*w \|= m\n\t\tj\.refused)/\t\tp.gone = true\n\t\tj.live--\n$1/
+          CH-64 a removal counted in both	join.go	s/\t\tj\.refused\+\+\n/\t\tj.refused++\n\t\tj.unjoined++\n/
+          CH-64 the bound > for >=	join.go	s/if j\.live >= MaxOverlapJoinPending \{/if j.live > MaxOverlapJoinPending {/
+          Y-32 no bit on a removal	join.go	s/\t\t\*w \|= m\n\t\tj\.refused\+\+/\t\t_, _ = w, m\n\t\tj.refused++/
+          Y-33 the pair bound >= for >	join.go	s/n > MaxJoinPairs \{/n >= MaxJoinPairs {/
+          Y-33 bitmaps grown on demand	join.go	s/\t\t\t\tj\.bits\[p\] = new\(\[1024\]uint64\)/\t\t\t\tj.bits[p] = nil/; s/if j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\] == nil \{/if _, ok := j.bits[pairKey{k.node, k.pair()}]; !ok {/; s/(\tb := j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\]\n)/$1\tif b == nil {\n\t\tb = new([1024]uint64)\n\t\tj.bits[pairKey{k.node, k.pair()}] = b\n\t}\n/; s/if j\.bits\[pairKey\{k\.node, k\.pair\(\)\}\] != nil \{/if _, ok := j.bits[pairKey{k.node, k.pair()}]; ok {/
+          Y-31 a step counted uncapped	join.go	s/j\.aged \+= min\(t-j\.frame, j\.idleNS\)/j.aged += t - j.frame/
+          Y-31 a step counted 0	join.go	s/j\.aged \+= min\(t-j\.frame, j\.idleNS\)/j.aged += 0/
+          Y-31 no bit on a leave by age	join.go	s/\t\tj\.drop\(p\)\n\t\tw, m := j\.bit\(p\.k\)\n\t\t\*w \|= m\n\t\tj\.unjoined\+\+/\t\tj.drop(p)\n\t\tj.unjoined++/
+          Y-34 the rule on client-server alone	join.go	s/\tif e\.Src\.Addr\(\)\.Unmap\(\) != k\.node \|\| e\.Src\.Port\(\) != k\.nport \{\n\t\treturn false \/\/ cover: the flag refuses an end whose src is not the node\n\t\}\n//
+          Y-34 the rule on src alone	join.go	s/\tif !e\.ClientServer \{\n\t\treturn false \/\/ cover: the flag refuses an end not client-server\n\t\}\n//
+          Y-30 no backward half	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if p.start < e.StartUS || (!e.Close \&\& p.start > e.LastUS) {/	TestJoinBackwardHalf
+          Y-30 1b: no backward half	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if p.start < e.StartUS || (!e.Close \&\& p.start > e.LastUS) {/	TestJoinBackwardHalfClockSteps
+          Y-30 1b: a step counted uncapped	join.go	s/j\.aged \+= min\(t-j\.frame, j\.idleNS\)/j.aged += t - j.frame/	TestJoinBackwardHalfClockSteps
+          Y-34 T + 1 us: no backward half	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if p.start < e.StartUS || (!e.Close \&\& p.start > e.LastUS) {/	TestJoinFlagOneMicrosecond
+          Y-34 T - 1 us: the span ending at the end's start	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if !e.Close \&\& p.start > e.StartUS {/	TestJoinFlagOneMicrosecond
+          the span >= for > at last	join.go	s/if !e\.Close && p\.start > e\.LastUS \{/if !e.Close \&\& p.start >= e.LastUS {/
+          an unjoined end left unmarked	join.go	s/\tif joined == nil \{\n\t\treturn Result\{Incomplete: true\}/\tif joined == nil {\n\t\treturn Result{}/
+          an untracked end left unmarked	join.go	s/\tif !ok \{\n\t\treturn Result\{Incomplete: true\}/\tif !ok {\n\t\treturn Result{}/
+          Z-26 l2 from the ring's bytes	l2.go	s/(\trf := ring\.Frame\(w\[pipe3\.LNumber\]\)\n)/$1\tif rf.Held \&\& len(rf.Data) >= 12 {\n\t\tl2.SrcMAC = macOf(binary.BigEndian.Uint64(append([]byte{0, 0}, rf.Data[6:12]...)))\n\t}\n/
+          Z-27 the record dropped when the ring lacks the frame	l2.go	s/(\trf := ring\.Frame\(w\[pipe3\.LNumber\]\)\n)/$1\tif !rf.Held {\n\t\treturn nil\n\t}\n/
+          Z-27 the stage's number cited	l2.go	s/N:\s+int64\(rf\.N\),/N: int64(w[pipe3.LNumber]),/
+          Z-29 word 0 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += e/
+          Z-29 word 1 folded into table_evictions	pipe.go	s/(h\.Agent\.FirstSightEvictions, h\.Counters\.FirstSightsDeferred = &e, &d)/$1\n\th.Counters.TableEvictions += d/
+          the l2.vlan fault as at e555435e	l2.go	s/\touter := 0\n\tl2\.VLAN = &outer\n//; s/\t\t\touter = v\n/\t\t\tif v != 0 {\n\t\t\t\tl2.VLAN = \&v\n\t\t\t}\n/
+          lines: the buffer one byte short	lines.go	s/make\(\[\]byte, MaxEngineLine\)/make([]byte, MaxEngineLine-1)/	TestLinesBound
+          lines: an overlong line's tail read as a line	lines.go	s/\t\t\tl\.skip = true\n//	TestLinesBound
+          lines: no UTF-8 check	lines.go	s/if !utf8\.Valid\(b\) \{/if !utf8.Valid(b) \&\& false {/	TestLinesRefuses
+          lines: no duplicate-key check	lines.go	s/if _, dup := m\[key\]; dup \{/if _, dup := m[key]; dup \&\& false {/	TestLinesRefuses
+          lines: extra keys allowed	lines.go	s/return n == len\(obj\)/return n <= len(obj)/	TestLinesRefuses
+          lines: a stream off the list taken	lines.go	s/if fields == nil \{/if fields == nil \&\& false {/	TestLinesRefuses
+          lines: a listed field of the wrong form skipped	lines.go	s/return Line\{\}, false \/\/ cover: a listed field of the wrong form/continue/	TestLinesRefuses
+          lines: an interval that does not parse taken	lines.go	s/return d, ok/return d, true/	TestLinesRefuses
+          lines: an interval split on any space	lines.go	s/strings\.Split\(s, " "\)/strings.Fields(s)/	TestLinesRefuses
+          lines: the VLAN bound at 4096	lines.go	s/n > 4095/n > 4096/	TestLinesRefuses
+          lines: a negative time taken	lines.go	s/ \|\| f < 0 \{/ {/	TestLinesRefuses
+          lines: no wipe of a handled line	lines.go	s/\t\t\tclear\(b\)\n\t\t\tswitch/\t\t\tswitch/	TestLinesWipe
+          lines: a partial last line not counted	lines.go	s/\t\t\t\tl\.refuse\(\) \/\/ cover: a last line with no line feed\n//	TestLinesEnd
+          lines: a line after done not marked	lines.go	s/\tif l\.done \{\n\t\tl\.unclean = true\n\t\}/\t_ = l.done/	TestLinesEnd
+          lines: the port bound at 65534	lines.go	s/x\.\(uint64\) > 65535/x.(uint64) >= 65535/	TestLinesEdges
+          lines: the VLAN bound at 4094	lines.go	s/n > 4095/n >= 4095/	TestLinesEdges
+          lines: a time of 0 refused	lines.go	s/ \|\| f < 0 \{/ || f <= 0 {/	TestLinesEdges
+          lines: a VLAN of 0 refused	lines.go	s/n < 0 \|\| n > 4095/n <= 0 || n > 4095/	TestLinesTakesKinds
+          lines U-1: an absent field taken as a zero value	lines.go	s/\t\t\tif !has \{\n\t\t\t\tcontinue/\t\t\tif !has {\n\t\t\t\tln.Rec[k] = nil\n\t\t\t\tcontinue/	TestLinesU1U2
+          lines U-2: a conn_id read with its ends swapped	lines.go	s/!takeAddr\(m\["orig_h"\], &c\.OrigH\)/!takeAddr(m["resp_h"], \&c.OrigH)/; s/!takeAddr\(m\["resp_h"\], &c\.RespH\)/!takeAddr(m["orig_h"], \&c.RespH)/; s/!takePort\(m\["orig_p"\], &c\.OrigP\)/!takePort(m["resp_p"], \&c.OrigP)/; s/!takePort\(m\["resp_p"\], &c\.RespP\)/!takePort(m["orig_p"], \&c.RespP)/	TestLinesU1U2
+          lines Q-12: a reader that ends the stream on a long line	lines.go	s/\t\t\tl\.skip = true\n/\t\t\tl.end = io.EOF\n/	TestLinesBound
+          lines: otsec_viol listed again, with reason	lines.go	s/\n\}\n\n\/\/ overflowRow/\n\t{"OtsecViol::LOG", "otsec_viol"}: {"ts": fTime, "uid": fUID, "analyzer": fString, "reason": fString},\n}\n\n\/\/ overflowRow/	TestLinesRefuses
+          lines: an interval's term not checked	lines.go	s/if math\.IsInf\(t, 0\) \{/if false {/	TestLinesRefuses
+          lines: an interval's sum not checked	lines.go	s/if math\.IsInf\(sum, 0\) \{/if false {/	TestLinesRefuses
+          lines: a log line's uid taken as any string	lines.go	s/"uid": fUID/"uid": fString/g	TestLinesRefuses
+          lines: the empty uid taken off the overflow row	lines.go	s/ && overflowRow\(s, rec\)//	TestLinesRefuses
+          lines: the overflow row's empty uid refused	lines.go	s/if !ok && k == "uid"/if false \&\& k == "uid"/	TestLinesTakesKinds
+          lines: a conn line's VLAN unbounded	lines.go	s/"vlan": fVLAN, "inner_vlan": fVLAN/"vlan": fInt, "inner_vlan": fInt/	TestLinesRefuses
+          lines: an IPv4-mapped address taken	lines.go	s/if a\.Is4In6\(\) \{/if false {/	TestLinesRefuses
+          lines: counts not an array taken as none	lines.go	s/return nil, false \/\/ cover: counts not an array/return []uint64{}, true/	TestLinesRefuses
+          lines: an element of counts not a count skipped	lines.go	s/return nil, false \/\/ cover: an element of counts not a count/continue/	TestLinesRefuses
+          lines: the start line's id read as a conn_id	lines.go	s/takeStartID\(obj\["id"\], &ln\.ID\)/takeConnID(obj["id"], \&ln.ID)/	TestLinesZeekStart
+          lines: the start line's id proto not checked	lines.go	s/if _, ok := takeField\(fCount, m\["proto"\]\); !ok \{/if false {/	TestLinesRefuses
+          lines: the start line's id ctx not checked	lines.go	s/if c, ok := m\["ctx"\]\.\(map\[string\]any\); !ok \|\| len\(c\) != 0 \{/if false {/	TestLinesRefuses
+          lines: the compaction's clear removed	lines.go	s/\t\t\tclear\(l\.buf\[l\.n-l\.s : l\.n\]\)\n//	TestLinesWipe
+          MUTANTS
+      - name: Fuzz, the agent's pipe 3 target, with its coverage condition (S4 part 2)
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          a=modules/telemetry/sensor/agent
+          p3=modules/telemetry/sensor/internal/pipe3
+          go test -run '^$' -fuzz '^FuzzPipe3$' -fuzztime 3m "./$a"
+          mkdir -p "$a/testdata/fuzz/FuzzPipe3"
+          c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$a/FuzzPipe3"
+          if [ -d "$c" ]; then cp "$c"/* "$a/testdata/fuzz/FuzzPipe3/"; fi
+          echo "FuzzPipe3: $(ls "$a/testdata/fuzz/FuzzPipe3" | wc -l) inputs in the corpus"
+          # The condition: each line join.go and reader.go mark "cover:" (a
+          # pair off the lists, each half of the first-record flag's
+          # refusal, no start record, an end inside a record), and each
+          # ErrFalls of pipe3.go's stream, reached by the corpus.
+          go test -count=1 -run '^FuzzPipe3$' -coverpkg="./$a,./$p3" -coverprofile="$RUNNER_TEMP/agent.cov" "./$a"
+          python3 -I "$cov" "$RUNNER_TEMP/agent.cov" "$a/join.go" '// cover: ' "$a/reader.go" '// cover: ' "$p3/pipe3.go" 'return ErrFalls'
+          # Its control: a "cover:" line no input can reach must be reported.
+          perl -0pi -e 's/(\t\tx\.started = true\n)/$1\t\tif len(x.buf[:]) < 0 {\n\t\t\treturn pipe3.Record{}, pipe3.ErrShort \/\/ cover: never\n\t\t}\n/' "$a/reader.go"
+          if git diff --quiet -- "$a/reader.go"; then echo "the agent's coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzPipe3$' -coverpkg="./$a,./$p3" -coverprofile="$RUNNER_TEMP/agentctl.cov" "./$a"
+          if python3 -I "$cov" "$RUNNER_TEMP/agentctl.cov" "$a/join.go" '// cover: ' "$a/reader.go" '// cover: ' "$p3/pipe3.go" 'return ErrFalls'; then
+            echo "control: an unreachable site in reader.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in reader.go fails the coverage condition"
+          git checkout -- "$a/reader.go"
+      - name: Fuzz, the agent's engine-line target, with its coverage condition (S4 part 2)
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          a=modules/telemetry/sensor/agent
+          go test -run '^$' -fuzz '^FuzzLines$' -fuzztime 3m "./$a"
+          mkdir -p "$a/testdata/fuzz/FuzzLines"
+          c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$a/FuzzLines"
+          if [ -d "$c" ]; then cp "$c"/* "$a/testdata/fuzz/FuzzLines/"; fi
+          echo "FuzzLines: $(ls "$a/testdata/fuzz/FuzzLines" | wc -l) inputs in the corpus"
+          # The condition: each line lines.go marks "cover:" (each refusal
+          # of the engine-line reader) reached by the corpus.
+          go test -count=1 -run '^FuzzLines$' -coverpkg="./$a" -coverprofile="$RUNNER_TEMP/lines.cov" "./$a"
+          python3 -I "$cov" "$RUNNER_TEMP/lines.cov" "$a/lines.go" '// cover: '
+          # Its control: a "cover:" line no input can reach must be reported.
+          perl -0pi -e 's/(func parseLine\(b \[\]byte\) \(Line, bool\) \{\n)/$1\tif len(b) < 0 {\n\t\treturn Line{}, false \/\/ cover: never\n\t}\n/' "$a/lines.go"
+          if git diff --quiet -- "$a/lines.go"; then echo "the engine-line coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzLines$' -coverpkg="./$a" -coverprofile="$RUNNER_TEMP/linesctl.cov" "./$a"
+          if python3 -I "$cov" "$RUNNER_TEMP/linesctl.cov" "$a/lines.go" '// cover: '; then
+            echo "control: an unreachable site in lines.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in lines.go fails the coverage condition"
+          git checkout -- "$a/lines.go"
+  # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
+  # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
+  # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
+  # container with no network over files only (frames/z21/z21.sh). The job
+  # fails if IP behind three or four tags is silent: S4's stop. Only the
+  # table is printed.
+  z21:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Z-21's engine leg on the stock image (z21.sh)
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          rc=0
+          sh modules/telemetry/sensor/frames/z21/z21.sh "$RUNNER_TEMP/z21" "$ZEEK_IMAGE" || rc=$?
+          cat "$RUNNER_TEMP/z21/z21.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc
+      # The start line's id, measured (D1's ruling 7 of 7666773967 on #922):
+      # one raw start line and one raw conn log line from the stream, on
+      # z21's capture v4-t2-q (synthesized, 192.0.2.0/24, two tags), with
+      # the counted set then stream.zeek, as bytes.sh's stream arm runs
+      # them (in-container.sh, -C, -D), in a container with no network over
+      # files only. Both lines are printed whole; the agent's TestLinesZeekStart
+      # pins the start line. Evidence class: simulated, CI-Linux.
+      - name: The engine's raw start line (stream.zeek on the stock image)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          el=$PWD/modules/telemetry/experiments/engine-linux
+          es=$PWD/modules/telemetry/experiments/engine-stream
+          w=$RUNNER_TEMP/startline
+          mkdir -p "$w/pcaps" "$w/out"
+          cp "$RUNNER_TEMP/z21/pcaps/v4-t2-q.pcap" "$w/pcaps/"
+          docker run --rm --network none -v "$w/pcaps:/pcaps:ro" -v "$w/out:/out" -v "$el:/exp:ro" -v "$es:/stream:ro" \
+            "$ZEEK_IMAGE" sh /exp/in-container.sh zeek startline all -D /exp/probe.zeek /exp/zeek-patch/viol.zeek /stream/stream.zeek
+          f=$w/out/v4-t2-q/startline/zeek.stderr
+          [ "$(cat "$w/out/v4-t2-q/startline/exit-code")" = 0 ] || { echo "the engine failed"; exit 1; }
+          s=$(grep -m1 '^{"kind":"start",' "$f") || { echo "no start line"; exit 1; }
+          c=$(grep -m1 '^{"kind":"log","stream":"Conn::LOG",' "$f") || { echo "no conn line"; exit 1; }
+          { echo "Engine: $ZEEK_VERSION ($ZEEK_IMAGE)"; echo; echo '```'; echo "$s"; echo "$c"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+  # Q-16 leg (i) (C13 0.4 section 9; P4-4-SB-S3a): clock frames from the
+  # frame stage change only timer rows, over bytes.sh's seven GT-PCAP sets
+  # (dnp3, prp-derived, prp-pairs, modbus, fp, hr23, resync) and the q16
+  # set; G1's kinds sets and HR-24's sets are not in it. The engine is the
+  # pinned stock image, each run in a container with no network over files
+  # only (modules/telemetry/sensor/frames/q16/q16.sh). Only its table is
+  # printed; no capture or engine log leaves the runner.
+  q16:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Fetch the public captures (pinned SHA-256s)
+        run: sh modules/telemetry/experiments/ids-coverage/fetch_captures.sh "$RUNNER_TEMP/caps"
+      - name: GT-PCAP and both case sets, rebuilt and checked
+        run: sh modules/telemetry/experiments/engine-stream/bytes.sh cases "$RUNNER_TEMP/s1" "$RUNNER_TEMP/caps"
+      - name: Q-16 leg (i) on the stock image (q16.sh)
+        run: |
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          rc=0
+          sh modules/telemetry/sensor/frames/q16/q16.sh "$RUNNER_TEMP/s1" "$ZEEK_IMAGE" || rc=$?
+          cat "$RUNNER_TEMP/s1/q16.md" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $rc

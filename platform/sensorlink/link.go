@@ -76,6 +76,10 @@ type Options struct {
 	BacklogTie time.Duration
 	// BlindAfter is blind_after_s (CH-31); zero is DefaultBlindAfter.
 	BlindAfter time.Duration
+	// Refused writes sensor.link_refused (refused.go; C8-4): the node's
+	// audit writer. Without it the cap counts every refusal, and nothing
+	// is written.
+	Refused func(ctx context.Context, r Refusal) error
 	// Health is the sensor's health events (health.go): with it, Owed
 	// defaults to its WriteOwed, the heartbeat baselines are judged, and
 	// the pool's alarms make their event due.
@@ -152,6 +156,8 @@ type Stats struct {
 	LockWaitMax      time.Duration
 	SchedPanics      uint64
 	LastSchedPanic   string
+	// Resync is CH-62's two run totals (C13 0.4 §6.3).
+	Resync ResyncStats
 }
 
 // Link reads one sensor's channel.
@@ -179,6 +185,8 @@ type Link struct {
 	curMu    sync.Mutex
 	inflight *inflight
 	conn     ConnStats
+	// forks are the generations named as forked (fork.go), under mu.
+	forks []uint64
 	// gapRaised is the excess of G over D last raised for gapRun, so
 	// sensor-gap-undeclared rises once for each rise of it (CH-15). It is
 	// kept in memory, not in the cursor (D1's ruling 6952181701 on #732,
@@ -226,6 +234,9 @@ type Link struct {
 	// blind is the blindness alarms' state (blind.go), under its own leaf
 	// lock.
 	blind blindState
+	// rcap is sensor.link_refused's cap (refused.go), under its own lock,
+	// held across the record's write.
+	rcap refusalCap
 }
 
 // New makes a link. The unresolved budget starts empty (D5-c5-0.9 section 4).
@@ -273,6 +284,7 @@ func (l *Link) Stats() Stats {
 	defer l.mu.Unlock()
 	s := l.stats
 	s.Refused, s.Dropped, s.DroppedByAsset = clone(s.Refused), clone(s.Dropped), clone(s.DroppedByAsset)
+	s.Resync = l.resyncNow()
 	return s
 }
 
@@ -442,6 +454,20 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 	}
 	stored := *o
 	stored.Frames, stored.Node = nil, nd
+	// The sensor's to_device_digest is taken out here, before the stored
+	// check and the marshal, and kept in memory only (C13 0.7 CH-75
+	// section 5.1): the stored form refuses it, and the hold's saved form
+	// must never hold it.
+	var digest *string
+	if o.Flow != nil && o.Flow.ToDeviceDigest != nil {
+		f := *o.Flow
+		digest, f.ToDeviceDigest = f.ToDeviceDigest, nil
+		stored.Flow = &f
+	}
+	if resyncUnknownPhase && o.Flow != nil && o.Flow.Phase == "resync" {
+		l.refuseStored() // the control: dropped as an unknown phase
+		return
+	}
 	if err := stored.ValidateStored(); err != nil || refuseStoredFault {
 		l.refuseStored()
 		return
@@ -451,7 +477,7 @@ func (l *Link) observe(ctx context.Context, o *netobs.Observation, seq uint64, l
 		l.refuseStored()
 		return
 	}
-	hr := HeldRecord{RunID: o.RunID, Seq: seq, Observation: body, Capture: capture, Received: l.opt.Received()}
+	hr := HeldRecord{RunID: o.RunID, Seq: seq, Observation: body, Capture: capture, Received: l.opt.Received(), ToDeviceDigest: digest}
 	l.cmu.Lock()
 	defer l.cmu.Unlock()
 	defer l.syncHold()
@@ -492,6 +518,10 @@ func (l *Link) record(hr HeldRecord, tie *netobs.PlatformSession, skewed bool) (
 			return c5.Record{}, "", false, fmt.Errorf("sensorlink: the marked record does not fit: %v", err)
 		}
 		body = b
+	}
+	if tie == nil {
+		// Decided once, at this commit, and checked as stored (CH-60).
+		body = l.markWouldTie(body, &st, nd.Skewed || skewed)
 	}
 	if tie != nil {
 		b, err := tieBody(body, tie)
@@ -888,6 +918,7 @@ func (l *Link) committed(hr HeldRecord) {
 	if l.stats.RunID == hr.RunID && hr.Seq > l.stats.LastCommittedSeq {
 		l.stats.LastCommittedSeq = hr.Seq
 	}
+	l.countResync(hr)
 }
 
 // nodeObject builds the node object, all but stored_capture, and reports

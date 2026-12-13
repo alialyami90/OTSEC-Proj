@@ -459,11 +459,20 @@ func (p *Pipeline) decideAdmin(req *authz.CollectorRequest, a *authz.AdminReques
 		// sensor, both digests and the accepted document after this
 		// acceptance (docs/phase4/D3-c7-0.10-c8-0.12.md §1.2).
 		return nil
+	case a.NodeSensorEnrol != nil, a.NodeSensorRevoke != nil:
+		// The node's own action (C7 0.11, C7-5). The collector does not
+		// know the node's sensors: it checks no body field, opens no
+		// connection to a sensor host, and changes its state only as for
+		// every admin kind: the decision's collector_seq, the spent nonce,
+		// the kept decision (which holds the payload's hash) and the admin
+		// clock. The acceptance names the
+		// payload's hash and no sensor field; the node reads the body it
+		// relayed once the acceptance names it, and makes C7-4's and C8-2's
+		// checks itself, SL-9's among them.
+		return nil
 	}
 	// VerifyAdminRequest refuses a body that does not match its kind before
-	// this. C7 0.11's two sensor kinds pass it and have no case above, so
-	// they are refused here: no product path accepts
-	// either kind until C7-5's brief (D4-103 ruling 2.3).
+	// this, so no verified request reaches it.
 	return &authz.Refusal{Code: authz.RefuseInvalid, Detail: "body does not match kind"}
 }
 
@@ -999,12 +1008,18 @@ var errDialRefused = errors.New("collector: dial refused: not the run's endpoint
 
 // endpointDialer permits exactly the endpoint's host and port, over UDP for
 // an snmpv3 endpoint and TCP for any other, and checks D2-10 again at dial
-// time.
+// time. A telnet endpoint is dialed with TCP keep-alive off (C2 0.11 §4): a
+// probe resends one octet the to-device digest cannot tell from a changed
+// one. The setting comes from the endpoint's transport alone.
 func endpointDialer(ep asset.Endpoint) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	want := net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
 	proto := "tcp"
 	if ep.Transport == asset.SNMPv3 {
 		proto = "udp"
+	}
+	var d net.Dialer
+	if ep.Transport == asset.Telnet {
+		d.KeepAlive = -1 // "keep-alive probes are disabled" (net.Dialer)
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if (network != proto && network != proto+"4" && network != proto+"6") || addr != want {
@@ -1013,7 +1028,6 @@ func endpointDialer(ep asset.Endpoint) func(ctx context.Context, network, addr s
 		if err := loopbackLiteral(ep.Host); err != nil {
 			return nil, fmt.Errorf("%w: %v", errDialRefused, err)
 		}
-		var d net.Dialer
 		return d.DialContext(ctx, network, addr)
 	}
 }

@@ -1,4 +1,4 @@
-// Package netobs is contract C13, otsec.netobs/0.3 with its 0.1 channel kept (below): what the passive
+// Package netobs is contract C13, otsec.netobs/0.5 with its 0.1 channel kept (below): what the passive
 // network sensor hands the node, and the records the node builds from it.
 // It is owned by D4. The text is docs/phase4/D4-c13-netobs.md, approved in
 // D4-68, with the coding gaps of §14 agreed in D4-69 (#543); the baseline,
@@ -97,9 +97,110 @@
 //     Field of the body's errors (netobs.schema), except the whole-body
 //     Field netobs. A stored alert and a baseline of a later minor are
 //     still read forward.
-//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.3,
-//     which this code always writes, and the decoders read a 0.2 and a 0.1
-//     document strictly (CheckpointIdentifier02, CheckpointIdentifier01).
+//   - The checkpoints: see C13 0.4 below.
+//
+// # C13 0.4
+//
+// otsec.netobs/0.4 (docs/phase4/D4-c13-0.4-proposal.md, approved in
+// D4-143 item 2.2; coded under P4-4-C13-04-CODE) is the one minor before
+// S4. The merge that moves self to 0.4 accepts every 0.4 form; a later key
+// or value takes 0.5 (§1.2):
+//
+//   - CH-62: the heartbeat agent's dnp3_resync_overflow, required at 0.4,
+//     status only and never in counters. CH-58's overlong engine lines are
+//     counted in counters.engine_lines_refused, as since 0.2 (D4-144).
+//   - CH-60: node.would_tie on a stored untied flow start (§4.2's rules).
+//   - CH-61: nine new insecure.reason values, each on its placement, goose
+//     on layer 2 with no ip (InsecureReasons04).
+//   - CH-62: a flow record with phase resync and dnp3_resync, HR-25's
+//     per-end failure counts: no packets, bytes, end or syn_only, never a
+//     first sight, protocol dnp3. The detector and the learner take its
+//     seq and read nothing else of it.
+//   - §1.2: a new key is refused as decode below 0.4 by its presence,
+//     whatever its value, and a new value of a 0.3 key (phase resync, each
+//     new reason) as form. The channel lists 0.2, 0.3 and 0.4.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.5,
+//     which this code always writes and which holds C13 0.4 records and
+//     adds no field. The decoders read 0.4 (G4's, holding C13 0.3
+//     records), 0.3, 0.2 and 0.1 strictly (CheckpointIdentifier04 to
+//     CheckpointIdentifier01).
+//
+// # C13 0.5
+//
+// otsec.netobs/0.5 (docs/phase4/D4-c13-0.5-proposal.md, approved in
+// D4-146 item 2.2; coded under P4-4-C13-05-CODE) adds one key and no key
+// or value to any record or alert. No later merge adds a key or a value
+// under 0.5; one that does takes 0.6 (§1.2):
+//
+//   - CH-63: the heartbeat's counters.prp_unchecked, frames with a valid
+//     RCT that the PRP discard passed unjudged. A run total, required at
+//     0.5 and checked by Follows. It is carried to C4 0.7's
+//     sensor.counters as diff.prp_unchecked; the detector reads no rise
+//     of it (§2.2).
+//   - §1.2: the key is refused as decode below 0.5 by its presence,
+//     whatever its value. The channel lists 0.2, 0.3, 0.4 and 0.5.
+//   - The checkpoints: CheckpointIdentifier stays otsec.netcheckpoint/0.5,
+//     which holds C13 0.4 and 0.5 records, whose forms are equal.
+//   - CH-64 to CH-68 change text only, with no value: the overlap join's
+//     removal of the oldest at its bound, CH-51 mechanism 3, direction on
+//     a resync record, snmp-v3-noauth's discovery exclusion and the later
+//     why: budget rule.
+//
+// # C13 0.6
+//
+// otsec.netobs/0.6 (docs/phase4/D4-c13-0.6-proposal.md, approved in
+// D4-149; coded under P4-4-C13-06-CODE). No later merge adds a key or a
+// value under 0.6; one that does takes 0.7 (§1.2):
+//
+//   - CH-69: the rule dnp3-decode-stopped (RuleDNP3DecodeStopped),
+//     baseline-free with no params, refused in an alert below 0.6. Its
+//     detector logic is the node-detector brief's.
+//   - CH-70: the heartbeat agent's first_sight_evictions, the frame
+//     stage's layer-2 first-sight table's evictions, status only, with no
+//     degraded value; and an l2.ethertype from 0x0001 to 0x05dc refused as
+//     form in a record of 0.6 or later (an IEEE 802.3 length is keyed
+//     0x0000). An HSR tag ends the type's read (option (a)).
+//   - CH-71: the heartbeat's counters.first_sights_deferred, carried to C4
+//     0.8's sensor.counters as diff.first_sights_deferred, and its degraded
+//     value first-sights-deferred, refused as form below 0.6. The hold, the
+//     own-session check and the learner ignore it (DegradesIP).
+//   - §1.2: each new key is refused as decode below 0.6 by its presence,
+//     whatever its value. The channel lists 0.2 to 0.6. DetectorWindow.Alert
+//     stamps an alert of the rule, or one whose coverage carries the new
+//     value, 0.6.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.6,
+//     which this code always writes, holding C13 0.4 to 0.6 records, its
+//     windows judged as alerts of 0.6. The decoders read 0.5
+//     (CheckpointIdentifier05, holding C13 0.4 and 0.5 records) and the
+//     earlier ones strictly.
+//
+// # C13 0.7
+//
+// otsec.netobs/0.7 (docs/phase4/D4-c13-0.7-proposal.md, approved in
+// D4-150; coded under P4-4-C13-07-CODE, the contract half). No later merge
+// adds a key or a value under 0.7; one that does takes 0.8 (§1.2):
+//
+//   - CH-72: a TCP end that carries to_device_overlap_octets carries
+//     to_device_content, to_device_conflicts and stage_entry together,
+//     and on the channel to_device_digest exactly beside complete or open;
+//     an incomplete end that carries them carries content incomplete, and
+//     one that carries none is accepted. Each key is refused as decode
+//     below 0.7 by its presence, whatever its value.
+//   - CH-75: the stored form never holds to_device_digest, at any minor
+//     (form); the node's strip at intake is platform/sensorlink's. A stored
+//     tied TCP end with content complete or open may carry node.sent_match,
+//     match or mismatch, refused as form anywhere else and below 0.7. The
+//     verdict's edit is the node-detector brief's.
+//   - CH-76: M7, M7:incomplete and M7:no-profile in own-session-mismatch's
+//     head, refused as form in an alert below 0.7. DetectorWindow.Alert
+//     stamps an alert whose head lists one 0.7.
+//   - CH-77: a coverage interface name of a record or heartbeat stamped
+//     0.7 or later is at most MaxInterfaceName (15) octets, refused as
+//     range above it.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.7,
+//     which this code always writes, holding C13 0.4 to 0.7 records, its
+//     windows judged as alerts of 0.7. The decoders read 0.6
+//     (CheckpointIdentifier06) and the earlier ones strictly.
 //
 // # Bounds
 //

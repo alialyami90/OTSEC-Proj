@@ -30,6 +30,9 @@ const (
 	EventPastBlind         = "sensor.past-blind"
 	EventRedialGranted     = "sensor.redial-granted"
 	EventRevocationApplied = "sensor.revocation-applied"
+	// EventNodeStepped is C4's time.node-stepped, the node's own clock
+	// step, held in the pool past the platform ceiling (P4-4-DE PR 6d).
+	EventNodeStepped = "time.node-stepped"
 	// EventCoverageGap is never in the pool: its two budgets are its own.
 	EventCoverageGap = "sensor.coverage-gap"
 )
@@ -43,11 +46,13 @@ var poolAlarms = []string{"sensor-clock-skew", "sensor-blind", "sensor-no-heartb
 
 // rank orders the pool's waiting events when it is spent: sensor.counters
 // waits first, then sensor.run-loss, then the alarms' events, and
-// sensor.redial-granted and sensor.revocation-applied last (CH-45). The
-// lowest rank is written first.
+// sensor.redial-granted, sensor.revocation-applied and time.node-stepped
+// last (CH-45). The lowest rank is written first. time.node-stepped is the
+// node's own event: at rank 0, no sensor alarm kept due takes the room
+// before it (D3's B3 on #859).
 func rank(name string) int {
 	switch name {
-	case EventRedialGranted, EventRevocationApplied:
+	case EventRedialGranted, EventRevocationApplied, EventNodeStepped:
 		return 0
 	case EventRunLoss:
 		return 2
@@ -65,8 +70,9 @@ func rank(name string) int {
 type HeldEvent struct {
 	Name string `json:"name"`
 	// Key keeps apart what must not merge: the run, for sensor.run-loss;
-	// the position generation, for sensor.counters (countersKey); empty
-	// otherwise.
+	// the position generation, for sensor.counters (countersKey); the
+	// request's hash, for a re-arm's sensor.redial-granted (Health.Record);
+	// empty otherwise.
 	Key     string            `json:"key,omitempty"`
 	Merged  uint64            `json:"merged"`
 	Details map[string]string `json:"details,omitempty"`
@@ -82,6 +88,8 @@ type HeldEvent struct {
 	// 6997499075 on #747).
 	Saturated []string `json:"saturated,omitempty"`
 	waited    bool
+	// fromFile: the start took it from the run file (Health.emit).
+	fromFile bool
 }
 
 func (e *HeldEvent) id() string { return e.Name + "\x00" + e.Key }
@@ -204,6 +212,9 @@ func (p *Pool) waiting(name, key string) bool {
 	_, ok := p.held[(&HeldEvent{Name: name, Key: key}).id()]
 	return ok
 }
+
+// withdraw removes the waiting event of name and key (Health.Record).
+func (p *Pool) withdraw(name, key string) { delete(p.held, (&HeldEvent{Name: name, Key: key}).id()) }
 
 // fits reports whether an event of name may be written at now.
 func (p *Pool) fits(name string, now time.Duration) bool {

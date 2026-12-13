@@ -179,8 +179,49 @@ type Settings struct {
 const HSRNotDecoded = "not-decoded"
 
 // Degraded lists what coverage.degraded may name. Closed.
+// DegradedFirstSightsDeferred is new in 0.6 and refused below it.
 var Degraded = []string{"drops-driver", "drops-decoder", "drops-channel", "decoder-errors",
-	"sessions-unparsed", "table-evictions", "dnp3-pending-overflow", "interface-bound"}
+	"sessions-unparsed", "table-evictions", "dnp3-pending-overflow", "interface-bound",
+	DegradedFirstSightsDeferred}
+
+// DegradedFirstSightsDeferred is the degraded value new in 0.6 (CH-71): the
+// frame stage's first-sight budget was spent since the previous heartbeat,
+// so a layer-2 first sight was not written. It concerns layer-2 first
+// sights only, not IP coverage, so the node's three readers of degraded,
+// the hold, the own-session check and the learner, ignore it (C13 0.6 §4;
+// DegradesIP).
+const DegradedFirstSightsDeferred = "first-sights-deferred"
+
+// DegradesIP reports whether a coverage.degraded list names a condition
+// other than first-sights-deferred: whether the record or heartbeat that
+// carries it is degraded to the readers that suspend on a loss of IP
+// coverage (C13 0.6 §4). A list holding only first-sights-deferred reads,
+// to them, as not degraded; any other value, a later minor's unknown one
+// included (CH-35 item 4), reads as degraded.
+func DegradesIP(degraded []string) bool {
+	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred })
+}
+
+// MaxInterfaceName bounds each coverage.interfaces[].name of a record or
+// heartbeat stamped 0.7 or later, in octets (CH-77): Linux's IFNAMSIZ less
+// its NUL, so no capture interface the sensor can open has a longer name.
+const MaxInterfaceName = 15
+
+// checkInterfaceNames applies CH-77 to the coverage of a record or a
+// heartbeat: from 0.7 an interface name longer than MaxInterfaceName is
+// refused as range. An alert's and a checkpoint's coverage are not
+// bounded here, since they may carry an earlier record's coverage; below
+// 0.7 the token form alone applies, so no stored record is newly refused.
+func (cv *Coverage) checkInterfaceNames(c *checker, field string) {
+	if c.minor < 7 {
+		return
+	}
+	for i, in := range cv.Interfaces {
+		if len(in.Name) > MaxInterfaceName {
+			c.fail(CodeRange, fmt.Sprintf("%s.interfaces[%d].name", field, i), "%d octets, above %d (CH-77)", len(in.Name), MaxInterfaceName)
+		}
+	}
+}
 
 var (
 	attachments   = []string{"span", "tap", "unknown"}
@@ -242,7 +283,7 @@ func (cv *Coverage) check(c *checker, field string) {
 		f := fmt.Sprintf("%s.degraded[%d]", field, i)
 		if c.later {
 			c.token(f, d)
-		} else if !contains(Degraded, d) {
+		} else if !contains(Degraded, d) || (d == DegradedFirstSightsDeferred && c.minor < 6) {
 			c.fail(CodeForm, f, "%q is not a degraded condition", d)
 		}
 		if slices.Index(cv.Degraded, d) != i {

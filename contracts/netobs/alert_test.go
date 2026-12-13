@@ -144,6 +144,9 @@ func TestAlertRules(t *testing.T) {
 		if r == RuleOwnSessionMismatch {
 			a.Schema, a.Observation = Identifier03, "comparison M3"
 		}
+		if r == RuleDNP3DecodeStopped {
+			a.Schema = Identifier06
+		}
 		if err := a.Validate(); err != nil {
 			t.Errorf("%s with no baseline: %v", r, err)
 		}
@@ -159,7 +162,7 @@ func TestAlertFromHealthStrict(t *testing.T) {
 	if _, err := AlertFromHealth(h); !slices.Contains(Codes(err), CodeConflict) {
 		t.Errorf("unknown detail: %v", err)
 	}
-	h.Details["schema"] = "otsec.netobs/0.7"
+	h.Details["schema"] = c13Later()
 	if _, err := AlertFromHealth(h); err != nil {
 		t.Errorf("a later minor may add details: %v", err)
 	}

@@ -102,6 +102,10 @@ var (
 	// skewNoOnset: the control of the onset's release, a node that
 	// releases nothing at the onset.
 	skewNoOnset bool
+	// skewDispatchNoHold: the rule before INT-D5b, a node that holds
+	// nothing while no tie is made for skew, so a run's flows commit before
+	// its window is known and node.would_tie is never decided for them.
+	skewDispatchNoHold bool
 )
 
 // SkewStats is what status shows of the estimate (section 1.5).
@@ -153,8 +157,12 @@ type skew struct {
 	hasBase, kTaken bool
 	floor           time.Time
 	floorBy         string
-	startBound      time.Time
-	mRead           bool
+	// floorMove is the size of the K move that last raised the floor, for
+	// node.would_tie's measure (C13 0.4 §4.3; D5's N2 on #868): kept only
+	// while floorBy is moved.
+	floorMove  time.Duration
+	startBound time.Time
+	mRead      bool
 	// bl is the break and its backlog (backlog.go): the first backlog
 	// after the start is the first break, whose heartbeats raise the floor.
 	bl           backlog
@@ -302,7 +310,9 @@ func (l *Link) sample(sensorUTC string, hello, held bool) (raised, onset bool) {
 		// The highest K from the baseline on, the K that shows the change
 		// excluded, plus the monotonic time now plus MaxSkew (D6's N5 on
 		// #641).
-		raised = s.raiseFloor(s.maxK.Add(mono+MaxSkew), skewMoved)
+		if raised = s.raiseFloor(s.maxK.Add(mono+MaxSkew), skewMoved); raised {
+			s.floorMove = absDur(k.Sub(s.base))
+		}
 		if !held {
 			s.base, s.maxK = k, k
 		}

@@ -137,12 +137,18 @@ func (l *Learner) Observe(seq uint64, o *netobs.Observation) error {
 		return errors.New("netdetect: not a stored observation")
 	case o.SensorID != l.cfg.SensorID:
 		return fmt.Errorf("netdetect: observation of sensor %s, not %s", o.SensorID, l.cfg.SensorID)
+	case resync(o):
+		// A resync record is skipped before anything is counted or folded;
+		// its seq is taken above (C13 0.4 CH-62 §6.3; D6's N4).
+		return nil
 	}
 	switch {
 	case o.Node.PlatformSession != nil:
 		l.period.PlatformSession++
 		return nil
-	case len(o.Coverage.Degraded) != 0:
+	case netobs.DegradesIP(o.Coverage.Degraded):
+		// A list holding only first-sights-deferred is not degraded to
+		// the learner (C13 0.6 §4).
 		l.period.Degraded++
 		return nil
 	}

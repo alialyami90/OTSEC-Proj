@@ -35,10 +35,45 @@ const Identifier02 = "otsec.netobs/0.2"
 // buffered runs (C13 0.3 §1.1, CH-36).
 const Identifier03 = "otsec.netobs/0.3"
 
-// channelIdentifiers are the channel minors this code knows (CH-36).
-var channelIdentifiers = []string{Identifier02, Identifier03}
+// Identifier04 is C13 0.4's identifier (docs/phase4/D4-c13-0.4-proposal.md,
+// approved in D4-143 item 2.2). A 0.4 node lists 0.2, 0.3 and 0.4 on the
+// channel and stores a run's records at the minor of its hello (C13 0.4
+// §1.2, CH-36). Every 0.4 form of CH-58 to CH-62 is accepted by the merge
+// that moves self to 0.4; a later key or value takes 0.5 (§1.2).
+const Identifier04 = "otsec.netobs/0.4"
 
-var self = version.ID{Name: "netobs", Major: 0, Minor: 3}
+// Identifier05 is C13 0.5's identifier (docs/phase4/D4-c13-0.5-proposal.md,
+// approved in D4-146 item 2.2). A 0.5 node lists 0.2, 0.3, 0.4 and 0.5 on
+// the channel and stores a run's records at the minor of its hello (C13
+// 0.5 §1.2, CH-36). 0.5 adds one key, the heartbeat's
+// counters.prp_unchecked (CH-63), and no key or value to any record or
+// alert; a later key or value takes 0.6 (§1.2).
+const Identifier05 = "otsec.netobs/0.5"
+
+// Identifier06 is C13 0.6's identifier (docs/phase4/D4-c13-0.6-proposal.md,
+// approved in D4-149). A 0.6 node lists 0.2 to 0.6 on the channel and
+// stores a run's records at the minor of its hello (C13 0.6 §1.2, CH-36).
+// 0.6 adds the rule dnp3-decode-stopped (CH-69), the heartbeat's
+// counters.first_sights_deferred (CH-71) and agent.first_sight_evictions
+// (CH-70), the degraded value first-sights-deferred (CH-71), and the
+// refusal of an IEEE 802.3 length as l2.ethertype (CH-70); a later key or
+// value takes 0.7 (§1.2).
+const Identifier06 = "otsec.netobs/0.6"
+
+// Identifier07 is C13 0.7's identifier (docs/phase4/D4-c13-0.7-proposal.md,
+// approved in D4-150). A 0.7 node lists 0.2 to 0.7 on the channel and
+// stores a run's records at the minor of its hello (C13 0.7 §1.2, CH-36).
+// 0.7 adds a TCP end's to_device_digest, to_device_content,
+// to_device_conflicts and stage_entry (CH-72), the stored node.sent_match
+// (CH-75), M7 in own-session-mismatch's head (CH-76), and a bound of 15
+// octets on a record's or heartbeat's interface names (CH-77); a later key
+// or value takes 0.8 (§1.2).
+const Identifier07 = "otsec.netobs/0.7"
+
+// channelIdentifiers are the channel minors this code knows (CH-36).
+var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06, Identifier07}
+
+var self = version.ID{Name: "netobs", Major: 0, Minor: 7}
 
 // SelfIdentifier returns this code's own C13 identifier, the minor its
 // stored readers read strictly (self). It is the netobs detail of a C4
@@ -207,6 +242,10 @@ type checker struct {
 	need  int
 	keys  map[string]bool
 	nulls map[string]bool
+
+	// stored is set by validateStored: the record is the node's stored
+	// form, which never holds to_device_digest (C13 0.7 CH-75).
+	stored bool
 }
 
 func (c *checker) fail(code Code, field, format string, a ...any) {
@@ -323,7 +362,7 @@ func (c *checker) channelSchema(s string) {
 		c.strictSchema(s, s)
 		return
 	}
-	c.strictSchema(Identifier03, Identifier03)
+	c.strictSchema(Identifier07, Identifier07)
 	c.fail(CodeSchema, "schema", "%q is not a channel minor this code knows, %v", s, channelIdentifiers)
 }
 
@@ -351,6 +390,35 @@ func (c *checker) new02(field string, set bool) bool {
 // 0.2: refused below 0.3, required on the 0.3 channel.
 func (c *checker) new03(field string, set bool) bool {
 	return c.newAt(3, field, set)
+}
+
+// new04 checks a key that C13 0.4 adds (C13 0.4 §1.2): refused as decode
+// below 0.4 by its presence, whatever its value, and required on the 0.4
+// channel.
+func (c *checker) new04(field string, set bool) bool {
+	return c.newAt(4, field, set)
+}
+
+// new05 checks a key that C13 0.5 adds (C13 0.5 §1.2): refused as decode
+// below 0.5 by its presence, whatever its value, and required on the 0.5
+// channel.
+func (c *checker) new05(field string, set bool) bool {
+	return c.newAt(5, field, set)
+}
+
+// new06 checks a key that C13 0.6 adds (C13 0.6 §1.2): refused as decode
+// below 0.6 by its presence, whatever its value, and required on the 0.6
+// channel.
+func (c *checker) new06(field string, set bool) bool {
+	return c.newAt(6, field, set)
+}
+
+// new07 checks a key that C13 0.7 adds (C13 0.7 §1.2): refused as decode
+// below 0.7 by its presence, whatever its value. Each of 0.7's keys is
+// required only where its rule places it, so callers pass true for a
+// present key.
+func (c *checker) new07(field string, set bool) bool {
+	return c.newAt(7, field, set)
 }
 
 // newAt checks a field new in the given minor. The field is present when

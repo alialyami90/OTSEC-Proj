@@ -317,11 +317,12 @@
 // reason agrees with the pin (C7-4) is the node's and the link agent's to
 // check, and not_after's bound against issued_at the node's (C8-2).
 //
-// No product path accepts, relays or applies either kind in 0.11 (D4-103
-// ruling 3): the node's admin relay does not relay them, and the
-// collector's pipeline refuses a verified one. What the collector does with
-// them (C7-5), the sensor's own verifier (C7-6), and the node's check of
-// the reason (C7-4) are owed by later briefs.
+// No product path relays or applies either kind in 0.11 (D4-103 ruling 3):
+// the node's admin relay does not relay them. The collector's pipeline
+// accepts a verified one and keeps nothing of its body but the payload's
+// hash in the kept decision, as for every admin kind (C7-5). No product
+// path reaches the node's check of the reason (C7-4); the link agent's
+// check and the sensor's own verifier (C7-6) are not built.
 //
 // Not covered: the approver and the person who changed the relay may be
 // the same. Nothing observes who changed a relay until engineering access

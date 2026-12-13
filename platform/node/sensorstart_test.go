@@ -48,8 +48,13 @@ func tick(t *testing.T, r *Runtime) {
 		r.Tick(bg)
 		return
 	}
-	want := m.nextStep()
 	r.Tick(bg)
+	// The step that serves Tick's kick or a later one: asked, read after
+	// Tick, is at least the number Tick's kickSensorManager returned, not
+	// begun+1 read before it (D4-133 item 7.3; D6's N1 on #821).
+	m.stepMu.Lock()
+	want := m.asked
+	m.stepMu.Unlock()
 	ctx, cancel := context.WithTimeout(bg, 30*time.Second)
 	defer cancel()
 	if err := r.waitSettled(ctx, want); err != nil {
@@ -105,7 +110,7 @@ func TestHoldRecordUnreadableNodeStarts(t *testing.T) {
 	if n := countAlarms(st, AlarmSensorIntakeNotStarted); n != 1 {
 		t.Fatalf("%d %s alarms", n, AlarmSensorIntakeNotStarted)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID))); err == nil {
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err == nil {
 		t.Fatal("the sensor was served with the intake not started")
 	}
 	var seq uint64

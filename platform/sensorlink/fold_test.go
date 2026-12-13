@@ -287,7 +287,7 @@ func TestRunFileLaterFormRefused(t *testing.T) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc.Schema = "otsec.node-sensorrun/0.2"
+	doc.Schema = "otsec.node-sensorrun/0.3"
 	doc.Sensors[testSensor].Held = []HeldEvent{{Name: EventCounters, Key: "1", Merged: 1, Run: runN(0), Rises: map[string]uint64{"packets": 7}}}
 	if b, err = json.Marshal(&doc); err != nil {
 		t.Fatal(err)

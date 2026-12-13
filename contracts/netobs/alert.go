@@ -41,26 +41,32 @@ const (
 	// counts exceed its run's profile, or could not be judged. An alert of
 	// a minor below 0.3 with it is refused, as a 0.2 reader refuses it.
 	RuleOwnSessionMismatch Rule = "own-session-mismatch"
+	// RuleDNP3DecodeStopped is new in 0.6 (CH-69): a flow record with
+	// phase resync and why budget, the DNP3 decoder's failure budget spent
+	// before one whole fragment. An alert of a minor below 0.6 with it is
+	// refused, as a 0.5 reader refuses it.
+	RuleDNP3DecodeStopped Rule = "dnp3-decode-stopped"
 )
 
 // Rules lists every Rule.
 var Rules = []Rule{RuleUnknownPair, RuleNewService, RuleNewFunction, RuleUnauthorizedWrite,
 	RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleUnresolvedAddress, RuleSAFailed,
-	RuleOwnSessionMismatch}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
 
 // BaselineFree are the rules that run before any baseline is acknowledged
-// (D4-68 ruling 10; CH-51). The other five judge against the acknowledged
-// baseline.
+// (D4-68 ruling 10; CH-51; CH-69). The other five judge against the
+// acknowledged baseline.
 var BaselineFree = []Rule{RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleSAFailed,
-	RuleOwnSessionMismatch}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
 
 // ruleParams are the parameters each rule's alert shows, in order.
-// own-session-mismatch shows none (CH-51, D1's ruling 5).
+// own-session-mismatch shows none (CH-51, D1's ruling 5), and neither does
+// dnp3-decode-stopped (CH-69).
 var ruleParams = map[Rule][]string{
 	RuleUnknownPair: nil, RuleNewService: nil, RuleNewFunction: nil, RuleUnauthorizedWrite: nil,
 	RuleOwnSessionOutsideRecord: {"tie_grace_s"}, RuleNodeAddressSpoofed: nil,
 	RuleOwnSessionUnseen: {"tie_grace_s"}, RuleUnresolvedAddress: nil, RuleSAFailed: nil,
-	RuleOwnSessionMismatch: nil,
+	RuleOwnSessionMismatch: nil, RuleDNP3DecodeStopped: nil,
 }
 
 // RuleParams returns the parameters rule r's alert shows, in order.
@@ -158,11 +164,14 @@ func (a *Alert) Validate() error {
 	if ok && a.Rule == RuleOwnSessionMismatch && c.minor < 3 {
 		ok = false
 	}
+	if ok && a.Rule == RuleDNP3DecodeStopped && c.minor < 6 {
+		ok = false
+	}
 	if !ok {
 		c.fail(CodeForm, "rule", "%q is not a rule of a 0.%d alert", a.Rule, c.minor)
 	}
-	if ok && a.Rule == RuleOwnSessionMismatch && !validMismatchObservation(a.Observation) {
-		c.fail(CodeForm, "observation", "%q does not match own-session-mismatch's head grammar (CH-51)", a.Observation)
+	if ok && a.Rule == RuleOwnSessionMismatch && !validMismatchObservation(a.Observation, c.minor) {
+		c.fail(CodeForm, "observation", "%q does not match own-session-mismatch's head grammar of a 0.%d alert (CH-51, CH-76)", a.Observation, c.minor)
 	}
 	aggregate := c.minor >= 2 && contains(AggregateKeys, a.AssetID)
 	if a.AssetID != AssetUnresolved && !ValidUUID(a.AssetID) && !aggregate {
@@ -299,23 +308,40 @@ func (a *Alert) checkAggregate(c *checker, aggregate bool) {
 //
 // with at least one part, the parts in mismatchParts' order, each at most
 // once, and each part but no-profile followed by at least one of its items,
-// each at most once and in the item list's order.
+// each at most once and in the item list's order. The M7 items are new in
+// 0.7 (CH-76): an alert of a minor below 0.7 that lists one is refused.
 type mismatchPart struct {
 	word  string
 	items []string
 }
 
 var mismatchParts = []mismatchPart{
-	{"comparison", []string{"M1", "M2", "M3", "M4", "M5", "M6a", "M6b"}},
-	{"unjudged", []string{"M2:incomplete", "M3:incomplete", "M5:incomplete", "M6a:incomplete", "M6b:incomplete", "M6b:no-profile"}},
+	{"comparison", []string{"M1", "M2", "M3", "M4", "M5", "M6a", "M6b", "M7"}},
+	{"unjudged", []string{"M2:incomplete", "M3:incomplete", "M5:incomplete", "M6a:incomplete", "M6b:incomplete", "M6b:no-profile",
+		"M7:incomplete", "M7:no-profile"}},
 	{"reason", []string{"prp-table-full", "prp-mismatched"}},
 	{"no-profile", nil},
 }
 
+// m7Items are the head's items new in 0.7 (CH-76).
+var m7Items = []string{"M7", "M7:incomplete", "M7:no-profile"}
+
+// mismatchHasM7 reports whether the head of an own-session-mismatch
+// observation lists an M7 item, which only an alert of 0.7 or later
+// carries (C13 0.7 §1.2).
+func mismatchHasM7(s string) bool {
+	head, _, _ := strings.Cut(s, ": ")
+	return slices.ContainsFunc(strings.Split(head, " "), func(w string) bool { return slices.Contains(m7Items, w) })
+}
+
 // validMismatchObservation reports whether the whole of s matches CH-51's
-// production: the head, then the string's end or ": " and free text. The
-// head holds no ": ", so it ends at the first one.
-func validMismatchObservation(s string) bool {
+// production, as an alert of the given minor: the head, then the string's
+// end or ": " and free text. The head holds no ": ", so it ends at the
+// first one.
+func validMismatchObservation(s string, minor int) bool {
+	if minor < 7 && mismatchHasM7(s) {
+		return false
+	}
 	head, _, _ := strings.Cut(s, ": ")
 	words := strings.Split(head, " ")
 	part := -1

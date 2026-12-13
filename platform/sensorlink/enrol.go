@@ -27,9 +27,10 @@ import (
 //     No cause is added for an enrolment: an enrolment is none of CH-45's
 //     nine.
 //   - NodeHello is CH-6's node-hello for an enrolment: taken only from a
-//     saved position at or above the generation the position began at.
-//     The lost-database copy of CH-6's third bullet is H-9's, with the
-//     dialer (PR 6).
+//     saved position at or above the generation the position began at;
+//     with the sensor's database lost (no cursor, or its first cursor
+//     only), from the run file's copy of the run at seq 0, when the copy
+//     is at or above that generation (CH-6's third bullet; SL-31; H-9).
 //   - ReplaceTail is CH-12's count at a replace: the old generation's
 //     unsent tail, the last newest_seq the old host stated less T, both
 //     from the cursor, so it survives a node restart since the last
@@ -52,23 +53,49 @@ import (
 // (iii)'s control).
 var enrolNoGap, enrolGapReopen, startEnrolledEpoch, startEnrolledAny, copyNoBound, closeNoR, tailMemOnly, replacedDropped bool
 
+// Test seams of H-9, each false in the node: copyAnyGen takes the run
+// file's copy whatever its generation; copyNoTaken judges a hello against
+// the copy but names it in no taken; copyAtBeganNone reads a copy at
+// exactly the generation the position began at as none (D3's N1 and D6's
+// N2 on #831).
+var copyAnyGen, copyNoTaken, copyAtBeganNone bool
+
+// Test seams of the start's status, each false in the node:
+// copyStatusAnyGen names the run file's copy whatever its generation
+// (D6's N8 on #831); noPosAnyRead reads any database read without error as
+// holding no position (D6's N9, mutant M14); copyStatusAboveOnly names it
+// only above the handed Began, not at it (D6's N11, mutant M16).
+var copyStatusAnyGen, noPosAnyRead, copyStatusAboveOnly bool
+
 // SetEnrolment hands the link the enrolment in force before the node's
 // start. It opens nothing.
 func (l *Link) SetEnrolment(en Enrolment) {
+	l.enrolledGen(en.Generation)
 	s := &l.skew
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.wt.en = en
 }
 
+// handedBegan is the Began of the enrolment handed to the link, 0 when
+// none was.
+func (l *Link) handedBegan() uint64 {
+	s := &l.skew
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.wt.en.Began
+}
+
 // Enrol hands the link an enrolment applied while the node runs, and opens
 // the never-watched gap from its enrolled_at when the node holds no W and
 // no gap stands.
 func (l *Link) Enrol(ctx context.Context, en Enrolment) {
+	l.enrolledCap()
 	if !l.skewOn() {
 		l.SetEnrolment(en)
 		return
 	}
+	l.enrolledGen(en.Generation)
 	l.gmu.Lock()
 	defer l.gmu.Unlock()
 	wall, mono := l.now(), l.opt.Monotonic()
@@ -127,10 +154,34 @@ func (l *Link) NodeHello(ctx context.Context, en Enrolment) (*netobs.NodeHello, 
 		return nil, err
 	}
 	m := &netobs.NodeHello{Schema: netobs.Identifier02, Type: netobs.TypeNodeHello, SensorID: en.SensorID, Generation: strconv.FormatUint(en.Generation, 10)}
-	if cur != nil && cur.RunID != "" && cur.Generation >= en.Began {
+	if c := l.higherCopy(cur, en.Began); c != nil {
+		// A higher copy is the position, at seq 0 (section 1.4; fork.go).
+		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(c.RunCounter, 10), RunID: c.RunID, Seq: "0"}
+	} else if cur != nil && cur.RunID != "" && cur.Generation >= en.Began {
 		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(cur.RunCounter, 10), RunID: cur.RunID, Seq: strconv.FormatUint(cur.Taken, 10)}
+	} else if c := l.fileCopy(cur, en.Began); c != nil && !copyNoTaken {
+		m.Taken = &netobs.Taken{RunCounter: strconv.FormatUint(c.RunCounter, 10), RunID: c.RunID, Seq: "0"}
 	}
 	return m, m.Validate()
+}
+
+// fileCopy is the run file's copy of the run for a sensor whose database
+// holds no position, cur nil or its first cursor (SL-31; section 1.4, "A
+// sensor database lost where a position existed"): nil when there is no
+// copy, or when the copy is from below began, the generation at which the
+// position began, which reads as none (SL-R6). A copy at began is the
+// position: a new enrolment's own run. Status names each copy it returns
+// (Health.nameCopy).
+func (l *Link) fileCopy(cur *Cursor, began uint64) *runCopy {
+	if cur != nil && !firstCursor(cur) || l.opt.Health == nil {
+		return nil
+	}
+	c := l.opt.Health.copyOfRun()
+	if c == nil || (c.Generation < began || copyAtBeganNone && c.Generation == began) && !copyAnyGen {
+		return nil
+	}
+	l.opt.Health.nameCopy(c)
+	return c
 }
 
 // ReplaceTail writes CH-12's count at a replace to generation gen: the
@@ -157,4 +208,13 @@ func (l *Link) ReplaceTail(ctx context.Context, gen uint64) error {
 		return errors.New("sensorlink: no writer for the health stream")
 	}
 	return l.opt.Owed(ctx, Owed{Generation: cur.Generation, RunCounter: cur.RunCounter, RunID: cur.RunID, Tail: newest - cur.Taken})
+}
+
+// enrolledGen: from now on the link refuses a connection under a
+// generation below gen, the handed enrolment's (D3's B1 on #821).
+func (l *Link) enrolledGen(gen uint64) {
+	g := &l.guard
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.enrolled = max(g.enrolled, gen)
 }

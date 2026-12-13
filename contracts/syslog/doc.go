@@ -1,4 +1,4 @@
-// Package syslog is contract C6, otsec.syslog/0.3: how a C4 event leaves a
+// Package syslog is contract C6, otsec.syslog/0.4: how a C4 event leaves a
 // node for an upstream Syslog collector, and what the node accepts back.
 //
 // # What it covers
@@ -132,7 +132,13 @@
 //     carries on every tls-mutual event. It names the certificate that
 //     authenticated the sender; it does not change the asset binding. A
 //     target stamped 0.3 means the same as one stamped 0.2, and ParseMessage
-//     reads a 0.3 message unchanged, since it keeps every parameter.
+//     reads a 0.3 message unchanged, since it keeps every parameter. 0.4
+//     (C13 0.4 §4.5, approved in D4-143 item 2.2) changes one value form: a
+//     netobs.alert health event's assets_total above 32 is written as
+//     hd assets_total=33..N, a bound and not a count; 32 and below are
+//     written as the plain decimal, and C4's stored form does not change.
+//     Receivers are upgraded before the nodes that write to them, and a
+//     target stamped 0.4 means the same as one stamped 0.3.
 //   - Audit records (C8, from the C8-A4 review). An audit record is never
 //     rendered from fields: C8 forbids re-encoding sealed bytes, and the
 //     chain is verified over exactly those bytes. RenderAudit puts the

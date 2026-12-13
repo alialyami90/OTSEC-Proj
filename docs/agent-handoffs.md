@@ -3190,6 +3190,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: any C13 or C4 minor; any code; any other contract.
 - Uncertainty or safety risks: a sentence that reads wider than the code would let a later sensor build rely on behaviour the node does not have. Where the code and a sentence differ, the code is reported, not the sentence kept.
 - Scratch files: `d4-c13text2-*`
+- Result: #820, merged as `d258bbe6` at `3c2742ce` (D4-135 item 2.1).
 
 ### P4-SL9-TEXT (D3; D2 and D6 review; records-auditor first): SL-9's field set
 - Objective and rationale: D4-133 items 4.1 and 8.3. SL-9's asset-address check covers the fields D2 set on #809 (7242382407), with device-reported values excluded because SL-9 fails closed, and D3's growth condition (7242642041). SL-9 in `docs/phase4/D3-sensor-link.md` says only "the address of no asset", and D5's design said "any identity field" (#628).
@@ -3217,6 +3218,7 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: the diagnostic's limit; any workflow.
 - Uncertainty or safety risks: a close that does not return is a node that does not stop; the bound must keep that loud.
 - Scratch files: `d5-closewin-*`
+- Result: #824, merged as `df4337eb` at `d8b3f03f` (D4-135 items 2.3 and 4).
 
 ## After D4-134: HR-25's fuzz run (issued 2026-11-29, D4-134)
 
@@ -3240,3 +3242,1367 @@ Each brief below was issued in the agent's prompt in this form; the full text, a
 - Explicit exclusions: the campaign itself; any change to HR-23's fuzz files or settings; any change to A's patch or a control; any counted run; any detector or C13 change; any device contact.
 - Uncertainty or safety risks: a crash in a build is a potential vulnerability in the parse surface. **Disclosure (binding; HR-23 design §4.6 as on `main`; owner items 18 and 20):** a crash is brought to the owner by its counts; no input, stack or sanitizer line leaves the runner or is kept, unless the owner decides to keep inputs privately; the job publishes only fixed words, counts and pinned hashes, and no summary or step time shows which target found a report. The PR shows by test, each with a named control: the printed summary holds only those when a trace and an input are planted in the private logs, as `test_hr23_fuzz.py` checks for HR-23; the pads, and each run's bound below its pad, for three builds; the withheld rows and coverage conditions for three builds (which class lets the rows print); and that the target stays unseen. The held-rows rule binds every text; no public text states what any input or seed uses or avoids, and no protocol detail is put beside the reference to the hold.
 - Scratch files: `d4-hr25b3-*`
+- Result: #823, closed unmerged for the owner's pause with its branch kept (D4-135 item 5), and reopened on resume (D4-136 item 4).
+
+## After D4-137: Windows `platform/node` in two shards (issued 2026-11-30, D4-137)
+
+### P4-NODE-SHARD (D5; D6 reviews): Windows `platform/node` in two shards, and one cut in `TestSensorAddressNotAsset`
+- Objective and rationale: D4-44 item 2 and D4-136 item 3.2's stop rule, before 6c-2b's first node leg. D1's ruling 7273567240 on #809, on D5's options 7273257194 and D6's conditions 7273550205 (D4-137 item 2.3).
+- Owner, and the reviewers: D5 writes it. A D6 instance that wrote none of it reviews it. D3 does not review, since no product code changes (D1's call in this brief).
+- Required inputs and dependencies: the three #809 comments named above; D4-44, and D4-110 item 1.4 (the median of three runs); `.github/workflows/ci.yml`'s Windows `go` job; CLAUDE.md, "Testing and merging".
+- Files or modules each role may modify: D5 may modify `.github/workflows/ci.yml` (the shard guard inline in its step, or a script file beside it that the step names), `platform/node`'s test helper `withControlsNode` and `TestSensorAddressNotAsset`'s file. In `CLAUDE.md`, D5 may edit only the merge check's list of expected names, to add the two shard names.
+- Expected interfaces: none changes.
+- Deliverable: one PR from `main` containing these parts:
+  - the matrix job with D6's S1 to S7: `fail-fast: false`; one pattern; one step line; the guard failing on a `/` in it (S2); `-timeout 30m` written once; and the job limit's arithmetic in the workflow comment;
+  - the guard in each shard, which reads what that shard ran;
+  - the P4-H2 start-times step, which reads the node log, run in each shard;
+  - the 720 s budget step in each shard;
+  - both shard names in the merge check;
+  - D6's O1.1 and O1.2: the check runs once per leg, each control runs on its own fresh node, and the seam is reset with `defer`.
+- Acceptance tests:
+  - S3's gap and overlap controls, run on a draft PR that is closed at once, with its branch deleted (D4-109 item 4; D4-112 item 2.5);
+  - the `/` and match-nothing cases, shown by running the guard script on that run's logs (`desk`);
+  - the PR's head passes both guards, and their counts sum to the full listing;
+  - three green Windows runs at one head, giving both shards' totals, their sum and the medians;
+  - `TestSensorAddressNotAsset`'s 18 controls still fail.
+- Owed: none.
+- Explicit exclusions: `a6-windows-restart-marker.yml`; options 3 and 4; any other test.
+- Uncertainty or safety risks: a test that runs in neither shard is silently lost. The guard and the single step line are what prevent that, and review of that shape is the backstop.
+- Scratch files: `d5-shard-*`
+
+## After D4-140: the sensor's build (issue #841)
+
+The plan is D4's v2 on #841 (7291718967), adopted by D1's ruling 7291744068 and D3's correction 7291771518 (D4-140). Each brief cites the plan's section for detail it does not restate. **Who writes the tests follows v2 §1, "Who writes the tests":** the implementer writes its own unit tests, and a D6 instance writes the legs v2 marks **[D6]** and D3 §12's rig rows. A different D6 instance reviews the implementer's code and not those legs, and D4 and D5 review the D6 legs.
+
+Every brief carries these exclusions:
+- no device or network contact; everything runs on loopback and in the rig's namespaces;
+- no real NIC used as a monitoring interface;
+- no new action, and no new Go module without its own pin or inventory step (D7's finding 6);
+- from R1 on, no image, extracted engine tree or sensor root filesystem uploaded as an artifact before the source bundle is reviewed;
+- no product wiring of any sensor path: F-027's gate, with its merge-check greps in each PR body;
+- no item held under D4-112 item 1.3 named.
+
+Every implementer runs the self-check list. Results are `simulated` at best, and `CI-Linux` where they run in CI. A dispatch run counts only if D1 cites it and its head is the merged head (v2 §1, "CI").
+
+### P4-4-O6TEXT (D3; records-auditor first, then D4 and D6 review): the O-6 text for the link's own interface
+
+- Objective and rationale: the link has its own interface beside a management interface (O-6; D4-98). Six rows need that text before S5b-2 and S6 are briefed (v2 §1, "Records owed before the briefs").
+- Owner, and the reviewers: D3 writes it. records-auditor reads it first, then D4 and a D6 instance (the reviewers are D1's choice in this brief).
+- Required inputs and dependencies: `docs/phase4/D3-sensor-link.md`; D4-98; D3's 7291412974 on #841 (B3 item 3).
+- Files or modules each role may modify: D3 may modify `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: none. No C7, C8 or C13 text changes.
+- Deliverable: one documents-only PR with the O-6 text for SL-18, SL-23, SL-28, SL-T7, SL-T16 and SL-T19. SL-T19 states its four namespaces.
+- Acceptance tests: the reviewers find each row consistent with O-6 and with R1's namespaces.
+- Owed: none.
+- Explicit exclusions: any contract text.
+- Uncertainty or safety risks: none beyond the text.
+- Scratch files: `d3-o6-*`
+
+### P4-4-F27REC (D6; records-auditor first, then D5, D3 and D2 review): F-027's record brought up to date, and the new H-rows
+
+- Objective and rationale: F-027's entry in `docs/verification.md` stops at 2026-11-15. R2a needs the remaining owed list in one place (v2 §1; D6's 7291562876 §1). The H-rows of D4-140 item 4 are written here.
+- Owner, and the reviewers: a D6 instance writes it. records-auditor reads it first, then D5 and D3, and D2 for H-30, H-31 and H-36 (switch and TAP behaviour). No D6 instance reviews it.
+- Required inputs and dependencies: the decision log from D4-109 to D4-140; the merged P4-4-INT, P4-4-DE (PRs 1 to 6c-3, and 6c-4 if merged) and P4-4-INT-D5-BLIND PRs; v2's orphan list; `docs/phase4/D3-sensor-link.md` §13, "For D6", item 3.
+- Files or modules each role may modify: D6 may modify `docs/verification.md`, in F-027's entry and the H-rows section only.
+- Expected interfaces: none.
+- Deliverable: one documents-only PR with these parts:
+  - F-027's closings since 2026-11-15, each with its PR, test and control;
+  - the remaining owed tests of `docs/phase4/D5-sensor-node.md` §1.9, each with the v2 cut that lands it;
+  - H-26 to H-36 as D4-140 item 4 lists them;
+  - P-4's bound on a real NIC folded into H-19;
+  - H-18 amended: (d)'s sender, as `D3-sensor-link.md` §13 asks; and (b)'s "On a TAP it goes nowhere" marked as the assumption H-31 tests.
+- Acceptance tests: records-auditor finds each closing's PR, test and control on `main`; no owed test of §1.9 is missing from the list.
+- Owed: none.
+- Explicit exclusions: code.
+- Uncertainty or safety risks: a closing recorded without its control shown failing. The reviewers check each.
+- Scratch files: `d6-f27rec-*`
+
+### P4-4-SB-S1 (D4; D6, D2, D3 and D7 review): the engine's live form
+
+- Objective and rationale: measure C13 0.2 §14's [S2] clauses on the pinned stock image, and settle the output form (v2 §1, S1). **S1 gates neither HR-23's nor HR-25's counted run** (D4-140 item 1.5). The stream writer is a separate script with a byte-equal test, and v2 S1's sentence that S1 settles the form "before HR-23's or HR-25's counted run is dispatched" is superseded. D4-133 item 8.1.1's row count is read on the shipped set.
+- Owner, and the reviewers: D4 writes it. A D6 instance, D2, D3 and D7 review it.
+- Required inputs and dependencies: v2 §1 S1 and §2.6, and v2 §1 "CI"; C13 0.2 §14; GT-PCAP; the stock image's pin.
+- Files or modules each role may modify: D4 may modify `modules/telemetry/experiments/engine-stream/` and its dispatch job, a new workflow file `.github/workflows/d4-engine-stream.yml` with pinned actions only (the file name is D1's addition).
+- Expected interfaces: the [S2] answers as C13 text, for D1's approval. The stream writer is a separate script loaded after the counted set.
+- Deliverable:
+  - the measurement and its result, labelled as run on the stock image only;
+  - the stream writer script;
+  - the byte-equal test that the counted scripts' logs are unchanged with and without the stream script loaded, over GT-PCAP and both case sets. It runs on the stock image and on the (C) image as `zeek-patch/` builds it, so that it covers the image the counted runs use.
+- Acceptance tests: W-7's design leg; the byte-equal test. D1's addition: its control, a stream script that changes a counted log, fails it.
+- Owed: none. S1 runs all it lands.
+- Explicit exclusions:
+  - the FIFO's mode, which S2's handoff design settles;
+  - any change to the counted scripts. **If a measurement shows a counted script must change, S1 stops, and the finding goes to D1 before any counted run is dispatched.**
+- Uncertainty or safety risks: a stream script that changes what the counted runs measured. The byte-equal test is the guard.
+- Scratch files: `d4-sbs1-*`
+
+### P4-4-SB-S2D3 (D3; D4 and D6 review): the sensor's confinement package
+
+- Objective and rationale: the socket holder's call filter and privilege drop, as a D3 package that the holder calls (v2 §1, S2-D3).
+- Owner, and the reviewers: D3 writes it. D4 and a D6 instance review it.
+- Required inputs and dependencies: v2 §1 S2-D3; SL-3.
+- Files or modules each role may modify: D3 may modify a new package in `modules/security/`, which D3 names in the PR.
+- Expected interfaces: one call that the holder makes after opening its socket, which installs the filter and drops privileges. Its signature is D3's, stated in the PR.
+- Deliverable: the package, with unit tests on synthetic `seccomp_data` through a BPF interpreter. It includes the allow-list, with each call's reason, measured on the pinned Go version with `CGO_ENABLED=0`. The PR states the rule that the unit clears its environment so `GODEBUG` cannot change the runtime's calls; the unit file lands in S6.
+- Acceptance tests: v2 §1 S2-D3's three tests:
+  - the architecture check, with its control;
+  - `SECCOMP_RET_KILL_PROCESS` as the default action;
+  - the per-argument checks, with their control.
+- Owed: SL-T21 and SL-T22 on the real holder, by P4-4-SB-S2. The unit tests here count toward neither row.
+- Explicit exclusions: the holder itself.
+- Uncertainty or safety risks: a Go toolchain bump that changes the runtime's calls. P4-4-SB-S2 wires the replay run for every bump.
+- Scratch files: `d3-sbs2d3-*`
+
+### P4-4-SB-S2 (D4 for the holder, D6 for the rig legs; D3 first, then D6 review): the socket holder
+
+- Objective and rationale: the holder as SL-3 item 1 sets it, with pipe 1's format and the pipe and FIFO handoff (v2 §1, S2).
+- Owner, and the reviewers:
+  - D4 writes the holder, pipe 1's format and the handoff design;
+  - a D6 instance writes SL-T21, SL-T22 and the per-thread reading on the rig, in the same PR or a paired one, as D3 §12's rig rows (v2 §1, "Who writes the tests");
+  - D3 reviews first, then a different D6 instance reviews D4's code. D4 reviews the D6 legs.
+- Required inputs and dependencies: P4-4-SB-S2D3 merged; v2 §1 S2; SL-3; D3's B3 (7291412974); SL-T21's and SL-T22's rows in `D3-sensor-link.md` §12.
+- Files or modules each role may modify:
+  - D4 may modify `cmd/otsec-sensor-holder/` and `modules/telemetry/sensor/holder`, with pipe 1's format package under `modules/telemetry/sensor/`;
+  - the D6 instance may modify `tests/integration/sensor_rig/`, including widening `rig_caps.py`;
+  - D7 adds a records-only commit to the branch for `docs/release.md`'s §1 inventory lines, §1.1, §1.2 and §6;
+  - D4 may add `.github/workflows/d4-sensor-holder-replay.yml`, with pinned actions only, for the toolchain-bump guard. It is triggered by changes to `go.mod` and the holder's paths.
+- Expected interfaces: pipe 1's format, as one Go type in an internal package that imports only `encoding/binary`. It has a leading magic and version record, golden tests and a fuzz target. D3 reviews every change to it.
+- Deliverable:
+  - the holder and pipe 1's format;
+  - the pipe and FIFO handoff as a design paragraph, which also settles the FIFO's mode. D3 reviews that paragraph first, on the PR, before the code is reviewed.
+  - the toolchain-bump guard: a job that runs the holder under the filter over a full GT-PCAP replay, and that every Go version bump must pass before it merges.
+- Acceptance tests:
+  - **SL-T21 and SL-T22 on the real holder [D6],** with a control for each send path, as their rows require. A path whose control fails counts as `unknown`, never a pass. One of the controls is the holder mutant that writes once to the socket's descriptor: the kernel kills it, and no frame arrives.
+  - **The per-thread reading on the rig [D6],** with its control: no `TSYNC` leaves a thread at `Seccomp: 0`.
+  - The holder halves of W-1, W-3, W-5 and P-4 that run with the holder alone, each named in the PR.
+  - The symbol check and every build check run on a binary built as `docs/release.md` §1 builds it, and the sensor's test build is set by a build tag (D7's finding 3). The `go tool nm` check stays as a cheap guard, labelled as one.
+- Owed:
+  - W-1's `drops_decoder` leg and P-4's pause and PRP check, by S3a;
+  - W-5's bring-up leg, by S4, and its node part (`sensor-transmitted`), by R2b;
+  - SL-T22's "frames arrive complete and in order" leg, by S3a;
+  - SL-T22's "holder killed: the stages end" leg, by S6 (v2 S6).
+- Explicit exclusions: the frame stage.
+- Uncertainty or safety risks: a stray write end held by the service manager. The handoff design rules it out, and S6 measures it.
+- Scratch files: `d4-sbs2-*`, `d6-sbs2rig-*`
+
+### P4-4-HR24-S2 (D6; D4, D3 and D2 review): HR-24's stage 2, the cases as data
+
+- Objective and rationale: HR-24 closes only on stage 3's counted run, with its control, and stage 3 needs stage 2's pinned cases (`docs/phase4/D4-hr24-design.md` §6; v2 §4).
+- Owner, and the reviewers: a D6 instance writes the cases. D4 and D3 pass them (P4-4-HR24), and D2 reviews the C2 results' shape.
+- Required inputs and dependencies: the design's §6.1 to §6.7; C13 0.3 and C2 0.10, both on `main`; v2 §4's nine points.
+- Files or modules each role may modify:
+  - D6 may modify `tests/fixtures/network/gt-pcap/hr24/` and `tests/integration/`. The `hr24/` folder on D4's path, with D4 accepting each label file, is D1's addition, on GT-PCAP's pattern (P4-4-R1).
+  - `.github/workflows/a6-gt-pcap.yml`, to add the `hr24` set.
+  - A new `.github/workflows/a6-hr24-retrans.yml` for the Windows `BytesRetrans` measurement, with pinned actions only.
+  - In `docs/verification.md`, a new HR-24 section under the threat-model rows' evidence.
+- Expected interfaces: the named entry point that stage 3's driver provides. Stage 2 pins data only.
+- Deliverable:
+  - **The cases:** C13 observation streams, C2 results and full expected sets, pinned by hash against C13 0.3 and C2 0.10.
+    - In-process cells are derived from built frames by a stated model.
+    - Rig-only cells are constructed pcaps labelled from construction, run in stage 3's counted run (design §6.1 and §6.2).
+    - The control is the detector with the base-rule skip as at `34201bfd`, unchanged up to `650a62be` (design §6.3).
+    - The tie preconditions hold on both builds.
+  - **The cells of §6.3 to §6.6,** with the own runs at *n* = 12,000 seeded, and the generator and seeds pinned by hash.
+  - **Case ids:**
+    - each case is `hr24-<slug>-<nn>`, with `<nn>` two digits from 01;
+    - `<slug>` is a short name that D6 gives each cell, and a cell splits into several slugs so that none passes 99;
+    - own-run cells are `hr24-ownrun-<slug>-<nn>`, and a seeded run is named by its cell's id and its seed;
+    - the list of slugs, each with the cell it names, is committed as `hr24/SOURCE.md`, and stage 3's driver reads it from there.
+  - **The Windows `BytesRetrans` measurement under loss,** on a GitHub-hosted runner only, in `a6-hr24-retrans.yml`. Its packet-dropping tool gets D7's pin and inventory step, and D3's review.
+  - **§6.7's pass conditions,** with each judgement path's latency bound.
+- Acceptance tests:
+  - the pins verify;
+  - `a6-gt-pcap`'s log shows the `hr24` set rebuilt, checked against its hashes and counted, in the existing `ls *.pcap | wc -l` form;
+  - D4 and D3 pass the cases.
+- Owed: stage 3's counted run, which reads these cases. HR-24 also rests on HR-23's counted run measuring the timer cap, on C13 0.3's forward-step N-10 leg, and on SL-T25 (u) (v2 §4).
+- Explicit exclusions: reading any session's content, SSH, and any device; the owner's PC for the Windows measurement.
+- Uncertainty or safety risks: a smaller *n* needs D1's ruling, with its stated ceiling.
+- Scratch files: `d6-hr24s2-*`
+
+### P4-4-SB-G1 (D6; D4 and D2 review the labels): the missing GT-PCAP kinds, and R6.2's and R6.3's data
+
+- Objective and rationale: V-M6 cannot be judged on GT-PCAP's one `insecure` row. R6.2 and R6.3 need their data (v2 §1 G1, and the table "Where R6.1 to R6.6 sit"; D6's 7291562876 §2). G1 must merge before S3b, and R6.2's and R6.3's sets before R3.
+- Owner, and the reviewers: a D6 instance writes them. D4 and D2 review the labels.
+- Required inputs and dependencies: v2 §1 G1 and its R6 table; `docs/phase4/D6-gt-pcap-plan.md`; HR-24 stage 2's own-run captures, for Telnet.
+- Files or modules each role may modify:
+  - `tests/fixtures/network/gt-pcap/<kind>/`, authorized here on D4's path, with D4 accepting each label file;
+  - `tests/integration/gt_pcap/`;
+  - `.github/workflows/a6-gt-pcap.yml`, to add each new set.
+- Expected interfaces: none.
+- Deliverable: v2 §1 G1's list in full:
+  - Telnet, as an own session with a marker and prompts. If HR-24 stage 2's `hr24-ownrun-*` captures hold SL-T25 (b)'s marker and the login prompts, G1 cites their ids and adds no `telnet/` case.
+  - SNMPv2c and v3; FTP; plain HTTP with the redirect-only server and the logins; TLS 1.2 and 1.3.
+  - The synthesized Modbus pair with a handshake and functions 3, 6 and 16, and Modbus/TLS on 802.
+  - The secret-slot cases and `seen-not-decoded` labels.
+  - AP-30's case of malformed and oversized frames.
+
+  It also holds:
+  - **R6.2's held-out benign set;**
+  - **R6.3's malicious sample and benign near-miss for each detection.**
+
+  **Case ids:** `<kind>-<case>`, in a new folder for each kind: `telnet`, `snmp`, `ftp`, `http`, `tls`, `modbus` (the existing folder), `secret`, `ap30`, `r6-benign` and `r6-pairs`.
+- Acceptance tests:
+  - `a6-gt-pcap`'s log shows each new set rebuilt, checked against its hashes and counted, in the existing `ls *.pcap | wc -l` form;
+  - each label file is accepted by D4.
+- Owed: none.
+- Explicit exclusions: a capture from any real network.
+- Uncertainty or safety risks: a set that no workflow step names is never checked. The acceptance's log check guards it.
+- Scratch files: `d6-sbg1-*`
+
+### P4-4-SB-R1 (D6; D4, D5 and D3 review): the rig for the real link
+
+- Objective and rationale: the rig that R2a, R2b and R3 run on (v2 §1 R1).
+- Owner, and the reviewers: a D6 instance writes it. D4, D5 and D3 review it.
+- Required inputs and dependencies: v2 §1 R1, its five items in D6's order; v2 §1 "CI"; the rig merged as #626.
+- Files or modules each role may modify: D6 may modify:
+  - `tests/integration/sensor_rig/`;
+  - `.github/workflows/a6-sensor-rig.yml`, which is new, with pinned actions only;
+  - `docs/verification.md`'s rig rows only.
+- Expected interfaces: none.
+- Deliverable:
+  - **items 1 to 4 of v2 §1 R1.** Item 5, the rig-only root filesystem for S6, is a later PR under this brief, made when S6's brief is issued;
+  - **`a6-sensor-rig.yml` on v2 §1 "CI"'s terms:**
+    - its triggers;
+    - `ubuntu-24.04` as the runner;
+    - `docker pull` by digest only;
+    - each leg logs the `apt-get` versions and the runner image;
+    - the long legs run under `full-ci`, with their own timeouts.
+
+  Each item has a self-test that fails when the rig is broken. The rig installs from `deploy/sensor/` itself once that exists, never from a copy.
+- Acceptance tests:
+  - each self-test, with its negative control;
+  - a leg on a runner without device-mapper is a counted skip that says `unknown`, never a pass;
+  - the workflow's terms are shown in its log.
+- Owed: none.
+- Explicit exclusions: any sensor code.
+- Uncertainty or safety risks: a rig that passes vacuously. The negative controls guard it.
+- Scratch files: `d6-sbr1-*`
+
+### P4-4-C13-04-DRAFT (D4; D3, D5, D6, D2 and D7 review; records-auditor first): the C13 minor's proposal before S4
+
+- Objective and rationale: v2 §2.3, adopted in D4-140 item 1.4. One C13 minor before the first sensor build, while it costs only the node's reader and a §7.1 floor.
+- Owner, and the reviewers: D4 drafts it. records-auditor reads it first, then D3, D5, a D6 instance, D2 and D7, as the roles a C13 change affects (D1's choice in this brief). D1 approves it before code.
+- Required inputs and dependencies:
+  - D4-98, for R6.7's decided list;
+  - D4-120 item 2.2's conditions 1 to 6, which are stated in `docs/phase4/D4-c13-forward-read-options.md`;
+  - HR-23's mapping item;
+  - HR-25's per-flow failure count.
+- Files or modules each role may modify: D4 may add a proposal document under `docs/phase4/`.
+- Expected interfaces: the minor's text, carrying:
+  - R6.7's decided list;
+  - HR-23's both-ends and no-server cause, if S4 needs one. This part waits on the mapping being settled in comments before S4's brief (D4-99);
+  - HR-25's per-flow failure count.
+- Deliverable: one documents-only PR with the proposal, each of the six conditions shown met. It states whether HR-24 stage 2's cases, pinned at C13 0.3, change.
+- Acceptance tests: the reviewers accept it, and D1 approves it.
+- Owed: the code, briefed after approval.
+- Explicit exclusions: code; D4-73's "MAC changed within a flow", which stays AP-35's residual.
+- Uncertainty or safety risks: a minor that a rolled-back node cannot read. The §7.1 floor and D4-120 item 2.2 cover it.
+- Scratch files: `d4-c1304-*`
+
+## After D4-141: F-027's unplaced tests, and the test-build harness (issued 2026-12-01, D4-141)
+
+The briefs below carry the exclusions listed under "After D4-140".
+
+### P4-4-DE PR 6d (D5; D6 and D3 review, D4 reads the alert class): F-027's owed rows that no cut held
+
+- **Objective and rationale:** F-027's record (#847, merged as `0dfa65af`) lists rows that no cut held. D1's ruling 7293885930 on #847 places them in one unwired D5 PR after 6c-4 and before W0 and R2a. D1's 7294242785 on #841 names it 6d and accepts D5's rate. PR 8 and R2a's rehearsal need them on `main`; R2a runs on a `main` that includes 6d.
+- **Owner, and the reviewers:**
+  - D5 writes it.
+  - D6 and D3 review it, starting together.
+  - D4 reads the `intake.drop-counted` alert class's rate.
+- **Required inputs and dependencies:**
+  - `docs/verification.md` F-027, "Still owed", the rows marked "The new D5 PR";
+  - `docs/phase4/D5-sensor-node.md` §1.9 items 5, 8 (d) and 9, and §1.14;
+  - `docs/phase4/D3-sensor-link.md` §12, SL-T13;
+  - D5's 7294229346 on #841, §4 (6d and the rate), and its #851 comment 7294229891;
+  - D3's N5 on #847, 7293776086.
+
+  6c-4 (#843) should be merged first. If it is not merged when you start, base on `main` and merge `main` in after it lands.
+- **Files or modules D5 may modify:** `platform/`, `cmd/otsec/`, and D5's own notes, `docs/phase4/D5-*.md`.
+- **Expected interfaces:** none new. `sensorrun.json`'s format moves to 0.2. It is the node's file, not a contract; state the migration from 0.1.
+- **Deliverable, each with its control shown failing:**
+  1. **SL-T13 (d)'s leg, in process on the test clock.** A small audit class. A sensor alternates accepted and refused hellos under every reason it can cause, for longer than the cap's hour, and the node is restarted repeatedly. The records stay within the cap, the audit store does not fill, and SER collection goes on. *Control:* §1.9 item 8's control (3), the time cap removed or started afresh at each start.
+  2. **`intake.drop-counted`, as a code change.**
+     - It is written at most once every 10 minutes for each of its two classes, 12 an hour.
+     - The counts are held in `sensorrun.json` once a minute.
+     - The PR states what a crash can lose: never the observation totals, which the cursor holds (§1.4), and at most the last minute of the counts. If `sensorrun.json` is lost or behind, the counts since the last written event may be lost, and status names them as possibly lost.
+     - *Controls:* a one-minute interval, and counts held in memory only (D5's 7294229346 §4).
+     - The rollback of `sensorrun.json` 0.2: an older binary reads it as `sensor-state-unread` (cause `run-file`), a declared loss. The PR states it, and D7 notes it for `release.md` §7.2.
+  3. **The ceiling's outage leg.** The forward target is down for `H` hours on the test clock, with the ceiling in place, and holds no run. *Control:* the ceiling removed, §1.9 item 8's control (1).
+  4. **`TestHeldEventsSurviveRestart`** (control: held in memory only). It covers the network database's store alarms and mode changes, `sensor.revocation-applied` and `time.node-stepped`, past the ceiling. Either they are held and written, or §1.14 and §1.9 item 5 are corrected to state which events are not held and why. Choose one in the PR, and state the choice.
+  5. **`TestCoverageGapNotBehindPool`** (control: one shared pool) and **`TestGapLostWrittenOnce`** (control: an `open` record, then a `closed` one), under those names.
+  6. **The poison record.** After a panic in a detector step, that observation's seq goes to `sensorrun.json`, and the next start counts it as refused and passes it. This is `TestSensorPanicContained`'s restart leg. *Control:* no poison record is written, so the next start runs into the panic again.
+  7. **`TestSensorStopDialledBounded`'s fix** (7294229891): one oversized write so that the send buffer cannot drain, and the writer's progress logged. *Control:* `endDialsNoWait`, with the leg's "premise not met: the writer progressed" check. D6 accepts it in this review.
+  8. **Optional:** D4-141 item 5.1 (§7 of `D5-sensor-node.md`, "by construction"), if 6d edits that note.
+- **Acceptance tests:**
+  - each test above passes on Linux and on Windows in CI, and each control fails in the log;
+  - F-027's greps give the same product lines on `main` and the head (no new `NewDialer`, `ServeSensor` or `Serve` caller; `relayKinds` unchanged);
+  - the Windows stop rule (D4-137 item 2.3.2) is restated at the final head, from times D1 sends.
+- **Owed:** SL-T13 (d)'s audit leg over the real link, which runs on PR 8's head (D3's N4 on #847).
+- **Explicit exclusions:**
+  - any wiring, which is PRs 7 and 8;
+  - C8, C13 and every contract;
+  - the shard re-runs, which D1 runs.
+- **Uncertainty or safety risks:**
+  - The rate change hides a burst. The 12-an-hour cap must never hide the totals, and the counts survive in `sensorrun.json`.
+  - A held event written twice after a restart. Each held-event test includes a restart.
+- **Scratch files:** `d5-6d-*`.
+
+### P4-4-SB-W0 (D5; D6 and D3 review): the test-build harness
+
+- **Objective and rationale:** R2a runs F-027's §1.9 rig legs on a test-built node before PR 8 (v2 §1 W0 and §2.2). The harness builds that node with a real enrolment and revocation through the node's own guards. It never reaches a product binary. **D4-141 item 4.1 holds every condition, and this brief carries each one.**
+- **Owner, and the reviewers:** D5 writes it. D6 and D3 review it, starting together. A named D6 instance writes P2 and P3 (below).
+- **Required inputs and dependencies:**
+  - v2 §1 W0 and §2.2, in D4's 7291718967 on #841;
+  - D5's W0-1, in 7294229346;
+  - D6's 7294588545 and D3's 7295178938;
+  - D1's 7295209685 item 1 and 7295417452;
+  - D4-141 item 4.1;
+  - 6d, merged first.
+- **Files or modules D5 may modify:**
+  - one new file in `platform/node`, behind `//go:build otsec_rig && !otsec_testclock`;
+  - its stub file, behind `//go:build !otsec_rig`;
+  - one guarded call, `if sensorRigBuild { … }`, in `applyAdminPart`'s kind switch in `platform/node/admin_actions.go`;
+  - `cmd/otsec/*_test.go`, for the harness. The harness is tagged, or it has an untagged stub that skips (W0-2's correction);
+  - one step in `.github/workflows/ci.yml`, D6's C5. It compiles and runs the tagged code on both operating systems, and adds no secret, no new action and no wider permission. D4-140 item 1.6 allows a `ci.yml` line only through D1's brief;
+  - D5's notes.
+- **Expected interfaces:** none outside the tagged file and its stub. `relayKinds` and `nodeActKinds` are unchanged in the untagged build.
+- **Deliverable:**
+  - **The tagged file.**
+    - It carries the act hand-off for both kinds, `node.sensor_enrol` and `node.sensor_revoke`, and the dial wiring.
+    - It acts only when called: no `init`, no package variable, and the exact list of exports (C2).
+    - It imports neither `crypto/tls` nor `crypto/x509`, builds no `tls.Config`, and holds no key, pin or certificate.
+  - **The harness, in `cmd/otsec`'s package `main`.**
+    - It runs only when the rig's environment variable is present.
+    - The rig writes the node's configuration at run time.
+    - At start, it asserts that no seam that replaces a check is set, with a control (B2).
+    - The rig's collector is the untagged product build or an `otsec_testclock` build. The PR says which. Only test keys are used.
+  - **The tagged binary** is built into the job's temporary folder, and is never uploaded as an artifact or cached (G4).
+- **Acceptance tests, each with its control shown failing:**
+  - **Positive:** a real enrolment, ending in a succeeded `sensor.enrolled` written by `decideEnrol`, and then a dial. Also a revocation.
+  - **Refusals for the collector's four checks,** on both kinds: a bad signature, another node's binding, an expired window and a spent nonce. Each asserts the collector's numbered refusal.
+  - **The act's five non-acting controls:** a refused reply, an unnamed one, one with other bytes, a tainted one, and a kind mismatch.
+  - **A build with both tags fails to compile `platform/node`** (W0-2).
+  - **An AST check on index writes to `nodeActKinds` and `relayKinds`** (K5).
+  - **B2's static check:** the extended `TestSensorSeamsUnsetInProduct` classes, as 7294588545 §1.2 lists them.
+  - **C1 (a):** the tagged file's build line is parsed and must equal `otsec_rig && !otsec_testclock`, and its stub's must equal `!otsec_rig`, in the shape of `TestC6TestClockFilesAreTagged`.
+  - **C1 (b):** `go list -f '{{.GoFiles}}' ./platform/node` without tags omits the tagged file, for each target of `docs/release.md` §1, on every PR. *Control:* with `-tags otsec_rig`, it lists the file.
+  - **C2:** an AST check finds in the tagged file no `init`, no package-level variable, and exported functions exactly the PR's list, all with one name prefix. A test that makes the admission undoes it, and does not run in parallel with other tests. *Control:* a copy with an `init` that widens `relayKinds` is found.
+  - **C6:** `TestSensorSeamsUnsetInProduct`'s exemption names the one tagged path and its build line, and holds only while C1 (a) passes. *Controls:* the same lines in an untagged copy are found, and the tagged file with its build line removed fails.
+  - **C3:** `go version -m` is read for `-tags`, with a control build that sets the tag through `GOFLAGS`. That read runs again at PR 8, R3 and release.
+  - **C4:** `otsec_rig` appears in a workflow only with `go vet`, `go test` or `go test -c`, never with `go build` or `go install`. *Control:* a `go build -tags otsec_rig` line is found.
+  - **C5's step** passes on both operating systems.
+  - **D6's `relayKinds` probe** is re-run on W0's head.
+  - **F-027's greps** give the same product lines on `main` and the head, outside the one tagged path, which is exempt by its path and build line only while C1 (a) passes (C6).
+- **Owed:**
+  - **P2 and P3,** one tagged D6 test in `tests/security/`, written by a named D6 instance on W0's branch or a paired PR. P1 is a scratch probe under D4-109 item 4.
+  - **R2a's legs.** D6 runs them on this harness and builds G2's mechanical `not-counted` marking, with its control.
+- **Explicit exclusions:**
+  - any product wiring, which is PRs 7 and 8;
+  - any contract;
+  - `tests/security/`, which is D6's;
+  - the `nm` check and the seam report, both dropped (D1's 7295209685 item 1.3, D6's B2);
+  - the shard re-runs, which D1 runs.
+- **Uncertainty or safety risks:**
+  - The tagged file could reach a product build. C1, C3 and C4 guard it.
+  - A rehearsal finding could be read as product evidence. G1 to G5 hold:
+    - every result is labelled "test-built node (`otsec_rig`) at <sha>", `simulated`;
+    - relay and act legs are recorded `not-counted` mechanically;
+    - a product binary is identified by its build settings as well as its hash;
+    - a finding carries over only through an unchanged move.
+  - A pass on the test-built node closes nothing. It never shortens PR 7's or PR 8's review (D3's K4).
+- **Scratch files:** `d5-w0-*`.
+
+## After D4-142: the Windows 2 s bound, INT-D4b, HR-24's next cases and R2a (issued 2026-12-01, D4-143)
+
+### P4-NODE-WIN2S (D5; D6 reviews, and D3 only if product code changes): the 2 s return bounds on Windows, and `TestRefusedCountsBeginAgain/not-restored`'s wait
+- Objective and rationale: D4-143 item 3.3. Windows `platform/node` tests fail a flat 2 s return bound when the runner stalls, with no hold. They are read "slow, not held" under F-016 and slow every merge. `not-restored` failed on its premise under a stall. D5's diagnosis is 7303759122 on #869.
+- Owner, and the reviewers: D5. D6 reviews reliability and each control. D3 reviews only if product code changes. Both start together on the same head.
+- Required inputs and dependencies: D5's 7303759122; F-016 in `docs/verification.md`; the test helpers `within`, `runSentErr`, `heldOrSlow` and `heldWindow`; `countsRig.start`, `waitSettled` and `sensorStep` in `platform/node`'s tests.
+- Files or modules each role may modify: test files and test helpers in `platform/node/` and `platform/node/sensortest/`.
+- Expected interfaces: none change.
+- Deliverable: one PR. (1) Past 2 s, a return within `heldWindow` passes and logs "F-016 reading:" with its time; no return within `heldWindow` fails as held; tests that hold a gate keep `heldOrSlow`'s three readings, with "slow, not held" a pass that logs. Every affected test is listed. (2) `not-restored` waits for settlement (`waitSettled(1)`, then `sensorStep`) before it reads status; `countsRig.start` is unchanged. (3) The PR states the limit: a test with no gate cannot tell a finite hold under 60 s from slowness. (4) D5 reads `TestLinkKeyFaultNodeStarts/no_key_in_the_provider`'s failure in job 142322320141 at `a6c4164c` (D4-143 item 5.6).
+- Acceptance tests: a stub that never returns still fails as held within `heldWindow`; a return at about 2.5 s passes and logs; the `not-restored` fix shown under the slowed replay (`desk`); both `go` jobs and both Windows shards, with per-shard times under 690 s (D4-137 item 2.3.2); `integration-long` under `full-ci`.
+- Owed: none.
+- Explicit exclusions: product code; workflows; any bound other than these test return bounds.
+- Uncertainty or safety risks: a wider window can hide a real hold under 60 s in a test with no gate; each such test is named.
+- Scratch files: `d5-win2s-*`
+### P4-4-INT-D4b (D4; D6, D2 and D5 review): the detector's marks, aggregate keys and G4's checkpoint minor
+- Objective and rationale: R6 (passive IDS), with C13 0.2's CH-39, CH-41 and CH-47 on the detector side. `docs/phase4/D5-p44int-split.md` §1 (row 3) and §2.2 define the scope. G4 is approved (D1's 7300420838 on #864, under D4-113 item 4); where G4 §1.2 and CH-60 differ, CH-60 governs. C13 0.4 is approved (#868, D1's 7300457752). D4-142 item 2.6 places the detector's read of `node.would_tie` here.
+- Owner, and the reviewers: D4 owns it. D6 reviews detection accuracy and the controls, D2 reviews protocol interpretation, and D5 reviews the `netdetect.Session` cause (a node call). All three start together on the same head.
+- Required inputs and dependencies:
+  - `D5-p44int-split.md` §1 and §2.2, including the table of legs that G4's minor moves;
+  - G4 on issue #864: D4's revision 7298489019, the amendment 7298548302, D6's 7298537758 (N1, N2, N8, R1, R2) and 7298554730, D1's rulings 7297866827, 7297968065 and the approval 7300420838;
+  - `docs/phase4/D4-c13-0.4-proposal.md` §1.2 (the checkpoint's two orders), §4 (CH-60, §4.2 validity, §4.5 the detector) and §9;
+  - D4-142 items 2.1 to 2.7.
+- **Order (ruled here, as §1.2 asks of the code brief): G4 merges first.** `otsec.netcheckpoint/0.4` holds C13 0.3 records. C13 0.4's own code PR (a later brief) moves netobs's `self` to 0.4 and the checkpoint to 0.5. INT-D4b does not move netobs's `self`.
+- **`node.would_tie` in this PR:**
+  - The detector keys an `own-session-outside-record` alert by `node.would_tie` when present, and otherwise by `node.dst_asset` (§4.5). `node.skewed` and `node.backlog` alone key nothing. `own-session-unseen` goes by its session's mark or cause. `hold-timeout` keys only `own-session-unseen`.
+  - netobs's decoder gains the key under §1.2's `newAt` rule: it is refused as `decode` in a record stamped below 0.4, and §4.2's validity rules apply. With `self` at 0.3, no stored record carries it, so the detector legs build observations directly.
+  - The legs that need the node's writer wait for INT-D5b: T-6's `own-session-outside-record` half, and the aggregating legs of `TestDetectorRestoreAtEveryCut` (D6's N2). Name them in the PR as owed.
+- Files or modules each role may modify:
+  - D4: `modules/detection/` and `contracts/netobs/`.
+  - D5: `platform/node/netbridge_test.go`'s three checkpoint tests, on INT-D4b's branch, when D1 asks.
+  - D6: `tests/contract/c13_v02_records_d6_test.go`'s two legs and `cc_d3_n12_d6_test.go`, with `tests/security/detector_before_clock_d6_test.go` confirmed, on INT-D4b's branch, by a D6 instance that D1 names (D6's N8).
+  - D4 asks D1 on the PR when its branch is ready for those moves. No other role's file is changed by D4.
+- Expected interfaces: C13 0.3 records; G4's checkpoint minor `otsec.netcheckpoint/0.4`, with `DetectorWindow`, `PendingSession` and `CheckpointIdentifier` as G4 states; the `netdetect.Session` cause; CH-47's keys `clock-skew`, `sensor-records-late` and `hold-timeout`, with `assets` (up to 8, enrolled first, the first in configuration order counted on a shared endpoint) and `assets_total` (exact up to 32, a bound above it); and the cause order `hold-timeout`, then `sensor-records-late`, then `clock-skew`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-int-d4b` off current `main`, unwired (F-027's gate holds). It carries §2.2's tests, G4's minor with its read and write legs, the `would_tie` read above, and the moved legs, each by its owner. The PR body states the checkpoint move's cost for `release.md` §7.2, for D7 (D7's N2 on #868, 7299100390).
+- Acceptance tests:
+  - §2.2's table, each test with its control shown failing: `TestLostSpanSessionNotJudged`, `TestSkewAggregateTwoPerWindow` (its restore leg included), `TestRecordsLateAggregate`, `TestFunctionCiteSpansTwoFlows` (if it passes on `main`'s `cite`, say so; the test pins it), and `TestHoldTimeoutAlertNamesAssets` (its restore leg included).
+  - G4's read and write legs. A 0.3 build refuses a 0.4 checkpoint as `schema` and takes CH-35's bridge (`TestDetectorLaterCheckpoint`).
+  - `would_tie` keying: with control (a) "keyed by `node.skewed`, which aggregates the flow without the field"; control (b) "keyed by `node.backlog`"; and the refusal below 0.4 by key presence (`""`, `0`, `[]` and `null` included).
+  - The `assets_total` bound: exact at 32, a bound at 33 and above, never above `hits`.
+  - C13 0.4 §9's Q-3 (each row of §4.2's table), Q-4's other legs and controls (the shared address 192.0.2.21, keying by the counted asset, a reader of `clock-skew` alone) and Q-5 (a `would_tie` on a flow not from a node address changes no key), or the PR names the PR that carries each. With `self` at 0.3, §4.2's rules are reached only by a checker at minor 4 in a unit test, and the PR says so.
+  - A dispatched `a6-gt-pcap` run at the PR's head, with the `hr24` job green (C13 0.4 §7; D4-143 item 4.2).
+  - Self-check items 1 to 11. Both `go` jobs and both Windows shards green. `integration-long` under `full-ci`.
+  - F-027's greps in the PR body.
+- Owed:
+  - T-6's `own-session-outside-record` half and the aggregating restore legs, owed by INT-D5b, which runs after C13 0.4's code PR moves `self` to 0.4 (D4-143 item 4.2).
+  - T-12 and `TestResultTimeoutKeepsSession`, owed by INT-D5b.
+  - Each surface's `assets_total` leg (Q-17 and the status and D8 legs), owed by that surface's first PR.
+- Explicit exclusions:
+  - moving netobs's `self` to 0.4, and any other CH-58, CH-59, CH-61 or CH-62 form (C13 0.4's code brief);
+  - C6 0.4;
+  - any node or link code (INT-D5b);
+  - any wiring;
+  - any C13 or design text (records go through D1).
+- Uncertainty or safety risks:
+  - An aggregate key can hide a per-asset alert. Every flow without `would_tie` must keep its own key, and the controls above prove it.
+  - A checkpoint minor that a rolled-back build reads as `decode`, rather than `schema`, would skip the bridge. Test the rollback leg.
+- Scratch files: `d4-intd4b-*`
+
+### P4-4-HR24-S2, part 3 (D6; D4, D3 and D2 review): the remainder of stage 2, less §6.4 item 7 and §6.7
+- Objective and rationale: as P4-4-HR24-S2 above (D4-142 item 5.5). Parts 1, 2 and 4 are merged (#848, #852, #850).
+- Owner, and the reviewers: a D6 instance. D4 and D3 pass the cases, D4 accepts each label file, and D2 reviews the C2 results' shape.
+- Required inputs and dependencies: P4-4-HR24-S2; the design's §4 to §6; D4-142 items 1.6, 1.7 and 4.1 to 4.3; `hr24/SOURCE.md` and `hr24-cases.tsv` on `main`.
+- Files or modules each role may modify: as P4-4-HR24-S2.
+- Expected interfaces: as P4-4-HR24-S2.
+- Deliverable: one PR with §6.4 items 3, 4 and 5; the echo and sensor-restart pairs; D4-142 item 4.3's pair for an attacker-forced `idle` cut; and §6.6's own runs at *n* = 12,000, seeded, with the generator and seeds pinned. A smaller *n* needs D1's ruling.
+- Acceptance tests: as P4-4-HR24-S2.
+- Owed: §6.4 item 7 and §6.7's pass conditions, by HR-24 stage 2's part 5, briefed after D4-142 items 4.1 and 4.2.
+- Explicit exclusions: as P4-4-HR24-S2.
+- Uncertainty or safety risks: as P4-4-HR24-S2.
+- Scratch files: `d6-hr24s2p3-*`
+
+### P4-4-HR24-TM (D3; records-auditor first, then D4 and D6): the SNMPv3 loss credit in HR-24's row
+- Objective and rationale: the third edit of D4-142 item 4.1.
+- Owner, and the reviewers: D3. records-auditor, then D4 and D6.
+- Required inputs and dependencies: D4-142 item 4.1; D3's N2 on #852 (7295678143); the design's §5 and §6.4.
+- Files or modules each role may modify: HR-24's row in `docs/threat-model.md`.
+- Expected interfaces: none.
+- Deliverable: one records PR (#875) that states the credit, the known miss with the edit still owed by D4, ruling 5's route to the owner with stage 3's measurement, and that no risk is accepted.
+- Acceptance tests: records-auditor's read; D4's and D6's acceptance.
+- Owed: D4's two design edits (D4-142 item 4.1).
+- Explicit exclusions: any other row.
+- Uncertainty or safety risks: none beyond a misstated residual.
+- Scratch files: `d3-hr24tm-*`
+### P4-4-SB-R2a (D6; D5, D3 and D4 review): F-027's rig legs on the test-built node, a rehearsal
+- Objective and rationale: R6 and P5. PR 8 (the wiring) waits on R2a (D4-140 items 1.2 and 1.3; D4-141 item 4.1.5; v2 §1 on #841, 7291718967). R2a runs `docs/verification.md` F-027's owed §1.9 rig legs on the test-built node that W0 (#869, merged as `aabb16e1`) builds, against R1's rig (`tests/integration/sensor_rig/`, `c13peer`). **It is a rehearsal that closes nothing:** each leg runs again on PR 8's head.
+- Owner, and the reviewers: a D6 instance owns it. D5 reviews the node calls and reliability, D3 the trust boundaries (the act hand-off, `readAdminFile`, keys), and D4 the flood's labelled case and the lag condition. All three start together on the same head.
+- Required inputs and dependencies:
+  - `docs/verification.md` F-027, "Still owed", the rows that land in R2a: 8 (a) with F3's lag condition; 8 (a) with F4's lock wait under 2 s, and `dispatch_timeouts` and `result_timeouts` at 0; 8 (b), (c), (f) and (h); 8 (g); and controls (1) to (5). Also D4-136 item 3.4, the revocation close over the real link with an end that does not read;
+  - `docs/phase4/D5-sensor-node.md` §1.9 item 8;
+  - D4-141 item 4.1 (C1 to C6, B2, G1 to G5), and item 5.4: a second sensor link for (g), and a fixed-rate record source with a second sensor namespace for (a) and (g);
+  - D4-142 item 4.8 (D6's 7298345706, "For D1"): the rig pins each new namespace's `ip_forward` and `rp_filter`, with a check;
+  - W0's harness on `main` (`platform/node/sensorrig.go`, `cmd/otsec` rig tests, `ci.yml`'s tagged step) and W0's PR body (#869).
+- Files or modules each role may modify: D6 may modify `tests/integration/sensor_rig/`, `tests/security/` (G-rows), and `.github/workflows/a6-sensor-rig.yml`, with pinned actions only. No other role's path changes. A need in `platform/` or `cmd/` is asked of D1 on the PR, and goes to D5.
+- Expected interfaces: C13 0.3 on the link (`c13peer`); the node's status fields named in §1.9 item 8; W0's tagged enrolment and revocation through the node's own guards.
+- Deliverable: one PR on a fresh branch `agent/verification-r2a` off current `main`, or two parts if D6 proposes a split on the PR first. It contains:
+  1. Each leg above, with its control shown failing.
+  2. G2's mechanical `not-counted` marking, with its control. Legs that cross `readAdminFile`'s kind check or the act hand-off (SL-T4's node leg, C7-5 end to end, SL-T10, and D4-111 item 4.2) are marked `not-counted` whenever the node carries `-tags`.
+  3. Every result reads "test-built node (`otsec_rig`) at <sha>", `simulated`.
+  4. The tagged binary is built into the job's temporary folder, and is never uploaded or cached (G1 to G5).
+  5. The second link and namespace, the fixed-rate source, and the `ip_forward` and `rp_filter` pins with their check.
+  6. W0's owed P2 and P3 (D4-141 item 4.1.6): one tagged D6 test in `tests/security/`, written by this instance, with P2 run after P3 in the same binary so that a no-op undo is found (D6's 7300870282), and its control.
+  7. G4's check of this workflow: no upload or cache step names the tagged binary, with `wf_testc_upload` as its control. Each run counts "held its step past 5s" (the hand-off holds `settleMu` for up to 5 s), and no act, relay or revocation latency is taken from a run where it appears (D3's and D6's point 2 on #869).
+- Acceptance tests:
+  - `a6-sensor-rig`'s `COUNTED` line shows 0 unknown on every counted leg, with each control's failure in the log.
+  - The `not-counted` marking's control: an untagged run marks nothing, and a tagged run marks exactly the four named legs.
+  - The `ip_forward` and `rp_filter` check fails on a namespace left at the runner's value.
+  - The two `go` jobs, both Windows shards, and `integration-long` under `full-ci`.
+- Owed:
+  - each leg again on PR 8's head;
+  - SL-T13 (d)'s real-link audit leg (PR 8's head);
+  - V-M6, R6.4, C-11 and AP-33's search (R3).
+- Explicit exclusions:
+  - no product binary built with `otsec_rig`;
+  - no `go build` or `go install` with the tag (C4);
+  - no device;
+  - not the owner's PC;
+  - no change to `platform/` or `cmd/`;
+  - no sensor process (none exists);
+  - no claim that any leg closes F-027.
+- Uncertainty or safety risks: a rehearsal pass on tagged wiring can be over-read. Each result is labelled as above, and a finding carries to PRs 7 and 8 only under G5's rule.
+- Scratch files: `d6-r2a-*`
+- Result: #879, merged as `5c979e93` at `d5f568ce` (D4-145 item 1.2).
+
+## After D4-143: HR-24's design edits, C13 0.4 in code, and the frame stage (issued 2026-12-01, D4-144)
+
+### P4-4-HR24-DES (D4; records-auditor first, then D3 and D6): HR-24's design, the SNMPv3 loss credit and M5's form
+- Objective and rationale: D4-142 items 4.1 (D4's two edits) and 4.2 (M5's form).
+- Owner, and the reviewers: D4. records-auditor, then D3 and D6.
+- Required inputs and dependencies: D4-142 items 4.1 and 4.2; D3's N2 on #852 (7295678143) and on #848 (7295677530); HR-24's row (#875).
+- Files or modules each role may modify: `docs/phase4/D4-hr24-design.md`.
+- Expected interfaces: none.
+- Deliverable: one records PR. It corrects §5 items 2 and 3 for the credit and its scale, with ruling 5's route to the owner and no risk accepted. It adds the credit to §6.4 item 7 as a known miss. It chooses M5's form, and the text follows everywhere.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance.
+- Owed: CH-55 (B-iii)'s text, by D1's next records PR.
+- Explicit exclusions: C13's text; the cases.
+- Uncertainty or safety risks: a misstated residual.
+- Scratch files: `d4-hr24des-*`
+- Result: #880, merged as `f63e5d75` at `ee7411c4` (D4-144 item 1.2).
+
+### P4-4-C13-04-CODE (D4; D6, D3, D5, D2 and D7 review): C13 0.4 and C6 0.4 in code
+- Objective and rationale: C13 0.4 and C6 0.4 are approved (D4-143 item 2.2). The order is INT-D4b, then this PR, then INT-D5b (D4-143 item 4.2). This PR moves netobs's `self` to 0.4 and the detector's checkpoint to `otsec.netcheckpoint/0.5`, which holds C13 0.4 records. Per C13 0.4 §1.2, it accepts every 0.4 form of CH-58 to CH-62 in one merge.
+- Owner, and the reviewers: D4 owns it. They review as follows, all starting together on the same head:
+  - D6: the contract tests, the old-reader leg and the moved legs;
+  - D3: the parse surface, and CH-61's reasons;
+  - D5: the node's reads of the new forms, and the checkpoint move;
+  - D2: CH-61's protocol readings and CH-62's DNP3 `resync`;
+  - D7: the release rows (§1.3's §7.1 row; the node-and-sensor pair in `release.md` §7.2; C6 0.4's receivers-first rule).
+- Required inputs and dependencies:
+  - `docs/phase4/D4-c13-0.4-proposal.md` in full, chiefly §0, §1, §4.2, §5, §6, §8 and §9;
+  - D1's approval 7300457752 and rulings 7299370192 and 7299956417 on #868;
+  - D4-143 items 2.2 (condition 3 ruled) and 4.2;
+  - INT-D4b (#878): the `would_tie` decode and G4's checkpoint 0.4. Branch from #878's head if it has not merged, and merge `main` once it has.
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/`, `contracts/syslog/` (C6 0.4), `modules/detection/` (Q-9's learner leg), `modules/telemetry/` (C6's `Render` only).
+  - The legs that 0.4 moves, each by its owner on this branch, when D4 asks D1 on the PR. C13 0.4 §4.5 lists D6's legs: `TestC13v02R1R6Minors`, `TestC13v02R2StoredReader`'s later-minor leg, `TestC13v02T9Aggregate`'s forward-read leg, and the checkpoint loop again, at 0.5. D5's legs are `netbridge_test.go`'s later-checkpoint tests. D4 lists any others under self-check item 11.
+  - D4 changes no other role's test (CLAUDE.md §5.3).
+- Expected interfaces: C13 0.4, `otsec.netobs/0.4`; `otsec.netcheckpoint/0.5`; C6 0.4, `otsec.syslog/0.4`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-04-code`, unwired. It carries:
+  - the reader and writer for every 0.4 key and value (CH-60's `node.would_tie` at 0.4, CH-61's nine reasons, CH-62's `resync` record and its overflow count). CH-58's agent count is dropped: the count is CH-34's `counters.engine_lines_refused` (D4-144 item 2.1);
+  - the §1.2 refusals in records stamped below 0.4;
+  - the checkpoint at 0.5;
+  - C6 0.4's `hd assets_total=33..N`.
+  `channelIdentifiers` lists 0.2, 0.3 and 0.4.
+- Acceptance tests:
+  - C13 0.4 §9's Q-1, Q-2, Q-7, Q-8, Q-9 (detector and learner), Q-11 and Q-17, each with its control shown failing.
+  - D6's Q-14, the old-reader leg, which runs in the C13 old-reader workflow if one exists. If none exists, the PR says so and D1 records it as owed.
+  - The moved legs, by their owners.
+  - Self-check items 1 to 11; item 11's grep of every 0.3 and 0.4 literal is mandatory.
+  - A dispatched `a6-gt-pcap` run at the final head with `hr24` and the four `hr24-ownrun` shards green (D4-143 item 4.2).
+  - Both `go` jobs, both Windows shards, and `integration-long` under `full-ci`.
+- Owed:
+  - Q-3 to Q-5, by INT-D4b;
+  - Q-6 and Q-10, by INT-D5b (D5);
+  - Q-12, Q-15 and Q-18, by S4;
+  - Q-13, by S6 (D6);
+  - Q-16, by S3a;
+  - D7, after this merges: C13 0.4 §1.3's §7.1 row, with its spent clause dropped (condition 4); the node-and-sensor pair in §7.2; the checkpoint's two moves, G4's 0.4 (#878's body gives its cost) and 0.5 here; and C6 0.4's line in the release record.
+- Explicit exclusions:
+  - any node or link code (INT-D5b);
+  - any sensor code;
+  - wiring;
+  - any C13 or design text (D1's records PR).
+- Uncertainty or safety risks:
+  - No later merge may add a key or value under 0.4. One that does takes 0.5 (§1.2), so every 0.4 form lands here.
+  - A node rolled back below this merge refuses every sensor at `hello` (§1.2's pair entry).
+- Scratch files: `d4-c1304-*`
+- Result: #882, merged as `c23b2f1c` at `687f7c6e` (D4-145 item 1.3).
+
+### P4-4-SB-S3a (D4; D6, D3 and D2 review): the frame stage: pipes, PRP, the engine's feed and clock frames
+- Objective and rationale: R6, with SL-3's stage split. Plan v2 §1 "S3a" (#841, 7291718967), adopted in D4-140. The frame stage sits between the socket holder (S2, #865) and the engine (S1, #849).
+- Owner, and the reviewers: D4 owns it. D6 reviews correctness and the controls, D3 the trust boundary (pipe 1's reader and its fuzz targets) and SL-T2, and D2 the PRP discard and protocol framing. All three start together on the same head. D7 adds a records-only commit to the branch for `docs/release.md` §1's inventory lines (v2, D7's finding 3).
+- Required inputs and dependencies:
+  - plan v2 §1 S3a;
+  - C13's CH-28 and CH-29;
+  - C13 0.4 §2.3 (`drops_decoder` and the counters' owners), §2.4 (clock frames, option (a)) and §9's Q-16;
+  - D4-142 item 4.4 (D2's N2 on #849, 7296581181: a frame queued in pipe 1 can carry an earlier time than a clock frame already written);
+  - S2's holder and its pipe 1 format (`modules/telemetry/sensor/holder`, `cmd/otsec-sensor-holder`);
+  - SL-3 and SL-T2, and SL-T22 in `docs/phase4/D3-sensor-link.md`;
+  - D4-73's PRP discard rule, and D3's PRP parameters (`prp_window_ms`, `prp_table_entries`);
+  - GT-PCAP plan §2C (the LAN B RCT on the LAN A interface);
+  - R1's rig (`tests/integration/sensor_rig/`);
+  - D4-143 item 3.2 (the 802.1Q runt limit).
+- Files or modules each role may modify:
+  - D4: `cmd/otsec-sensor-frames/` and `modules/telemetry/sensor/frames/`, with pipe 3's format package.
+  - D6: the rig legs in `tests/integration/sensor_rig/`, on the branch or a paired PR.
+  - D7: `docs/release.md` §1's lines.
+- Expected interfaces: C13 0.3 records, with the 0.4 forms of CH-58's frame-stage answers (§2.3 and §2.4) built ready but not stamped until C13 0.4's code PR moves `self`; and pipe 1's format from S2.
+- Deliverable: one PR on a fresh branch `agent/telemetry-sensor-frames` off current `main`, unwired. It builds:
+  - the strict pipe 1 reader;
+  - the tag put back;
+  - D3's PRP discard;
+  - the pcap stream to the engine;
+  - pipe 3's counters, in its format package, under pipe 1's rules;
+  - clock frames under C13 0.4 §2.4.
+
+  **D4-142 item 4.4 is settled in the design:** the PR states how a clock frame's stamp is chosen so that no later frame carries an earlier time, or what the engine does with a frame older than its clock. The clock-frame test includes such a frame.
+- Acceptance tests:
+  - P-2 and P-3, with the LAN B RCT on the LAN A interface, on R1's rig.
+  - D4-73's PRP discard rule.
+  - SL-T2's descriptor and namespace check for the frame stage.
+  - SL-T22's "frames arrive complete and in order" leg.
+  - W-1's `drops_decoder` leg, and P-4's pause and PRP check (owed by S2's brief).
+  - **Q-16's three legs, with their three controls** (C13 0.4 §9). These close D4-102 item 8.1.
+  - Fuzz targets on the pipe 1 reader and the pipe 3 decoder, with coverage conditions (D3 §4, AP-30).
+  - Each test with its control shown failing (self-check items 1 to 11).
+  - Both `go` jobs, both Windows shards, `a6-sensor-rig` with 0 unknown on counted legs, `replay` (as D4-143 item 3.4 says), and `integration-long` under `full-ci`.
+- Owed:
+  - S3b: redaction, ring and overlap records (needs G1);
+  - SL-T22's "holder killed: the stages end" leg, by S6;
+  - S4: the engine's bring-up with the frame stage, and GRO/LRO's fail-closed rule (D4-143 item 5.1).
+- Explicit exclusions:
+  - redaction, the ring and overlap records (S3b);
+  - the agent;
+  - moving netobs's `self`;
+  - any wiring into the node;
+  - any device;
+  - any real NIC;
+  - the owner's PC for anything that needs privileges.
+- Uncertainty or safety risks:
+  - The frame stage parses attacker-controlled frames; the fuzz targets and the strict reader are its guard.
+  - A clock frame that steps time back would move the engine's timers wrongly; Q-16's controls show it cannot.
+  - The 802.1Q runt limit (D4-143 item 3.2) stands.
+- Scratch files: `d4-s3a-*`
+- Result: #884, merged as `2a42e154` at `bad08c26` (D4-145 item 1.5).
+
+## After D4-144: the Windows shards, INT-D5b and C13 0.5 (issued 2026-12-01, D4-145)
+
+### P4-NODE-SHARD3 (D5; D6, and D7 for the workflow): headroom in the Windows run shard
+- Objective and rationale: D4-144 item 4.1. The run shard took 610.3, 576.8 and 686.7 s, against the 690 s stop.
+- Owner, and the reviewers: D5. D6 reviews reliability, and D7 the workflow.
+- Required inputs and dependencies: D4-137 items 2.3 and 2.3.2; `ci.yml`'s Windows shards; #834's split.
+- Files or modules each role may modify: `.github/workflows/ci.yml` (the shard lines only) and test files in `platform/node/`.
+- Expected interfaces: the job names `go-node-windows (run)` and `go-node-windows (skip)`, unchanged.
+- Deliverable: one PR that measures each test's time on `main`, restores headroom by rebalancing, by a third shard or by cheaper tests, and reports the stop rule.
+- Acceptance tests: the shard guard (no gap, no overlap); three real executions per shard under 690 s.
+- Owed: none.
+- Explicit exclusions: product code; the 720 s budget; other jobs.
+- Uncertainty or safety risks: a rebalance only moves time; D4-145 item 2.5 sets the trigger for a third shard.
+- Scratch files: `d5-shard3-*`
+- Result: #885, merged as `b8d9e43d` at `539286f1` (D4-145 item 1.1).
+
+### P4-4-INT-D5b (D5; D6, D3 and D4 review): the node fills the cause, writes `node.would_tie`, and the alert-key legs
+- Objective and rationale: R6, and CH-39, CH-41, CH-47 and CH-60 on the node side. `docs/phase4/D5-p44int-split.md` §1 (row 4) and §2.4 give the scope. The order is INT-D4b (#878), then C13 0.4's code (#882), then this PR (D4-143 item 4.2). INT-D5b merges before PR 8 (D4-141 item 3), and PR 8 waits on it.
+- Owner, and the reviewers: D5 owns it. D6 reviews reliability and the controls, D3 the trust boundaries (CH-60's |E| cap and its memory, D3's conditions 2 to 4) and D4 C13's meaning. All three start together on the same head.
+- Required inputs and dependencies:
+  - `D5-p44int-split.md` §2.4;
+  - C13 0.4 §4 (CH-60: §4.1 the field, §4.2 validity, §4.3 the cap of 30 s, §4.4 the memory of 1,024 runs over 15 minutes, monotonic from `Result`) and §6.3 (Q-10);
+  - G4 on #864, with D1's approval 7300420838;
+  - D5's review of #882 (7308794202): items (a) to (e) are this brief's;
+  - D4-144 item 4.2 (the restore point, if INT-D5b touches it);
+  - `docs/phase4/D5-sensor-node.md`.
+- Files or modules each role may modify: D5 may modify `platform/node/` and its test packages, `platform/sensorlink/`, and `docs/phase4/D5-sensor-node.md`.
+- Expected interfaces: C13 0.4 (`otsec.netobs/0.4`), `otsec.netcheckpoint/0.5`, and the `netdetect.Session` cause from INT-D4b.
+- Deliverable: one PR on a fresh branch `agent/platform-int-d5b` off `main` once #882 has merged, unwired. It holds:
+  - the node filling `Session`'s cause, in G4 §6.2's order: `hold-timeout`, then `sensor-records-late`, then `clock-skew`;
+  - **the `node.would_tie` writer** (CH-60). It writes only on an untied flow `start` from a node address with no `platform_session`, on a record whose own schema is 0.4 or later (D5's (a)), within the capped window, and with the bounded memory. The body is validated after `nodeBody` or `tieBody` changes it, or the field is decided before `ValidateStored` (D5's (b));
+  - Q-10's status totals, counted at commit, with the overflow read from the kept heartbeat as a bound (D5's (c));
+  - a 0.4 hello, heartbeat and `resync` leg through `sensorlink` (D5's (d));
+  - `D5-sensor-node.md` brought into line: §1.10's two values, §1.5 item 3 and §1.6, as C13 0.4 §4.5 says (D5's (e)).
+- Acceptance tests:
+  - §2.4's table: `TestSchedulerPanicTakenAsTimeout`, `TestResultTimeoutKeepsSession`, `TestNodeFillsHoldTimeoutCause`, and the alert-key legs of T-10 and T-13 (a) and of every other node test under §2.3's rule;
+  - C13 0.4's Q-6 (D3's condition 4: a spoofed flow under skew, outside every run's capped window, has no `would_tie` and keeps its own key; the same flow inside a window is marked);
+  - Q-10, with fixtures whose `counts` count the record's own cause (#882 refuses `counts[cause] < 1`; D5's 7312998602);
+  - T-6's `own-session-outside-record` half and the aggregating legs of `TestDetectorRestoreAtEveryCut`, owed here by INT-D4b;
+  - the |E| cap's boundary at 30 s, and the memory's at 1,024 runs and 15 minutes;
+  - each test with its control shown failing (self-check items 1 to 11);
+  - both `go` jobs; the Windows stop rule (D4-137 item 2.3.2) on both shards; and `integration-long` under `full-ci`.
+- Owed:
+  - the restore re-alert (D4-144 item 4.2), unless the comments settle a mechanism that this PR then carries;
+  - PR 8's wiring legs.
+- Explicit exclusions:
+  - wiring (F-027's gate holds);
+  - any contract change (C13 0.4 is coded in #882);
+  - the sensor;
+  - the detector, which is D4's.
+- Uncertainty or safety risks:
+  - A `would_tie` written too widely aggregates a spoofed flow's alert. The cap, the memory, §4.2's validity rules and Q-6 bound it.
+  - A mark that the node writes but the detector refuses raises an alarm. (b) prevents it.
+  - The Windows run shard is near its stop (D4-144 item 4.1).
+- Scratch files: `d5-intd5b-*`
+- Result: #887, merged as `5b339af6` at `03996dca` (D4-146 item 2.3).
+
+### P4-4-C13-05-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.5` proposal
+- Objective and rationale: D4-145 items 2.1 and 2.2. The frame stage counts `prp_unchecked`, which reaches the heartbeat only through a C13 minor, and CH-53's wording follows issue #888's ruling. Items owed before S4 ride with them.
+- Owner, and the reviewers: D4. records-auditor reads first, then D3, D5, D6, D2 and D7 together. D1 approves.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.4-proposal.md` as the pattern; D1's ruling on #884, and D2's observation 7316919809 that `prp_unchecked` can rise without a clock step, for a frame reordered within one socket; D1's ruling on issue #888; D4-144 items 4.4 and 4.7; D4-145 item 4.5; D4-143 item 5.10.
+- Files or modules each role may modify: `docs/phase4/D4-c13-0.5-proposal.md`, new, by D4.
+- Expected interfaces: C13 0.4 on `main`; C4's `SensorCounters04` if `sensor.counters` gains the key.
+- Deliverable: one records PR. It carries `counters.prp_unchecked` (with the node's status showing it while above 0), CH-53's wording, CH-51 mechanism 3's sentence, and the items of D4-145 item 4.5, each carried or ruled not needed. It also states the minor's reader and rollback rules, the checkpoint mapping, D7's §7.1 row and §9's tests, each with its writer and control.
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, briefed after approval, before S5's agent writes heartbeats and before the agent's join code merges (S4).
+- Explicit exclusions: code; any change to approved text.
+- Uncertainty or safety risks: a key left out of 0.5 takes 0.6 later.
+- Scratch files: `d4-c1305-*`
+- Result: #890, merged as `13e3cbed` at `aee41b8d`; C13 0.5 and C4 0.7 approved (D4-146 item 2.2).
+
+### P4-4-SB-S3b (D4; D3 first, then D6 and D2 review): the frame stage's redaction, ring and overlap records
+- Objective and rationale: R6, AP-30 and HR-24. This is plan v2 §1 "S3b" (#841, 7291718967), adopted in D4-140. HR-24's counted run needs this cut. S3a (#884, merged as `2a42e154`) built the frame stage's pipes, the PRP discard and the clock frames.
+- Owner, and the reviewers: D4. D3 reviews first (redaction and the fuzz target). D6 and D2 then review together on the same head. D7 adds a records-only commit if the frame stage's build changes.
+- Required inputs and dependencies:
+  - plan v2 §1 S3b;
+  - D4-67, and D4-68 ruling 13 (redaction by position, failing closed);
+  - C13 0.3's CH-53 to CH-55;
+  - **D1's ruling 7318765646 on issue #888.** The frame stage writes M, the joining record, before L, the other record in an `end`'s span, on one pipe 3. This is a requirement, with leg F on `ovl-26` to `-29`. CH-53's wording comes with C13 0.5 (#890), which must be approved before the agent's join code merges, in S4;
+  - D4-142 item 4.5 (D3's 7296580858): a refused overlong line hides its row, and only `engine_lines_refused` rises. S3b and S5's briefs say whether the node alarms on that rise. **D1's answer:** an attacker can force the refusal, so a rise in `counters.engine_lines_refused` must not be silent. The node raises an alarm once per run on a rise (P5), and its status shows the count. The node's half is owed by S5 (agent and heartbeat) or by PR 8's node side, and is named in S5's brief. S3b records the requirement;
+  - SL-T25 in `docs/phase4/D3-sensor-link.md`;
+  - C13 0.3's N-10, N-11 and N-19;
+  - G-2;
+  - SL-T15;
+  - HR-24's design §3.3 (the header-only overlap count);
+  - `tests/fixtures/network/gt-pcap/hr24/` (the `ovl-*` cases);
+  - G1's sets, on `main`.
+- Files or modules each role may modify:
+  - D4: `cmd/otsec-sensor-frames/` and `modules/telemetry/sensor/frames/`.
+  - D6: its rig legs in `tests/integration/sensor_rig/`, on this branch or a paired PR.
+  - D7: `docs/release.md` §1.
+- Expected interfaces: C13 0.3's CH-53 to CH-55 forms on pipe 3; the frame stage's pipe formats from S3a.
+- Deliverable: one PR on a fresh branch `agent/telemetry-sensor-frames-s3b` off current `main`, unwired. It builds:
+  - redaction by position, failing closed;
+  - the site build's refusal of a slot that is off;
+  - the ring;
+  - the overlap records, written M before L on one pipe 3.
+- Acceptance tests:
+  - a fuzz target on the redaction path, with a coverage condition. Its property: a slot it cannot place leaves that side's bytes unwritten;
+  - SL-T25 (h), (k)'s frame-stage half, (l), (o), (q), (s), (t) and (n)'s second case, as tests of the sensor's own programs;
+  - C13 0.3 N-10 and N-11's frame-stage leg, and N-19 (2), the burst bound, both by D6;
+  - G-2's site-build half;
+  - SL-T15's build check: the switch is absent from the site binary, in the release form;
+  - **leg F**: the write order on `ovl-26` to `-29`, with the control "L before M";
+  - each test with its control shown failing (self-check items 1 to 11);
+  - `replay` and `a6-sensor-rig` with 0 unknown on every counted leg; the `a6-gt-pcap` dispatch, since `hr24` reads overlap records; both `go` jobs and both Windows shards; and `integration-long` under `full-ci`.
+- Owed:
+  - the agent's join, with oldest-first removal (#888), in S4;
+  - the 8,192/8,193 pair and O1 to O3, in HR-24 stage 2 part 5 (D6);
+  - the "undecoded first sight" clauses, in S4 and S5.
+- Explicit exclusions:
+  - the agent;
+  - any C13 text, which goes in 0.5 (#890);
+  - wiring;
+  - any device;
+  - the owner's PC for privileged legs.
+- Uncertainty or safety risks:
+  - redaction that fails open would forward credentials. The fuzz property and the fail-closed rule bound it;
+  - the ring holds raw frames: its size and its site default of zero (O-11) stand.
+- Scratch files: `d4-s3b-*`
+
+## After D4-146: CH-53's correction, the handshake cases, and SL-3's owed text (issued 2026-12-12, D4-147)
+
+### P4-4-CH53-COR (D4; records-auditor first, then D3, D6 and D2; D1 approves): CH-53's handshake payload and `slot-not-placed`
+- Objective and rationale: HR-24 and R6. D4-146 item 4.3: CH-53's sentence "A handshake carries no payload" is false, and a substitution in the handshake reads complete (D3's B1 on #891). The text is approved before #891's B1 is built.
+- Owner, and the reviewers: D4. records-auditor reads first. Then D3, D6 and D2 start together. D1 approves.
+- Required inputs and dependencies:
+  - D4-146 items 3.2, 3.3, 3.5, 4.3 and 5;
+  - on #891: D1's 7322730915 with its corrections 7324395506 and 7324470706; D4's wording 7322443179; D3's 7322100759; D2's 7322260062; D6's 7322716385;
+  - for `slot-not-placed`: D1's 7321228210, D3's 7321038877, D6's 7321212725 and D2's 7320988172;
+  - `docs/phase4/D4-c13-0.3-proposal.md` §4 (CH-53), `docs/phase4/D4-c13-0.5-proposal.md`, and `docs/phase4/D4-c13-netobs.md` §3.2.
+- Files or modules each role may modify: D4, those three documents, and the sentence of `docs/phase4/D4-hr24-design.md` §3.3 that the correction makes untrue, if there is one.
+- Expected interfaces: C13 0.5 and C4 0.7 as approved (D4-146 item 2.2). No field, key, size or identifier changes.
+- Deliverable: one documents-only PR with two corrections:
+  1. **CH-53.** The half-open rule, the SYN with payload, the node's own third segment with data, and the kept entry's late frames (fragmented, malformed, or a SYN carrying payload), as D4-146 item 3.3 rules them. Every other sentence of CH-53 that the rule touches agrees with it: "The half-open entry", "A SYN on a key whose entry is tracked or kept", "A late frame", "A handshake on the key" and the causes table.
+  2. **§3.2's `slot-not-placed`,** widened to what D4-146 item 4.3 lists.
+
+  Each test row names its writer and its control. A correction is marked as one, with its D-number, beside the text it replaces.
+- Acceptance tests: records-auditor's read; the three reviewers' acceptance; D1's approval.
+- Owed: B1's code and its tests, in #891 (brief P4-4-SB-S3b); D6's `tests/contract` rows for `slot-not-placed`, with part (2); SL-3's side, in P4-4-SL3-TXT (D3).
+- Explicit exclusions: code; any new mechanism; any other C13 text; the encapsulation gap (D4-146 item 4.8).
+- Uncertainty or safety risks: a half-open or kept case that the text leaves out is a miss, not noise. The reviewers look for one.
+- Scratch files: `d4-ch53cor-*`
+
+### P4-4-HR24-S2, part 5a (D6; D4, D3 and D2 review): `ovl-40` to `ovl-42`
+- Objective and rationale: HR-24. D4-146 items 3.3 and 4.5: no HR-24 case covers payload in the handshake.
+- Owner, and the reviewers: one D6 instance. D4 reviews and accepts the labels; D3 and D2 review.
+- Required inputs and dependencies: D6's 7322716385 on #891 (§2 and §3); D1's 7322730915, 7324395506 and 7324470706; D4-146 item 3.3; CH-53 as P4-4-CH53-COR corrects it. The rule is already ruled, so the build starts now. The PR merges after the correction is approved.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` (its `hr24*` files) and `tests/fixtures/network/gt-pcap/hr24/`.
+- Expected interfaces: C13 0.3's CH-53 to CH-55 forms, unchanged.
+- Deliverable: one PR off `main`, not stacked on #891, so that #891 reads the cases from `main`:
+  - `ovl-40`, the injection in the handshake, whole; `ovl-41`, the same as IPv4 fragments; `ovl-42`, the same as fragments on a reused key. Each is labelled `unjudged M5:incomplete M6b:incomplete`;
+  - a row for each in `hr24-conditions.tsv`, with a mutant that `bb16e444`'s behaviour fails;
+  - rule 5 of `hr24_model.py` brought to the corrected CH-53, with the pins that follow;
+  - a check that no earlier case's label and no own-run digest changed.
+- Acceptance tests: each case with its mutant shown failing; `a6-gt-pcap` green on the head, with `hr24` and the four `hr24-ownrun` shards; the self-check list.
+- Owed: the same cases through the agent's join, as S4's and stage 3's work; the rest of part 5 (D4-146 item 5.6), in its own PR after this one.
+- Explicit exclusions: `modules/telemetry/sensor/frames/` (D4's); the rest of part 5; any change to another case's label. If one has to change, stop and report it to D1.
+- Uncertainty or safety risks: no SEL relay's handling of data in SYN-RECEIVED is known (`unknown`), and the cases say so.
+- Scratch files: `d6-ovl40-*`
+
+### P4-4-SL3-TXT (D3; records-auditor first, then D4 and D6): SL-3's owed text, and the AP-33 residuals
+- Objective and rationale: R6, AP-33 and HR-24. The text that the rulings of D4-145 and D4-146 left with D3, due before the agent's join code merges (S4).
+- Owner, and the reviewers: D3. records-auditor reads first. Then D4 and D6 start together.
+- Required inputs and dependencies: D4-144 item 4.5; D4-145 items 2.2, 4.3 and 4.10; D4-146 items 3.2, 3.3 and 4.4; D1's 7318765646 on #888, and 7321228210 and 7322730915 on #891, with 7324395506.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: CH-53 and CH-64. SL-3 points to their rules and does not restate them.
+- Deliverable: one documents-only PR:
+  - SL-3 and SL-T25 (c) under issue #888's ruling, with removal in pipe 3's read order, and M before L as a requirement on the frame stage (D4-145 item 4.10);
+  - SL-3's claim that the lack of sockets "holds by construction" withdrawn, pointing to the fix of D4-145 item 4.3;
+  - SL-3's and SL-T25's half-open and kept-entry sentences in line with D4-146 item 3.3;
+  - AP-33's three residuals (D4-146 item 3.2) and the two recorded from #887 (D4-146 item 4.4);
+  - HR-24's row: the residual for each forced `idle` cut (D4-144 item 4.5).
+- Acceptance tests: records-auditor's read; D4's and D6's acceptance.
+- Owed: the fix of D4-145 item 4.3, in S6.
+- Explicit exclusions: code; C13's text; any new mechanism.
+- Uncertainty or safety risks: a residual described as weaker than it is. The text gives the case that the ruling names.
+- Scratch files: `d3-sl3txt-*`
+
+### P4-4-C13-05-CODE (D4, with D5's and D6's legs; D6, D3, D5, D2 and D7 review): C13 0.5 and C4 0.7 in code
+- Objective and rationale: C13 0.5 and C4 0.7 are approved (D4-146 item 2.2). `counters.prp_unchecked` has to be in code before S5's agent writes heartbeats. This PR moves netobs's `self` to 0.5 and C4's to 0.7 in one merge (C13 0.5 §1.2 and §2.3).
+- Owner, and the reviewers: D4 owns the PR. D5 and D6 commit their own legs to its branch. The reviewers start together on one head: D6 the contract tests and D4's and D5's code; D3 the parse surface; D5 D4's part; D2 the counter's meaning; D7 the rollback rules. A leg is reviewed by someone who did not write it: D4 reads D5's and D6's, and a D6 instance other than the author reads D6's.
+- Required inputs and dependencies:
+  - `docs/phase4/D4-c13-0.5-proposal.md`, chiefly §0, §1, §2, §8 and §9, with P4-4-CH53-COR's correction merged;
+  - D4-146 item 3.1;
+  - #891's B1, which goes first in D4's queue (D4-146 item 5.3).
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/`, `contracts/event/`, and `modules/detection/` (Y-13, and `CheckpointIdentifier`'s and `checkpointChecker`'s comments);
+  - D5: `platform/sensorlink/`, `platform/node/`;
+  - D6: its own legs in `tests/`.
+  - A test that 0.5 moves is moved by its owner on this branch, when D4 asks D1 on the PR.
+- Expected interfaces: `otsec.netobs/0.5`; `otsec.event/0.7`; the checkpoint stays `otsec.netcheckpoint/0.5`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-05-code`, unwired:
+  1. **First, E7-2's fixture and test,** committed and run on the 0.6 code before any 0.7 code, with the run recorded;
+  2. D4: the 0.5 reader and writer; the refusal of the key below 0.5 by key presence; `channelIdentifiers` at 0.2 to 0.5; C4 0.7's `diff.prp_unchecked`;
+  3. D5: the three status lines (`prp_table_full`, `prp_tag_differs`, `prp_unchecked`), `counterValues` and `SensorCountersDetails`.
+- Acceptance tests:
+  - Y-1, Y-13, E7-1 and E7-2 (D4); Y-2 and Y-4 (D5); E7-3's in-process half (D6); each with its control shown failing;
+  - the moved tests, listed by name in the PR;
+  - the self-check list, with item 11's grep over every 0.4 and 0.5 C13 literal and every 0.6 and 0.7 C4 literal;
+  - an `a6-gt-pcap` run at the final head, `hr24` and the four `hr24-ownrun` shards included; both `go` jobs; both Windows shards under the stop rule; `integration-long` under `full-ci`.
+- Owed:
+  - Y-11 and E7-3's alarm half (D6), with Q-14, in the C13 old-reader workflow, which does not exist yet (D4-120 item 3.4);
+  - Y-3 and Y-7, by S5; Y-9 and Y-10, by S4; Y-5, by part 5 and S5; Y-8, by HR-24 stage 3;
+  - D7, after this merges: D4-146 item 4.3's four release items.
+- Explicit exclusions: the agent and every other sensor program; wiring; a detector rule on `prp_unchecked`; any C13 text.
+- Uncertainty or safety risks:
+  - No later merge may add a key or a value under 0.5. One that does takes 0.6.
+  - C4's identifier is stamped on every event, so every forwarded event's `ev` changes at once, and receivers are upgraded first.
+  - A node rolled back below this merge refuses its own stored 0.7 records on the network path (C13 0.5 §1.4).
+- Scratch files: `d4-c1305code-*`, `d5-c1305code-*`, `d6-c1305code-*`
+
+### P4-4-HOLD-MONO (D5; D3, D6 and D4 review): the open-flow entry's expiry on monotonic time
+- Objective and rationale: AP-35 and R6. D5's check on #895 (comment 7641479025, `desk`, with in-process tests on `ce3cd2f6`): a series of backward steps of the node's clock keeps an open-flow entry past its expiry. After the steps are undone, a later record on the key that is not a `start` can tie to the old session and skip the base rules. It needs the old flow's `end` and the new flow's `start` both lost.
+- Owner, and the reviewers: D5. D3, D6 and D4 review together on one head.
+- Required inputs and dependencies: D5's 7641479025; `platform/sensorlink/hold.go` (`expires`, `expired`, `expireOpen`, `storedRefusal`); C13's hold rules as the node's design states them (`docs/phase4/D5-sensor-node.md`).
+- Files or modules each role may modify: D5, `platform/sensorlink/` and the sentence of `docs/phase4/D5-sensor-node.md` that the fix makes untrue, if there is one.
+- Expected interfaces: none changes. No contract, stored form or checkpoint changes.
+- Deliverable: one PR off `main`, branch `agent/platform-hold-mono`: `OpenFlow` gains an in-memory monotonic time, and the entry expires on it as well as on the present rule, whichever comes first.
+- Acceptance tests:
+  - the concealing sequence of 7641479025: the late record does not tie and the base rules judge it. Control: `main`'s code;
+  - the boundary of the expiry on the monotonic time, one unit each side, with its mutant;
+  - a forward step and no step: the present behaviour is unchanged;
+  - an entry restored after a node restart, which has no monotonic time: the test states what it does, and it is never kept longer than today;
+  - the self-check list, items 4 and 5 chiefly; both `go` jobs, both Windows shards under the stop rule, and `integration-long` under `full-ci`.
+- Owed: nothing.
+- Explicit exclusions: the held run's deadline and the failed dial's wait, which only delay a record (recorded under AP-35 in #895); `skewOnset`; wiring; `docs/threat-model.md` (D3's).
+- Uncertainty or safety risks: an entry that expires too early makes an own session alert, which is loud. One that expires too late conceals.
+- Scratch files: `d5-holdmono-*`
+
+### P4-GO-1275 (D7; D3 and D6 review): the Go toolchain to 1.27.5
+- Objective and rationale: P4, and D3-10's standing rule (items 1 to 3) for toolchain moves. `govulncheck` fails on every pull request since the advisories of December 2026. GO-2026-7038 (`encoding/json`) is reachable from the module and is fixed in Go 1.27.5. GO-2026-6859, -7037, -7039, -7049, -7051 and -7052 are fixed in 1.27.4 or 1.27.5. No PR can pass D1's merge check until `main` moves.
+- Owner, and the reviewers: D7. D3 (the update's security) and D6 (independent tests) review together.
+- Required inputs and dependencies: the failing runs 48915065537 (#896) and 48915148130; `go.mod`; every workflow's `go-version-file`; `docs/release.md` (the toolchain's record, and its hashes if it lists them); ADR-0003.
+- Files or modules each role may modify: D7, `go.mod`, `docs/release.md`, and any workflow line that names the toolchain's patch version. Not `platform/experiments/phase0/go.mod`, unless `govulncheck` covers it.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/release-go-1275`: the `go` line at 1.27.5, the release record's toolchain lines, and nothing else. The checksum of the Go 1.27.5 release is read from go.dev's published list, never computed from a download on the owner's PC.
+- Acceptance tests: `govulncheck` green on both targets; both `go` jobs, both Windows shards, `python`, `integration`, and `integration-long` under `full-ci`; the PR names each advisory and the version that fixes it.
+- Owed: on the owner's PC, the portable Go in `tools/go` stays at 1.27.3 until the owner approves its replacement. Until then, local Go runs cannot build the module, and GitHub Actions is the only Go test path.
+- Explicit exclusions: any dependency change; any other workflow change; action pins.
+- Uncertainty or safety risks: a toolchain patch that changes behaviour. The full CI run is the check.
+- Scratch files: `d7-go1275-*`
+
+### P4-4-SB-S3b, part 1's B1 (D4; D3 first, then D6 and D2 re-review): the frame stage to CH-53 as corrected
+- Objective and rationale: HR-24. D3's B1 on #891, ruled in D4-146 item 3.3, and CH-53 as corrected and approved in #894 (merged as `4bc0c395`).
+- Owner, and the reviewers: D4, on #891's branch. D3 reads first, then D6 and D2 re-read together. Each reads the diff since `22566c2d`, with the reviewer's own findings.
+- Required inputs and dependencies:
+  - CH-53 at `4bc0c395`, and C13 0.5 §9's Y-14 to Y-29;
+  - D1's rulings on #894: 7641335760, 7641414763, 7641853410, 7642098092 and 7642767467;
+  - D6's 7322716385 on #891: the 11 attack legs, the one-fragment legs and the 3 twins;
+  - D6's probe 7642405248, item 4: the half-open free is required, because without it the substitute-first order misses.
+- Files or modules each role may modify: D4, `modules/telemetry/sensor/frames/`, `modules/telemetry/sensor/internal/pipe3/` (D3 reviews it; D4-146 item 3.2) and `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
+- Expected interfaces: C13 0.3 and 0.5 as approved. Pipe 3's format does not change.
+- Deliverable: new commits on #891's branch, after `main` is merged in:
+  - every frame-stage rule of CH-53 at `4bc0c395`: the half-open and kept rules, the replacement's flag and the whole-life mark, the single free rule, the idle test on the largest frame time, the wrap state, and the starting point from the completing ACK;
+  - each rule's §9 row that D4 writes, each with its control shown failing;
+  - D6's legs and twins, each with its mutant;
+  - `FuzzOverlap`'s five additions (D4-146 item 3.3);
+  - `TestOverlapCount`'s row "an overlap far below, past half the space" brought into line with the wrap rule.
+- Acceptance tests:
+  - the above, and the self-check list;
+  - `TestHR24Records` gains the converse check: it fails at `bb16e444` with `ovl-40` to `ovl-42` present (D6 on #897);
+  - `replay`'s frames-bare control checks what is robust, not one message that a single `drops_decoder` changes (D6's run on #897 at `c0dac66c`);
+  - `a6-gt-pcap` on the final head, `hr24` and the four `hr24-ownrun` shards included; both `go` jobs; both Windows shards; `replay` and `a6-sensor-rig` with 0 unknown; `integration-long` under `full-ci`.
+- Owed:
+  - the join's open item (CH-53, "A record can leave before its `end` arrives"), settled before S4's brief;
+  - D2's N5 (7642482960);
+  - redaction, in part (2).
+- Explicit exclusions: the agent; any C13 text; redaction; wiring.
+- Uncertainty or safety risks: a frame-stage rule written looser than CH-53 is a miss. The reviewers read each rule against its sentence.
+- Scratch files: `d4-s3bb1-*`
+
+## After D4-147: the join's rule (issue #901)
+
+### P4-4-JOIN-TXT (D4 and D3; records-auditor first, then D6 and D2 review; D1 approves): the join's rule written into C13, HR-24's design and SL-3
+- Objective and rationale: HR-24. D4-147 item 4.1, settled on issue #901 (D1's 7647308980 and 7647555167). HR-24 does not close until this text is written and its legs pass. It comes before S4's brief.
+- Owner, and the reviewers: D4 writes the C13 and design text, and D3 writes SL-3 and SL-T25, in one PR. records-auditor reads first. Then D6 and D2 review together, and D1 approves.
+- Required inputs and dependencies:
+  - issue #901: D3's 7647040063 and 7647350654, D6's 7647173465 and 7647549786, D4's 7647301139, and D1's two rulings;
+  - CH-53 and CH-64 on `main`;
+  - HR-24's design §3, §4 and §6.4;
+  - SL-3 and SL-T25.
+- Files or modules each role may modify:
+  - D4: `docs/phase4/D4-c13-0.3-proposal.md`, `docs/phase4/D4-c13-0.5-proposal.md` (§3 and §9) and `docs/phase4/D4-hr24-design.md`;
+  - D3: `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md` (HR-24's row).
+- Expected interfaces: C13 0.5, with text corrections only and no new minor. Pipe 3's first-record flag is the image's own format.
+- Deliverable: one documents-only PR, branch `agent/telemetry-join-text`:
+  - option (iii) with its bound (1,024 pairs, in code; a run whose lists name more is refused at the agent's start, with a count);
+  - the clauses D4's 7647301139 item 3 lists, and "the frame stage cuts before it frees";
+  - B′'s first-record flag with D6's four conditions;
+  - M1's wording for sequence B (7647555167 item 2), in the design;
+  - a §9 row for each rule, with D6's legs and controls, and C5 recorded as an accepted mutant;
+  - SL-3 and SL-T25 (c) and (f) brought into line.
+
+  Each correction is marked as one, with its D-number.
+- Acceptance tests: records-auditor's read; D6's and D2's acceptance; D1's approval.
+- Owed:
+  - the agent's code and its unit legs, in S4;
+  - which direction the engine writes for each first frame, as rig legs with S4;
+  - the alert at the node, in HR-24 stage 3.
+- Explicit exclusions: code; any value change; any other C13 text.
+- Uncertainty or safety risks: a case that the text leaves open is a miss. D6's 24 legs are the check.
+- Scratch files: `d4-jointxt-*`, `d3-jointxt-*`
+
+## After D4-148: the release record's C13 0.5 rows, and the forged-receipt test (issued 2026-12-12, D4-149)
+
+### P4-D7-C1305 (D7; records-auditor first, then D3 and D6 review): C13 0.5 and C6 0.4 in the release record
+- Objective and rationale: R8.7 (node upgrades and rollback). D4-148 item 3.6, from D7's 7648617226 on #900 and D4-146 item 4.3. Owed before any release.
+- Owner, and the reviewers: D7. records-auditor reads first, then D3 (the update path) and D6 (independent check of each cited commit and run) review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7.1 to §7.3 on `main`;
+  - D4-148 item 2 (#900 merged as `effc4fef` at `6d155e31`), and #900's body and D7's 7648617226 and 7649824072;
+  - C13 0.5 §1 and §6 (`docs/phase4/D4-c13-0.5-proposal.md`), C4 0.7 and C6 0.4 as `contracts/README.md` names them.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-05`:
+  - §7.1: the row "C13 0.5: no new floor", naming #900's merge commit and its first parent;
+  - §7.2: the C6 pair entry, and the readers-before-writers rule moved to name the node build that reads 0.5;
+  - §7.3: the first release at or above the 0.5 merge, with one sentence: a release is built from a commit on `main`'s first-parent chain. #900 merged by merge commit, so its branch commits, none a release candidate, are in `main`'s history.
+
+  Each commit and run cited is read from GitHub, with its SHA.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance. D6 checks every SHA and run ID against GitHub.
+- Owed: D4-147 item 4.6 (the bump to the first Go release that carries CL 828724), under its own brief when that release exists.
+- Explicit exclusions: any other section; any code, workflow or pin; any claim that a release exists.
+- Uncertainty or safety risks: a floor or order stated wrong makes a rollback refuse records or lose them. Every claim cites the code by function.
+- Scratch files: `d7-c1305-*`
+
+### P4-STORE-NILRECV (D5; D6 and D3 review): `TestForgedReceiptIsUnusable` without a hardware fault
+- Objective and rationale: P6. D4-148 item 3.5, which meets D4-147 item 4.8's condition. golang/go#81238 (D4-147 item 3.3): on windows/amd64, recovering a nil dereference under `recover` can corrupt the heap. `TestForgedReceiptIsUnusable` (`contracts/store/store_test.go`) recovers exactly such a fault, and crashed `go (windows-latest)` twice on #900.
+- Owner, and the reviewers: D5, authorized by this brief for `contracts/store/store_test.go` (D1's path, CLAUDE.md §5.3). D6 and D3 review together; D3 because the test guards the receipt's forgery boundary.
+- Required inputs and dependencies: `contracts/store` (`Receipt`, `Log.Append`, how a receipt is made and why an outside type cannot be one); D4-147 items 3.3 and 4.8; D4-148 item 3.5; the two failing jobs on #900 at `2e8b61f8` and `3c9675e6`.
+- Files or modules each role may modify: D5, `contracts/store/store_test.go` only.
+- Expected interfaces: `contracts/store` unchanged. No production code changes.
+- Deliverable: one PR off `main`, branch `agent/platform-store-nilrecv`. The test still shows that a type outside the package cannot yield a key from a forged receipt, and it does so without dereferencing a nil interface or recovering any runtime fault. If the guarantee cannot be shown without a fault, the PR says so and stops at that finding.
+- Acceptance tests:
+  - the self-check list;
+  - a control: a named mutation of the guarantee (for example, a forged receipt that yields a key) that the new test fails, with its diff, where it ran and its output;
+  - a `grep` in the PR body showing no other test in `contracts/` recovers a nil dereference, or listing those that do;
+  - both `go` jobs, both Windows shards, `python`, `integration`, `govulncheck`, and `integration-long` under `full-ci`.
+- Owed: D4-147 item 4.8's wider audit (every production `recover` in `cmd/` and `platform/` that can catch a hardware fault, with D3), under its own brief.
+- Explicit exclusions: production code; any other test; the Go toolchain.
+- Uncertainty or safety risks: a rewritten test that passes whatever the code does. The control is the check. Agents run no Go locally (owner item 28); GitHub Actions is the Go test path.
+- Scratch files: `d5-nilrecv-*`
+- Widened by D1 on #905 (D4-149), after D3's 7651798166 and D6's 7652004278: D5 may also correct the doc comment on `Receipt` in `contracts/store/commit.go` (comment only), rewrite `TestGapLockReleasedAtPanic` in `platform/sensorlink/gap_test.go` to raise its own panic, and make a temporary control commit in `platform/sensorlink/gap.go` that the final tree reverts.
+
+### P4-4-HR24-S2, part 5b (D6; D4, D3 and D2 review): the rest of stage 2's cases, less the `secret-*` work
+- Objective and rationale: HR-24. D4-148 item 4.5, which is D4-146 item 5.6: the rest of part 5 after 5a (#897). The `secret-*` work of D4-146 item 4.5's second bullet waits for S3b part (2) and is not in this brief.
+- Owner, and the reviewers: one D6 instance, which did not write the cases' rules. D4 reviews and accepts the labels; D3 and D2 review.
+- Required inputs and dependencies:
+  - D4-144 item 4.3's cases, as D4-145 item 4.4 amends them: the 8,192/8,193 pair with order controls replaces D4-144 item 4.3's first bullet, so that part 5 builds one pair (D6's 7318754917 §4);
+  - issue #888 (closed) and its ruling: O1 to O3 on `ovl-26`, the sole-record form on `ovl-01`, and removal from the middle of the buffer;
+  - the join's rule as #902 wrote it (D4-148 item 1): CH-53, CH-64, C13 0.5 §9's Y-30 to Y-36, and the design's M1;
+  - HR-24's design §6.4 and §6.7; `hr24_model.py`, `hr24-conditions.tsv` and the fixtures on `main`.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` (its `hr24*` files) and `tests/fixtures/network/gt-pcap/hr24/`.
+- Expected interfaces: C13 0.3 and 0.5 as approved, with D4-148's corrections. No contract text changes.
+- Deliverable: first, a comment on issue #888 that reads each listed case against the join's rule as #902 wrote it, and names any case that rule makes moot or changes, before building. Then one PR off `main`, branch `agent/verification-hr24-s2-part5b`:
+  - each remaining case, with its label, its row in `hr24-conditions.tsv` and a mutant that fails it;
+  - the model's rules brought to the written join rule, with the pins that follow and their reasons in SOURCE.md;
+  - a check that no earlier case's label and no own-run digest changed.
+
+  New case IDs: `ovl-43` to `ovl-59` and `bound-39` to `bound-49`. Any other ID is asked of D1.
+- Acceptance tests: each case with its mutant shown failing; `a6-gt-pcap` green on the head, with `hr24` and the four `hr24-ownrun` shards; the self-check list.
+- Owed: the same cases through the agent's join (S4, and HR-24 stage 3); the `secret-*` cases (with S3b part (2)); Q-14's old-reader leg (D4-144 item 4.6), which waits for a C13 old-reader workflow.
+- Explicit exclusions: `modules/telemetry/sensor/`; the `secret-*` cases; any change to an earlier case's label. If one has to change, stop and report it to D1.
+- Uncertainty or safety risks: a case labelled from the model alone checks the model, not the sensor. Each case says which. Agents run no Go locally (owner item 28).
+- Scratch files: `d6-p5b-*`
+
+## After D4-148: S4's threads settled (issue #903; issued 2026-12-12, D4-149)
+
+### P4-4-C13-06-DRAFT (D4; records-auditor first, then D3, D5, D6, D2 and D7; D1 approves): the C13 `otsec.netobs/0.6` proposal, and the corrections for functions by sender
+- Objective and rationale: HR-23, HR-25 and HR-24 (R6). D1's ruling 7651697316 on issue #903. Item 2's rule `dnp3-decode-stopped` and item 3's first-sight budget each need a C13 minor. Item 1's text corrections ride in the same PR. S4's brief waits on this approval.
+- Owner, and the reviewers: D4. records-auditor reads first, then D3, D5, D6, D2 and D7 together. D1 approves.
+- Required inputs and dependencies:
+  - issue #903: D4's 7650132927, D2's 7651524139, D3's 7651525218, D6's 7651667050 and D1's 7651697316, every condition named there;
+  - `docs/phase4/D4-c13-0.5-proposal.md` as the pattern;
+  - the HR-23 design §3 and `table.py`'s `server_of`; the HR-25 design §2.7 and §8;
+  - CH-62, CH-66, CH-68, Q-9, and 0.4 §6.2 and §6.3;
+  - `contracts/netobs` (`alert.go`'s `Rules` and `BaselineFree`, the checkpoint's minor map, `etherTypeForm`);
+  - `modules/telemetry/sensor/frames` (`headerLen`, `stage.go`'s `Agent`) and `internal/pipe3`.
+- Files or modules each role may modify: D4,
+  - `docs/phase4/D4-c13-0.6-proposal.md`, new;
+  - `docs/phase4/D4-c13-netobs.md` (0.1 §4.2, §4.3, §5 and §14 item 14), as corrections only;
+  - `docs/phase4/D4-c13-0.3-proposal.md` (15.3), as a correction only.
+- Expected interfaces: C13 0.5 on `main`; C4 0.7. Whether `sensor.counters` gains the excess count's key, and so whether a C4 minor follows, is stated with its reason.
+- Deliverable: one records PR, branch `agent/telemetry-c13-06-draft`:
+  - the rule `dnp3-decode-stopped` (item 2): its trigger, neutral `observation` text, baseline-free, keyed under both ends' assets, with CH-68's "at most two";
+  - T2-4's amended passages, with Q-9 kept;
+  - the first-sight kind's budget N per `SensorTickInterval`, the excess count's key and its `degraded` form (item 3);
+  - the decoded-ethertype list, the 802.3 length-frame key and the tag set including HSR, each settled against the code;
+  - the checkpoint's move to 0.6;
+  - the minor's reader and rollback rules, and how D4-120's refusal of later minors on the network path applies;
+  - D7's §7.1 row;
+  - §9's tests, each with its writer and control. These include item 1's legs, item 2's keying, alarm and noise legs, and item 3's flood leg;
+  - item 1.5's corrections, each marked "corrected (D4-149)".
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, under S4 (the agent and the frame stage) and the node-detector brief after S4 (the rule and the `dnp3_resync_overflow` alarm, with D5); HR-23's row (D3, with S4's records); the alignment of `engine_lines_refused`'s alarm rate, proposed in the node-detector brief.
+- Explicit exclusions: code; any change to approved text other than item 1.5's corrections; S4's other work.
+- Uncertainty or safety risks:
+  - a key left out of 0.6 takes 0.7 later;
+  - N set too low hides real layer-2 protocols during normal traffic, so the proposal states the rate it allows and why.
+- Scratch files: `d4-c1306-*`
+- Widened by D1 on #907 (D4-149): D4 also corrects C13 0.5 §1.4 (D6's B1 on #906, 7651766066), and sets out the HSR tag reading as a choice, with 0.3 §15.4 and the `L2` comment marked pending D1's ruling. D2 and D3 review the choice, and D1 rules it at approval.
+
+## After C13 0.6's approval (#907): its code, and S4 (issued 2026-12-12, D4-149)
+
+### P4-4-C13-06-CODE (D4, with D5's legs; D6, D3, D5, D2 and D7 review): C13 0.6 and C4 0.8 in code
+- Objective and rationale: R6. C13 0.6 and C4 0.8 are approved (#907, merged as `9713ce7a`; D4-149). The node must read 0.6 before any sensor writes it (readers before writers), and the merge that moves `self` to 0.6 carries the three readers that ignore `first-sights-deferred` (C13 0.6 §1.2, §10.2; D7's B3 on #907).
+- Owner, and the reviewers: D4 owns the PR, and D5 commits its own legs to the branch. The reviewers start together on one head:
+  - D6: the contract tests and both roles' code;
+  - D3: the parse surface and the three readers;
+  - D5: D4's part;
+  - D2: the rule's and the value's meaning;
+  - D7: the rollback rules.
+
+  A leg is reviewed by someone who did not write it.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.6-proposal.md`, chiefly §0, §1, §2.1 to §2.3, §4, §5, §9 (the rows whose writer is "0.6 code") and §10.2's first bullet; D1's rulings 7651697316 (#903) and 7652481074 (#907); the P4-4-C13-05-CODE brief above as the pattern.
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/`, `contracts/event/`, and `modules/detection/` (`own.go`, the learner, `CheckpointIdentifier` and `checkpointChecker`), and `docs/phase4/D4-network-baseline.md` (the amended row);
+  - D5: `platform/sensorlink/` and `platform/node/` (the hold, the status lines, `counterValues`, `SensorCountersDetails`);
+  - D6: its own tests in `tests/`, if a moved test is its own.
+  - A test that 0.6 moves is moved by its owner on this branch, named in the PR. §9's grep lists them.
+- Expected interfaces: `otsec.netobs/0.6`; `otsec.event/0.8`; `otsec.netcheckpoint/0.6`.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-06-code`, unwired. It moves `self` to 0.6 and C4 to 0.8 in one merge, and in that merge:
+  - the rule's contract half (`Rules`, `BaselineFree`, no params, the 0.6 gate in `Alert.Validate`, the stamp's cases in `DetectorWindow.Alert`, the observation text's length);
+  - the two heartbeat keys and the `degraded` value;
+  - the three readers that ignore `first-sights-deferred` (D5 the hold; D4 `own.go` and the learner);
+  - the checkpoint's move;
+  - C4 0.8's `diff.first_sights_deferred` and its node half, with `first_sights_deferred` on its own status line and `agent.first_sight_evictions`'s status line (D5).
+
+  E8's fixtures go first: committed and run on the 0.7 code before any 0.8 code, with the run recorded.
+- Acceptance tests:
+  - Z-1 to Z-5, Z-24's node half, Z-37, and E8-1 to E8-3, each with its control shown failing;
+  - the moved tests, listed by name;
+  - the self-check list, with item 11's grep over every 0.5 and 0.6 C13 literal and every 0.7 and 0.8 C4 literal;
+  - `a6-gt-pcap` at the final head (`hr24` and the four `hr24-ownrun` shards); both `go` jobs; both Windows shards; `integration-long` under `full-ci`.
+- Owed:
+  - Z-25 (D6), in the C13 old-reader workflow, which does not exist yet;
+  - S4's Z rows;
+  - the node-detector brief's Z rows;
+  - D7's §7 rows, after this merges.
+- Explicit exclusions: the agent and every sensor program; the rule's detector logic and the three alarms (the node-detector brief); wiring; any C13 text.
+- Uncertainty or safety risks: no later merge may add a key or value under 0.6. C4's identifier changes every forwarded event's `ev` at once, so receivers are upgraded first. Agents run no Go locally (owner item 28).
+- Scratch files: `d4-c1306code-*`, `d5-c1306code-*`
+
+### P4-4-SB-S4, part 1 (D4; D3 first, then D6 and D2 review): the frame stage's first sights, B′'s flag and pipe 3 Version 3
+- Objective and rationale: R6, HR-24 and HR-23. The plan's S4 (#841 v2, D4-140), split in two so that pipe 3's format merges before the agent reads it. Part 1 is the frame stage's half.
+- Owner, and the reviewers: D4. D3 reads first, because it is a pipe change (D4-146 item 3.2), then D6 and D2 review together.
+- Required inputs and dependencies:
+  - C13 0.6 §3 and §4 (CH-70, CH-71) and §3.7's proposed layout;
+  - D4-148 item 1.3 (B′'s first-record flag, with D6's four conditions);
+  - D1's ruling 7651697316 item 3 and the conditions it names;
+  - CH-53 and CH-64 as #902 wrote them;
+  - SL-3.
+  - It merges after P4-4-C13-06-CODE, so that no sensor build writes 0.6 before the node reads it.
+- Files or modules each role may modify: D4, `modules/telemetry/sensor/frames/`, `modules/telemetry/sensor/internal/pipe3/`, `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
+- Expected interfaces: pipe 3 Version 3: the first-sight kind with its `l2` fields, B′'s flag, and the stage words for the evictions and the deferred count. It is the image's own format, so no C13 change follows.
+- Deliverable: one PR off `main`, branch `agent/telemetry-sensor-s4-frames`:
+  - the layer-2 first sight from pipe 1, after the PRP discard, with the decoded list, the 802.3 key, the tag set and HSR as 0.6 §3.2 to §3.3a give them;
+  - the budget of N = 64 per `SensorTickInterval` on the stage's monotonic clock, with the excess not entered and counted;
+  - the table's evictions, counted with no `degraded` value;
+  - B′'s flag;
+  - the strict decoder for the new kind;
+  - Z-17 to Z-23 and Z-24's stage half, each with its control; *(D1's correction, D4-150 item 3.19: Z-20 is the agent's and lands in part 2, as #917's `l2_test.go` states.)*
+  - a fuzz target on the new kind's decoder.
+- Acceptance tests: the above; the self-check list; `replay` and `a6-sensor-rig` with 0 unknown; `a6-gt-pcap` at the final head; both `go` jobs; `integration-long` under `full-ci`. The flood leg (Z-19 or its rig form) shows the stage never stalls on pipe 3 under a fresh-MAC flood.
+- Owed: the agent's half (part 2); D3's SL-3, SL-T25 (b) and AP-30 text, with part 2's records. *(Corrected by D4-150 item 3.14.3: D3's text merges before part 1, under P4-4-SB-S4-D3TXT. Z-30 moves to part 2 on D6's rig, D4-150 item 3.17.)*
+- Explicit exclusions: the agent; any C13 text; wiring.
+- Uncertainty or safety risks: the `replay` job runs about 25.7 minutes against its 30-minute limit (D4-149's open item). If this PR adds time to it, it raises the limit or splits the job in the same PR, with D7 reading the workflow change.
+- Scratch files: `d4-s4f-*`
+
+### P4-4-SB-S4, part 2 (D4; D6, D2 and D3 review): the link agent, offline
+- Objective and rationale: R6, HR-23, HR-24 and HR-25. The plan's S4 (#841 v2), with D4-148 items 1, 3.1 and 3.2 and D4-149's rulings. It writes C13 0.6 frames to a file and opens no network.
+- Owner, and the reviewers: D4. D6, D2 and D3 review together.
+- Required inputs and dependencies:
+  - the plan's S4 entry (7291718967 on #841);
+  - C13 0.3 to 0.6, with every correction marked D4-148 or D4-149;
+  - D1's ruling 7651697316 items 1, 3 and 4;
+  - the HR-23 design §3;
+  - CH-53, CH-64 and option (iii) (D4-148 item 1).
+  - It builds on part 1 as merged.
+- Files or modules each role may modify: D4, `cmd/otsec-sensor-agent/` and `modules/telemetry/sensor/agent/`, and `engine-stream/stream.zeek` if a field that functions by sender needs is missing (D3 reviews it as sensor code; `docs/release.md` §8's hashed set changes, and D7 reads it).
+- Expected interfaces: C13 0.6 records; pipe 3 Version 3 as part 1 merged it.
+- Deliverable: PRs off `main`, branch `agent/telemetry-sensor-s4-agent` and further branches if D4 cuts it, each landing its own legs:
+  - the engine-line reader and its allow-list;
+  - the mapping to C13 records, with functions by sender (the sender in the function's key) and services by content (the HR-23 design §3 rule), Modbus and SNMP by their own orientation, and the both-502 rule only midstream;
+  - the join with option (iii), its bound of 1,024 pairs, the key bit and the first-record flag;
+  - the first-sight record's mapping;
+  - heartbeats and counters with 0.6's keys;
+  - `bound`, `carrier` and `egress_check`;
+  - the manifest (CH-32).
+- Acceptance tests:
+  - the plan's owed list for S4 (U-1, U-2, G-4's agent half, G-5, W-2, W-4, W-6, N-6 (1) to (4), N-8 (3), N-18 (1) and (2), N-19 (1) and (3), and SL-T25's agent and rig legs as the plan lists them);
+  - Y-9, Y-10, Y-14 to Y-36 as they fall to the agent;
+  - C13 0.6's Z-26 to Z-35 and Z-40;
+  - D4-148 item 3.1's unit legs;
+  - fuzz targets on the engine-line reader and on the agent's decoding of the node's messages;
+  - the self-check list.
+  - **The new DNP3 case IDs** (for Z-31 to Z-33, D6's cases): `dnp3-tcp-reversed-decoy-write` and `dnp3-udp-reversed-decoy-write` (B1's hide sequence), `dnp3-udp-reoriented-write` (B1's re-orient sequence), `dnp3-udp-reversed-decoy-honest` (their honest twin), and `dnp3-udp-dirset-multicast-only` (the zero-server flow).
+- Owed:
+  - D6's rig legs showing which direction the engine writes for each first frame (D4-148 item 3.2), with this part;
+  - the node-detector brief (Z-6 to Z-16, Z-36, Z-38, Z-39);
+  - HR-24 stage 3.
+- Explicit exclusions: the link to the node (S5); wiring; any C13 text. If a field or value is missing from 0.6, stop and report it to D1.
+- Uncertainty or safety risks: the agent decodes hostile engine lines and pipe bytes; the strict decoders and the fuzz targets are the check. The agent's decode against GT-PCAP's labels is a development check that counts for nothing toward V-M6.
+- Scratch files: `d4-s4a-*`
+
+## After issue #910: M7′, C13 0.7 and C2 0.11 (issued 2026-12-12, D4-150)
+
+### P4-4-C13-07-DRAFT (D4 and D2; records-auditor first, then D3, D5, D6 and D7; D1 approves): C13 `otsec.netobs/0.7` and C2 0.11 for M7′
+- Objective and rationale: HR-24 (R6). D1's ruling 7655633553 on issue #910 adopts M7′, a per-flow content check judged beside M6b and M3. It needs a C13 minor (the stream digest on each TCP `end`, the frame stage's copy comparison, the slot's definition, `node.sent_match`) and a C2 minor (`session.telnet.sent_digest`, and the collector's keep-alive off for Telnet).
+- Owner, and the reviewers: D4 writes C13 0.7, and D2 writes C2 0.11, in one records PR. records-auditor reads first. Then D3, D5, D6 and D7 review together, and D1 approves.
+- Required inputs and dependencies:
+  - issue #910, all of it: D3's 7654600595 and 7654949468, D4's 7654847769, D2's 7655003950, D6's 7655527322, D5's 7655618864, and D1's ruling 7655633553 with every condition in its item 4;
+  - C13 0.6 on `main` (`docs/phase4/D4-c13-0.6-proposal.md`) as the pattern;
+  - C2 0.10 (`docs/phase4/D2-c2-0.10-proposal.md`);
+  - the HR-24 design §5 and M6b;
+  - #908's `ovl-51` and `ovl-52`.
+- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.7-proposal.md`, new; D2, `docs/phase4/D2-c2-0.11-proposal.md`, new.
+- Expected interfaces: C13 0.6 and C2 0.10 on `main`.
+- Deliverable: one records PR, branch `agent/telemetry-c13-07-draft`, holding:
+  - C13 0.7: the digest on each TCP `end` (bound to one frame-stage entry), the frame stage's copy comparison including the out-of-order buffer, the ACK-ahead and `unjudged` rules, the slot's definition, the frame-stage limits, `node.sent_match` with the digest removed before the store write, the wire form and the stored form;
+  - C2 0.11: `session.telnet.sent_digest` over raw wire octets, reported only when nothing is in flight, and the collector's TCP keep-alive off for Telnet sessions;
+  - each condition of the ruling's item 4, with a test and its control;
+  - the reader and rollback rules (collectors first; a node below 0.7 refuses stored 0.7 records), and D7's §7.1 row;
+  - the before and after labels of `ovl-51` to `ovl-54`.
+- Acceptance tests: records-auditor's read; the reviewers' acceptance; D1's approval.
+- Owed: the code, in S4 (part 1 and 2, or part 3 as the ruling's item 6 says), a D2 collector brief, and the node-detector brief; D6's `ovl-53` and `ovl-54`; D5's check that no spill path writes a held body to disk (before any code).
+- Explicit exclusions: code; the SNMPv3 form of the check (its own later thread); any change to approved text, except a correction D1 authorizes on the PR.
+- Uncertainty or safety risks:
+  - a digest over a stream with a slot the sensor missed is a guessing oracle; verdict-only storage bounds it, and the proposal states the residual;
+  - a benign difference (padding, the PRP trailer, segmentation) must never change the digest; D6's 444,000 own runs are the reference.
+- Scratch files: `d4-c1307-*`, `d2-c211-*`
+
+## After #911's approval: C13 0.7 and C2 0.11 in code (issued 2026-12-12, D4-150)
+
+### P4-4-C13-07-CODE (D4, with D5's legs; D6, D3, D5, D2 and D7 review): C13 0.7 in code, the contract half
+- Objective and rationale: HR-24 (R6). C13 0.7 and C2 0.11 are approved (#911, merged as `70783fb6`; D4-150). The node must read 0.7 before any sensor writes it. The merge that moves `self` to 0.7 carries the digest's strip at intake and its refusal in `ValidateStored`, so it is the reader node (C13 0.7 §1.4; D5's B2 on #911).
+- Owner, and the reviewers: D4 owns the PR, and D5 commits its own legs to the branch. The reviewers start together on one head, and a leg is reviewed by someone who did not write it:
+  - D6: the contract tests and both roles' code;
+  - D3: the parse surface and the strip;
+  - D5: D4's part;
+  - D2: the C2 coupling;
+  - D7: the rollback rules.
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.7-proposal.md` (§1, §2, §5's CH-75 §5.4, §9 and §11.2's first bullet); `docs/phase4/D2-c2-0.11-proposal.md` §7; D1's ruling 7655633553 (#910). It builds on P4-4-C13-06-CODE (#909) as merged.
+- Files or modules each role may modify:
+  - D4: `contracts/netobs/` and `modules/detection/` (the checkpoint's move);
+  - D5: `platform/sensorlink/` and `platform/node/` (the strip in `observe` before `ValidateStored` and Marshal, the field with no JSON form, X-4's node half, X-30);
+  - a test that 0.7 moves is moved by its owner on this branch, named in the PR.
+- Expected interfaces: `otsec.netobs/0.7`; `otsec.netcheckpoint/0.7`. C4 and C6 do not move.
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-07-code`, unwired. It moves `self` and the checkpoint to 0.7 in one merge, with:
+  - the four channel keys;
+  - the stored form, with the digest refused;
+  - the grammar and the stamp's case;
+  - CH-77's interface bound;
+  - the strip at intake.
+- Acceptance tests:
+  - X-1 to X-4, X-28 to X-30, each with its control shown failing in CI;
+  - the moved tests;
+  - the self-check list, with item 11's grep over every 0.6 and 0.7 C13 literal;
+  - `a6-gt-pcap` at the final head; both `go` jobs; both Windows shards; `integration-long` under `full-ci`.
+- Owed: X-26 (D6, the old-reader workflow); the frame stage's and the agent's halves (S4); the collector's half (P4-IED-C211); the node-detector brief (X-5 to X-10, X-27); D7's §7 rows after this merges.
+- Explicit exclusions: the sensor programs; the collector; M7's term in the detector; wiring; any C13 text.
+- Uncertainty or safety risks: the digest must never reach disk at the node; X-5's and X-25's search legs are the check, in the node-detector brief. Agents run no Go locally (owner item 28).
+- Scratch files: `d4-c1307code-*`, `d5-c1307code-*`
+
+### P4-IED-C211 (D2, with D3 for the dialer; D6 and D3 review): C2 0.11 in the collector
+- Objective and rationale: HR-24 (R6). C2 0.11 is approved (#911). The collector reports `session.telnet.sent_digest`, and dials Telnet with TCP keep-alive off (`tel-15`).
+- Owner, and the reviewers: D2 owns the PR. D3 commits the dialer change in `modules/security/collector` to the branch (D3's path; C2 0.11 §6.3). D6 and D3 review together, and D2 reads D3's leg.
+- Required inputs and dependencies: `docs/phase4/D2-c2-0.11-proposal.md`, all of it; D1's ruling 7655633553; `contracts/adapter`, `modules/ied/telnet` and `modules/ied/sel751` on `main`.
+- Files or modules each role may modify: D2, `contracts/adapter/` (on D1's authorization here), `modules/ied/`, and `tests/fixtures/ied/`; D3, `modules/security/collector/`.
+- Expected interfaces: `otsec.adapter/0.11`.
+- Deliverable: one PR off `main`, branch `agent/ied-c2-011`:
+  - the field and `Result.Validate`'s rules 1 to 5;
+  - the transport's digest over raw octets, with the secret's slot skipped;
+  - the adapter's half;
+  - the collector's dialer with keep-alive off for Telnet;
+  - the future-minor fixtures moved to 0.12.
+- Acceptance tests: C2 0.11 §9's twelve tests, each with its control shown failing in CI; the self-check list; both `go` jobs; both Windows shards; `integration`; `integration-long` under `full-ci`.
+- Owed: the node's comparison (the node-detector brief); the release rule (no release carries the node-detector merge without this one; C13 0.7 §1.4).
+- Explicit exclusions: the node, the sensor, C13; any device contact. The far end in the tests is the scripted loopback or the recording simulator.
+- Uncertainty or safety risks: the digest must equal what the sensor reassembles; a benign difference is a false alert. Agents run no Go locally (owner item 28).
+- Scratch files: `d2-c211code-*`, `d3-c211code-*`
+
+### P4-4-SB-S4 parts 1 and 2: amended for C13 0.7 (D4-150)
+C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 applies:
+- **Part 1** also builds the frame stage's half of C13 0.7: the content path, the bounds, the slot rule's digest side and the pipe 3 fields. Pipe 3's Version 3 carries B′'s flag, the first-sight kind and 0.7's fields, with no further bump. Its tests are X-11 to X-21, with SL-T25 (f)'s fuzzing of the new paths. It merges after P4-4-C13-07-CODE.
+- **Part 2** also carries the agent's half (the four fields), with X-22.
+- The redactor's side of CH-74 goes with S3b part (2), whichever of the two merges first carrying the shared slot function.
+
+### P4-4-SB-S4, part 2: amended after part 1 merged (D4-150 items 3.17 and 3.19)
+Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's amendment, and with these additions:
+- **Z-20 and X-22 land in part 2** (C13 0.6 §3.6 and C13 0.7's table).
+- **Z-30 lands in part 2, on D6's rig** (D4-150 item 3.17). D4 writes it, as C13 0.6 §9's row says ("D4 (S4), on D6's rig"). Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3. N = 64 may change on its result, through D1.
+- **The OSPF line, decided before part 2 merges** (D4-150 item 3.17; C13 0.6 §3.2 as D1 corrected it). The engine writes a conn line for an IP protocol C13 has no `flow` for, such as OSPF. Whether the agent maps it to a `basis: none` record or drops it is open. The same question covers the `unknown_transport` lines of Z-21's wrong-version form. D4 proposes on part 2's PR, with Z-21's lines for both as the evidence, and D1 rules there before the merge. Contract text it needs goes through D1.
+- **The engine's checksum setting, decided before part 2 merges** (D4-150 item 3.21). D4 proposes the setting, with Z-21's checksum form re-run at it, and D3 reads what it does to the link. D1 rules.
+- **Inherited from part 1, not part 2's to fix:** D2's N2, urgent data, is open for the next C13 minor (D4-150 item 3.16). X-24's out-of-order rate is open for D6 and D4 (D4-150 item 3.15).
+
+### P4-D7-C1306 (D7; records-auditor first, then D3 and D6 review): C13 0.6 and C4 0.8 in the release record
+- Objective and rationale: R8.7. D4-149 item 8.4. C13 0.6 and C4 0.8 merged in #909 (`9abf1e93`). Owed before any release.
+- Owner, and the reviewers: D7. records-auditor reads first, then D3 and D6 review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7;
+  - C13 0.6 §1 (its §1.4 row) on `main`;
+  - #909's body and D7's 7655613250;
+  - C13 0.7 §1.4 and §1.5, and C2 0.11 §7, for the release rule only.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-06`:
+  - §7.1's row for C13 0.6 and C4 0.8, naming #909's merge and its first parent;
+  - §7.2's entries: C4 0.8 receivers first, the reader node, the checkpoint's move to `otsec.netcheckpoint/0.6`, and the three readers in the same merge;
+  - §7.3's first-parent rule naming branch commit `719bf9de`, whose `self` is 0.6 while the hold does not yet ignore `first-sights-deferred`, so no release is built from it;
+  - one sentence recording the release rule from C13 0.7 §1.4: no release carries the node-detector merge without the C2 0.11 collector merge.
+
+  Each commit and run cited is read from GitHub.
+- Acceptance tests: records-auditor's read; D3's and D6's acceptance. D6 checks every SHA and run.
+- Owed: C13 0.7's rows, after P4-4-C13-07-CODE merges.
+- Explicit exclusions: any other section; code; workflows; pins.
+- Uncertainty or safety risks: a floor or order stated wrong makes a rollback refuse records or lose them.
+- Scratch files: `d7-c1306-*`
+
+### P4-D7-C1307 (D7; records-auditor first, then D3 and D6 review): C13 0.7 and C2 0.11 in the release record
+- Objective and rationale: R8.7. #912 merged C2 0.11's collector half as `9f36bbf7`; #913 merged C13 0.7's contract half as `227c5c1f`. Each release must state its floor, order and reader node. P4-D7-C1306 named these rows as owed.
+- Owner and reviewers: D7. records-auditor reads first, then D3 and D6 review together.
+- Required inputs and dependencies:
+  - `docs/release.md` §7 on `main`;
+  - C13 0.7 §1.4 and §1.5, and C2 0.11 §7, on `main`;
+  - #912's and #913's bodies;
+  - D7's own review of #913 (7658661617), with its list of 14 branch commits;
+  - D4-150 items 3.8 to 3.10 on the records branch.
+- Files or modules each role may modify: D7, `docs/release.md` only.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/release-c13-07`:
+  - **§7.1:** the rows for C13 0.7 and C2 0.11. The §1.5 row says "held records included".
+  - **§7.2:**
+    - collectors first (C2 0.11);
+    - the reader node moves to `227c5c1f`, with its ancestor check;
+    - the checkpoint moves to `otsec.netcheckpoint/0.7`;
+    - the release rule from C13 0.7 §1.4 and C2 0.11 §7 applies to the node-detector merge when that merge lands.
+  - **§7.3:** the first-parent rule names every #912 and #913 branch commit that carries control content or a half-moved state. Each SHA and run is read from GitHub.
+- Acceptance tests: records-auditor's read, then D3's and D6's acceptance. D6 checks every SHA and run.
+- Explicit exclusions: any other section; code; workflows; pins.
+- Uncertainty or safety risks: a wrong order makes a rollback refuse records, or lose them.
+- Scratch files: `d7-c1307-*`
+
+### P4-4-SB-S4-D3TXT (D3; records-auditor first, then D6 and D4 review): D3's text for S4, before S4's pipe code merges
+- Objective and rationale: C13 0.6 §3.6 (D3's 3e; T3-5) places D3's text for S4 before S4's pipe code merges. D4-150 item 3.14.3 corrects the part 1 brief, which put the text with part 2's records.
+- Owner and reviewers: D3. records-auditor reads first, then D6 and D4 review together.
+- Required inputs and dependencies:
+  - C13 0.6 §3.6 and §3.7, and C13 0.7 CH-72 to CH-74, on `main`;
+  - `docs/phase4/D3-sensor-link.md` (SL-3, SL-T25) and the AP-30 row, on `main`;
+  - #917's pipe 3 Version 3 at `b37f7ba0` or later.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and the file that holds AP-30.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/security-s4-text`:
+  - SL-3's "What crosses it" lists Version 3's record kinds, and its stall paragraph is updated;
+  - SL-T25 (b);
+  - AP-30;
+  - HR-24's residual 5 gains the induced-loss cause (D3's ruling 4 note on #917).
+
+  It merges before #917.
+- Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
+- Explicit exclusions: code; any C13 text; any other section.
+- Scratch files: `d3-s4txt-*`
+
+### P4-4-C13-08 (D4; D1, D2, D3, D5 and D6 review): the measurement for engine-line citations, and C13 0.8's text
+- Objective and rationale: R6, HR-23 and HR-24. D1's ruling 7665992939 on #921 (D4-151 item 4) adopts option A, the ring index. Its lookup rules must be fixed by a measurement before S4 part 2's PR 3 is built. The contract text it needs is written once, as C13 0.8.
+- Owner and reviewers: D4. D1, D2, D3, D5 and D6 review the proposal together. records-auditor reads the proposal first.
+- Required inputs and dependencies:
+  - the #921 issue, its three comments and D1's ruling;
+  - C13 0.4 to 0.7, with D1's corrections;
+  - #920's `RingFrame` and its merged agent package;
+  - `modules/telemetry/experiments/engine-stream/stream.zeek`, `modules/telemetry/experiments/engine-linux/probe.zeek` and `modules/telemetry/experiments/engine-linux/zeek-patch/resync.zeek`;
+  - the GT-PCAP cases P4-4-RIG-IDX adds first (below).
+  - the GT-PCAP sets.
+- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` and the folder added to that workflow's trigger paths (D7 reads it).
+- Expected interfaces: C13 0.8, proposed. Nothing is coded in this brief.
+- Deliverable:
+  1. **The measurement**, `simulated`, on Zeek 9.0.1 with the project's script over GT-PCAP. It gives:
+     - the engine's conn key (whether VIDs count);
+     - for each C13 kind and each stream's row kind, the frame or frames a line's fields name (`ts`, `req_ts`, the segment carrying a DNP3 or Modbus function code, timer-raised rows, `snmp.log`);
+     - the forms that give a five-tuple the index never holds (`0x9100`, MPLS, PPPoE, GRE, a non-first fragment);
+     - U-3's two-key citation (CH-50): the request and its 129, on two keys at two times.
+  2. **The C13 0.8 proposal:**
+     - the index's entry and header, with the L4 payload length;
+     - the lookup key, CH-53's unordered five-tuple, as the measurement settles it, and an exact-key miss, never a nearest match;
+     - how the agent reads the index: the order of the stage's writes, a bounded wait, a torn entry at a file's tail, the move to file k+1, and a lookup that never stalls pipe 3;
+     - each key's first 8 frames and a running count kept across rotation, compared with the engine's `orig_pkts + resp_pkts`, with any difference counted;
+     - the file-safety rules (`openat` with `O_NOFOLLOW`, regular file, owner, header naming the run and `k`, the ring's disk bound);
+     - a lookup bounded and retried from the file;
+     - `frames_total`: "the key's frames written whole to pipe 2 in the flow's span", and the node never refuses a record or alerts on a difference from `flow.packets`;
+     - the lookup rules from the measurement;
+     - the "no citable frame" form, counted, with its causes;
+     - the PRP sentence for copies the engine sees twice;
+     - a citation across ring files k and k+1;
+     - what a TCP protocol line's citation means when Zeek raised it at a later frame;
+     - the no-ring rule (no index; every engine-line observation in the "no citable frame" form);
+     - VID 4095 (D4-151 item 5.1);
+     - rows J-1 to J-19 from D6's #921 comment, plus the rows D4 adds, each with its control, and every row run with the ring both off and on.
+
+  PRs in order, off `main`: first the measurement (branch `agent/telemetry-c13-08-measure`), after P4-4-RIG-IDX's GT-PCAP cases merge; then the proposal (branch `agent/telemetry-c13-08`). D1's ruling 7665992939 item 2 binds as written where this brief is silent.
+- Acceptance tests: the measurement's job green with its table in the step summary; the reviewers' acceptance; D1's approval.
+- Owed: the code (the contract half after approval; S3b part (3)'s index writer; S4 part 2's PR 3); D6's O1 on #922 and D2's N3 on #920 in the same minor (D4-151 items 5.1 and 5.6).
+- Explicit exclusions: code outside the experiment; SL-3 text (P4-4-SL3-IDX); the rig (P4-4-RIG-IDX); S3b part (3)'s index writer.
+- Uncertainty or safety risks: a lookup rule that names the wrong frame cites the wrong evidence for an alert. Every rule is measured, never inferred.
+- Scratch files: `d4-c1308-*`
+
+### P4-4-SL3-IDX (D3; records-auditor first, then D6 and D4 review): SL-3 and SL-T25 (w) for the ring index
+- Objective and rationale: D4-151 item 4.3. Option A adds a file the agent reads, beside each ring file. D3's draft is in its #921 comment (7665903856).
+- Owner and reviewers: D3. records-auditor reads first, then D6 and D4 review together.
+- Required inputs and dependencies: #921 and D1's ruling; `docs/phase4/D3-sensor-link.md`; P4-4-C13-08's proposal once it is posted. It merges after C13 0.8 is approved, or with it.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/security-ring-index`:
+  - SL-3's new crossing, the index;
+  - the file-safety rules (`openat` with `O_NOFOLLOW`, regular file, owner, header);
+  - a lookup bounded and retried from the file, never stalling pipe 3;
+  - SL-T25 (w), with a control for each leg;
+  - the no-ring rule;
+  - any threat-model row change.
+- Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
+- Owed: D3's open items of D4-151 item 5.6 (SL-22's wipe sentence, SL-T12's leg), in the same PR or D3's next.
+- Explicit exclusions: code; C13 text.
+- Scratch files: `d3-sl3idx-*`
+
+### P4-4-RIG-IDX (D6; D4 and D3 review): the rig's ring-index legs
+- Objective and rationale: D4-151 item 4.3, from D6's #921 comment (7665982476). Rows J-1 to J-19 need a reader for the ring and its index, and PRP LAN B needs a second interface.
+- Owner and reviewers: D6. D4 and D3 review together, D2 reviews the GT-PCAP labels, and D7 reads any workflow change.
+- Required inputs and dependencies: #921 and D1's ruling; the rig (`sensor_rig`); P4-4-C13-08's proposal. The legs that read the index run once S3b part (3) writes it.
+- Files or modules each role may modify: D6, `tests/integration/` (the rig and GT-PCAP), `tests/fixtures/network/gt-pcap/` (the new cases), `.github/workflows/a6-sensor-rig.yml` and `a6-gt-pcap.yml`, and in `d4-sensor-holder-replay.yml` only the rebuild step's check for a new GT-PCAP set (D4 and D7 review it).
+- Expected interfaces: none changes.
+- Deliverable: PRs off `main`, in order:
+  1. **First, the GT-PCAP cases P4-4-C13-08's measurement needs** (D6's B2 on #923), branch `agent/verification-gt-index`, with their labels. D2 reviews the labels too (as for G1's sets, D4-143 item 1.2). A new set's hash file needs its check in `d4-sensor-holder-replay.yml`'s rebuild step, or `replay`'s guard fails: D6 adds that check in the same PR, and D4 and D7 review that workflow change. If the cases fit an existing set, they go there instead.
+     - `idx-modbus-write-split` (a Modbus write split over two TCP segments);
+     - `idx-dnp3-gre` (DNP3 carried in GRE);
+     - `idx-udp-ip-fragments` (a UDP datagram in two IP fragments);
+     - `idx-tuple-two-vlans` (one five-tuple on two VLANs);
+     - any other case J-8's or J-14's list needs that GT-PCAP lacks, with ids D1 gives out on request.
+  2. **Then the rig**, branch `agent/verification-rig-index`:
+     - the ring and index reader;
+     - the exact and rotation legs;
+     - an engine pause to force `drops_decoder`;
+     - a second monitoring interface for PRP LAN B;
+     - the `frames_total` equals `flow.packets` assertion on every honest TCP and UDP end;
+     - every leg run with the ring both off and on.
+- Acceptance tests: the self-check list; each leg with a control; D4's and D3's acceptance.
+- Owed: N-8 (3) and N-19 (3), with part 2's rig legs (D4-151 item 5.3); Z-30's run on the rig, with D4's leg.
+- Explicit exclusions: code outside the rig.
+- Scratch files: `d6-rigidx-*`

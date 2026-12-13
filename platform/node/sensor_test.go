@@ -3,12 +3,17 @@ package node
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +22,7 @@ import (
 	c5 "otsec.local/otsec/contracts/store"
 	"otsec.local/otsec/contracts/syslog"
 	"otsec.local/otsec/platform/sensorlink"
+	"otsec.local/otsec/platform/sensorlink/sensorlinktest"
 )
 
 // Constructed C13 records, desk only: no sensor produced them and no device
@@ -44,6 +50,63 @@ func sensorFlow(seq int, sensor string) *netobs.Observation {
 		},
 		Flow: &netobs.Flow{Phase: "start", Packets: 3, Bytes: 222},
 	}
+}
+
+// serveLinkKey is the link key of every sensor connection a test of this
+// package serves: one lab-files key, made once. The directory is removed
+// once the key is read, since the signer is then held in memory (D6's N5
+// on #828; TestServeLinkKeyLeavesNoDir).
+var serveLinkKey = sync.OnceValues(func() (*sensorlink.LinkKey, error) {
+	dir, err := os.MkdirTemp("", "otsec-node-linkkey-")
+	if err != nil {
+		return nil, err
+	}
+	serveLinkKeyDir = dir
+	defer os.RemoveAll(dir)
+	return makeLinkKey(dir, "site-a-node1")
+})
+
+// serveLinkKeyDir is the directory serveLinkKey made.
+var serveLinkKeyDir string
+
+// TestServeLinkKeyLeavesNoDir (D6's N5 on #828): the helper's key is
+// loaded, and its temporary directory is gone. Control: the directory not
+// removed.
+func TestServeLinkKeyLeavesNoDir(t *testing.T) {
+	k, err := serveLinkKey()
+	if err != nil || k.Pin() == "" {
+		t.Fatalf("the key: %v", err)
+	}
+	if _, err := os.Stat(serveLinkKeyDir); serveLinkKeyDir == "" || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the key's directory %q: %v", serveLinkKeyDir, err)
+	}
+}
+
+// sensorEnd dials the configured sensor through a real loopback handshake
+// (sensorlinktest; D3's B4 and N-a on #809), with ServeSensor as the
+// dialer's serve function. It returns the sensor's end of the connection
+// and the channel that carries ServeSensor's result. It calls no t method,
+// so a test's goroutine may call it.
+func sensorEnd(r *Runtime) (net.Conn, <-chan error, error) {
+	k, err := serveLinkKey()
+	if err != nil {
+		return nil, nil, err
+	}
+	return sensorlinktest.Dial(bg, k, r.sensorID(), r.ServeSensor)
+}
+
+// serveSensor serves rd's bytes as one connection of the configured
+// sensor, which closes at rd's end, and returns ServeSensor's result.
+func serveSensor(r *Runtime, rd io.Reader) error {
+	c, done, err := sensorEnd(r)
+	if err != nil {
+		return err
+	}
+	go func() {
+		_, _ = io.Copy(c, rd)
+		_ = c.Close()
+	}()
+	return <-done
 }
 
 // sensorChannel frames records as the sensor writes them.
@@ -84,15 +147,15 @@ func dropEvents(t *testing.T, r *Runtime) (out []map[string]string) {
 // observations over the budget, which starts empty, are dropped and
 // counted by reason and in the unresolved bucket, and a record from
 // another sensor is refused, counted and alarmed once. The counts are
-// written as an intake.drop-counted event at once, then at most once a
-// minute and only when they changed, and at a clean stop; a restart shows
+// written as an intake.drop-counted event at once, then at most once every
+// SensorDropReportEvery and only when they changed, and at a clean stop; a restart shows
 // the same counts, and the same since (D5-c5-0.9.md section 4). Desk only.
 func TestSensorDropCounts(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
 	serve := func(recs ...any) {
 		t.Helper()
-		if err := r.ServeSensor(bg, sensorChannel(t, recs...)); err != nil {
+		if err := serveSensor(r, sensorChannel(t, recs...)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,17 +186,17 @@ func TestSensorDropCounts(t *testing.T) {
 		t.Fatalf("events %v", ev)
 	}
 
-	// More drops: not written again within the minute, then written.
+	// More drops: not written again within the interval, then written.
 	serve(flows(3)...)
-	g.advance(30 * time.Second)
+	g.advance(SensorDropReportEvery - time.Second)
 	tick(t, r)
 	if ev := dropEvents(t, r); len(ev) != 1 {
-		t.Fatalf("written again within the minute: %v", ev)
+		t.Fatalf("written again within the interval: %v", ev)
 	}
-	g.advance(30 * time.Second)
+	g.advance(time.Second)
 	tick(t, r)
 	if ev := dropEvents(t, r); len(ev) != 2 || ev[1]["count"] != "5" {
-		t.Fatalf("after the minute: %v", ev)
+		t.Fatalf("after the interval: %v", ev)
 	}
 	tick(t, r) // unchanged: nothing written
 	seq++
@@ -144,13 +207,16 @@ func TestSensorDropCounts(t *testing.T) {
 	}
 
 	// A clean stop writes what changed since, and a start reads it back.
-	// The minute has refilled the budget by a record or so, so four more
-	// flows drop at least two.
-	serve(flows(4)...)
-	want := r.sensor.Load().link.Stats().Dropped[sensorlink.DropUnresolvedBudget] // all since this start, with nothing restored
-	if want < 7 {
-		t.Fatalf("only %d dropped in all", want)
+	// The interval has refilled the budget by some records, so flows are
+	// sent until two more drop.
+	dropped := func() uint64 { return r.sensor.Load().link.Stats().Dropped[sensorlink.DropUnresolvedBudget] }
+	for i := 0; dropped() < 7; i++ {
+		if i == 1000 {
+			t.Fatalf("only %d dropped in all", dropped())
+		}
+		serve(flows(4)...)
 	}
+	want := dropped() // all since this start, with nothing restored
 	r.Close()
 	r, st = g.start()
 	defer r.Close()
@@ -317,7 +383,8 @@ func TestSensorAlertDropOtherKept(t *testing.T) {
 }
 
 // D6's B14 on #597 and D1's ruling: an alert-class drop-count event is
-// written again a minute after the first when more alerts were dropped,
+// written again SensorDropReportEvery after the first when more alerts
+// were dropped,
 // with the higher count, so the written counts are not the live ones.
 // Desk only.
 func TestSensorAlertDropEventRewritten(t *testing.T) {
@@ -335,7 +402,7 @@ func TestSensorAlertDropEventRewritten(t *testing.T) {
 	}
 	r.alertDropped(sensorlink.DropClassFull, key)
 	sensorStep(t, r)
-	g.advance(time.Minute)
+	g.advance(SensorDropReportEvery)
 	r.alertDropped(sensorlink.DropClassFull, key)
 	sensorStep(t, r)
 	if got := alertEvents(); !slices.Equal(got, []string{"1/1", "2/2"}) {
@@ -344,8 +411,8 @@ func TestSensorAlertDropEventRewritten(t *testing.T) {
 }
 
 // A drop-count write that fails raises store-commit-failed on the health
-// stream's database, once for each try, and is tried again a minute later,
-// not at every tick (D4-72, D4's low row on #568). Desk only.
+// stream's database, once for each try, and is tried again
+// SensorDropReportEvery later, not at every tick (D4-72, D4's low row on #568). Desk only.
 func TestSensorDropWriteFails(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
@@ -355,7 +422,7 @@ func TestSensorDropWriteFails(t *testing.T) {
 	mode := d.report.Mode
 	d.report.Mode = c5.ModeDrainOnly
 	r.state.Unlock()
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
 		t.Fatal(err)
 	}
 	failed := func() (n int) {
@@ -368,20 +435,20 @@ func TestSensorDropWriteFails(t *testing.T) {
 	}
 	sensorStep(t, r)
 	sensorStep(t, r)
-	g.advance(30 * time.Second)
+	g.advance(SensorDropReportEvery - time.Second)
 	sensorStep(t, r)
 	if n := failed(); n != 1 || len(dropEvents(t, r)) != 0 {
 		t.Fatalf("%d store-commit-failed alarms, %d events", n, len(dropEvents(t, r)))
 	}
-	g.advance(30 * time.Second)
+	g.advance(time.Second)
 	sensorStep(t, r)
 	if n := failed(); n != 2 {
-		t.Fatalf("%d store-commit-failed alarms after the minute", n)
+		t.Fatalf("%d store-commit-failed alarms after the interval", n)
 	}
 	r.state.Lock()
 	d.report.Mode = mode
 	r.state.Unlock()
-	g.advance(time.Minute)
+	g.advance(SensorDropReportEvery)
 	sensorStep(t, r)
 	if ev := dropEvents(t, r); failed() != 2 || len(ev) != 1 || ev[0]["count"] != "1" {
 		t.Fatalf("after the store recovered: %d alarms, %v", failed(), ev)
@@ -394,7 +461,7 @@ func TestSensorRefusedAlarmPerReason(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID), sensorFlow(1, sensorID),
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID), sensorFlow(1, sensorID),
 		sensorFlow(2, "11111111-2222-4333-8444-555555555555"))); err != nil {
 		t.Fatal(err)
 	}
@@ -405,18 +472,56 @@ func TestSensorRefusedAlarmPerReason(t *testing.T) {
 	}
 }
 
+// TestServeSensorPeerOnly (CH-25, SL-10; D3's B4 on #809): ServeSensor
+// serves only a Peer from a handshake of the configured sensor. A zero
+// Peer, the only one another package can make, and a handshake under
+// another sensor_id are refused, and nothing of the connection is read.
+// Control: ServeSensor without its peer check, which reads the record.
+func TestServeSensorPeerOnly(t *testing.T) {
+	g := newRetentionRig(t)
+	r, _ := g.start()
+	defer r.Close()
+	if err := r.ServeSensor(bg, sensorlink.Peer{}, sensorChannel(t, sensorFlow(1, sensorID))); err == nil {
+		t.Fatal("a zero Peer was served")
+	}
+	k, err := serveLinkKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5"
+	if err := sensorlinktest.Serve(bg, k, other, sensorChannel(t, sensorFlow(1, sensorID)).Bytes(), r.ServeSensor); err == nil {
+		t.Fatal("another sensor's handshake was served")
+	}
+	if n := r.sensor.Load().link.Stats().LastSeq; n != 0 {
+		t.Fatalf("seq %d read", n)
+	}
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
+		t.Fatalf("the configured sensor: %v", err)
+	}
+	if n := r.sensor.Load().link.Stats().LastSeq; n != 1 {
+		t.Fatalf("seq %d read from the configured sensor, want 1", n)
+	}
+}
+
 // Status shows the link connected while ServeSensor reads, and not after
 // (D6's M7 on #568). Desk only.
 func TestSensorConnected(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
 	defer r.Close()
-	pr, pw := io.Pipe()
-	done := make(chan error, 1)
-	go func() { done <- r.ServeSensor(bg, pr) }()
-	b := sensorChannel(t, sensorFlow(1, sensorID)).Bytes()
-	if _, err := pw.Write(b); err != nil { // returns once Serve has read it
+	pw, done, err := sensorEnd(r)
+	if err != nil {
 		t.Fatal(err)
+	}
+	b := sensorChannel(t, sensorFlow(1, sensorID)).Bytes()
+	if _, err := pw.Write(b); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); r.sensor.Load().link.Stats().LastSeq < 1; { // Serve has read it
+		if time.Now().After(deadline) {
+			t.Fatal("the record was not read")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	sensorStep(t, r)
 	if s := st.Snapshot("x").Sensor; !s.Connected {
@@ -441,7 +546,7 @@ func TestSensorFirstWriteAtMonoZero(t *testing.T) {
 	g.mu.Lock()
 	g.mono = 0
 	g.mu.Unlock()
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
 		t.Fatal(err)
 	}
 	sensorStep(t, r)
@@ -456,7 +561,7 @@ func TestSensorFirstWriteAtMonoZero(t *testing.T) {
 func TestSensorDropRestoreScan(t *testing.T) {
 	g := newRetentionRig(t)
 	r, _ := g.start()
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorFlow(1, sensorID))); err != nil {
 		t.Fatal(err)
 	}
 	sensorStep(t, r)
@@ -528,7 +633,7 @@ func TestSensorUnreachable(t *testing.T) {
 	step(59*time.Second, 0, false)
 	step(2*time.Second, 1, true)
 	step(120*time.Second, 1, true) // once
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorHeartbeat(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorHeartbeat(1))); err != nil {
 		t.Fatal(err)
 	}
 	step(0, 1, false) // cleared by the heartbeat
@@ -543,12 +648,12 @@ func TestSensorUnreachableReconnects(t *testing.T) {
 	g := newRetentionRig(t)
 	r, st := g.start()
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorHeartbeat(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorHeartbeat(1))); err != nil {
 		t.Fatal(err)
 	}
 	reconnect := func() {
 		t.Helper()
-		if err := r.ServeSensor(bg, sensorChannel(t)); err != nil {
+		if err := serveSensor(r, sensorChannel(t)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -597,7 +702,7 @@ func TestSensorUnreachableFromHeartbeat(t *testing.T) {
 	defer r.Close()
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- r.ServeSensor(bg, pr) }()
+	go func() { done <- serveSensor(r, pr) }()
 	// Write returns once Serve has read the bytes, which may be before it
 	// has accepted the heartbeat, so the test waits for each one before it
 	// moves the clock (D1 on #590, go on windows-latest at 0f8fdaf8).
@@ -643,7 +748,7 @@ func TestSensorUnreachableTickCadence(t *testing.T) {
 	defer r.Close()
 	tick(t, r)
 	g.advance(time.Second)
-	if err := r.ServeSensor(bg, sensorChannel(t, sensorHeartbeat(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, sensorHeartbeat(1))); err != nil {
 		t.Fatal(err)
 	}
 	hb := g.monoNow()

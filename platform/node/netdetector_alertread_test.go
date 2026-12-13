@@ -34,7 +34,7 @@ func alertRestoreSetup(t *testing.T) (*Config, string, []c5.Seq, int) {
 	t.Helper()
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)

@@ -73,6 +73,15 @@ type SensorSeams struct {
 	// retention consumer (retentionStep): a test's network database that
 	// stalls on the retention calls.
 	Retention func(ctx context.Context)
+	// Health, when set, is the configured sensor's health over its
+	// sensorrun.json, started (RunFile.Start) before the node starts: the
+	// node keeps its drop counts and its poison record in it, and holds
+	// there the network database's store alarms and mode changes,
+	// sensor.revocation-applied and time.node-stepped past the platform
+	// ceiling (P4-4-DE PR 6d). Not wired (F-027's gate): PR 8 hands the
+	// node its own; until then only a test sets it, and without it those
+	// events are counted in health_held and not kept.
+	Health *sensorlink.Health
 }
 
 // SensorDriveEvery is how often the manager drives the detector between
@@ -125,7 +134,10 @@ type sensorManager struct {
 	// counts the steps Tick asked for that have begun; settled is begun as
 	// it was when the manager last ended a step with no drive asked for;
 	// stepped is closed and replaced at each step's end.
-	stepMu  sync.Mutex
+	stepMu sync.Mutex
+	// asked counts the kicks sent, the start's first: the asked-th full
+	// step serves the asked-th kick (D4-133 item 7.3).
+	asked   uint64
 	begun   uint64
 	settled uint64
 	stepped chan struct{}
@@ -155,6 +167,13 @@ type sensorManager struct {
 	// when none stands (linkkey.go).
 	linkKey   *sensorlink.LinkKey
 	linkFault string
+	// linkDone are the link key entry states recorded as policy.apply,
+	// linkRecorded is set once every entry of the loaded key's is, and
+	// linkUnrecorded is the condition AlarmNodeKeyNotRecorded was last
+	// raised for the link key, "" before any (linkkeyrecord.go).
+	linkDone       map[string]bool
+	linkRecorded   bool
+	linkUnrecorded string
 	// sstate is the sensor state and sfold its fold of the audit stream,
 	// made at the first step (sensorenrol.go).
 	sstate *sensorState
@@ -164,6 +183,21 @@ type sensorManager struct {
 	// parse. Nothing in the product sets it until the wiring (F-027's
 	// gate, PR 8 of #809's split); only tests do.
 	slinks map[string]*sensorlink.Link
+	// observing is the seq of the observation a detector step is taking,
+	// 0 between steps: a panic there writes it to the poison record
+	// (section 1.9 item 9; keepPoison).
+	observing atomic.Uint64
+	// sdials are the sensors' dials, by sensor_id (sensordial.go): like
+	// slinks, set only by tests until the wiring. dialCtx is every
+	// dialer's context, which Close cancels before it stops the manager.
+	sdials     map[string]*sensorDial
+	dialCtx    context.Context
+	dialCancel context.CancelFunc
+	// fastAt is when the fast path last read admin_dir, on the monotonic
+	// clock, and revokeRefused the revocation requests the collector
+	// refused, by payload hash (sensorrevoke.go).
+	fastAt        time.Duration
+	revokeRefused map[string]bool
 }
 
 // modeCap is when a database's last mode change was recorded and to which
@@ -209,9 +243,12 @@ func (r *Runtime) startSensorManager() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.kick, m.cancel, m.done = make(chan struct{}, 1), cancel, make(chan struct{})
+	m.dialCtx, m.dialCancel = context.WithCancel(context.Background())
 	m.kick <- struct{}{}
+	m.asked = 1
 	go func() {
 		defer close(m.done)
+		defer r.endDials()
 		drive, stop := nodeClock.NewTicker(SensorDriveEvery)
 		defer stop()
 		for {
@@ -247,6 +284,24 @@ func (r *Runtime) startSensorManager() {
 	}()
 }
 
+// endDials, as the manager ends, cancels every dialer and waits for them
+// within the stop's bound (sensordial.go).
+func (r *Runtime) endDials() {
+	m := r.smgr
+	m.dialCancel()
+	ctx := m.final
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !endDialsNoWait {
+		r.waitDials(ctx)
+	}
+}
+
+// endDialsNoWait is a test seam, false in the node: the manager ends
+// without waiting for the dialers (D6's N7 on #830).
+var endDialsNoWait bool
+
 // endStep notes a step's end for WaitSensorStep, settled when no drive is
 // asked for after it.
 func (m *sensorManager) endStep(settled bool) {
@@ -270,16 +325,10 @@ func (r *Runtime) WaitSensorStep(ctx context.Context) error {
 	if m == nil || m.kick == nil {
 		return nil
 	}
-	want := m.nextStep()
-	r.kickSensorManager()
-	return r.waitSettled(ctx, want)
-}
-
-// nextStep is the count the next step Tick asks for will begin as.
-func (m *sensorManager) nextStep() uint64 {
-	m.stepMu.Lock()
-	defer m.stepMu.Unlock()
-	return m.begun + 1
+	// The step that serves this ask, not begun+1 read before the kick: a
+	// kick the manager has taken and not yet counted would make that the
+	// step before (D4-133 item 7.3).
+	return r.waitSettled(ctx, r.kickSensorManager())
 }
 
 // waitSettled waits until the steps Tick asked for up to want have ended
@@ -303,14 +352,23 @@ func (r *Runtime) waitSettled(ctx context.Context, want uint64) error {
 	}
 }
 
-// kickSensorManager asks the manager for a step, and never waits.
-func (r *Runtime) kickSensorManager() {
-	if m := r.smgr; m != nil && m.kick != nil {
-		select {
-		case m.kick <- struct{}{}:
-		default:
-		}
+// kickSensorManager asks the manager for a step, and never waits: stepMu
+// is held only for the send that never blocks. It returns the number of
+// the full step that serves the ask: its own kick's, or, when a kick is
+// pending and this one is dropped, the pending kick's.
+func (r *Runtime) kickSensorManager() uint64 {
+	m := r.smgr
+	if m == nil || m.kick == nil {
+		return 0
 	}
+	m.stepMu.Lock()
+	defer m.stepMu.Unlock()
+	select {
+	case m.kick <- struct{}{}:
+		m.asked++
+	default:
+	}
+	return m.asked
 }
 
 // managerStep is one step of the manager's loop. A full step, which Tick
@@ -344,6 +402,7 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 		return false
 	}
 	if !full {
+		r.stepRevokeFastPath(ctx)
 		more = r.driveSensor(ctx)
 		r.askDrive(more)
 		return true
@@ -363,7 +422,12 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 	}
 	r.startIntake(ctx)
 	r.stepLinkKey()
+	r.stepLinkKeyRecords(ctx)
 	r.stepSensorState(ctx)
+	r.stepForks(ctx)
+	r.stepRevokeFastPath(ctx)
+	r.stepRevocations(ctx)
+	r.stepDials(ctx)
 	r.flushModeChanges(ctx)
 	r.tickRetention(ctx)
 	r.pruneSensorStores(ctx)
@@ -371,6 +435,11 @@ func (r *Runtime) managerStep(ctx context.Context, full bool) (ok bool) {
 		return false
 	}
 	more = r.tickSensor(ctx, false)
+	if h := r.opt.SensorSeams.Health; h != nil {
+		// What waits, written while there is room, and the run file at its
+		// minute, after the drop counts are kept.
+		_ = h.Flush(ctx)
+	}
 	r.askDrive(more)
 	return true
 }
@@ -388,9 +457,21 @@ func (r *Runtime) askDrive(more bool) {
 }
 
 // failSensor raises AlarmSensorFailed for a recovered panic p, naming the
-// sensor, and stops the sensor's work until a restart.
+// sensor, and stops the sensor's work until a restart: every dialer's
+// target is cleared and the dialers cancelled, so nothing is dialled
+// (section 1.9 item 9; D6's B3 on #830), before the live connections
+// close. The manager's goroutine calls it.
 func (r *Runtime) failSensor(p any) {
 	r.sensorFailed.Store(true)
+	kept := r.keepPoison()
+	if m := r.smgr; m != nil && !failKeepsDials {
+		for id := range m.sdials {
+			r.stopDial(id)
+		}
+		if m.dialCancel != nil {
+			m.dialCancel()
+		}
+	}
 	if in := r.sensor.Load(); in != nil {
 		in.closeLive()
 	}
@@ -398,9 +479,36 @@ func (r *Runtime) failSensor(p any) {
 	if len(detail) > SensorFailedDetailBytes {
 		detail = detail[:SensorFailedDetailBytes] + "..."
 	}
-	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on: %s",
-		r.sensorID(), detail))
+	r.opt.Status.Raise("", AlarmSensorFailed, fmt.Sprintf("sensor %s: the sensor's work panicked and is stopped until the node restarts; SER, Syslog and forwarding go on; %s: %s",
+		r.sensorID(), kept, detail))
 }
+
+// keepPoison writes the seq of the observation whose detector step
+// panicked to the sensor's poison record, so the next start passes it as
+// refused and its step cannot fail the sensor's work at every start
+// (section 1.9 item 9). A panic outside a detector step keeps nothing. A
+// write that fails raises sensor-state-not-durable (sensorlink's persist);
+// the panic then recurs once at the next start and is contained again. It
+// returns what it kept, for sensor-failed's detail (D3's N1 on #859).
+func (r *Runtime) keepPoison() string {
+	seq := r.smgr.observing.Swap(0)
+	h := r.opt.SensorSeams.Health
+	switch {
+	case seq == 0:
+		return "no observation kept in the poison record: the panic was outside a detector step"
+	case h == nil || poisonNotKept:
+		return fmt.Sprintf("observation seq %d not kept in the poison record: the node has no sensor run file; the next start takes it again", seq)
+	}
+	if err := h.KeepPoison(context.Background(), seq); err != nil {
+		return fmt.Sprintf("observation seq %d not kept in the poison record: its write failed (%v); the next start takes it again", seq, err)
+	}
+	return fmt.Sprintf("observation seq %d kept in the poison record; the next start passes it unjudged", seq)
+}
+
+// poisonNotKept is a test seam, false in the node: a panic in a detector
+// step keeps no poison record, so the next start takes the observation
+// again.
+var poisonNotKept bool
 
 // finalStep is the stop's last step, under the stop's context: the final
 // drop counts and the detector's checkpoint, which tickSensor writes at a
@@ -595,7 +703,7 @@ func (r *Runtime) recordMode(ctx context.Context, d *database, mc c5.ModeChange,
 		details["not_recorded"] = strconv.Itoa(m.held)
 	}
 	r.audit(ctx, audit.ActionStoreModeChange, audit.OutcomeInfo, modeReason(mc.To), detail)
-	r.sensorHealthEvent(ctx, c5.HealthModeChanged, details) // under the ceiling (F1)
+	r.heldSensorEvent(ctx, c5.HealthModeChanged, details) // under the ceiling (F1), held past it
 	m.at, m.ever, m.to, m.held = r.opt.Mono(), true, mc.To, 0
 }
 
@@ -624,6 +732,7 @@ func (r *Runtime) closeSensorStores() {
 		final, cancel := context.WithTimeout(context.Background(), SensorStopTimeout)
 		defer cancel()
 		m.final = final
+		m.dialCancel()
 		m.cancel()
 		select {
 		case <-m.done:

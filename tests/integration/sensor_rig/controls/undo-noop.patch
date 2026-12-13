@@ -1,0 +1,18 @@
+diff --git a/platform/node/sensorrig.go b/platform/node/sensorrig.go
+index a7f45628..a6c852c2 100644
+--- a/platform/node/sensorrig.go
++++ b/platform/node/sensorrig.go
+@@ -96,12 +96,7 @@ func RigAdmitSensorKinds() (undo func()) {
+ 		relayKinds[k] = true
+ 		nodeActKinds[k] = true
+ 	}
+-	return func() {
+-		for _, k := range kinds {
+-			delete(relayKinds, k)
+-			delete(nodeActKinds, k)
+-		}
+-	}
++	return func() {} // tf_undo_noop: the undo removes nothing
+ }
+ 
+ // rigEntryKey is the context key of the configuration's entry.

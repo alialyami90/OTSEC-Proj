@@ -1,16 +1,23 @@
-# D6 (P4-4-CC deliverable 4): C2 0.10's test 6 (i), the old reader itself
-# (docs/phase4/D2-c2-0.10-proposal.md section 8; D1's 6862737844 on #671;
-# D4-102 item 5 (b)). It checks out the last 0.9 code on main, the base of
-# the PR that codes 0.10 (#684), into a second worktree, and runs that
-# commit's DecodeResult over every 0.10 golden at the head, through the
-# driver in tests/contract/c2oldreader. Each golden must decode, the 0.9
-# reader must ignore session.telnet, and a 0.10 golden that breaks a 0.9
-# rule must be refused (the control).
+# D6: C2's old-reader legs, each an older minor's last code on main run over
+# the head's goldens of the next minor, through the driver in
+# tests/contract/c2oldreader:
 #
-# OLD_READER pins that code. On a pull request whose base is still 0.9, the
-# job first checks that every package the 0.9 reader builds from has the
-# same tree at the base as at the pin, so the reader run is the base's. A
-# base past 0.9 keeps the pin, the reader a rollback returns to.
+# - C2 0.10's test 6 (i) (docs/phase4/D2-c2-0.10-proposal.md section 8; D1's
+#   6862737844 on #671; D4-102 item 5 (b); brief P4-4-CC). OLD_READER_09 is
+#   the last 0.9 code, the base of the PR that coded 0.10 (#684). Each 0.10
+#   golden must decode, the 0.9 reader must ignore session.telnet, and a 0.10
+#   golden that breaks a 0.9 rule must be refused (the control).
+# - C2 0.11's test 5, its second bullet (docs/phase4/D2-c2-0.11-proposal.md
+#   sections 8 and 9; D4-150; brief P4-IED-C211). OLD_READER_010 is the last
+#   0.10 code, the base of the PR that codes 0.11 (#912). Each 0.11 golden
+#   must decode, the 0.10 reader must ignore session.telnet.sent_digest, and
+#   a 0.11 golden that breaks a 0.10 rule must be refused (the control).
+#
+# Each pin is checked out into a worktree of its own. On a pull request whose
+# base is still at a pin's minor, the job first checks that every package
+# that reader builds from has the same tree at the base as at the pin, so
+# the reader run is the base's. A base past that minor keeps the pin, the
+# reader a rollback returns to.
 #
 # Linux only, no secrets, read-only token: it reads files and contacts no
 # device. It runs by hand, on pushes to main, and on pull requests that
@@ -34,7 +41,9 @@ permissions:
 env:
   # main at 0c9b13f1, #684's base (D4-103). Its contracts/adapter,
   # contracts/internal and contracts/version are #547's 0.9 trees.
-  OLD_READER: 0c9b13f109c4410e97f951baa0aacdc1653c84d7
+  OLD_READER_09: 0c9b13f109c4410e97f951baa0aacdc1653c84d7
+  # main at 70783fb6, #912's base (#911's merge, D4-150): the last 0.10 code.
+  OLD_READER_010: 70783fb6efdc203bc2f9b29227d0a6ec033390c0
 jobs:
   c2-old-reader:
     runs-on: ubuntu-24.04
@@ -50,44 +59,59 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Check out the 0.9 reader into a second worktree
+      - name: Check out the 0.9 and 0.10 readers into worktrees of their own
         run: |
-          git fetch --no-tags --depth=1 origin "$OLD_READER"
-          git worktree add --detach "$RUNNER_TEMP/old" "$OLD_READER"
-          grep -q 'const Contract = "otsec.adapter/0.9"' "$RUNNER_TEMP/old/contracts/adapter/invocation.go"
-          cd "$RUNNER_TEMP/old"
-          go list -deps ./contracts/adapter | sed -n 's|^otsec.local/otsec/||p' > "$RUNNER_TEMP/reader-packages.txt"
-          echo "The 0.9 reader's packages at $OLD_READER, with their trees:"
-          while read -r d; do echo "$d $(git rev-parse "$OLD_READER:$d")"; done < "$RUNNER_TEMP/reader-packages.txt"
-      - name: The pin is the PR's base while the base is at 0.9
+          for leg in "9 $OLD_READER_09" "10 $OLD_READER_010"; do
+            set -- $leg
+            minor=$1 pin=$2 dir="$RUNNER_TEMP/old-0.$1"
+            git fetch --no-tags --depth=1 origin "$pin"
+            git worktree add --detach "$dir" "$pin"
+            grep -q "const Contract = \"otsec.adapter/0.$minor\"" "$dir/contracts/adapter/invocation.go"
+            (cd "$dir" && go list -deps ./contracts/adapter) | sed -n 's|^otsec.local/otsec/||p' > "$RUNNER_TEMP/reader-packages-0.$minor.txt"
+            echo "The 0.$minor reader's packages at $pin, with their trees:"
+            while read -r d; do echo "$d $(git rev-parse "$pin:$d")"; done < "$RUNNER_TEMP/reader-packages-0.$minor.txt"
+          done
+      - name: Each pin is the PR's base while the base is at the pin's minor
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$BASE"
-          if ! git show "$BASE:contracts/adapter/invocation.go" | grep -q 'const Contract = "otsec.adapter/0.9"'; then
-            echo "The base $BASE is past 0.9, so the pinned reader stands."
-            exit 0
-          fi
-          while read -r d; do
-            a=$(git rev-parse "$OLD_READER:$d")
-            b=$(git rev-parse "$BASE:$d")
-            echo "$d pin $a base $b"
-            if [ "$a" != "$b" ]; then
-              echo "::error::$d differs between OLD_READER and the PR base $BASE, which is still 0.9: move OLD_READER to the base"
-              exit 1
+          git show "$BASE:contracts/adapter/invocation.go" > "$RUNNER_TEMP/base-invocation.go"
+          for leg in "9 $OLD_READER_09" "10 $OLD_READER_010"; do
+            set -- $leg
+            minor=$1 pin=$2
+            if ! grep -q "const Contract = \"otsec.adapter/0.$minor\"" "$RUNNER_TEMP/base-invocation.go"; then
+              echo "The base $BASE is not at 0.$minor, so the pinned 0.$minor reader stands."
+              continue
             fi
-          done < "$RUNNER_TEMP/reader-packages.txt"
-      - name: Run the 0.9 DecodeResult over the head's 0.10 goldens
-        run: |
-          mkdir -p "$RUNNER_TEMP/old/tests/contract/c2oldreader"
-          cp tests/contract/c2oldreader/*.go "$RUNNER_TEMP/old/tests/contract/c2oldreader/"
-          cd "$RUNNER_TEMP/old"
-          OTSEC_C2_010_GOLDENS="$GITHUB_WORKSPACE/contracts/adapter/testdata" \
-            go test -count=1 -tags a6_c2_old_reader -v ./tests/contract/c2oldreader | tee "$RUNNER_TEMP/old-reader.txt"
-          for t in TestOldReaderIs09 TestOldReaderReads010Goldens TestOldReaderRefusesBroken010Golden; do
-            if ! grep -q "^--- PASS: $t " "$RUNNER_TEMP/old-reader.txt"; then
-              echo "::error::$t did not pass"
-              exit 1
-            fi
+            while read -r d; do
+              a=$(git rev-parse "$pin:$d")
+              b=$(git rev-parse "$BASE:$d")
+              echo "$d pin $a base $b"
+              if [ "$a" != "$b" ]; then
+                echo "::error::$d differs between the 0.$minor pin $pin and the PR base $BASE, which is still at 0.$minor: move the pin to the base"
+                exit 1
+              fi
+            done < "$RUNNER_TEMP/reader-packages-0.$minor.txt"
           done
+      - name: Run each reader over the head's goldens of the next minor
+        run: |
+          leg() { # the reader's minor, the driver's variable, then the tests that must pass
+            minor=$1 goldens=$2
+            shift 2
+            dir="$RUNNER_TEMP/old-0.$minor"
+            out="$RUNNER_TEMP/old-reader-0.$minor.txt"
+            mkdir -p "$dir/tests/contract/c2oldreader"
+            cp tests/contract/c2oldreader/*.go "$dir/tests/contract/c2oldreader/"
+            (cd "$dir" && env "$goldens=$GITHUB_WORKSPACE/contracts/adapter/testdata" \
+              go test -count=1 -tags a6_c2_old_reader -v -run "^($(IFS='|'; echo "$*"))\$" ./tests/contract/c2oldreader) | tee "$out"
+            for t in "$@"; do
+              if ! grep -q "^--- PASS: $t " "$out"; then
+                echo "::error::$t did not pass under the 0.$minor reader"
+                exit 1
+              fi
+            done
+          }
+          leg 9 OTSEC_C2_010_GOLDENS TestOldReaderIs09 TestOldReaderReads010Goldens TestOldReaderRefusesBroken010Golden
+          leg 10 OTSEC_C2_011_GOLDENS TestOldReaderIs010 TestOldReaderReads011Goldens TestOldReaderRefusesBroken011Golden

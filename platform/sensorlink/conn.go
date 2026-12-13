@@ -314,6 +314,10 @@ type conn struct {
 	held bool
 	// tickFrame: the frame being acted on is a tick.
 	tickFrame bool
+	// verdict is the typed verdict that closes the connection, when one
+	// does: the close's sensor.link_refused is mapped from it, never from
+	// the close reason alone (refused.go; C8 0.13's F1).
+	verdict verdict
 }
 
 // connGuard is the link's one live connection (CH-3) and the close a
@@ -322,6 +326,23 @@ type connGuard struct {
 	mu      sync.Mutex
 	live    Conn
 	request string
+	// done is closed once the live connection's read loop has returned
+	// (CloseWait).
+	done chan struct{}
+	// gen is the live connection's generation, and served the highest a
+	// connection was served under in this process. The generations the
+	// link refuses (D3's B1 on #821; revoke.go): at or below revoked, the
+	// generation a revocation ended, and below enrolled, the generation of
+	// the enrolment the link holds. Both are in memory only: PR 6 hands
+	// the link its enrolment from linkEnrolment, which refuses a revoked
+	// pin, so a start reopens nothing.
+	gen, served, revoked, enrolled uint64
+}
+
+// refusedLocked reports whether the link refuses a connection under gen.
+// The caller holds g.mu.
+func (g *connGuard) refusedLocked(gen uint64) bool {
+	return g.revoked > 0 && gen <= g.revoked || gen < g.enrolled
 }
 
 // ServeConn serves one connection of the 0.2 or 0.3 channel until it
@@ -337,7 +358,17 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 		l.countClose(netobs.CloseSecondConnection)
 		return netobs.CloseSecondConnection
 	}
-	g.live, g.request = c, ""
+	if g.refusedLocked(en.Generation) {
+		// A revoked or replaced enrolment: closed before any hello is
+		// read, and no sensor.link_refused (C8-7).
+		g.mu.Unlock()
+		l.countClose(netobs.CloseEnrolment)
+		return netobs.CloseEnrolment
+	}
+	g.live, g.request, g.gen = c, "", en.Generation
+	g.served = max(g.served, en.Generation)
+	done := make(chan struct{})
+	g.done = done
 	l.mu.Lock()
 	l.conn.Connected = 1
 	l.mu.Unlock()
@@ -349,11 +380,12 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 		stop()
 		l.closeCursor()
 		g.mu.Lock()
-		g.live = nil
+		g.live, g.done = nil, nil
 		g.mu.Unlock()
 		l.mu.Lock()
 		l.conn.Connected = 0
 		l.mu.Unlock()
+		close(done)
 	}()
 	cn := &conn{c: c, en: en}
 	reason := l.serveConn(ctx, cn)
@@ -362,6 +394,7 @@ func (l *Link) ServeConn(ctx context.Context, c Conn, en Enrolment) string {
 	l.connEnded(ctx, cn.hello != nil)
 	if reason != "" {
 		l.countClose(reason)
+		l.refused(ctx, cn.verdict, reason, en.Generation)
 	}
 	return reason
 }
@@ -374,6 +407,11 @@ func (l *Link) CloseConn(reason string) {
 	g := &l.guard
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.closeLocked(reason)
+}
+
+// closeLocked is CloseConn under g.mu.
+func (g *connGuard) closeLocked(reason string) {
 	if g.live == nil {
 		return
 	}
@@ -382,6 +420,43 @@ func (l *Link) CloseConn(reason string) {
 	}
 	_ = g.live.SetReadDeadline(time.Now())
 	_ = g.live.SetWriteDeadline(time.Now())
+}
+
+// CloseWait is CloseConn, then a wait until the live connection's read
+// loop has returned and its end is acted on, so no record of it is in
+// commit (CH-37 step 3; section 1.3, "Revocation" step 2). It reports
+// whether a connection was open; ctx bounds the wait.
+func (l *Link) CloseWait(ctx context.Context, reason string) (ended bool, err error) {
+	return l.closeWaitIf(ctx, reason, nil)
+}
+
+// Superseded is an enrolment applied (section 1.3, "Enrolment" step 5;
+// M-9): from now on the link refuses a connection under a generation
+// below gen, then the live connection closes with enrolment, as CloseWait.
+func (l *Link) Superseded(ctx context.Context, gen uint64) (ended bool, err error) {
+	return l.closeWaitIf(ctx, netobs.CloseEnrolment, func(g *connGuard) { g.enrolled = max(g.enrolled, gen) })
+}
+
+// closeWaitIf is CloseWait, with set applied under g.mu first.
+func (l *Link) closeWaitIf(ctx context.Context, reason string, set func(*connGuard)) (ended bool, err error) {
+	g := &l.guard
+	g.mu.Lock()
+	if set != nil {
+		set(g)
+	}
+	done := g.done
+	if done == nil {
+		g.mu.Unlock()
+		return false, nil
+	}
+	g.closeLocked(reason)
+	g.mu.Unlock()
+	select {
+	case <-done:
+		return true, nil
+	case <-ctx.Done():
+		return true, ctx.Err()
+	}
 }
 
 func (l *Link) requested() string {
@@ -776,6 +851,78 @@ func (l *Link) saveWriteNo(ctx context.Context, n uint64) error {
 	return nil
 }
 
+// saveWriteNoNow is saveWriteNo for a dial (SL-30, section 1.1): the
+// number must be committed in this sensor's own database before the dial,
+// so a database with no cursor, or a save that fails, is an error.
+func (l *Link) saveWriteNoNow(ctx context.Context, n uint64) error {
+	if l.opt.Cursor == nil {
+		return errors.New("sensorlink: no cursor store")
+	}
+	if err := l.saveWriteNo(ctx, n); err != nil {
+		return err
+	}
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	if l.pos == nil || l.pos.WriteNo < n {
+		return errors.New("sensorlink: the sensor's database holds no cursor to carry the write number")
+	}
+	return nil
+}
+
+// saveFirstCursor is enrolment step 3's first cursor (section 1.3; SL-30),
+// for RunFile.SaveFirstCursor, which writes the run file first: for a
+// sensor whose database holds none, a cursor with no generation and no
+// run, carrying the run file's write number n, or the link's when higher,
+// so that a live enrolment has always had a database with a cursor. It
+// proves no pair and is no position. A database that holds a cursor is
+// left as it is.
+func (l *Link) saveFirstCursor(ctx context.Context, n uint64) error {
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	if l.opt.Cursor == nil {
+		return errors.New("sensorlink: no cursor store")
+	}
+	if err := l.readPos(ctx); err != nil {
+		return err
+	}
+	if l.pos != nil {
+		return nil
+	}
+	l.writeNo = max(l.writeNo, n)
+	c := &Cursor{RunID: noRun, WriteNo: l.writeNo}
+	b, err := l.encode(c)
+	if err != nil {
+		return err
+	}
+	if err := l.opt.Cursor.SaveSourceCursor(ctx, b); err != nil {
+		return err
+	}
+	l.pos = c
+	return nil
+}
+
+// PositionRead reports whether the sensor's database cursor was read and
+// parses (section 1.1, "When it dials"): the manager does not dial while
+// it is not. A read that finds no position, where the link would take the
+// run file's copy, names that copy in status before any dial (fileCopy;
+// D3's N4 on #831).
+func (l *Link) PositionRead(ctx context.Context) error {
+	cur, err := l.readCursor(ctx)
+	if err == nil {
+		began := l.handedBegan()
+		if positionReadAtZero {
+			began = 0
+		}
+		l.fileCopy(cur, began)
+	}
+	return err
+}
+
+// positionReadAtZero is a test seam, false in the node: PositionRead reads
+// the copy at generation 0, whatever the handed enrolment's Began, so it
+// names a copy from below it (D6's N1 on #833).
+var positionReadAtZero bool
+
 // readCursor reads the position for RunFile.Start, nil when none.
 func (l *Link) readCursor(ctx context.Context) (*Cursor, error) {
 	l.cmu.Lock()
@@ -861,6 +1008,17 @@ func (l *Link) writeAck(ctx context.Context, cn *conn) string {
 	return ""
 }
 
+// resumeKeepsGen is a test seam, false in the node: a resume saves the
+// cursor under the generation it held, row 5b's save of the new one
+// skipped (SL-T23 (n)'s second run's control: a node that saves nothing on
+// a resume).
+var resumeKeepsGen bool
+
+// Test seams of SL-31's run copy, each false in the node: copyAtResume
+// writes the copy at every hello accepted, a resume's included (D6's N3 on
+// #831); copyBeforeSave writes it before the cursor's save (D6's N4).
+var copyAtResume, copyBeforeSave bool
+
 // acceptHello judges the connection's first frame (CH-13) and, when it is
 // accepted, saves what it changes before acting on it.
 func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte) string {
@@ -876,6 +1034,24 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	st := netobs.HelloState{SensorID: cn.en.SensorID, Generation: cn.en.Generation, Began: cn.en.Began,
 		PinnedBy: pinned, ConfigDigest: cn.en.ConfigDigest}
 	live := cur != nil && cur.Generation >= cn.en.Began
+	// With the sensor's database lost, the run file's copy is the saved
+	// run, at seq 0 and a D of 0, with no spans (SL-31; H-9).
+	var fromCopy *Cursor
+	if c := l.fileCopy(cur, cn.en.Began); !live && c != nil {
+		fromCopy = cur.clone()
+		if fromCopy == nil {
+			fromCopy = &Cursor{}
+		}
+		fromCopy.Generation, fromCopy.RunCounter, fromCopy.RunID = c.Generation, c.RunCounter, c.RunID
+		st.Position = &netobs.Position{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID}
+	}
+	// With the database holding a position, a higher copy of its own
+	// generation is the position (section 1.4; fork.go).
+	if c := l.higherCopy(cur, cn.en.Began); live && c != nil {
+		live = false
+		fromCopy = &Cursor{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID, WriteNo: cur.WriteNo}
+		st.Position = &netobs.Position{Generation: c.Generation, RunCounter: c.RunCounter, RunID: c.RunID}
+	}
 	if live {
 		st.Position = &netobs.Position{Generation: cur.Generation, RunCounter: cur.RunCounter, RunID: cur.RunID, Taken: cur.Taken, D: cur.D}
 		st.Spans, st.Ds = cur.stated(), cur.Ds
@@ -883,11 +1059,14 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	v := netobs.JudgeHello(st, h)
 	if v.Close != "" {
 		if v.Close == netobs.CloseRunForked {
-			l.mu.Lock()
-			l.conn.ForkHeld = true
-			l.mu.Unlock()
+			l.forked(cn.en.Generation) // the node's fork hold (fork.go)
+			l.Hold(ctx)                // the fork hold is a held gap (CH-45; V-11)
 		}
+		cn.verdict = verdictHello
 		return v.Close
+	}
+	if fromCopy != nil && v.Accept != netobs.HelloNewRun {
+		cur = fromCopy // the resume of the copy's run
 	}
 	recv := l.now()
 	first, newest, drops := num(h.FirstSeq), num(h.NewestSeq), num(h.DropsChannel)
@@ -896,8 +1075,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	var cuts, opened uint64
 	if v.Accept == netobs.HelloNewRun {
 		// CH-15's check for the run the cursor holds runs first, before the
-		// save below overwrites G and D (D5's N9 on #634).
-		if cur != nil {
+		// save below overwrites G and D (D5's N9 on #634). A first cursor
+		// (RunFile.SaveFirstCursor) holds no run, so it owes nothing.
+		if cur != nil && (!firstCursor(cur) || firstCursorOwes) {
 			l.checkGap(cur)
 			// The replaced run's last capture loss and the totals it counts
 			// up to are in the run file before the save forgets them
@@ -927,7 +1107,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 		}
 	} else {
 		next = cur.clone()
-		next.Generation = cn.en.Generation // row 5b's save
+		if !resumeKeepsGen {
+			next.Generation = cn.en.Generation // row 5b's save
+		}
 		next.D, next.NewestSeq = max(next.D, drops), newest
 		if next.Digest == "" {
 			next.Digest = h.ConfigDigest
@@ -955,6 +1137,9 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 	if onset {
 		l.skewOnset(ctx)
 	}
+	if copyBeforeSave && v.Accept == netobs.HelloNewRun && l.opt.Health != nil {
+		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
+	}
 	if err := l.saveCursor(ctx, next); err != nil {
 		l.raise(AlarmPositionNotSaved, fmt.Sprintf("sensor %s: the position for run %s was not saved: %v", h.SensorID, h.RunID, err))
 		return netobs.ClosePositionNotSaved
@@ -965,7 +1150,11 @@ func (l *Link) acceptHello(ctx context.Context, cn *conn, cur *Cursor, b []byte)
 			return netobs.ClosePositionNotSaved
 		}
 	}
-	// Accepted.
+	if (v.Accept == netobs.HelloNewRun || copyAtResume) && !copyBeforeSave && l.opt.Health != nil {
+		l.opt.Health.newRun(ctx, runCopy{Generation: next.Generation, RunCounter: next.RunCounter, RunID: next.RunID})
+	}
+	// Accepted: C8-5's stretch ends (refused.go).
+	l.stretchEnd()
 	l.mu.Lock()
 	l.conn.SpansCut += cuts
 	l.mu.Unlock()
@@ -1256,6 +1445,7 @@ func (l *Link) frame(ctx context.Context, cn *conn, b []byte) string {
 	switch {
 	case pl.Place == netobs.PlaceSensorID:
 		l.takeRefused(cn, n, RefusedSensorID)
+		l.refused(ctx, verdictPlaceSensorID, "", cn.en.Generation)
 		return ""
 	case pl.Place == netobs.PlaceDuplicate:
 		l.mu.Lock()
@@ -1579,6 +1769,7 @@ func (l *Link) tick(ctx context.Context, cn *conn, t *netobs.Tick) string {
 	switch {
 	case v.SensorID:
 		l.refuse(RefusedSensorID)
+		cn.verdict = verdictTickSensorID
 		return netobs.CloseTick
 	case v.Close != "":
 		return v.Close

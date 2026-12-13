@@ -1,9 +1,7 @@
 package event
 
 import (
-	"encoding/json"
 	"maps"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +11,8 @@ import (
 )
 
 // C4 0.6 (docs/phase4/D4-c4-0.6-proposal.md, approved at 5e7f0487):
-// E6-1, E6-2 and E6-3 as D4 unit tests, and E6-5's contract part.
+// E6-1, E6-2 and E6-3 as D4 unit tests. E6-5's contract part moved to
+// TestIdentifier07 with C4 0.7.
 
 const (
 	obsRefused06      = "testdata/valid/health-observation-refused.json"
@@ -374,49 +373,5 @@ func TestDetectorTypes06Gating(t *testing.T) {
 	b.Health.Details["schema"], b.Health.Details["cause"] = "unreadable", "later-minor"
 	if b.Validate() == nil {
 		t.Errorf("at %s, later-minor with unreadable: accepted", laterMinor())
-	}
-}
-
-// E6-5's contract part: every event this code builds is stamped 0.6, and
-// this reader reads 0.6 strictly and a later minor forward. Replaces
-// TestIdentifier05 (proposal §6, "Tests that change").
-func TestIdentifier06(t *testing.T) {
-	if Identifier != "otsec.event/0.6" || self.Minor != 6 {
-		t.Fatalf("Identifier %s, self minor %d", Identifier, self.Minor)
-	}
-	if v, err := version.Parse(Identifier); err != nil || v != self {
-		t.Fatalf("Identifier %s is not self %s: %v", Identifier, self, err)
-	}
-	e := counters05(t)
-	e.Schema = selfMinor()
-	e.Health.Details["note"] = "x"
-	if !slices.Contains(Codes(e.Validate()), CodeEnum) {
-		t.Errorf("an unknown detail at %s: accepted", selfMinor())
-	}
-	e.Schema = laterMinor()
-	if err := e.Validate(); err != nil {
-		t.Errorf("an unknown detail at %s: %v", laterMinor(), err)
-	}
-	// Decode reads 0.6 strictly: an unknown top-level field is refused at
-	// 0.6 and passed over one minor later.
-	b, err := os.ReadFile(folded05)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]any
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
-	}
-	m["added_later"] = "x"
-	for schema, want := range map[string]Code{selfMinor(): CodeDecode, laterMinor(): ""} {
-		m["schema"] = schema
-		raw, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = Decode(raw)
-		if got := Codes(err); (want == "" && err != nil) || (want != "" && !slices.Contains(got, want)) {
-			t.Errorf("Decode at %s with an unknown field: %v, want %q", schema, err, want)
-		}
 	}
 }

@@ -1,0 +1,12 @@
+diff --git a/platform/sensorlink/refused.go b/platform/sensorlink/refused.go
+index 4acf746b..41d453ac 100644
+--- a/platform/sensorlink/refused.go
++++ b/platform/sensorlink/refused.go
+@@ -285,6 +285,7 @@ func (l *Link) writeRefused(ctx context.Context, code string, gen uint64, count
+ 	if retryIgnoresCap && !count {
+ 		capped = false
+ 	}
++	capped = false // R2a's control (3): the time cap removed
+ 	if capped || l.opt.Refused == nil {
+ 		if count {
+ 			c.held[k]++

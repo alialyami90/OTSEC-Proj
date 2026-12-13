@@ -48,10 +48,16 @@ const AlarmSensorUnreachable = "sensor-unreachable"
 // SensorUnreachableAfter is six of the sensor's 10 s heartbeats.
 const SensorUnreachableAfter = 60 * time.Second
 
-// SensorDropReportEvery is how often, at most, the node writes the
-// observation class's drop counts as an intake.drop-counted event, and only
-// when they changed (D5-c5-0.9.md section 4).
-const SensorDropReportEvery = time.Minute
+// SensorDropReportEvery is how often, at most, the node writes each
+// class's drop counts as an intake.drop-counted event, and only when they
+// changed: 6 an hour for each of the two classes, 12 in all, the sensor's
+// budget for them in S (D5-sensor-node.md section 1.9 item 5; D4-141). The
+// first change in a node run is written at once, and a clean stop writes
+// once more. Between events, the counts are held in sensorrun.json once a
+// minute (sensorlink.Health.KeepDrops), so a crash loses at most the last
+// minute of them, never the observation class's totals, which the cursor
+// holds.
+const SensorDropReportEvery = 10 * time.Minute
 
 // SensorDropDetailAssets is the most assets the intake.drop-counted event
 // names. The rest are summed in one asset.other detail, so the asset
@@ -67,9 +73,9 @@ const SensorDropDetailAssets = 8
 const sensorDropOther = "other"
 
 // sensorDropScanRecords bounds how far back a start reads platform/health
-// for the last drop counts. The node writes them at a clean stop, and a
-// crash loses at most the last minute's, so they are near the end; past
-// the bound the counts start from zero, and status says from when.
+// for the last drop counts. The node writes them at a clean stop and at
+// most SensorDropReportEvery apart, so they are near the end; past the
+// bound the counts start from zero, and status says from when.
 const sensorDropScanRecords = 2000
 
 // SensorStatus is the sensor section of status. Nothing in it is device
@@ -91,7 +97,8 @@ type SensorStatus struct {
 	// and by destination asset since DropsSince, which a restart keeps
 	// from the last intake.drop-counted event (D5-c5-0.9.md section 4).
 	// DropsWritten is when they were last written; a crash loses what
-	// changed after it.
+	// changed after it, or with the sensor's run file, after the file's
+	// last write, at most a minute before.
 	Dropped        map[string]uint64 `json:"dropped,omitempty"`
 	DroppedByAsset map[string]uint64 `json:"dropped_by_asset,omitempty"`
 	DropsSince     time.Time         `json:"drops_since,omitzero"`
@@ -135,6 +142,18 @@ type SensorStatus struct {
 	// report of its totals and time, which the node checks only for
 	// monotonic counters (C13 section 6, AP-36 (2)).
 	Heartbeat *SensorHeartbeat `json:"heartbeat,omitempty"`
+	// FlowCountsUnreliable names prp_table_full, prp_tag_differs and
+	// prp_unchecked while the latest heartbeat taken in the sensor run
+	// carries them above 0, as reasons why that run's flow counts are
+	// unreliable; a new sensor run clears them (C13 0.5 section 2.2;
+	// sensorlink.UnreliableCounts).
+	FlowCountsUnreliable []string `json:"flow_counts_unreliable,omitempty"`
+	// FirstSightsDeferred and FirstSightEvictions are the lines for C13
+	// 0.6's counters.first_sights_deferred and agent.first_sight_evictions
+	// while the latest heartbeat taken in the sensor run carries them
+	// above 0; a new sensor run clears them (sensorlink.FirstSightLines).
+	FirstSightsDeferred string `json:"first_sights_deferred,omitempty"`
+	FirstSightEvictions string `json:"first_sight_evictions,omitempty"`
 	// DispatchTimeouts and ResultTimeouts count the scheduler calls on
 	// the link that did not have its lock within sensorlink.HoldLockWait,
 	// or panicked, so their run went on untied; LockWaitMaxMS is the
@@ -148,6 +167,9 @@ type SensorStatus struct {
 	// raises intake-checkpoint-failed (section 1.9 item 9; D6's B1 on
 	// #676's 98aa92e8).
 	SchedPanics uint64 `json:"sched_panics"`
+	// Resync is CH-62's two run totals, counted at commit (C13 0.4 §6.3):
+	// a lower bound is shown as one, never as a count.
+	Resync *sensorlink.ResyncStats `json:"resync,omitempty"`
 	// HealthHeld counts the ceiling's refusals of the sensor's health
 	// events since start, not the events: an event tried again, as a
 	// forwarder's owed report or a drop count is, is counted at each try
@@ -277,6 +299,12 @@ func (r *Runtime) startSensor(ctx context.Context) error {
 		in.alerts, in.alert.since = d, at
 	}
 	in.obs.written, in.alert.written = in.base, dropCounts{maps.Clone(in.alerts.reason), maps.Clone(in.alerts.asset)}
+	// The counts held in sensorrun.json since that event, when the file
+	// holds them for the same since and more than the event did.
+	if h := r.opt.SensorSeams.Health; h != nil && !heldDropsIgnored {
+		in.base, in.obs.since = heldDrops(h, c5.ClassNetworkObservation, in.base, in.obs.since)
+		in.alerts, in.alert.since = heldDrops(h, c5.ClassNetworkAlert, in.alerts, in.alert.since)
+	}
 	// A release a restart interrupted commits once, and a release whose
 	// collection.run never committed gets one, before the sensor is
 	// served. The next tick then gives way the holds whose deadlines
@@ -390,12 +418,19 @@ func (a liveAppender) LastCommitted(ctx context.Context) (uint64, error) {
 }
 
 // ServeSensor reads one connection of the sensor's channel until it ends
-// (sensorlink.Link.Serve). The caller authenticates the stream's peer as
-// the configured sensor (ADR-0009, TB6); the records' sensor_id only
-// refuses a misrouted stream. It returns an error when the configuration has
-// no network_sensor section, or while the intake is not started. Status
-// shows the link connected while it runs.
-func (r *Runtime) ServeSensor(ctx context.Context, rd io.Reader) error {
+// (sensorlink.Link.Serve). peer is the sensor the dialer's handshake
+// authenticated (ADR-0009, TB6; CH-25): a sensorlink.Peer is made only by a
+// finished handshake, and the link that serves conn is chosen from it,
+// never from a record (SL-10), so the records' sensor_id only refuses a
+// misrouted stream. It returns an error for a peer that is not the
+// configured sensor, when the configuration has no network_sensor section,
+// or while the intake is not started. Status shows the link connected while
+// it runs.
+func (r *Runtime) ServeSensor(ctx context.Context, peer sensorlink.Peer, conn io.ReadWriter) error {
+	if !peer.Valid() || peer.SensorID() != r.sensorID() {
+		return errors.New("node: the peer is not an authenticated handshake of the configured sensor")
+	}
+	rd := conn
 	in := r.sensor.Load()
 	if in == nil || r.sensorFailed.Load() {
 		if r.cfg.NetworkSensor != nil {
@@ -453,13 +488,25 @@ func (in *sensorIntake) counts(st sensorlink.Stats) dropCounts {
 	return d
 }
 
+// resyncStatus is CH-62's run totals as status shows them (C13 0.4 §6.3):
+// none before a resync record of a run is committed.
+func resyncStatus(rs sensorlink.ResyncStats) *sensorlink.ResyncStats {
+	if rs.RunID == "" {
+		return nil
+	}
+	return &rs
+}
+
 // tickSensor writes the drop counts when they changed, at most once every
 // SensorDropReportEvery unless final, raises sensor-record-refused for a
 // new reason, and sets the sensor section. final is the clean stop's call.
 // A write that fails raises store-commit-failed on the health stream's
-// database, as Runtime.health does, and is tried again a minute later; one
-// past the platform class's ceiling is counted in health_held and tried
-// again a minute later. Only the sensor manager's goroutine calls it, at
+// database, as Runtime.health does, and is tried again
+// SensorDropReportEvery later; one past the platform class's ceiling is
+// counted in health_held and tried again then. With the sensor's Health,
+// both classes' counts are kept for sensorrun.json at each call, and the
+// manager's step then flushes the file, written at most once a minute.
+// Only the sensor manager's goroutine calls it, at
 // each step Tick asks for and at its stop. It reports whether the
 // detector's drive stopped at its bound, with more to read.
 func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
@@ -494,6 +541,10 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	m := r.opt.Mono()
 	r.reportDrops(ctx, &in.obs, now, final, func() map[string]string { return dropDetails(in.stream, in.obs.since, now) })
 	r.reportDrops(ctx, &in.alert, in.alerts, final, func() map[string]string { return alertDropDetails(in.alert.stream, in.alert.since, in.alerts) })
+	if h := r.opt.SensorSeams.Health; h != nil {
+		h.KeepDrops(string(c5.ClassNetworkObservation), keptDrops(in.obs.since, now, obsGroup))
+		h.KeepDrops(string(c5.ClassNetworkAlert), keptDrops(in.alert.since, in.alerts, alertGroup))
+	}
 	in.heard(st)
 	if !in.raised && m-in.quietFrom >= SensorUnreachableAfter {
 		in.raised, in.unreachable = true, true
@@ -527,11 +578,14 @@ func (r *Runtime) tickSensor(ctx context.Context, final bool) (more bool) {
 	if h := st.Heartbeat; h != nil {
 		s.Heartbeat = &SensorHeartbeat{AtUTC: h.AtUTC, Counters: h.Counters, RingOldestUTC: h.RingOldestUTC, InterfaceCheck: h.InterfaceCheck}
 	}
+	s.FlowCountsUnreliable = sensorlink.UnreliableCounts(st.Heartbeat)
+	s.FirstSightsDeferred, s.FirstSightEvictions = sensorlink.FirstSightLines(st.Heartbeat)
 	s.DispatchTimeouts, s.ResultTimeouts, s.LockWaitMaxMS = st.DispatchTimeouts, st.ResultTimeouts, st.LockWaitMax.Milliseconds()
 	s.SchedPanics = st.SchedPanics
+	s.Resync = resyncStatus(st.Resync)
 	s.Coverage, s.Blind = sensorCoverage(in.link.BlindStatus())
 	s.HealthHeld = r.sensorHeld.Load()
-	s.LinkKeyPin = r.linkKeyPin()
+	s.LinkKeyPin = r.statusLinkPin()
 	r.opt.Status.SetSensor(s)
 	return more
 }
@@ -591,11 +645,15 @@ func (r *Runtime) driveSensor(ctx context.Context) bool {
 // reportDrops writes now as rep's intake.drop-counted event when it
 // changed since the last write, at most once every SensorDropReportEvery
 // unless final. A write that fails raises store-commit-failed on the
-// health stream's database, as Runtime.health does, and is tried again a
-// minute later.
+// health stream's database, as Runtime.health does, and is tried again
+// SensorDropReportEvery later.
 func (r *Runtime) reportDrops(ctx context.Context, rep *dropReport, now dropCounts, final bool, details func() map[string]string) {
 	m := r.opt.Mono()
-	if now.equal(rep.written) || !(final || !rep.everTried || m-rep.triedMono >= SensorDropReportEvery) {
+	every := SensorDropReportEvery
+	if dropEveryMinute {
+		every = time.Minute
+	}
+	if now.equal(rep.written) || !(final || !rep.everTried || m-rep.triedMono >= every) {
 		return
 	}
 	at := r.opt.Now().UTC()
@@ -614,12 +672,27 @@ func (r *Runtime) reportDrops(ctx context.Context, rep *dropReport, now dropCoun
 	}
 }
 
+// dropEveryMinute is a test seam, false in the node: the one-minute
+// interval of main before P4-4-DE PR 6d (TestSensorDropRate's control).
+var dropEveryMinute bool
+
 // dropDetails is the intake.drop-counted event's details: the totals since
 // since, by reason ("reason.<r>") and by destination asset ("asset.<id>"),
 // and their sum ("count"). It names the SensorDropDetailAssets assets with
 // the most drops (ties by ID) and sums the rest in asset.other.
 func dropDetails(stream c5.StreamID, since time.Time, d dropCounts) map[string]string {
-	return countDetails(stream, c5.ClassNetworkObservation, "asset.", since, d, func(string) int { return 0 })
+	return countDetails(stream, c5.ClassNetworkObservation, "asset.", since, d, obsGroup)
+}
+
+// obsGroup and alertGroup order the observation and alert classes' named
+// keys (countDetails).
+func obsGroup(string) int { return 0 }
+
+func alertGroup(key string) int {
+	if strings.HasSuffix(key, "."+netobs.AssetUnresolved) {
+		return 1
+	}
+	return 0
 }
 
 // alertDropDetails is the alert class's intake.drop-counted details, as
@@ -630,12 +703,7 @@ func dropDetails(stream c5.StreamID, since time.Time, d dropCounts) map[string]s
 // unresolved addresses never push an enrolled asset's drop into other (D1
 // on B3).
 func alertDropDetails(stream c5.StreamID, since time.Time, d dropCounts) map[string]string {
-	return countDetails(stream, c5.ClassNetworkAlert, "", since, d, func(key string) int {
-		if strings.HasSuffix(key, "."+netobs.AssetUnresolved) {
-			return 1
-		}
-		return 0
-	})
+	return countDetails(stream, c5.ClassNetworkAlert, "", since, d, alertGroup)
 }
 
 // countDetails names, under prefix, the SensorDropDetailAssets keys of
@@ -647,6 +715,17 @@ func countDetails(stream c5.StreamID, class c5.StreamClass, prefix string, since
 	for k, v := range d.reason {
 		out["reason."+k] = strconv.FormatUint(v, 10)
 	}
+	for k, v := range namedAssets(d, group) {
+		out[prefix+k] = strconv.FormatUint(v, 10)
+	}
+	return out
+}
+
+// namedAssets is d's assets as the event names them: the
+// SensorDropDetailAssets keys first by group, then with the most drops
+// (ties by key), and the rest summed under sensorDropOther.
+func namedAssets(d dropCounts, group func(string) int) map[string]uint64 {
+	out := map[string]uint64{}
 	ids := slices.Collect(maps.Keys(d.asset))
 	ids = slices.DeleteFunc(ids, func(id string) bool { return id == sensorDropOther })
 	slices.SortFunc(ids, func(a, b string) int {
@@ -661,16 +740,58 @@ func countDetails(stream c5.StreamID, class c5.StreamClass, prefix string, since
 	other := d.asset[sensorDropOther]
 	for i, id := range ids {
 		if i < SensorDropDetailAssets {
-			out[prefix+id] = strconv.FormatUint(d.asset[id], 10)
+			out[id] = d.asset[id]
 		} else {
 			other += d.asset[id]
 		}
 	}
 	if other > 0 {
-		out[prefix+sensorDropOther] = strconv.FormatUint(other, 10)
+		out[sensorDropOther] = other
 	}
 	return out
 }
+
+// keptDrops is a class's counts since since as sensorrun.json keeps them:
+// the assets as the event names them, so the entry is bounded.
+func keptDrops(since time.Time, d dropCounts, group func(string) int) sensorlink.HeldDrops {
+	return sensorlink.HeldDrops{Since: since.UTC().Format(time.RFC3339Nano), Reason: maps.Clone(d.reason), Asset: namedAssets(d, group)}
+}
+
+// heldDrops is the counts a start takes for class: those h's run file
+// held, when they count from the same since as the last event, or there
+// was none, and their total is above the event's; otherwise d and since,
+// the last event's. Counts from one since only rise, so the higher total
+// is the later. A file that could not be used gives none: what changed
+// after the last event is lost, and the Health's status names it.
+func heldDrops(h *sensorlink.Health, class c5.StreamClass, d dropCounts, since time.Time) (dropCounts, time.Time) {
+	held, ok := h.HeldDrops(string(class))
+	if !ok {
+		return d, since
+	}
+	at, err := time.Parse(time.RFC3339Nano, held.Since)
+	hd := dropCounts{maps.Clone(held.Reason), maps.Clone(held.Asset)}
+	if hd.reason == nil {
+		hd.reason = map[string]uint64{}
+	}
+	if hd.asset == nil {
+		hd.asset = map[string]uint64{}
+	}
+	if err != nil || d.total() > 0 && !at.Equal(since) || hd.total() <= d.total() && !heldDropsAnyTotal {
+		return d, since
+	}
+	return hd, at
+}
+
+// heldDropsIgnored is a test seam, false in the node: a start takes the
+// counts of the last event only, as main did before P4-4-DE PR 6d, so a
+// crash loses what changed since it.
+var heldDropsIgnored bool
+
+// heldDropsAnyTotal is a test seam, false in the node: a start takes the
+// run file's counts even when they are not above the last event's, so a
+// clean stop's event, written after the file's last write, is undercut
+// (D6's B2 and M3 on #859; TestSensorDropCountsAfterCleanStop).
+var heldDropsAnyTotal bool
 
 // lastDropCounts reads platform/health newest first, at most
 // sensorDropScanRecords back, for the stream's last intake.drop-counted

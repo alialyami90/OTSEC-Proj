@@ -1,4 +1,4 @@
-// Package adapter is contract C2, otsec.adapter/0.10: how the collector is
+// Package adapter is contract C2, otsec.adapter/0.11: how the collector is
 // asked to do one approved thing to one device, and how it reports exactly
 // what happened.
 //
@@ -202,6 +202,15 @@
 //     session that is not SNMPv3 carries session.telnet in a result of 0.10
 //     up to this package's minor; a later minor is not held to that, and an
 //     earlier one cannot carry it. Earlier results read unchanged.
+//   - 0.11 (D4-150, docs/phase4/D2-c2-0.11-proposal.md, approved by D1
+//     on #911): session.telnet.sent_digest, the SHA-256 of the
+//     octets the collector's socket accepted toward the device, raw and in
+//     the order written, with the credential line (the secret and CR LF)
+//     left out, for M7's comparison with the sensor's digest. It is
+//     optional, 64 lowercase hexadecimal characters, present only beside
+//     rexmit_octets, and an earlier result cannot carry it; a later
+//     minor's is held to the form and to rexmit_octets too. The collector
+//     dials Telnet with TCP keep-alive off. Earlier results read unchanged.
 //
 // # For the consumers of a result
 //

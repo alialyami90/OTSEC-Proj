@@ -91,7 +91,7 @@ func TestPlatformFloorShortNodeStarts(t *testing.T) {
 	defer r.Close()
 	runSent(t, r)
 	sensorStep(t, r)
-	if r.sensor.Load() != nil || r.ServeSensor(bg, sensorChannel(t, ownFlow(1))) == nil {
+	if r.sensor.Load() != nil || serveSensor(r, sensorChannel(t, ownFlow(1))) == nil {
 		t.Fatal("the sensor started below its platform floor")
 	}
 	var detail string
@@ -234,7 +234,7 @@ func TestDetectorLagAlarm(t *testing.T) {
 	heldManager(r, func() {
 		r.alertAppend = func([]c5.Record) error { return errors.New("node test: the alert class refuses") }
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -272,7 +272,7 @@ func TestDetectorLagStretchKept(t *testing.T) {
 	heldManager(r, func() {
 		r.alertAppend = func([]c5.Record) error { return errors.New("node test: the alert class refuses") }
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -324,7 +324,7 @@ func TestDriveSlowBeforeFirstTake(t *testing.T) {
 	heldManager(r, func() {
 		slow.Store(true)
 		defer slow.Store(false)
-		if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2), relayFlow(3))); err != nil {
+		if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2), relayFlow(3))); err != nil {
 			t.Fatal(err)
 		}
 		nd := r.detector
@@ -367,7 +367,7 @@ func TestStepBeforeNextDrive(t *testing.T) {
 		}
 	}})
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1), relayFlow(2))); err != nil {
 		t.Fatal(err)
 	}
 	r.kickSensorManager()
@@ -402,7 +402,7 @@ func TestTickReturnsWithSlowDetector(t *testing.T) {
 	}})
 	defer r.Close()
 	defer close(release)
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	r.kickSensorManager()
@@ -506,7 +506,7 @@ func TestStopInStepStillFinal(t *testing.T) {
 	r, _ := startClocked(t, g, seam)
 	serve := func(recs ...any) {
 		t.Helper()
-		if err := r.ServeSensor(bg, sensorChannel(t, recs...)); err != nil {
+		if err := serveSensor(r, sensorChannel(t, recs...)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -574,7 +574,8 @@ func outsideRecord(t *testing.T, r *Runtime) (n int) {
 // F4's interim behaviour (section 1.9 item 4, brief P4-4-F27): a Result
 // that does not have the link's lock within HoldLockWait, here because the
 // read loop is in a network commit that does not end, gives up. The run
-// goes on with no session in its collection.run, result_timeouts rises and
+// goes on, its collection.run keeps the session marked hold: timeout
+// (TestResultTimeoutKeepsSession, INT-D5b), result_timeouts rises and
 // network-session-not-tied stands; the run's own flow commits untied at
 // its deadline, and the base rules judge it: own-session-outside-record.
 // sensor-failed is not raised. Control: a Result that waits for the lock
@@ -600,18 +601,18 @@ func TestResultTimeoutUntiedJudged(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	block.Store(true)
 	served := make(chan error, 1)
-	go func() { served <- r.ServeSensor(bg, sensorChannel(t, relayFlow(2))) }()
+	go func() { served <- serveSensor(r, sensorChannel(t, relayFlow(2))) }()
 	<-entered
 	go func() { time.Sleep(3 * sensorlink.HoldLockWait); release() }() // so a control ends
 	from := time.Now()
 	got := s.resultHold(bg, h, okInvocation, ownSession)
-	if took := time.Since(from); got != nil || took < sensorlink.HoldLockWait || took > 2*sensorlink.HoldLockWait {
-		t.Fatalf("result after %s: session %v; want none, after %s", took, got, sensorlink.HoldLockWait)
+	if took := time.Since(from); got["hold"] != "timeout" || took < sensorlink.HoldLockWait || took > 2*sensorlink.HoldLockWait {
+		t.Fatalf("result after %s: session %v; want it marked hold: timeout, after %s", took, got, sensorlink.HoldLockWait)
 	}
 	block.Store(false)
 	release()
@@ -633,8 +634,9 @@ func TestResultTimeoutUntiedJudged(t *testing.T) {
 
 // Item 9 in the scheduler calls (section 1.9 item 9): a panic inside
 // Result while it holds the link's lock, here in the intake hold's save of
-// the release, is recovered and taken as a timeout. The run goes on with
-// no session, result_timeouts rises and network-session-not-tied stands,
+// the release, is recovered and taken as a timeout. The run goes on, its
+// session marked hold: timeout (TestSchedulerPanicTakenAsTimeout, INT-D5b),
+// result_timeouts rises and network-session-not-tied stands,
 // sensor-failed is not raised, the sensor's work goes on (a later
 // connection is served), and the run's flow commits untied at its deadline
 // and alerts. Control: no recover in schedCall, which ends the process.
@@ -653,16 +655,16 @@ func TestSchedulerPanicTakenAsTimeoutUntied(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	boom.Store(true)
-	if got := s.resultHold(bg, h, okInvocation, ownSession); got != nil {
-		t.Fatalf("session details after a panic: %v", got)
+	if got := s.resultHold(bg, h, okInvocation, ownSession); got["hold"] != "timeout" {
+		t.Fatalf("session details after a panic: %v; want them marked hold: timeout", got)
 	}
 	boom.Store(false)
 	s.recordedRun(bg, h)
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(2))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(2))); err != nil {
 		t.Fatalf("the sensor's work stopped: %v", err)
 	}
 	g.advance(sensorlink.HoldRunLimit + netobs.DefaultTieGraceS*time.Second + time.Second)
@@ -692,7 +694,7 @@ func TestLiveAppenderDrainOnlyDrops(t *testing.T) {
 		d.report.Mode = c5.ModeDrainOnly
 		r.smu.Unlock()
 	})
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	st := r.sensor.Load().link.Stats()
@@ -733,7 +735,7 @@ func TestLiveAppenderSensorFailedDrops(t *testing.T) {
 	var r *Runtime
 	r, _ = startSeams(t, c, dir, SensorSeams{Append: func(context.Context) { r.sensorFailed.Store(true) }})
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, relayFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, relayFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	if st := r.sensor.Load().link.Stats(); st.Committed != 0 || st.Dropped[sensorlink.DropStore] != 1 {
@@ -782,7 +784,7 @@ func TestResultWhileNetworkSwappedOut(t *testing.T) {
 	defer r.Close()
 	s := newScheduler(t, r, &fakeCollector{})
 	h := s.dispatchHold(bg, c.Schedule[0], s.newID())
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	d := r.find(NetworkDB)
@@ -845,7 +847,7 @@ func TestSchedulerPanicAfterBatchHandedOn(t *testing.T) {
 	if h == nil {
 		t.Fatal("the hold doesn't watch the run")
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, ownFlow(1))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, ownFlow(1))); err != nil {
 		t.Fatal(err)
 	}
 	boom.Store(true)

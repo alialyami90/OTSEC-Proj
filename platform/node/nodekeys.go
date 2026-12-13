@@ -215,7 +215,7 @@ func (r *Runtime) RecordNodeKeys(ctx context.Context) int {
 	}
 	path := filepath.Join(r.cfg.Store.Dir, NodeKeysFileName)
 	done := map[string]bool{}
-	f, err := readNodeKeys(path)
+	f, err := readNodeKeys(path, nodeKeysSchema)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		// Unreadable: the entries are recorded again, never skipped.
 		r.opt.Status.Raise("", AlarmNodeKeyNotRecorded, NodeKeysFileName+" unreadable, every register entry is recorded again: "+err.Error())
@@ -238,7 +238,7 @@ func (r *Runtime) RecordNodeKeys(ctx context.Context) int {
 		done[k], wrote = true, true
 	}
 	if wrote {
-		if err := writeNodeKeys(path, done); err != nil {
+		if err := writeNodeKeys(path, nodeKeysSchema, done); err != nil {
 			r.opt.Status.Raise("", AlarmNodeKeyNotRecorded, "the recorded entries are not kept, so they are recorded again at the next start: "+err.Error())
 		}
 	}
@@ -260,7 +260,9 @@ func (r *Runtime) commitAudit(ctx context.Context, action audit.Action, outcome 
 	return err
 }
 
-func readNodeKeys(path string) (nodeKeysFile, error) {
+// readNodeKeys reads a recorded-states file of schema: NodeKeysFileName,
+// or LinkKeysFileName for the link key (linkkeyrecord.go).
+func readNodeKeys(path, schema string) (nodeKeysFile, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nodeKeysFile{}, err
@@ -271,14 +273,14 @@ func readNodeKeys(path string) (nodeKeysFile, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nodeKeysFile{}, fmt.Errorf("%s: %w", path, err)
 	}
-	if f.Schema != nodeKeysSchema {
+	if f.Schema != schema {
 		return nodeKeysFile{}, fmt.Errorf("%s: schema %q", path, f.Schema)
 	}
 	return f, nil
 }
 
-func writeNodeKeys(path string, done map[string]bool) error {
-	f := nodeKeysFile{Schema: nodeKeysSchema, Recorded: make([]string, 0, len(done))}
+func writeNodeKeys(path, schema string, done map[string]bool) error {
+	f := nodeKeysFile{Schema: schema, Recorded: make([]string, 0, len(done))}
 	for k := range done {
 		f.Recorded = append(f.Recorded, k)
 	}

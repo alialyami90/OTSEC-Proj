@@ -1,0 +1,2810 @@
+[
+ {
+  "capture": "dnp3-sa",
+  "counter": 1,
+  "current": false,
+  "previous_end": "clean",
+  "records": [
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:00:00.001000000Z",
+    "counters": {
+     "bytes": 0,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 0,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 0
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "1",
+    "type": "heartbeat"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "eeed1ad55ef529f13f87e7ae8ae8779a5b6556cf399e4033ea9c2809b152f221",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:00:00.001000000Z",
+    "flow": {
+     "bytes": 60,
+     "packets": 1,
+     "phase": "start"
+    },
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKApTiAAAAPoAAAAAFACIAAZkgAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:00:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.001000000Z",
+    "made_utc": "2025-11-08T00:00:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "2",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "eeed1ad55ef529f13f87e7ae8ae8779a5b6556cf399e4033ea9c2809b152f221",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:00:00.001000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKApTiAAAAPoAAAAAFACIAAZkgAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:00:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "service",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.001000000Z",
+    "made_utc": "2025-11-08T00:00:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "3",
+    "service": {
+     "basis": "content"
+    },
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 81,
+       "n": 4,
+       "sha256": "608de0ecbea047ee43a526b328c8f4510ed04a21b13975dd60c919537818d71f",
+       "wire_len": 81
+      },
+      {
+       "captured_len": 71,
+       "n": 6,
+       "sha256": "a0472f9019ba8aa3e027ab0880cb77bcaa09894596defee3ce1eb5766dcc71e2",
+       "wire_len": 71
+      }
+     ],
+     "frames_total": 2
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:00:00.004000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABDA+pAAEAGsqzAAAIKwAACFKApTiAAAAPpAADHOVAYIAD/PAAABWQUxAoAAQCP7cDAATwCBjwDBjwEBjwBBopR",
+      "n": 4,
+      "ts": "2025-11-08T00:00:00.004000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAAA5Q+pAAEAGcrbAAAIUwAACCk4goCkAAMc5AAAEBFAYIACe6QAABWQKRAEACgBuJcDAgQAAnOg=",
+      "n": 6,
+      "ts": "2025-11-08T00:00:00.006000000Z"
+     }
+    ],
+    "function": {
+     "code": 1,
+     "objects": [
+      "g60v1",
+      "g60v2",
+      "g60v3",
+      "g60v4"
+     ],
+     "objects_unread": false,
+     "sa": "none"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.006000000Z",
+    "made_utc": "2025-11-08T00:00:00.006000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "4",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 89,
+       "n": 8,
+       "sha256": "1ab32eec1ca43819fb1c28c45f001ac92169d37a2832039292cd8f1b0d71aad8",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 91,
+       "n": 10,
+       "sha256": "96417350e14eb73dccd382456f7384361f52971d4ce6c57b320a6bf1e498006f",
+       "wire_len": 91
+      },
+      {
+       "captured_len": 99,
+       "n": 12,
+       "sha256": "ee9c8ce6b4b2f0b791412c5cee20ff58be09d8ded0183a341721584296e5e7bd",
+       "wire_len": 99
+      },
+      {
+       "captured_len": 91,
+       "n": 14,
+       "sha256": "5765171bb4e95a36350e98bee34ddf14c4aa001aa85a6e7fe742834f65f3fe03",
+       "wire_len": 91
+      }
+     ],
+     "frames_total": 4
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:00:00.008000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABLA+xAAEAGsqLAAAIKwAACFKApTiAAAAQEAADHSlAYIAB1twAABWQaxAoAAQCKHMHBBQwBKAEAAwADAegDAABv+wAAAAAA//8=",
+      "n": 8,
+      "ts": "2025-11-08T00:00:00.008000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAABNQ+xAAEAGcqDAAAIUwAACCk4goCkAAMdKAAAEJ1AYIABtdAAABWQcRAEACgB2NsHBgwAAeAFbAQwAAQAAAAE7RgAEAaqqqqo3aA==",
+      "n": 10,
+      "ts": "2025-11-08T00:00:00.010000000Z"
+     },
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABVA+5AAEAGspbAAAIKwAACFKApTiAAAAQnAADHb1AYIAAcYQAABWQkxAoAAQDMZMLBIHgCWwEWAAEAAAABALtqLLu7u7u7u7u7u7u7u7u7u/sE",
+      "n": 12,
+      "ts": "2025-11-08T00:00:00.012000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAABNQ+5AAEAGcp7AAAIUwAACCk4goCkAAMdvAAAEVFAYIAApmAAABWQcRAEACgB2NsLBgQAADAEoAQADAAMB6ANRCQAAAAAAAAD//w==",
+      "n": 14,
+      "ts": "2025-11-08T00:00:00.014000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "challenged"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.014000000Z",
+    "made_utc": "2025-11-08T00:00:00.014000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "5",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 125,
+       "n": 16,
+       "sha256": "6ed2eb2e03aa8fdc2384e55566b46075a31eabc3e2872d28c3bfc332a13b24b4",
+       "wire_len": 125
+      },
+      {
+       "captured_len": 91,
+       "n": 18,
+       "sha256": "5d7dfdf21cb1af7a145e387916a7e124ef061a45fca4429fee60549485997d74",
+       "wire_len": 91
+      }
+     ],
+     "frames_total": 2
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:00:00.016000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABvA/BAAEAGsnrAAAIKwAACFKApTiAAAARUAADHlFAYIABDYwAABWQ6xAoAAQAI7cPCBXgDBwECAAAAAQAMASh8eQEABAADAegDAAAAAAAAAHh+WAlbARAAzMzMzMzMzMzMzMxxq8zMzMzMdx0=",
+      "n": 16,
+      "ts": "2025-11-08T00:00:00.016000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAABNQ/BAAEAGcpzAAAIUwAACCk4goCkAAMeUAAAEm1AYIACtCwAABWQcRAEACgB2NsPCgQAADAEoAQAEAAMB6APLKAAAAAAAAAD//w==",
+      "n": 18,
+      "ts": "2025-11-08T00:00:00.018000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g120v3",
+      "g120v9",
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "aggressive"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.018000000Z",
+    "made_utc": "2025-11-08T00:00:00.018000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "6",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:874da918256c344fed98ad16e38c15a9a160b727cfa1036f151af2695e95620f",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "eeed1ad55ef529f13f87e7ae8ae8779a5b6556cf399e4033ea9c2809b152f221",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 2,
+       "sha256": "573e5c76cf7f6a6ea692a02ec0693150aca8151e0e90fa75cd6327c54fcef00b",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 3,
+       "sha256": "0c61403fa38955fedc3ccb388a191c223c556348b7f94387228a06b43beb573b",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 81,
+       "n": 4,
+       "sha256": "608de0ecbea047ee43a526b328c8f4510ed04a21b13975dd60c919537818d71f",
+       "wire_len": 81
+      },
+      {
+       "captured_len": 60,
+       "n": 5,
+       "sha256": "21ef79842e8ea8c9057cd5bade40273c4adc0e45e82556b8864c2d66ffb2acd5",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 71,
+       "n": 6,
+       "sha256": "a0472f9019ba8aa3e027ab0880cb77bcaa09894596defee3ce1eb5766dcc71e2",
+       "wire_len": 71
+      },
+      {
+       "captured_len": 60,
+       "n": 7,
+       "sha256": "31a9d49b50afb88a750dcc477a647dbc6eba1a234b13deb32cd6155891240a6a",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 89,
+       "n": 8,
+       "sha256": "1ab32eec1ca43819fb1c28c45f001ac92169d37a2832039292cd8f1b0d71aad8",
+       "wire_len": 89
+      }
+     ],
+     "frames_total": 22
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": false,
+    "first_utc": "2025-11-08T00:00:00.001000000Z",
+    "flow": {
+     "bytes": 1578,
+     "end": "fin",
+     "incomplete": true,
+     "orig_payload": 178,
+     "orig_pkts": 12,
+     "packets": 22,
+     "phase": "end",
+     "resp_payload": 128,
+     "resp_pkts": 10,
+     "rexmit_inconsistent": 0,
+     "syn_only": false
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41001,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:00:00.022000000Z",
+    "made_utc": "2025-11-08T00:00:00.022000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "7",
+    "type": "observation"
+   },
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:00:00.022000000Z",
+    "counters": {
+     "bytes": 1578,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 22,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:00:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 22
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "8",
+    "type": "heartbeat"
+   }
+  ],
+  "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e010",
+  "started_by": "engine"
+ },
+ {
+  "capture": "dnp3-reused-seq",
+  "counter": 2,
+  "current": false,
+  "previous_end": "clean",
+  "records": [
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:15:00.001000000Z",
+    "counters": {
+     "bytes": 0,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 0,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 0
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "1",
+    "type": "heartbeat"
+   },
+   {
+    "citation": {
+     "capture_id": "file:7c60c012011f3b8cae3472cb0f337beeb4ce98ec3807e6446222c66859dd8757",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "4313697379abf5ab574f0b7480d9eb6f957453de160846607e4693683ee68cb9",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:15:00.001000000Z",
+    "flow": {
+     "bytes": 60,
+     "packets": 1,
+     "phase": "start"
+    },
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKA3TiAAAAPoAAAAAFACIAAZhAAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:15:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41015,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:15:00.001000000Z",
+    "made_utc": "2025-11-08T00:15:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "2",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:7c60c012011f3b8cae3472cb0f337beeb4ce98ec3807e6446222c66859dd8757",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "4313697379abf5ab574f0b7480d9eb6f957453de160846607e4693683ee68cb9",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:15:00.001000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKA3TiAAAAPoAAAAAFACIAAZhAAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:15:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41015,
+     "src": "192.0.2.10"
+    },
+    "kind": "service",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:15:00.001000000Z",
+    "made_utc": "2025-11-08T00:15:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "3",
+    "service": {
+     "basis": "content"
+    },
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:7c60c012011f3b8cae3472cb0f337beeb4ce98ec3807e6446222c66859dd8757",
+     "frames": [
+      {
+       "captured_len": 89,
+       "n": 4,
+       "sha256": "f34ad546d80668421f14e41120c4e702931c812041dfb2b6cb5c1271cccb4c38",
+       "wire_len": 89
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:15:00.004000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABLA+pAAEAGsqTAAAIKwAACFKA3TiAAAAPpAADHOVAYIADq+AAABWQaxAoAAQCKHMDABQwBKAEAAwADAegDAAD72AAAAAAA//8=",
+      "n": 4,
+      "ts": "2025-11-08T00:15:00.004000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "unknown"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41015,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:15:00.004000000Z",
+    "made_utc": "2025-11-08T00:15:00.004000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "4",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:7c60c012011f3b8cae3472cb0f337beeb4ce98ec3807e6446222c66859dd8757",
+     "frames": [
+      {
+       "captured_len": 89,
+       "n": 6,
+       "sha256": "7be8cfe9a186a6085b313dd348632a5628ffc01a1aa9f205d2db4e5adbc0cbb5",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 91,
+       "n": 8,
+       "sha256": "f66f45f3eb15e69369350b4c0cd99a1090143da8f07bb9bc3a70ef56ae7b7611",
+       "wire_len": 91
+      }
+     ],
+     "frames_total": 2
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:15:01.005000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABLA+tAAEAGsqPAAAIKwAACFKA3TiAAAAQMAADHOVAYIABuGQAABWQaxAoAAQCKHMHABQwBKAEAAwADAegDAAB3lQAAAAAA//8=",
+      "n": 6,
+      "ts": "2025-11-08T00:15:01.005000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAABNQ+tAAEAGcqHAAAIUwAACCk4goDcAAMc5AAAEL1AYIAAq8wAABWQcRAEACgB2NsDAgQAADAEoAQADAAMB6ANR/AAAAAAAAAD//w==",
+      "n": 8,
+      "ts": "2025-11-08T00:15:01.007000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "none"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41015,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:15:01.007000000Z",
+    "made_utc": "2025-11-08T00:15:01.007000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "5",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:7c60c012011f3b8cae3472cb0f337beeb4ce98ec3807e6446222c66859dd8757",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "4313697379abf5ab574f0b7480d9eb6f957453de160846607e4693683ee68cb9",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 2,
+       "sha256": "fd4e872b91eb62d494607f95203598e4b74ba4f747d42e22ac290ed9e9346262",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 3,
+       "sha256": "6bb6e83af1cdebe3f67743ec89fa0219fb8f35fc511b1a515115838c1543fbee",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 89,
+       "n": 4,
+       "sha256": "f34ad546d80668421f14e41120c4e702931c812041dfb2b6cb5c1271cccb4c38",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 60,
+       "n": 5,
+       "sha256": "64c7dc6eac97715b81cc34488fdc9fa4ce86acbbb43de9e9358295fd0a025c3f",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 89,
+       "n": 6,
+       "sha256": "7be8cfe9a186a6085b313dd348632a5628ffc01a1aa9f205d2db4e5adbc0cbb5",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 60,
+       "n": 7,
+       "sha256": "61018a035d35ba4d6a2dba94f8454a6d0d3865a553bce3324c2d289faa6c3270",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 91,
+       "n": 8,
+       "sha256": "f66f45f3eb15e69369350b4c0cd99a1090143da8f07bb9bc3a70ef56ae7b7611",
+       "wire_len": 91
+      }
+     ],
+     "frames_total": 12
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": false,
+    "first_utc": "2025-11-08T00:15:00.001000000Z",
+    "flow": {
+     "bytes": 809,
+     "end": "fin",
+     "incomplete": true,
+     "orig_payload": 70,
+     "orig_pkts": 7,
+     "packets": 12,
+     "phase": "end",
+     "resp_payload": 37,
+     "resp_pkts": 5,
+     "rexmit_inconsistent": 0,
+     "syn_only": false
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41015,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:15:01.011000000Z",
+    "made_utc": "2025-11-08T00:15:01.011000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "6",
+    "type": "observation"
+   },
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:15:01.011000000Z",
+    "counters": {
+     "bytes": 809,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 1,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 12,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:15:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 12
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "7",
+    "type": "heartbeat"
+   }
+  ],
+  "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e011",
+  "started_by": "engine"
+ },
+ {
+  "capture": "dnp3-sa-failed-master",
+  "counter": 3,
+  "current": false,
+  "previous_end": "clean",
+  "records": [
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:04:00.001000000Z",
+    "counters": {
+     "bytes": 0,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 0,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 0
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "1",
+    "type": "heartbeat"
+   },
+   {
+    "citation": {
+     "capture_id": "file:263c859c5ec398f539dd03cbd6eb01c57b44dbfd505e6d3b4a231e1497224e73",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "d0385a286ce03e905ac0a0181f4067bbf8258b8f7117e7e62ef69dcf8c081b2b",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:04:00.001000000Z",
+    "flow": {
+     "bytes": 60,
+     "packets": 1,
+     "phase": "start"
+    },
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKAtTiAAAAPoAAAAAFACIAAZjgAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:04:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41005,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:04:00.001000000Z",
+    "made_utc": "2025-11-08T00:04:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "2",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:263c859c5ec398f539dd03cbd6eb01c57b44dbfd505e6d3b4a231e1497224e73",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "d0385a286ce03e905ac0a0181f4067bbf8258b8f7117e7e62ef69dcf8c081b2b",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:04:00.001000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAAAoA+hAAEAGssnAAAIKwAACFKAtTiAAAAPoAAAAAFACIAAZjgAAAAAAAAAA",
+      "n": 1,
+      "ts": "2025-11-08T00:04:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41005,
+     "src": "192.0.2.10"
+    },
+    "kind": "service",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:04:00.001000000Z",
+    "made_utc": "2025-11-08T00:04:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "3",
+    "service": {
+     "basis": "content"
+    },
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:263c859c5ec398f539dd03cbd6eb01c57b44dbfd505e6d3b4a231e1497224e73",
+     "frames": [
+      {
+       "captured_len": 89,
+       "n": 4,
+       "sha256": "f6d7ae9466f55890a1a59d41e552087646213d04ba8281317867f6f0a91f2eaf",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 91,
+       "n": 6,
+       "sha256": "16c1d4d0494a555fb921ed2a875000751acc431537eb0091c2a55c8c90d57a7f",
+       "wire_len": 91
+      },
+      {
+       "captured_len": 92,
+       "n": 8,
+       "sha256": "4d18d48c078f57582faa66383d6ec49ce5dd7c60dcad844cb78bf46b5d3e92a7",
+       "wire_len": 92
+      }
+     ],
+     "frames_total": 3
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:04:00.004000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABLA+pAAEAGsqTAAAIKwAACFKAtTiAAAAPpAADHOVAYIADrAgAABWQaxAoAAQCKHMDABQwBKAEAAwADAegDAAD72AAAAAAA//8=",
+      "n": 4,
+      "ts": "2025-11-08T00:04:00.004000000Z"
+     },
+     {
+      "data": "AgAAAAAQAgAAAAAgCABFAABNQ+pAAEAGcqLAAAIUwAACCk4goC0AAMc5AAAEDFAYIAD6fQAABWQcRAEACgB2NsDAgwAAeAFbAQwAAQAAAAGvZQAEAaqqqqo3aA==",
+      "n": 6,
+      "ts": "2025-11-08T00:04:00.006000000Z"
+     },
+     {
+      "data": "AgAAAAAgAgAAAAAQCABFAABOA+xAAEAGsp/AAAIKwAACFKAtTiAAAAQMAADHXlAYIAAiLgAABWQdxAoAAQC0wsHAIXgHWwEPAAEAAAABAAHDbgABAAAAAAAAnaA=",
+      "n": 8,
+      "ts": "2025-11-08T00:04:00.008000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "failed",
+     "sa_error_from": "master"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41005,
+     "src": "192.0.2.10"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:04:00.008000000Z",
+    "made_utc": "2025-11-08T00:04:00.008000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "4",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:263c859c5ec398f539dd03cbd6eb01c57b44dbfd505e6d3b4a231e1497224e73",
+     "frames": [
+      {
+       "captured_len": 60,
+       "n": 1,
+       "sha256": "d0385a286ce03e905ac0a0181f4067bbf8258b8f7117e7e62ef69dcf8c081b2b",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 2,
+       "sha256": "e168f250e87d7ec7daead4c6365dffb5a484e09a7c807a6288cfdeed2025d8a1",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 60,
+       "n": 3,
+       "sha256": "a26738f22172032bcbb7c1f7b135ce56544a3bdf6464b350174e3cdda370cdb3",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 89,
+       "n": 4,
+       "sha256": "f6d7ae9466f55890a1a59d41e552087646213d04ba8281317867f6f0a91f2eaf",
+       "wire_len": 89
+      },
+      {
+       "captured_len": 60,
+       "n": 5,
+       "sha256": "7ef1466d50efde0378ecbe437af9bb1e74cc69fdb7606071e17d71d8be03cfa6",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 91,
+       "n": 6,
+       "sha256": "16c1d4d0494a555fb921ed2a875000751acc431537eb0091c2a55c8c90d57a7f",
+       "wire_len": 91
+      },
+      {
+       "captured_len": 60,
+       "n": 7,
+       "sha256": "a118855b7bc46c0109bcc26ddbc4637067bcbd1efb4d8d0d6fb978d4e88060ef",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 92,
+       "n": 8,
+       "sha256": "4d18d48c078f57582faa66383d6ec49ce5dd7c60dcad844cb78bf46b5d3e92a7",
+       "wire_len": 92
+      }
+     ],
+     "frames_total": 12
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "client-server",
+    "first_sight": false,
+    "first_utc": "2025-11-08T00:04:00.001000000Z",
+    "flow": {
+     "bytes": 812,
+     "end": "fin",
+     "incomplete": true,
+     "orig_payload": 73,
+     "orig_pkts": 7,
+     "packets": 12,
+     "phase": "end",
+     "resp_payload": 37,
+     "resp_pkts": 5,
+     "rexmit_inconsistent": 0,
+     "syn_only": false
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "tcp",
+     "sport": 41005,
+     "src": "192.0.2.10"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:10",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:04:00.012000000Z",
+    "made_utc": "2025-11-08T00:04:00.012000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "5",
+    "type": "observation"
+   },
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:04:00.012000000Z",
+    "counters": {
+     "bytes": 812,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 12,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:04:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 12
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "6",
+    "type": "heartbeat"
+   }
+  ],
+  "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e012",
+  "started_by": "engine"
+ },
+ {
+  "capture": "dnp3-udp",
+  "counter": 4,
+  "current": true,
+  "previous_end": "clean",
+  "records": [
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:17:00.001000000Z",
+    "counters": {
+     "bytes": 0,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 0,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 0
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "1",
+    "type": "heartbeat"
+   },
+   {
+    "citation": {
+     "capture_id": "file:51f40a3214faf152a4a8b3c8a219dcb29a5b786113be1fbec0c4b8bb7b11c37f",
+     "frames": [
+      {
+       "captured_len": 69,
+       "n": 1,
+       "sha256": "8ae59e3288d08ce14ebf5968ed61bb5477479874ac95e3a049f759f76241239c",
+       "wire_len": 69
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "none",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:17:00.001000000Z",
+    "flow": {
+     "bytes": 69,
+     "packets": 1,
+     "phase": "start"
+    },
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAUCABFAAA3A+hAAEARsqvAAAIOwAACFE4gTiAAI9JuBWQUxAoABQBF2sDAATwCBjwDBjwEBjwBBopR",
+      "n": 1,
+      "ts": "2025-11-08T00:17:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "udp",
+     "sport": 20000,
+     "src": "192.0.2.14"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:14",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:17:00.001000000Z",
+    "made_utc": "2025-11-08T00:17:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "2",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:51f40a3214faf152a4a8b3c8a219dcb29a5b786113be1fbec0c4b8bb7b11c37f",
+     "frames": [
+      {
+       "captured_len": 69,
+       "n": 1,
+       "sha256": "8ae59e3288d08ce14ebf5968ed61bb5477479874ac95e3a049f759f76241239c",
+       "wire_len": 69
+      }
+     ],
+     "frames_total": 1
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "none",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:17:00.001000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAUCABFAAA3A+hAAEARsqvAAAIOwAACFE4gTiAAI9JuBWQUxAoABQBF2sDAATwCBjwDBjwEBjwBBopR",
+      "n": 1,
+      "ts": "2025-11-08T00:17:00.001000000Z"
+     }
+    ],
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "udp",
+     "sport": 20000,
+     "src": "192.0.2.14"
+    },
+    "kind": "service",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:14",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:17:00.001000000Z",
+    "made_utc": "2025-11-08T00:17:00.001000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "3",
+    "service": {
+     "basis": "content"
+    },
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:51f40a3214faf152a4a8b3c8a219dcb29a5b786113be1fbec0c4b8bb7b11c37f",
+     "frames": [
+      {
+       "captured_len": 69,
+       "n": 1,
+       "sha256": "8ae59e3288d08ce14ebf5968ed61bb5477479874ac95e3a049f759f76241239c",
+       "wire_len": 69
+      },
+      {
+       "captured_len": 60,
+       "n": 2,
+       "sha256": "12402a476b7f81d7765299f3cd7fbf2af8fa3fbef9e0ab20c5ecbab7e7af614d",
+       "wire_len": 60
+      }
+     ],
+     "frames_total": 2
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "none",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:17:00.001000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAUCABFAAA3A+hAAEARsqvAAAIOwAACFE4gTiAAI9JuBWQUxAoABQBF2sDAATwCBjwDBjwEBjwBBopR",
+      "n": 1,
+      "ts": "2025-11-08T00:17:00.001000000Z"
+     },
+     {
+      "data": "AgAAAAAUAgAAAAAgCABFAAAtA+lAAEARsrTAAAIUwAACDk4gTiAAGVBZBWQKRAUACgBF+cDAgQAAnOgA",
+      "n": 2,
+      "ts": "2025-11-08T00:17:00.002000000Z"
+     }
+    ],
+    "function": {
+     "code": 1,
+     "objects": [
+      "g60v1",
+      "g60v2",
+      "g60v3",
+      "g60v4"
+     ],
+     "objects_unread": false,
+     "sa": "none"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "udp",
+     "sport": 20000,
+     "src": "192.0.2.14"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:14",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:17:00.002000000Z",
+    "made_utc": "2025-11-08T00:17:00.002000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "4",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:51f40a3214faf152a4a8b3c8a219dcb29a5b786113be1fbec0c4b8bb7b11c37f",
+     "frames": [
+      {
+       "captured_len": 77,
+       "n": 3,
+       "sha256": "589a535859033ec0a310a6f46a41d2a4c87e8876b1ff5655ab253ee9f2bf5eca",
+       "wire_len": 77
+      },
+      {
+       "captured_len": 79,
+       "n": 4,
+       "sha256": "6cf13350a7670fc7fc4460c02ee4bdda7f92e24f9f414f155252611f68be0df5",
+       "wire_len": 79
+      }
+     ],
+     "frames_total": 2
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "none",
+    "first_sight": true,
+    "first_utc": "2025-11-08T00:17:00.003000000Z",
+    "frames": [
+     {
+      "data": "AgAAAAAgAgAAAAAUCABFAAA/A+pAAEARsqHAAAIOwAACFE4gTiAAK0jrBWQaxAoABQBAK8HBBQwBKAEAAwADAegDAABv+wAAAAAA//8=",
+      "n": 3,
+      "ts": "2025-11-08T00:17:00.003000000Z"
+     },
+     {
+      "data": "AgAAAAAUAgAAAAAgCABFAABBA+tAAEARsp7AAAIUwAACDk4gTiAALVfDBWQcRAUACgBd6sHBgQAADAEoAQADAAMB6APF3wAAAAAAAAD//w==",
+      "n": 4,
+      "ts": "2025-11-08T00:17:00.004000000Z"
+     }
+    ],
+    "function": {
+     "code": 5,
+     "objects": [
+      "g12v1"
+     ],
+     "objects_unread": false,
+     "sa": "none"
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "udp",
+     "sport": 20000,
+     "src": "192.0.2.14"
+    },
+    "kind": "function",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:14",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:17:00.004000000Z",
+    "made_utc": "2025-11-08T00:17:00.004000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "5",
+    "type": "observation"
+   },
+   {
+    "citation": {
+     "capture_id": "file:51f40a3214faf152a4a8b3c8a219dcb29a5b786113be1fbec0c4b8bb7b11c37f",
+     "frames": [
+      {
+       "captured_len": 69,
+       "n": 1,
+       "sha256": "8ae59e3288d08ce14ebf5968ed61bb5477479874ac95e3a049f759f76241239c",
+       "wire_len": 69
+      },
+      {
+       "captured_len": 60,
+       "n": 2,
+       "sha256": "12402a476b7f81d7765299f3cd7fbf2af8fa3fbef9e0ab20c5ecbab7e7af614d",
+       "wire_len": 60
+      },
+      {
+       "captured_len": 77,
+       "n": 3,
+       "sha256": "589a535859033ec0a310a6f46a41d2a4c87e8876b1ff5655ab253ee9f2bf5eca",
+       "wire_len": 77
+      },
+      {
+       "captured_len": 79,
+       "n": 4,
+       "sha256": "6cf13350a7670fc7fc4460c02ee4bdda7f92e24f9f414f155252611f68be0df5",
+       "wire_len": 79
+      }
+     ],
+     "frames_total": 4
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "direction": "none",
+    "first_sight": false,
+    "first_utc": "2025-11-08T00:17:00.001000000Z",
+    "flow": {
+     "bytes": 285,
+     "end": "idle",
+     "orig_payload": 62,
+     "orig_pkts": 2,
+     "packets": 4,
+     "phase": "end",
+     "resp_payload": 54,
+     "resp_pkts": 2
+    },
+    "ip": {
+     "dport": 20000,
+     "dst": "192.0.2.20",
+     "l4": "udp",
+     "sport": 20000,
+     "src": "192.0.2.14"
+    },
+    "kind": "flow",
+    "l2": {
+     "dst_mac": "02:00:00:00:00:20",
+     "ethertype": "0x0800",
+     "src_mac": "02:00:00:00:00:14",
+     "vlan": 0
+    },
+    "last_utc": "2025-11-08T00:17:00.004000000Z",
+    "made_utc": "2025-11-08T00:17:00.004000000Z",
+    "protocol": "dnp3",
+    "resolution_ns": 1,
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "6",
+    "type": "observation"
+   },
+   {
+    "agent": {
+     "closes": {
+      "ack": 0,
+      "binding": 0,
+      "frame-too-large": 0,
+      "handshake": 0,
+      "idle": 0,
+      "node-hello": 0,
+      "node-hello-timeout": 0,
+      "run-complete": 0,
+      "shutdown": 0,
+      "superseded": 0,
+      "type": 0
+     },
+     "entries_unreadable": 0,
+     "overlap_join_refused": 0,
+     "overlap_unjoined": 0,
+     "sync_late": 0,
+     "taken_ahead": 0
+    },
+    "at_utc": "2025-11-08T00:17:00.004000000Z",
+    "counters": {
+     "bytes": 285,
+     "decoder_errors": 0,
+     "dnp3_pending_overflows": 0,
+     "dnp3_seq_reused": 0,
+     "drops_channel": 0,
+     "drops_decoder": 0,
+     "drops_driver": 0,
+     "drops_holder": 0,
+     "engine_lines_refused": 0,
+     "frames_outgoing": 0,
+     "frames_overlong": 0,
+     "logins_not_placed": 0,
+     "packets": 4,
+     "prp_discards": 0,
+     "prp_mismatched": 0,
+     "prp_table_full": 0,
+     "prp_tag_differs": 0,
+     "prp_wrong_lan": 0,
+     "redactions": 0,
+     "sessions_unparsed": 0,
+     "table_evictions": 0
+    },
+    "coverage": {
+     "config_digest": "sha256:1e7f480a17f402981e0955d31a74263702f999112c584343eaae8aece5be02b0",
+     "decodes": [
+      "dnp3"
+     ],
+     "degraded": [],
+     "engine": {
+      "name": "gt-pcap-labels",
+      "version": "1"
+     },
+     "hsr": "not-decoded",
+     "interfaces": [
+      {
+       "attachment": "unknown",
+       "lan": "single",
+       "name": "mon0"
+      }
+     ],
+     "prp": {
+      "duplicates_discarded": false,
+      "lans_seen": []
+     },
+     "sensor_version": "0.0.0-gt-pcap-source",
+     "settings": {
+      "flow_idle_s": 60,
+      "max_pending_dnp3": 4096,
+      "prp_window_ms": 400,
+      "sa_reply_timeout_ms": 5000
+     },
+     "since_utc": "2025-11-08T00:17:00.001000000Z",
+     "untagged_seen": true,
+     "vlans_overflow": false,
+     "vlans_seen": []
+    },
+    "frame_stage": {
+     "overlap_table_full": 0
+    },
+    "interface_check": "unknown",
+    "interfaces": [
+     {
+      "carrier": "up",
+      "name": "mon0",
+      "packets": 4
+     }
+    ],
+    "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+    "schema": "otsec.netobs/0.3",
+    "sensor_id": "5d6f0c1a-7b2e-4c3d-9a4f-6e8b0d2c4f61",
+    "seq": "7",
+    "type": "heartbeat"
+   }
+  ],
+  "run_id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e013",
+  "started_by": "engine"
+ }
+]

@@ -20,10 +20,14 @@ import (
 // later minor (C13 0.3 section 1.2; deliverable 2): the node's reading of
 // what a node of a later minor stored before it was rolled back to this
 // build, and of the 0.1 and 0.2 checkpoints it finds at the upgrade. Under
-// the brief's "Later-minor legs move with the minor", the later minor is
-// now 0.4, since this build is 0.3 (deliverable 3). Desk only: the 0.1,
-// 0.2 and 0.4 documents and records are this build's own, edited by hand
-// to C13 0.2 section 11's and C13 0.3 section 1.2's text; no sensor, and
+// the brief's "Later-minor legs move with the minor", the later
+// checkpoint minor is now 0.8, since this build writes
+// otsec.netcheckpoint/0.7 (C13 0.7 section 1.2; P4-4-C13-07-CODE), and the
+// later alert minor is computed, one above C13's self (otsec.netobs/0.8,
+// since C13's self is 0.7; P4-4-C13-07-CODE).
+// Desk only: the 0.1 to 0.6 and 0.8 documents and the later-minor records are this
+// build's own, edited by hand to C13 0.2 section 11's and C13 0.3 section
+// 1.2's text; no sensor, and
 // no node of another minor, wrote them, and no device was contacted.
 
 // appendStoredAs commits rec with the node stopped, past this build's
@@ -158,7 +162,7 @@ func ownCheckpoint(t *testing.T, c *Config, dir string) ([]c5.Seq, []byte) {
 	t.Helper()
 	r, _, _ := start(t, c, dir)
 	defer r.Close()
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -185,13 +189,18 @@ func storedAlerts(t *testing.T, r *Runtime) int {
 
 // The read of an older detector checkpoint at the upgrade: a 0.1 one (C13
 // 0.2 CH-35's table, "Read"; P4-4-CC deliverable 2, D5's node leg) and a
-// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12). A node at this
+// 0.2 one (N-13's leg (3); C13 0.3 sections 1.2 and 12), a 0.3 one,
+// main's before G4 (G4 section 5; D6's B3 on #878), and a 0.4 one, G4's,
+// which holds C13 0.3 records (C13 0.4 section 1.2). A node at this
 // code, given the checkpoint an older node left, the only detector
 // checkpoint in the store, restores from it with no alarm and raises no
-// alert again, and its next checkpoint is otsec.netcheckpoint/0.3, after
+// alert again, and its next checkpoint is otsec.netcheckpoint/0.7, after
 // which the older document is gone. ConfigDocuments still refuses to write
-// the older document: this build writes 0.3 only. The control is an exact
-// match on the 0.3 identifier in detectorDocument, which passes the older
+// the older document: this build writes 0.7 only. A 0.5 one, main's before
+// C13 0.6's code, holds C13 0.4 and 0.5 records (C13 0.6 section 1.2), and
+// a 0.6 one, main's before C13 0.7's code, C13 0.4 to 0.6 records (X-4's
+// node half, C13 0.7 section 1.2: read strictly, with no alarm). The
+// control is an exact match on the 0.7 identifier in detectorDocument, which passes the older
 // document over: a first start that raises the two alerts again.
 func TestDetectorReads01Checkpoint(t *testing.T) {
 	readsOlderCheckpoint(t, netobs.CheckpointIdentifier01)
@@ -199,6 +208,22 @@ func TestDetectorReads01Checkpoint(t *testing.T) {
 
 func TestDetectorReads02Checkpoint(t *testing.T) {
 	readsOlderCheckpoint(t, netobs.CheckpointIdentifier02)
+}
+
+func TestDetectorReads03Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier03)
+}
+
+func TestDetectorReads04Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier04)
+}
+
+func TestDetectorReads05Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier05)
+}
+
+func TestDetectorReads06Checkpoint(t *testing.T) {
+	readsOlderCheckpoint(t, netobs.CheckpointIdentifier06)
 }
 
 func readsOlderCheckpoint(t *testing.T, schema string) {
@@ -223,27 +248,29 @@ func readsOlderCheckpoint(t *testing.T, schema string) {
 	if n := storedAlerts(t, r); n != 2 {
 		t.Fatalf("%d alerts, want the 2 held back", n)
 	}
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
 	now := detectorCkpts(t, r)
-	if got := configSchemas(t, r); len(now) != 1 || now[0] <= vOld || len(got) != 1 || got[0] != "otsec.netcheckpoint/0.3" {
+	if got := configSchemas(t, r); len(now) != 1 || now[0] <= vOld || len(got) != 1 || got[0] != "otsec.netcheckpoint/0.7" {
 		t.Fatalf("checkpoints %v (the %s one %d), schemas %v", now, schema, vOld, got)
 	}
 }
 
 // R-4 (C13 0.2 section 15; CH-35's bridge items 1 and 2) and N-13's leg
-// (1) (C13 0.3 sections 1.2 and 12), moved to 0.4 with the minor (the
-// brief's "Later-minor legs move with the minor"): this build restores its
-// own checkpoint with no alarm. Given the 0.4 one a rolled-forward node
+// (1) (C13 0.3 sections 1.2 and 12), moved to 0.8 with the minor (the
+// brief's "Later-minor legs move with the minor"; C13 0.4 section 1.2):
+// this build restores its own checkpoint with no alarm. Given the 0.8 one a
+// rolled-forward node,
+// which this build refuses as schema,
 // left, the only detector checkpoint in the store, and an
 // own-session-mismatch alert that node stored, it raises
 // network-detector-not-restored, starts from the oldest retained
 // observation and raises its alerts again, as CH-35 states, removes the
-// 0.4 document once its own first checkpoint commits, and keeps the 0.4
-// alert. The next start restores from its own. The control is main's exact
-// match on CheckpointIdentifier, which passes the 0.4 document over: a
+// 0.8 document once its own first checkpoint commits, and keeps the
+// later-minor alert. The next start restores from its own. The control is main's exact
+// match on CheckpointIdentifier, which passes the 0.8 document over: a
 // first start with no alarm, and the document never removed.
 func TestDetectorLaterCheckpoint(t *testing.T) {
 	c, dir := holdConfig(t)
@@ -262,23 +289,23 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 	}
 	r.Close()
 
-	// A 0.4 node's checkpoint, in this build's form, and an
+	// A 0.8 node's checkpoint, in this build's form, and an
 	// own-session-mismatch alert it stored; the older checkpoint is gone,
 	// as that node's first checkpoint removed it.
-	doc04 := laterMinor(t, doc, "otsec.netcheckpoint/0.4", nil)
-	if _, err := netobs.DecodeDetectorCheckpoint(doc04); err == nil {
-		t.Fatal("this build reads the 0.4 checkpoint, so the test shows nothing")
+	doc08 := laterMinor(t, doc, "otsec.netcheckpoint/0.8", nil)
+	if _, err := netobs.DecodeDetectorCheckpoint(doc08); !slices.Equal(netobs.Codes(err), []netobs.Code{netobs.CodeSchema}) {
+		t.Fatalf("the 0.8 checkpoint: %v, want schema, so the test shows nothing", err)
 	}
-	v04 := appendStoredAs(t, c, c5.Record{Stream: NetBaselineStream(sensorID), Class: c5.ClassConfiguration, Event: doc04},
+	v08 := appendStoredAs(t, c, c5.Record{Stream: NetBaselineStream(sensorID), Class: c5.ClassConfiguration, Event: doc08},
 		c5.DocumentInfo{Kind: c5.DocumentWorkingState, Series: c5.SeriesNetCheckpointDetector}, seqs)
 	e, err := event.Decode(got[0].Event)
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.ID.Seq = 0
-	e.Health.Details["schema"], e.Health.Details["rule"] = "otsec.netobs/0.4", "own-session-mismatch"
+	e.Health.Details["schema"], e.Health.Details["rule"] = laterID(t, netobs.SelfIdentifier()), "own-session-mismatch"
 	if _, err := netobs.AlertFromEvent(e); err == nil {
-		t.Fatal("this build reads the 0.4 alert, so the test shows nothing")
+		t.Fatal("this build reads the later-minor alert, so the test shows nothing")
 	}
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -290,13 +317,13 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 	tick(t, r)
 	d, now := detectorStatus(t, st), detectorCkpts(t, r)
 	if countAlarms(st, AlarmDetectorNotRestored) != 1 || d.Restored || d.Through != 1 {
-		t.Fatalf("0.4 checkpoint: status %+v, %d not-restored alarms", d, countAlarms(st, AlarmDetectorNotRestored))
+		t.Fatalf("0.8 checkpoint: status %+v, %d not-restored alarms", d, countAlarms(st, AlarmDetectorNotRestored))
 	}
 	if n := storedAlerts(t, r); n != 5 {
-		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the 0.4 one, and the 2 raised again", n)
+		t.Fatalf("%d alerts after the restart from the oldest retained, want the 2, the later-minor one, and the 2 raised again", n)
 	}
-	if len(now) != 1 || now[0] <= v04 || slices.Contains(configSchemas(t, r), "otsec.netcheckpoint/0.4") {
-		t.Fatalf("checkpoints %v (the 0.4 one %d), schemas %v", now, v04, configSchemas(t, r))
+	if len(now) != 1 || now[0] <= v08 || slices.Contains(configSchemas(t, r), "otsec.netcheckpoint/0.8") {
+		t.Fatalf("checkpoints %v (the 0.8 one %d), schemas %v", now, v08, configSchemas(t, r))
 	}
 	r.Close()
 
@@ -314,19 +341,20 @@ func TestDetectorLaterCheckpoint(t *testing.T) {
 // three asset_id values are 0.2's own now and do not move (the brief's
 // "Later-minor legs move with the minor"): a stored 0.2 alert keyed
 // clock-skew, with its assets, is read by the restore and not skipped. The
-// unknown degraded value moves with the minor, to 0.4 now that this build
-// is 0.3, whose own records refuse it strictly: a stored 0.4 alert whose
-// coverage.degraded holds a value this build does not know is read and not
-// skipped. A stored observation one C13 minor above this build's, computed,
+// unknown degraded value is carried one C13 minor above this build's,
+// computed (0.8 now that this build is 0.7), since its own records refuse
+// it strictly: a stored later-minor alert whose coverage.degraded holds a
+// value this build does not know is read and not skipped. A stored
+// observation one C13 minor above this build's, computed,
 // is refused at judging under later-minor since C4 0.6 step 3
 // (docs/phase4/D4-c4-0.6-proposal.md section 3.2), and still taken. The
 // controls are D4's on contracts/netobs: each value refused at every minor
-// makes the restore skip the alert; and the value left at 0.3, this
-// build's own minor, which the restore skips.
+// makes the restore skip the alert; and the value left at this build's own
+// minor, which the restore skips.
 func TestDetectorBridgeLaterRecords(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -347,7 +375,7 @@ func TestDetectorBridgeLaterRecords(t *testing.T) {
 	var recs []c5.Record
 	for _, set := range []map[string]string{
 		{"schema": netobs.Identifier02, "asset_id": netobs.AggregateClockSkew, "assets": relayID, "assets_total": "1"},
-		{"schema": "otsec.netobs/0.4", "coverage.degraded": "drops-driver prp-late"}} {
+		{"schema": laterID(t, netobs.SelfIdentifier()), "coverage.degraded": "drops-driver prp-late"}} {
 		e, err := event.Decode(outside)
 		if err != nil {
 			t.Fatal(err)
@@ -456,7 +484,7 @@ func eventsContaining(t *testing.T, c *Config, s string) (n int64) {
 func TestDetectorAlertUnreadableSkipped(t *testing.T) {
 	c, dir := holdConfig(t)
 	r, _, _ := start(t, c, dir)
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -524,7 +552,7 @@ func TestDetectorAlertUnreadableSkipped(t *testing.T) {
 	}
 
 	// A checkpoint past the two, then a restore that skips none.
-	if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
+	if err := serveSensor(r, sensorChannel(t, spoofFlow(2, frameData(2), ""))); err != nil {
 		t.Fatal(err)
 	}
 	tick(t, r)
@@ -578,7 +606,7 @@ func TestDetectorAlertUnreadableBounds(t *testing.T) {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			c, dir := holdConfig(t)
 			r, _, _ := start(t, c, dir)
-			if err := r.ServeSensor(bg, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
+			if err := serveSensor(r, sensorChannel(t, spoofFlow(1, frameData(1), ""))); err != nil {
 				t.Fatal(err)
 			}
 			tick(t, r)

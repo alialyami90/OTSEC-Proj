@@ -30,7 +30,8 @@ SCHEMA_0_4 = "otsec.adapter/0.4"  # results that need a 0.4 probe outcome (A6, V
 SCHEMA_0_5 = "otsec.adapter/0.5"  # results that need a 0.5 code or field (P3-A2)
 SCHEMA_0_9 = "otsec.adapter/0.9"  # results that carry the session's connection (D4-68)
 SCHEMA_0_10 = "otsec.adapter/0.10"  # results that carry session.telnet (D4-102)
-SCHEMA_NEXT = "otsec.adapter/0.11"  # a later minor than the package's own, read forward
+SCHEMA_0_11 = "otsec.adapter/0.11"  # results that carry session.telnet.sent_digest (D4-150)
+SCHEMA_NEXT = "otsec.adapter/0.12"  # a later minor than the package's own, read forward
 LOCAL_ADDR = "192.0.2.10:49152"   # the collector's end, from RFC 5737's documentation range
 INV = "6f1c2b9e-3d4a-4c1e-9b7a-2f0e8d5c1a30"   # invented
 ASSET = "2b7d4e10-8c3f-4a5b-9e21-7c4f0d6a8b13"  # the C1 relay example
@@ -611,7 +612,7 @@ def results():
     s = Session()
     s.connect()
     s.connection()
-    out["failed.unknown"] = s.result("failed", "failed.some_code_from_0_11", schema=SCHEMA_NEXT)
+    out["failed.unknown"] = s.result("failed", "failed.some_code_from_0_12", schema=SCHEMA_NEXT)
 
     # A setting missing from SHO P 1 raises its warning (A3).
     # As ok in every other respect: records, the serial check and the
@@ -656,7 +657,37 @@ def results():
     at010("ok-0.10-read-to-eof", read_to_eof=True, rexmit_octets=0)
     for token in ("in-flight", "call-failed", "unsupported"):
         at010("ok-0.10-rexmit-" + token, rexmit_unknown=token)
+
+    # 0.11 (D4-150): session.telnet.sent_digest, present only beside
+    # rexmit_octets. The session writes no refusal and receives no command,
+    # so the octets it wrote are its sent segments, and the digest is the
+    # SHA-256 of those segments' octets with the credential segment left out
+    # (C2 0.11 section 1, section 2).
+    def at011(name, digest, **telnet):
+        r = copy.deepcopy(out["ok-0.9"])
+        r["schema"] = SCHEMA_0_11
+        t = {"refusals": 0, "command_octets_received": 0, "read_to_eof": False}
+        t.update(telnet)
+        if digest:
+            t["sent_digest"] = sent_digest(r)
+        r["session"]["telnet"] = t
+        out[name] = r
+    at011("ok-0.11", True, rexmit_octets=0)
+    at011("ok-0.11-rexmit-in-flight", False, rexmit_unknown="in-flight")
+    at011("ok-0.11-no-digest", False, rexmit_octets=0)
     return out
+
+
+def sent_digest(r):
+    """The SHA-256, in lowercase hex, of r's sent segments' octets in order,
+    less the segment that holds the credential redaction."""
+    data = base64.b64decode(r["transcript"]["data"])
+    cred = {rd["offset"] for rd in r["transcript"]["redactions"] if rd["reason"] == "credential"}
+    h = hashlib.sha256()
+    for sg in r["transcript"]["segments"]:
+        if sg["dir"] == "tx" and sg["offset"] not in cred:
+            h.update(data[sg["offset"]:sg["offset"] + sg["length"]])
+    return h.hexdigest()
 
 
 # -- results: invalid ------------------------------------------------------

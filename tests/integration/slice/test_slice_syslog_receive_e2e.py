@@ -281,7 +281,8 @@ def _leaf_sha256(path):
 def test_forwarded_tls_events_name_the_sender_certificate(got):
     """C6 0.3 (A4, #170): every forwarded tls-mutual event carries tlsleaf,
     the SHA-256 of the certificate the sender presented, the long one whose
-    text was omitted included; UDP events carry none; v is 0.3."""
+    text was omitted included; UDP events carry none; v is 0.4 (C6 0.4,
+    #882)."""
     want = _leaf_sha256(got["layout"]["sender_cert"])
     tls = got["fwd"].get("syslog/a6-tls", [])
     udp = got["fwd"].get("syslog/a6-udp", []) + got["fwd"].get("syslog-unknown/a6-udp", [])
@@ -292,7 +293,7 @@ def test_forwarded_tls_events_name_the_sender_certificate(got):
     for ps in udp:
         assert first(ps, "tlsleaf") is None, ps
     for ps in tls + udp:
-        assert first(ps, "v") == "otsec.syslog/0.3", ps
+        assert first(ps, "v") == "otsec.syslog/0.4", ps
 
 
 def test_refused_senders_left_nothing(got):
