@@ -143,7 +143,10 @@ def check(cap, d, log):
     for i in sorted(keys):
         groups.setdefault(keys[i], []).append(i)
 
-    flow_rows, servers = {}, set()
+    # Each session's server is its case row's dst: a flow row's dst is the
+    # receiver of its key's first frame, which on a PRP LAN whose SYN copy
+    # comes late is the client.
+    flow_rows, servers = {}, {(r["dst"], int(r["dport"])) for r in rows if r["kind"] == "case"}
     for r in rows:
         if r["kind"] != "flow":
             continue
@@ -155,7 +158,6 @@ def check(cap, d, log):
             fail(r, f"tshark reads the keys {found} for it")
             continue
         flow_rows[found[0]] = r
-        servers.add((r["dst"], int(r["dport"])))
         fr = groups[found[0]]
         size = sum(int(whole[n - 1].shows("frame.len")[0]) for n in fr)
         first = whole[fr[0] - 1]
