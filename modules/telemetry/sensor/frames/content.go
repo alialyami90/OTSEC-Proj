@@ -356,8 +356,11 @@ func (c *content) device(b byte) {
 		switch b {
 		case 0xF0: // SE ends the subnegotiation
 			c.tst = 0
-		default:
+		case 0xFF: // IAC IAC is an octet of the subnegotiation
 			c.tst = 3
+		default: // any other command ends it, and is read as after IAC (D2's N1 on #917)
+			c.tst = 1
+			c.device(b)
 		}
 	default:
 		if b == 0xFF {
