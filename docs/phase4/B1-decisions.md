@@ -4878,7 +4878,7 @@ Evidence: `desk`. D1 read the token use in this project's 30 Claude Code session
 - **1. Waiting.**
   - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each. A `Monitor` watch is given a timeout under 4 minutes, since its default is 5.
   - An implementer does not wait for CI after its last push, unless its next step needs a run's result (the fourth bullet). It reports the head and the jobs that have already finished, then ends.
-  - D1 watches the head's runs, and starts the reviewers once every run that the head's push triggered has finished, the path-triggered workflows included. The primary reviewer under CLAUDE.md §5.6 then cites self-check item 7's job URLs and named passes.
+  - D1 watches the head's runs, and starts the reviewers once every run that the head's push triggered has finished, the path-triggered workflows included. The primary reviewer under CLAUDE.md §5.6 (for D6's own tests, the owner of the code they test) then cites self-check item 7's job URLs and named passes.
   - An agent whose next step needs a run's result, such as a control run, a mutant pushed to show a test fails, a D4-109 item 4 draft PR or a re-run, waits for it under the first bullet.
 - **2. Continuing a finished agent for a narrow confirm.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
   - For a narrow confirm, D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
