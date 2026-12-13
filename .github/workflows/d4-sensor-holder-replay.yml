@@ -39,6 +39,7 @@ on:
       - 'go.sum'
       - 'cmd/otsec-sensor-holder/**'
       - 'cmd/otsec-sensor-frames/**'
+      - 'cmd/otsec-sensor-agent/**'
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
@@ -56,6 +57,7 @@ on:
       - 'go.sum'
       - 'cmd/otsec-sensor-holder/**'
       - 'cmd/otsec-sensor-frames/**'
+      - 'cmd/otsec-sensor-agent/**'
       - 'modules/telemetry/sensor/**'
       - 'modules/security/sensorconfine/**'
       - '.github/workflows/d4-sensor-holder-replay.yml'
@@ -647,6 +649,45 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # S4 part 2, PR 4: C13 0.2's W-2 and W-4 (interface_check, CH-27, and
+      # CH-31's carrier) in a network namespace of the test's own, and W-6
+      # (whether an unprivileged agent can read the egress rule), each with
+      # its control. They change only that namespace and read nf_tables.
+      - name: W-2, W-4 and W-6 on the rig, with their controls (S4 part 2, PR 4)
+        run: |
+          set -eu
+          a=modules/telemetry/sensor/agent
+          go build -o "$RUNNER_TEMP/otsec-sensor-agent" ./cmd/otsec-sensor-agent
+          go test -c -o "$RUNNER_TEMP/agent.test" "./$a"
+          leg() { # leg NS BINARY TEST [VAR=VALUE...]: TEST as root, in NS when NS is not -
+            ns=$1 bin=$2 test=$3; shift 3
+            if [ "$ns" = - ]; then
+              sudo env OTSEC_AGENT_RIG=1 OTSEC_AGENT_RIG_REQUIRED=1 "$@" "$bin" -test.v -test.count=1 -test.run "^$test\$"
+            else
+              sudo ip netns exec "$ns" env OTSEC_AGENT_RIG=1 OTSEC_AGENT_RIG_REQUIRED=1 "$@" "$bin" -test.v -test.count=1 -test.run "^$test\$"
+            fi
+          }
+          # expect_fail LOG MESSAGE LEG...: the leg must fail, printing MESSAGE.
+          expect_fail() {
+            log=$1 msg=$2; shift 2
+            if leg "$@" > "$log" 2>&1; then cat "$log"; echo "control: the leg passed"; exit 1; fi
+            grep -F -- "$msg" "$log" || { cat "$log"; echo "control: the leg failed without \"$msg\""; exit 1; }
+            echo "control fails as it must: $msg"
+          }
+          sudo ip netns add otsec-agent-w2
+          leg otsec-agent-w2 "$RUNNER_TEMP/agent.test" TestRigInterfaceCheck
+          leg - "$RUNNER_TEMP/agent.test" TestRigW6EgressUnread
+          # W-2's control (C13 0.2's row): the master and upper-device checks removed.
+          perl -0pi -e 's/\t\tcase err == nil:\n\t\t\tv\.add\(true, nil\)\n//; s/"upper_"/"upper-"/' "$a/iface.go"
+          if git diff --quiet -- "$a/iface.go"; then echo "W-2's control did not apply"; exit 1; fi
+          go test -c -o "$RUNNER_TEMP/agent-w2ctl.test" "./$a"
+          git checkout -- "$a/iface.go"
+          sudo ip netns add otsec-agent-w2ctl
+          expect_fail "$RUNNER_TEMP/w2ctl.log" "a bridge master: interface_check ok" otsec-agent-w2ctl "$RUNNER_TEMP/agent-w2ctl.test" TestRigInterfaceCheck
+          # W-6's control (C13 0.2's row): the agent's user given CAP_NET_ADMIN.
+          expect_fail "$RUNNER_TEMP/w6ctl.log" "was not refused with EPERM" - "$RUNNER_TEMP/agent.test" TestRigW6EgressUnread OTSEC_W6_CONTROL=1
+          sudo ip netns del otsec-agent-w2
+          sudo ip netns del otsec-agent-w2ctl
       - name: Controls, the agent's mutants that its unit tests must kill (S4 part 2)
         run: |
           set -eu
@@ -673,6 +714,41 @@ jobs:
             fi
             git checkout -- "$a/$file"
           done <<'MUTANTS'
+          W-2 the master check removed	iface.go	s/\t\tcase err == nil:\n\t\t\tv\.add\(true, nil\)\n//	TestCheck
+          W-2 the upper-device check removed	iface.go	s/"upper_"/"upper-"/	TestCheck
+          CH-27 ARP never read as on	iface.go	s/fl&iffNoARP == 0/fl\&iffNoARP == 1/	TestCheck
+          CH-27 one address not counted	iface.go	s/v\.add\(a > 0, err\)/v.add(a > 1, err)/	TestCheck
+          CH-27 IPv6 on not read	iface.go	s/v\.add\(d != 1, err\)/v.add(d > 1, err)/	TestCheck
+          CH-27 IPv4 forwarding of 1 not read	iface.go	s/v\.add\(f != 0, err\)/v.add(f > 1, err)/	TestCheck
+          CH-27 IPv6 forwarding of 1 not read	iface.go	s/("all", "forwarding"\), 10\)\n\t\tv\.add\()f != 0/${1}f > 1/	TestCheck
+          W-4 a condition not read taken as ok	iface.go	s/\t\tv\.unknown = true\n/\t\tv.unknown = false\n/	TestCheck
+          CH-27 unknown given before bound	iface.go	s/case v\.bound:\n\t\treturn CheckBound\n\tcase v\.unknown:\n\t\treturn CheckUnknown/case v.unknown:\n\t\treturn CheckUnknown\n\tcase v.bound:\n\t\treturn CheckBound/	TestCheck
+          CH-27 a kernel with no IPv6 read as one with it	iface.go	s/\t\treturn false, nil\n/\t\treturn true, nil\n/	TestCheck
+          CH-27 an empty value read as 0	iface.go	s/(\ts := strings\.TrimSuffix\(string\(b\), "\\n"\)\n)/$1\tif s == "" {\n\t\treturn 0, nil\n\t}\n/	TestCheck
+          CH-31 no operstate fallback	iface.go	s/err == nil && string\(b\) == "down\\n"/false \&\& err == nil \&\& string(b) == "down\\n"/	TestCarrier
+          CH-31 a part batch taken as whole	run.go	s/if len\(b\.in\) == len\(b\.slots\) \{/if len(b.in) >= 1 {/	TestHeartbeatWholeBatch
+          CH-26 a holder's counts not required	run.go	s/\t\tif x\.Flags&pipe3\.FlagHolder == 0 \{\n\t\t\treturn nil, ErrNoBatch\n\t\t\}\n//	TestHeartbeatWholeBatch
+          an interface record outside a batch taken	run.go	s/if !b\.open \|\| !slices/if !slices/	TestBatchRefusals
+          an interface record of a slot not configured taken	run.go	s/ \|\| !slices\.Contains\(b\.slots, r\.Slot\)//	TestBatchRefusals
+          degraded on an equal count	run.go	s/now\[d\] > r\.prev\[d\]/now[d] >= r.prev[d]/	TestHeartbeatDegraded
+          degraded against the run's start	run.go	s/\tr\.prev = now\n//	TestHeartbeatDegraded
+          interface-bound not read	run.go	s/if check == CheckBound \{/if check == CheckUnknown {/	TestHeartbeatDegraded
+          drops_driver from one slot	run.go	s/drv \+= x/drv = x/	TestHeartbeatAccepted
+          drops_holder from one slot	run.go	s/hold \+= x/hold = x/	TestHeartbeatAccepted
+          W-6 egress_check written	run.go	s/(\th\.Agent = a\n)/$1\th.EgressCheck = "absent"\n/	TestHeartbeatAccepted
+          a tick before a whole batch ends the run	run.go	s/err != nil && !errors\.Is\(err, ErrNoBatch\)/err != nil/	TestLoop
+          no heartbeat at the end of pipe 3	run.go	s/\t\t\t\treturn beat\(\)\n/\t\t\t\treturn nil\n/	TestLoop
+          CH-32 M not sorted	manifest.go	s/\tslices\.Sort\(lines\)\n//	TestManifest
+          SL-T12 the agent's own file not in M	manifest.go	s/map\[string\]string\{"agent": agentExe\}/map[string]string{}/	TestManifest
+          CH-32 the configuration file not in M	manifest.go	s/append\(\[\]string\{self\}, c\.Files\.\.\.\)/append([]string{}, c.Files...)/	TestManifest
+          CH-32 CH-53's lists not in M	manifest.go	s/\t\tfiles = append\(files, c\.Lists\)\n//	TestManifest
+          SL-T12 the redaction slots not in M	manifest.go	s/\t\tlines = append\(lines, "redaction "\+s\+" "\+v\)\n/\t\t_ = v\n/	TestManifest
+          CH-32 a .. segment taken	manifest.go	s/ \|\| slices\.Contains\(strings\.Split\(p, "\/"\), "\.\."\)//	TestConfigRefusals
+          CH-32 a path of 255 octets refused	manifest.go	s/len\(p\) > 255/len(p) >= 255/	TestConfigRefusals
+          CH-32 a path named twice taken	manifest.go	s/if slices\.Index\(files, p\) != i \{/if false \&\& slices.Index(files, p) != i {/	TestManifestRefusals
+          CH-32 a setting missing taken	manifest.go	s/if _, ok := c\.Settings\[s\]; !ok \{/if _, ok := c.Settings[s]; !ok \&\& false {/	TestConfigRefusals
+          eight interfaces refused	manifest.go	s/len\(c\.Interfaces\) == netobs\.MaxInterfaces/len(c.Interfaces) == netobs.MaxInterfaces-1/	TestConfigRefusals
+          CH-77 a name of 15 octets refused	manifest.go	s/len\(f\[2\]\) > netobs\.MaxInterfaceName/len(f[2]) >= netobs.MaxInterfaceName/	TestConfigRefusals
           B1 compaction as at b027d66d	join.go	s/len\(j\.queue\)-j\.live > j\.live/j.head > len(j.queue)\/2/
           B1 the array kept at the reset	join.go	s/j\.queue, j\.head = nil, 0/j.queue, j.head = j.queue[:0], 0/
           CH-64 removal by earliest start	join.go	s/(\t\tp := j\.oldest\(\)\n)/$1\t\tfor _, q := range j.queue[j.head:] {\n\t\t\tif !q.gone \&\& q.start < p.start {\n\t\t\t\tp = q\n\t\t\t}\n\t\t}\n/
