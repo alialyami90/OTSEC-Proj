@@ -706,7 +706,7 @@ jobs:
           lines: no UTF-8 check	lines.go	s/if !utf8\.Valid\(b\) \{/if !utf8.Valid(b) \&\& false {/	TestLinesRefuses
           lines: no duplicate-key check	lines.go	s/if _, dup := m\[key\]; dup \{/if _, dup := m[key]; dup \&\& false {/	TestLinesRefuses
           lines: extra keys allowed	lines.go	s/return n == len\(obj\)/return n <= len(obj)/	TestLinesRefuses
-          lines: a stream off the list taken	lines.go	s/ \|\| fields == nil \{/ {/	TestLinesRefuses
+          lines: a stream off the list taken	lines.go	s/if fields == nil \{/if fields == nil \&\& false {/	TestLinesRefuses
           lines: a listed field of the wrong form skipped	lines.go	s/return Line\{\}, false \/\/ cover: a listed field of the wrong form/continue/	TestLinesRefuses
           lines: an interval that does not parse taken	lines.go	s/return d, ok/return d, true/	TestLinesRefuses
           lines: an interval split on any space	lines.go	s/strings\.Split\(s, " "\)/strings.Fields(s)/	TestLinesRefuses
@@ -718,9 +718,24 @@ jobs:
           lines: the port bound at 65534	lines.go	s/x\.\(uint64\) > 65535/x.(uint64) >= 65535/	TestLinesEdges
           lines: the VLAN bound at 4094	lines.go	s/n > 4095/n >= 4095/	TestLinesEdges
           lines: a time of 0 refused	lines.go	s/ \|\| f < 0 \{/ || f <= 0 {/	TestLinesEdges
-          lines: a VLAN of 0 refused	lines.go	s/if n < 0 \|\| /if n <= 0 || /	TestLinesTakesKinds
+          lines: a VLAN of 0 refused	lines.go	s/n < 0 \|\| n > 4095/n <= 0 || n > 4095/	TestLinesTakesKinds
           lines U-1: an absent field taken as a zero value	lines.go	s/\t\t\tif !has \{\n\t\t\t\tcontinue/\t\t\tif !has {\n\t\t\t\tln.Rec[k] = nil\n\t\t\t\tcontinue/	TestLinesU1U2
           lines U-2: a conn_id read with its ends swapped	lines.go	s/!takeAddr\(m\["orig_h"\], &c\.OrigH\)/!takeAddr(m["resp_h"], \&c.OrigH)/; s/!takeAddr\(m\["resp_h"\], &c\.RespH\)/!takeAddr(m["orig_h"], \&c.RespH)/; s/!takePort\(m\["orig_p"\], &c\.OrigP\)/!takePort(m["resp_p"], \&c.OrigP)/; s/!takePort\(m\["resp_p"\], &c\.RespP\)/!takePort(m["orig_p"], \&c.RespP)/	TestLinesU1U2
+          lines Q-12: a reader that ends the stream on a long line	lines.go	s/\t\t\tl\.skip = true\n/\t\t\tl.end = io.EOF\n/	TestLinesBound
+          lines: otsec_viol listed again, with reason	lines.go	s/\n\}\n\n\/\/ overflowRow/\n\t{"OtsecViol::LOG", "otsec_viol"}: {"ts": fTime, "uid": fUID, "analyzer": fString, "reason": fString},\n}\n\n\/\/ overflowRow/	TestLinesRefuses
+          lines: an interval's term not checked	lines.go	s/if math\.IsInf\(t, 0\) \{/if false {/	TestLinesRefuses
+          lines: an interval's sum not checked	lines.go	s/if math\.IsInf\(sum, 0\) \{/if false {/	TestLinesRefuses
+          lines: a log line's uid taken as any string	lines.go	s/"uid": fUID/"uid": fString/g	TestLinesRefuses
+          lines: the empty uid taken off the overflow row	lines.go	s/ && overflowRow\(s, rec\)//	TestLinesRefuses
+          lines: the overflow row's empty uid refused	lines.go	s/if !ok && k == "uid"/if false \&\& k == "uid"/	TestLinesTakesKinds
+          lines: a conn line's VLAN unbounded	lines.go	s/"vlan": fVLAN, "inner_vlan": fVLAN/"vlan": fInt, "inner_vlan": fInt/	TestLinesRefuses
+          lines: an IPv4-mapped address taken	lines.go	s/if a\.Is4In6\(\) \{/if false {/	TestLinesRefuses
+          lines: counts not an array taken as none	lines.go	s/return nil, false \/\/ cover: counts not an array/return []uint64{}, true/	TestLinesRefuses
+          lines: an element of counts not a count skipped	lines.go	s/return nil, false \/\/ cover: an element of counts not a count/continue/	TestLinesRefuses
+          lines: the start line's id read as a conn_id	lines.go	s/takeStartID\(obj\["id"\], &ln\.ID\)/takeConnID(obj["id"], \&ln.ID)/	TestLinesZeekStart
+          lines: the start line's id proto not checked	lines.go	s/if _, ok := takeField\(fCount, m\["proto"\]\); !ok \{/if false {/	TestLinesRefuses
+          lines: the start line's id ctx not checked	lines.go	s/if c, ok := m\["ctx"\]\.\(map\[string\]any\); !ok \|\| len\(c\) != 0 \{/if false {/	TestLinesRefuses
+          lines: the compaction's clear removed	lines.go	s/\t\t\tclear\(l\.buf\[l\.n-l\.s : l\.n\]\)\n//	TestLinesWipe
           MUTANTS
       - name: Fuzz, the agent's pipe 3 target, with its coverage condition (S4 part 2)
         run: |

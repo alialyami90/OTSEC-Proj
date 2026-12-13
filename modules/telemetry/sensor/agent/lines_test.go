@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"net/netip"
 	"strings"
 	"testing"
@@ -11,13 +12,30 @@ import (
 
 // Constructed engine lines, desk only, in the form C13 0.4 §2.6 measured
 // (#849): no engine wrote them and no device was contacted. Addresses are
-// from RFC 5737's documentation range.
+// from RFC 5737's documentation range. A start line's id has the keys
+// TestLinesZeekStart's measured line has.
 const (
-	lnStart = `{"kind":"start","ts":1780000000.123456,"uid":"CAbc123","id":{"orig_h":"192.0.2.10","orig_p":{"port":50001,"proto":"tcp"},"resp_h":"192.0.2.20","resp_p":{"port":502,"proto":"tcp"}},"vlan":10,"inner_vlan":0}`
+	lnStart = `{"kind":"start","ts":1780000000.123456,"uid":"CAbc123","id":{"orig_h":"192.0.2.10","orig_p":{"port":50001,"proto":"tcp"},"resp_h":"192.0.2.20","resp_p":{"port":502,"proto":"tcp"},"proto":6,"ctx":{}},"vlan":10,"inner_vlan":0}`
 	lnConn  = `{"kind":"log","stream":"Conn::LOG","path":"conn","rec":{"ts":1780000000.123456,"uid":"CAbc123","id":{"orig_h":"192.0.2.10","orig_p":{"port":50001,"proto":"tcp"},"resp_h":"192.0.2.20","resp_p":{"port":502,"proto":"tcp"}},"proto":"tcp","service":"modbus","duration":"8.0 msecs 0.135422 usecs","orig_bytes":12,"conn_state":"SF","local_orig":false,"missed_bytes":0,"history":"ShADadFf","orig_pkts":5,"orig_ip_bytes":300,"resp_pkts":4,"resp_ip_bytes":250}}`
 	lnDNP3  = `{"kind":"log","stream":"DNP3::LOG","path":"dnp3","rec":{"ts":1780000001.5,"uid":"CAbc124","id":{"orig_h":"192.0.2.14","orig_p":{"port":20001,"proto":"udp"},"resp_h":"192.0.2.21","resp_p":{"port":20000,"proto":"udp"}},"fc_request":"WRITE","fc_reply":"RESPONSE","iin":0}}`
 	lnDone  = `{"kind":"done","ts":1780000002.0}`
+
+	// resync.zeek's rows (C13 0.4 CH-62, 0.6 CH-69): a resync row, the
+	// overflow row, which has no flow and the uid "", and an fc row with
+	// the cause of the last resync on its end.
+	lnResync   = `{"kind":"log","stream":"OtsecProbe::LOG","path":"otsec_probe","rec":{"ts":1780000001.6,"uid":"CAbc124","is_orig":true,"kind":"resync","ev":"dnp3_resync","why":"first","cause":"dnp3_header_lacks_magic","counts":[3,0,1],"scanned_octets":42}}`
+	lnOverflow = `{"kind":"log","stream":"OtsecProbe::LOG","path":"otsec_probe","rec":{"ts":1780000001.7,"uid":"","is_orig":false,"kind":"resync","ev":"overflow","why":"overflow","overflow":7}}`
+	lnFC       = `{"kind":"log","stream":"OtsecProbe::LOG","path":"otsec_probe","rec":{"ts":1780000001.8,"uid":"CAbc124","is_orig":true,"kind":"fc","ev":"dnp3_application_request_header","fc":2,"resync_cause":"dnp3_header_lacks_magic"}}`
 )
+
+// sub is s with old replaced once by new; old must be in s, so that a
+// fixture never stays unchanged by mistake.
+func sub(s, old, new string) string {
+	if !strings.Contains(s, old) {
+		panic("sub: " + old + " is not in " + s)
+	}
+	return strings.Replace(s, old, new, 1)
+}
 
 // readAll takes every line of in, and returns them, the refused count
 // and whether the stream ended clean.
@@ -40,11 +58,13 @@ func readAll(t *testing.T, in string) ([]Line, uint64, bool) {
 // The three kinds taken (C13 0.4 §2.6): a start line's five-tuple, time,
 // uid and VLANs; a log line's allow-listed fields by their types, with a
 // field not on the list (orig_bytes, local_orig) not taken and the line
-// still used; a done line last, which makes the end clean.
+// still used; resync.zeek's resync, overflow and fc rows with their
+// fields (D2's B1 on #922), the overflow row's uid "" included; a done
+// line last, which makes the end clean.
 func TestLinesTakesKinds(t *testing.T) {
-	got, refused, clean := readAll(t, lnStart+"\n"+lnConn+"\n"+lnDNP3+"\n"+lnDone+"\n")
-	if refused != 0 || !clean || len(got) != 4 {
-		t.Fatalf("refused %d clean %v lines %d, want 0, true, 4", refused, clean, len(got))
+	got, refused, clean := readAll(t, lnStart+"\n"+lnConn+"\n"+lnDNP3+"\n"+lnResync+"\n"+lnOverflow+"\n"+lnFC+"\n"+lnDone+"\n")
+	if refused != 0 || !clean || len(got) != 7 {
+		t.Fatalf("refused %d clean %v lines %d, want 0, true, 7", refused, clean, len(got))
 	}
 	s := got[0]
 	want := ConnID{OrigH: netip.MustParseAddr("192.0.2.10"), OrigP: Port{50001, "tcp"}, RespH: netip.MustParseAddr("192.0.2.20"), RespP: Port{502, "tcp"}}
@@ -74,8 +94,58 @@ func TestLinesTakesKinds(t *testing.T) {
 	if d := got[2]; d.Path != "dnp3" || d.Rec["fc_request"] != "WRITE" || d.Rec["iin"] != uint64(0) {
 		t.Errorf("dnp3: %+v", d)
 	}
-	if got[3].Kind != LineDone || got[3].TS != 1780000002 {
-		t.Errorf("done: %+v", got[3])
+	r := got[3].Rec
+	if c, ok := r["counts"].([]uint64); r["why"] != "first" || r["cause"] != "dnp3_header_lacks_magic" || r["scanned_octets"] != uint64(42) ||
+		!ok || len(c) != 3 || c[0] != 3 || c[1] != 0 || c[2] != 1 {
+		t.Errorf("resync row: %+v", r)
+	}
+	if o := got[4].Rec; o["uid"] != "" || o["why"] != "overflow" || o["overflow"] != uint64(7) || o["is_orig"] != false {
+		t.Errorf("overflow row: %+v", o)
+	}
+	if f := got[5].Rec; f["resync_cause"] != "dnp3_header_lacks_magic" || f["fc"] != uint64(2) {
+		t.Errorf("fc row: %+v", f)
+	}
+	if got[6].Kind != LineDone || got[6].TS != 1780000002 {
+		t.Errorf("done: %+v", got[6])
+	}
+}
+
+// The start line's id, measured, not assumed (D1's ruling 7 on #922): the
+// first start line and the first conn line that Zeek 9.0.1 (the pinned
+// image) wrote with probe.zeek, zeek-patch/viol.zeek and stream.zeek under
+// in-container.sh (-C, -D), on z21's synthesized capture v4-t2-q
+// (192.0.2.0/24, two tags), in a container with no network over that file
+// only: job z21 150948333312, run 49072267605, at 2905c515 (simulated,
+// CI-Linux). Both are taken as written. The start line's id carries proto
+// and ctx, and the reader takes exactly those six keys; the conn line's id
+// carries ctx. Controls, as mutants in job agent: the start line's id read
+// as a conn_id, which ignores keys beyond the four and requires neither
+// proto nor ctx; proto's check dropped; ctx's check dropped (the last two
+// killed in TestLinesRefuses).
+func TestLinesZeekStart(t *testing.T) {
+	const start = `{"kind":"start","ts":1762545600.001,"uid":"CJKFoj4bpHEhTeaRoj","id":{"orig_h":"192.0.2.21","orig_p":{"port":40021,"proto":"tcp"},"resp_h":"192.0.2.22","resp_p":{"port":20000,"proto":"tcp"},"proto":6,"ctx":{}},"vlan":101,"inner_vlan":102}`
+	const conn = `{"kind":"log","stream":"Conn::LOG","path":"conn","rec":{"ts":1762545600.001,"uid":"CJKFoj4bpHEhTeaRoj","id":{"orig_h":"192.0.2.21","orig_p":{"port":40021,"proto":"tcp"},"resp_h":"192.0.2.22","resp_p":{"port":20000,"proto":"tcp"},"ctx":{}},"proto":"tcp","duration":"8.0 msecs 0.135422 usecs","orig_bytes":11,"resp_bytes":9,"conn_state":"SF","local_orig":true,"local_resp":true,"missed_bytes":0,"history":"ShADadFf","orig_pkts":6,"orig_ip_bytes":251,"resp_pkts":4,"resp_ip_bytes":169,"ip_proto":6}}`
+	got, refused, _ := readAll(t, start+"\n"+conn+"\n")
+	if refused != 0 || len(got) != 2 {
+		t.Fatalf("refused %d lines %d, want the engine's two lines taken", refused, len(got))
+	}
+	want := ConnID{OrigH: netip.MustParseAddr("192.0.2.21"), OrigP: Port{40021, "tcp"}, RespH: netip.MustParseAddr("192.0.2.22"), RespP: Port{20000, "tcp"}}
+	s := got[0]
+	if s.Kind != LineStart || s.TS != 1762545600.001 || s.UID != "CJKFoj4bpHEhTeaRoj" || s.ID != want ||
+		s.VLAN == nil || *s.VLAN != 101 || s.InnerVLAN == nil || *s.InnerVLAN != 102 {
+		t.Errorf("start: %+v", s)
+	}
+	if c := got[1]; c.Rec["uid"] != s.UID || c.Rec["id"] != want {
+		t.Errorf("conn: %+v", c.Rec)
+	}
+	for _, tc := range []struct{ name, line string }{
+		{"no proto", sub(start, `"proto":6,`, ``)},
+		{"no ctx", sub(start, `,"ctx":{}`, ``)},
+		{"an extra key", sub(start, `"ctx":{}`, `"ctx":{},"x":1`)},
+	} {
+		if _, refused, _ := readAll(t, tc.line+"\n"); refused != 1 {
+			t.Errorf("the start line's id with %s: refused %d, want 1", tc.name, refused)
+		}
 	}
 }
 
@@ -84,7 +154,11 @@ func TestLinesTakesKinds(t *testing.T) {
 // mutants in job agent: no UTF-8 check, no duplicate-key check, extra
 // keys allowed, a stream off the list taken, a listed field of the wrong
 // form skipped, an interval that does not parse taken, the VLAN bound at
-// 4096, a negative time taken.
+// 4096, a negative time taken, otsec_viol listed again, an interval's
+// term or sum not checked for a finite value, a log line's uid taken as
+// any string, the empty uid taken off the overflow row, a conn line's
+// VLAN unbounded, an IPv4-mapped address taken, counts' elements not
+// checked.
 func TestLinesRefuses(t *testing.T) {
 	conn := func(old, new string) string { return strings.Replace(lnConn, old, new, 1) }
 	for _, tc := range []struct{ name, line string }{
@@ -94,8 +168,10 @@ func TestLinesRefuses(t *testing.T) {
 		{"an array", `[` + lnDone + `]`},
 		{"empty", ``},
 		{"duplicate kind", `{"kind":"log","stream":"Conn::LOG","path":"conn","rec":{},"kind":"done"}`},
-		{"duplicate key, escaped", `{"kind":"done","ts":1,"kind":"done"}`},
+		{"duplicate key", `{"kind":"done","ts":1,"kind":"done"}`},
+		{"duplicate key, escaped", `{"kind":"done","ts":1,"\u006bind":"done"}`},
 		{"duplicate key in rec", conn(`"proto":"tcp",`, `"proto":"tcp","proto":"udp",`)},
+		{"duplicate key in rec, escaped", conn(`"proto":"tcp",`, `"proto":"tcp","\u0070roto":"udp",`)},
 		{"duplicate key in a port", conn(`{"port":502,"proto":"tcp"}`, `{"port":502,"proto":"tcp","port":503}`)},
 		{"a start line's key missing", strings.Replace(lnStart, `"uid":"CAbc123",`, ``, 1)},
 		{"a start line's extra key", strings.Replace(lnStart, `"vlan":10`, `"vlan":10,"x":1`, 1)},
@@ -112,7 +188,29 @@ func TestLinesRefuses(t *testing.T) {
 		{"a count with a fraction", conn(`"orig_pkts":5`, `"orig_pkts":5.0`)},
 		{"a count with an exponent", conn(`"orig_pkts":5`, `"orig_pkts":5e0`)},
 		{"a count past 64 bits", conn(`"orig_pkts":5`, `"orig_pkts":18446744073709551616`)},
-		{"a string as a number", strings.Replace(lnConn, `"stream":"Conn::LOG","path":"conn","rec":{`, `"stream":"OtsecViol::LOG","path":"otsec_viol","rec":{"analyzer":1,`, 1)},
+		{"a string as a number", conn(`"service":"modbus"`, `"service":1`)},
+		{"an otsec_viol line", `{"kind":"log","stream":"OtsecViol::LOG","path":"otsec_viol","rec":{"ts":1,"uid":"CAbc1","analyzer":"DNP3_TCP"}}`},
+		{"a bool as a number", sub(lnResync, `"is_orig":true`, `"is_orig":1`)},
+		{"an int as text", sub(lnResync, `"scanned_octets":42`, `"scanned_octets":42,"v3_usm_boots":"1"`)},
+		{"an int with a fraction", sub(lnResync, `"scanned_octets":42`, `"scanned_octets":42,"v3_usm_boots":1.5`)},
+		{"counts not an array", sub(lnResync, `"counts":[3,0,1]`, `"counts":3`)},
+		{"counts with a negative element", sub(lnResync, `"counts":[3,0,1]`, `"counts":[3,-1]`)},
+		{"counts with a text element", sub(lnResync, `"counts":[3,0,1]`, `"counts":[3,"0"]`)},
+		{"a log line's uid with a space", conn(`"uid":"CAbc123"`, `"uid":"C 1"`)},
+		{"a log line's uid empty", conn(`"uid":"CAbc123"`, `"uid":""`)},
+		{"a log line's uid as a number", conn(`"uid":"CAbc123"`, `"uid":1`)},
+		{"a resync row's uid empty", sub(lnResync, `"uid":"CAbc124"`, `"uid":""`)},
+		{"an overflow row's uid empty, why not overflow", sub(lnOverflow, `"why":"overflow"`, `"why":"first"`)},
+		{"an overflow row's uid empty on another stream", sub(sub(lnOverflow, `"stream":"OtsecProbe::LOG"`, `"stream":"DNP3::LOG"`), `"path":"otsec_probe"`, `"path":"dnp3"`)},
+		{"a conn line's VLAN of 4096", conn(`"proto":"tcp",`, `"proto":"tcp","vlan":4096,`)},
+		{"a conn line's inner VLAN below 0", conn(`"proto":"tcp",`, `"proto":"tcp","inner_vlan":-1,`)},
+		{"a conn_id not an object", conn(`"id":{"orig_h"`, `"id":1,"x":{"orig_h"`)},
+		{"an address as a number", conn(`"resp_h":"192.0.2.20"`, `"resp_h":1`)},
+		{"an IPv4-mapped IPv6 address", conn(`"resp_h":"192.0.2.20"`, `"resp_h":"::ffff:192.0.2.20"`)},
+		{"a start line's id proto as text", sub(lnStart, `"proto":6`, `"proto":"tcp"`)},
+		{"a start line's id ctx not empty", sub(lnStart, `"ctx":{}`, `"ctx":{"x":1}`)},
+		{"a start line's VLAN with a fraction", sub(lnStart, `"vlan":10`, `"vlan":10.5`)},
+		{"two values, no space", `{"kind":"done","ts":1}{"kind":"done","ts":1}`},
 		{"a port past 65535", conn(`{"port":502,"proto":"tcp"}`, `{"port":65536,"proto":"tcp"}`)},
 		{"a port's proto unknown", conn(`{"port":502,"proto":"tcp"}`, `{"port":502,"proto":"sctp"}`)},
 		{"a port's extra key", conn(`{"port":502,"proto":"tcp"}`, `{"port":502,"proto":"tcp","x":1}`)},
@@ -127,6 +225,8 @@ func TestLinesRefuses(t *testing.T) {
 		{"an interval's double space", conn(`"duration":"8.0 msecs 0.135422 usecs"`, `"duration":"8.0  msecs"`)},
 		{"an interval empty", conn(`"duration":"8.0 msecs 0.135422 usecs"`, `"duration":""`)},
 		{"an interval of inf", conn(`"duration":"8.0 msecs 0.135422 usecs"`, `"duration":"inf secs"`)},
+		{"an interval's terms of opposite infinity", conn(`"duration":"8.0 msecs 0.135422 usecs"`, `"duration":"1e308 days -1e308 days"`)},
+		{"an interval's sum past the range", conn(`"duration":"8.0 msecs 0.135422 usecs"`, `"duration":"1e308 secs 1e308 secs"`)},
 	} {
 		got, refused, _ := readAll(t, tc.line+"\n"+lnDone+"\n")
 		if refused != 1 || len(got) != 1 || got[0].Kind != LineDone {
@@ -186,6 +286,16 @@ func TestParseInterval(t *testing.T) {
 		got, ok := ParseInterval(s)
 		if !ok || got-want > 1e-15 || want-got > 1e-15 {
 			t.Errorf("%q: %v %v, want %v", s, got, ok, want)
+		}
+	}
+	// Refused, never read as zero: each of ParseInterval's refusals, and
+	// a term or sum that is not finite (D3's B2 and D6's B1 on #922).
+	for _, s := range []string{
+		"", "8.0", "8.0  msecs", "x secs", "1e400 secs", "8.0 weeks",
+		"1e308 days", "1e308 days -1e308 days", "1e308 secs 1e308 secs",
+	} {
+		if got, ok := ParseInterval(s); ok {
+			t.Errorf("%q: taken as %v, want refused", s, got)
 		}
 	}
 }
@@ -265,14 +375,56 @@ func TestLinesWipe(t *testing.T) {
 	if bytes.Contains(l.buf, []byte(secret)) {
 		t.Errorf("the read buffer still holds a handled line's bytes")
 	}
+	// A full line, then a partial one: the partial line moves to the
+	// buffer's start, and its old place is cleared (D6's N2 on #922).
+	l = NewLines(strings.NewReader(lnDone + "\n" + `{"kind":"done","x":"` + secret + `"`))
+	for {
+		if _, err := l.Next(); err != nil {
+			break
+		}
+	}
+	if l.Refused() != 1 || bytes.Count(l.buf, []byte{0}) != len(l.buf) {
+		t.Errorf("the read buffer is not all zero after a full line and a partial one: refused %d", l.Refused())
+	}
 }
 
 // fuzzLineSeeds reach every refusal site marked "cover:" in lines.go.
 func fuzzLineSeeds() []string {
+	dur := `"duration":"8.0 msecs 0.135422 usecs"`
+	conn := func(old, new string) string { return sub(lnConn, old, new) + "\n" }
 	return []string{
-		lnStart + "\n" + lnConn + "\n" + lnDNP3 + "\n" + lnDone + "\n",
+		lnStart + "\n" + lnConn + "\n" + lnDNP3 + "\n" + lnResync + "\n" + lnOverflow + "\n" + lnFC + "\n" + lnDone + "\n",
 		"\xff\n",
-		`{"kind":"done","ts":1,"kind":"done"}` + "\n",
+		`{"kind":"done","ts":1,"\u006bind":"done"}` + "\n",
+		"1\n",
+		`{"kind":"log","stream":"Conn::LOG","path":"conn","rec":[]}` + "\n",
+		`{"kind":"done","ts":1}{"kind":"done","ts":1}` + "\n",
+		conn(`"orig_pkts":5`, `"orig_pkts":"5"`),
+		sub(lnResync, `"scanned_octets":42`, `"scanned_octets":42,"v3_usm_boots":"1"`) + "\n",
+		sub(lnStart, `"vlan":10`, `"vlan":1.5`) + "\n",
+		sub(lnResync, `"is_orig":true`, `"is_orig":1`) + "\n",
+		conn(`"service":"modbus"`, `"service":1`),
+		conn(dur, `"duration":0.008`),
+		sub(lnResync, `"counts":[3,0,1]`, `"counts":3`) + "\n",
+		sub(lnResync, `"counts":[3,0,1]`, `"counts":[-1]`) + "\n",
+		`{"kind":"done","ts":"1"}` + "\n",
+		conn(`"uid":"CAbc123"`, `"uid":"C 1"`),
+		sub(lnStart, `"proto":6,`, ``) + "\n",
+		sub(lnStart, `"proto":6`, `"proto":"x"`) + "\n",
+		sub(lnStart, `"ctx":{}`, `"ctx":{"x":1}`) + "\n",
+		`{"kind":"log","stream":"DNP3::LOG","path":"dnp3","rec":{"id":1}}` + "\n",
+		conn(`"resp_h":"192.0.2.20"`, `"resp_h":1`),
+		conn(`"resp_h":"192.0.2.20"`, `"resp_h":"fe80::1%eth0"`),
+		conn(`"resp_h":"192.0.2.20"`, `"resp_h":"::ffff:192.0.2.20"`),
+		conn(`{"port":502,"proto":"tcp"}`, `{"port":502,"proto":"tcp","x":1}`),
+		conn(`{"port":502,"proto":"tcp"}`, `{"port":65536,"proto":"tcp"}`),
+		conn(`{"port":502,"proto":"tcp"}`, `{"port":502,"proto":"sctp"}`),
+		conn(dur, `"duration":"x secs"`),
+		conn(dur, `"duration":"1e400 secs"`),
+		conn(dur, `"duration":"8.0 weeks"`),
+		conn(dur, `"duration":"1e308 days"`),
+		conn(dur, `"duration":"1e308 secs 1e308 secs"`),
+		lnDone + "\n" + `{"kind":"done"`,
 		`{"kind":"start","ts":1}` + "\n",
 		`{"kind":"log","stream":"Conn::LOG"}` + "\n",
 		`{"kind":"done","ts":1,"x":1}` + "\n",
@@ -318,6 +470,13 @@ func FuzzLines(f *testing.F) {
 				if ln.Rec != nil {
 					t.Fatalf("a %d line with a rec", ln.Kind)
 				}
+				if !inForm(fTime, ln.TS) {
+					t.Fatalf("a %d line's time %v", ln.Kind, ln.TS)
+				}
+				if ln.Kind == LineStart && (!uidForm.MatchString(ln.UID) ||
+					ln.VLAN != nil && !inForm(fVLAN, int64(*ln.VLAN)) || ln.InnerVLAN != nil && !inForm(fVLAN, int64(*ln.InnerVLAN))) {
+					t.Fatalf("a start line out of form: %+v", ln)
+				}
 			case LineLog:
 				fields := allowList[[2]string{ln.Stream, ln.Path}]
 				if fields == nil {
@@ -326,6 +485,9 @@ func FuzzLines(f *testing.F) {
 				for k, v := range ln.Rec {
 					if !ofType(fields[k], v) {
 						t.Fatalf("%s.%s: %#v is not of its listed type", ln.Path, k, v)
+					}
+					if !inForm(fields[k], v) && !(k == "uid" && v == "" && overflowRow(ln.Stream, ln.Rec)) {
+						t.Fatalf("%s.%s: %#v is not of its listed form", ln.Path, k, v)
 					}
 				}
 			default:
@@ -353,17 +515,39 @@ func ofType(t ftype, v any) bool {
 	case uint64:
 		return t == fCount
 	case int64:
-		return t == fInt
+		return t == fInt || t == fVLAN
 	case bool:
 		return t == fBool
 	case string:
-		return t == fString
+		return t == fString || t == fUID
 	case ConnID:
 		return t == fConnID
 	case Interval:
 		return t == fInterval
+	case []uint64:
+		return t == fCounts
 	}
 	return false
+}
+
+// inForm says a value taken as t is within t's form, checked apart from
+// lines.go: a time finite and not negative, an interval finite (D3's B2
+// and D6's B1 on #922), a uid of the start line's form, a VLAN 0 to 4095.
+func inForm(t ftype, v any) bool {
+	switch t {
+	case fTime:
+		f := v.(float64)
+		return !math.IsInf(f, 0) && !math.IsNaN(f) && f >= 0
+	case fInterval:
+		f := float64(v.(Interval))
+		return !math.IsInf(f, 0) && !math.IsNaN(f)
+	case fUID:
+		return uidForm.MatchString(v.(string))
+	case fVLAN:
+		n := v.(int64)
+		return n >= 0 && n <= 4095
+	}
+	return true
 }
 
 // The seeds reach what they are meant to: each refusal seed is refused,
@@ -372,7 +556,7 @@ func TestFuzzLineSeeds(t *testing.T) {
 	for i, s := range fuzzLineSeeds() {
 		got, refused, _ := readAll(t, s)
 		switch {
-		case i == 0 && (refused != 0 || len(got) != 4):
+		case i == 0 && (refused != 0 || len(got) != 7):
 			t.Errorf("seed 0: refused %d lines %d", refused, len(got))
 		case i == len(fuzzLineSeeds())-2 && (refused != 1 || len(got) != 1):
 			t.Errorf("seed %d (overlong): refused %d lines %d", i, refused, len(got))
