@@ -4745,36 +4745,41 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
     - the seed-pass count is withheld beside a fuzzer's own report (D3's B1, D6's B1);
     - `links` reads `LINK_FLAGS` (D6's B2);
     - D6's N1 to N6;
-    - while `own_report` is set the verdict does not depend on the seed-pass count (D3's B2), so the held-class cases read `unknown` where they read `pass`.
+    - while `own_report` is set, the verdict does not depend on the seed-pass count (D3's B2).
   - Acceptances: D3 (7673935675), D6 (7673995251) and D7 (7671549523, at `e8cb4a47`, for its conditions).
-  - D1 removed a sentence from the PR body that put a hold reference beside a seed-conversion detail (D3's N1).
+  - D3's N1 on the PR body: done.
   - **The push to `smoke/hr25-b3` waits only on owner item 30** (D4-152 item 2.3).
-  - The PR's own `z30` run failed twice at `1b33d21d` (jobs 151089241757 and 151100550414) on driver drops. It ran only because of `main`'s merge (item 4).
-- **3. #928 (P4-4-C13-08's measurement, D4) is accepted for the row kinds it covered, on the stock engine** (D1's rulings 7673586968; D7 7673318642, D2 7673375381, D3 7673429343, D6 7673573200). The body carries the reviewers' limits:
-  - one Modbus split point;
-  - no bad checksum among the captures;
-  - no tie;
-  - the frame stage not in the loop.
+  - The PR's own `z30` run failed twice at `1b33d21d` (jobs 151089241757 and 151100550414) on driver drops. It ran only because the head merges `main` (D6, 7673995251; item 5).
+- **3. #928 (P4-4-C13-08's measurement, D4): D1 accepts the measurement for the row kinds it covered, on the stock engine, once its body carries the reviewers' limits** (D1's rulings 7673586968 item 1).
+  - D7 (7673318642) and D3 (7673429343) accept. D6 (7673573200) accepts once the body edits are made. D2 (7673375381) did not accept at that head, with its B1 a body edit. D2 and D6 confirm on the edited body.
+  - The limits the body must carry:
+    - the stock build;
+    - one Modbus split point;
+    - `req_ts` holds in 6 of 8 cases, the trace-end `timeout` rows being a shutdown flush;
+    - no bad checksum among the captures;
+    - no tie;
+    - the frame stage not in the loop.
+  - D4 edited the body after the ruling.
 
   C13 0.8's DNP3 rows wait on a run on the patched build the sensor ships (D2's B1). D4-150 item 3.21 stays open: D6 adds a bad-checksum decoy case, and D4 re-runs at F and at `-C`.
 - **4. HR-26, a new high risk: a sender can hide a TCP write from the engine, or shift which session the node attributes frames to** (D3 on #928; D2's N6; D6's O5).
   - **Measured** (job `cite` 151076169834, `simulated`): the engine parsed the frame that first reached a sequence range, a GRE frame, and never parsed the honest PDU behind it. One SYN from another VLAN restarted the connection, and the first VLAN's poll was never parsed.
   - **Today:** nothing reaches the node to show either.
-  - D3 writes the row. D4 opens an issue with the options, and they are agreed in comments first (D4-99).
+  - D3 writes the row. D4 opened issue #930 with the options, and they are agreed in comments first (D4-99).
   - **HR-26 does not close on the owner's acceptance; it closes on a measured fix**, as HR-23 and HR-24 do.
 - **5. The `z30` leg.**
   - It failed on driver drops in its own baseline:
-    - on `main` at `ab9239c6` (job 151043217649; the re-run, run 49102375725, passed);
-    - on #823;
-    - on #928's first run.
+    - on `main` at `ab9239c6` (job 151043217649 in run 49102375725, whose attempt 2 passed as job 151093689940);
+    - on #928 at `98488f50`, attempt 1 (job 151076170082; attempt 2 passed, job 151087075191);
+    - on #823 at `1b33d21d`, twice (item 2).
 
-    D6 counted 2 of 9 attempts at 20,000 frames/s.
+    D6's count of 2 of 9 attempts at 20,000 frames/s (7673573200) covers `main` and #928.
   - D1's ruling 7673586968 item 5:
     - the baseline is retried up to three times;
     - a measurement counts only from an attempt with `drops_driver` 0;
     - with no clean attempt the job fails with "budget not measured";
     - the rate is chosen from clean runs.
-  - **#929** carries this, in review by D6 and D7. At its first head all three baselines dropped frames, and the leg ended "budget not measured", as designed. Whether 20,000 frames/s is still the right rate is open for D1 to rule on D6's review.
+  - **#929** carries this, in review by D6 and D7. At its first head, `8ea7d385`, all three baselines dropped frames, and the leg ended "budget not measured", as designed (job 151102174419). D7 passed the workflow change there (7674034461). At its later head `4b0d0f42`, `z30` passed (job 151103100990). Whether 20,000 frames/s is still the right rate is open, for D1 to rule on D6's review.
 - **6. Open items, from #928 (ruling 7673586968):**
   - D2's N3 (owner D4, `probe.zeek`): a request header with fc 129 to 131 becomes a false timeout, and the shutdown flush is logged as `timeout`.
   - For C13 0.8:
@@ -4795,10 +4800,10 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
     - clock frames;
     - protocol rows on PRP copies;
     - TCP ends other than FIN/FIN.
-  - D3 adds to SL-T19 (b) a unicast-IP packet in an L2 broadcast frame, under P4-4-SL3-IDX (D3 on #926, 7671522089).
+  - D3 adds to SL-T19 (b) a unicast-IP packet in an L2 broadcast frame, under P4-4-SL3-IDX. D3 raised it in its report to D1 on #926's review, not in a posted comment, and D1 agreed.
 - **7. Next, in order:**
-  1. This records PR; #929, then #823 merges `main` again so its `z30` reads green; #928 once its body carries the limits.
-  2. The HR-26 issue and its ruling.
+  1. This records PR; #929, then #823 merges `main` again so its `z30` reads green; #928 once D2 and D6 confirm its edited body.
+  2. HR-26's options on #930, and D1's ruling.
   3. The patched-build run and the bad-checksum decoy, then C13 0.8's draft (P4-4-C13-08), P4-4-SL3-IDX, S3b part (3)'s index writer, and S4 part 2's PR 3.
   4. D4-152 item 5.3 to 5.5, unchanged.
 - **Next decision number:** D4-154.
