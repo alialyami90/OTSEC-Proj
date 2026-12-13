@@ -4575,8 +4575,24 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
       A fresh D4 fixes these with D2's N1 and N3 in #917. D1's rulings:
       - **Z-30 lands with S4 part 2, on D6's rig.** Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3, so it needs the agent. N = 64 may change on its result, through D1 (C13 0.6 §4).
       - **The OSPF line** (D6's B1 on #915): whether an engine line for an IP protocol C13 has no `flow` for becomes a `basis: none` record is open. Owner D1 with D4, decided before S4 part 2 merges.
+  18. **#915 and #918 merged.** #915 (D1's records) merged as `6c8c11db` at `17d94635`, on D6's acceptance. #918 (D3's text for S4) merged as `25fadc71` at `08b3c339`, before #917 as item 3.14 rules.
+  19. **#917 (S4 part 1) merged as `d9bb6ffd` at `8d04125a`.** A fresh D4 fixed D6's B1, B2 and N1 to N3 and D2's N1 and N3 (`0c7f3118`).
+      - Controls: `d5782956`, B′'s flag on every record (job 150870785770), and `bca78da2`, a command after IAC inside SB kept in SB (`TestContentSBCommand`, job 150874251601). Each revert's tree equals `0c7f3118`'s. `replay` kills the three new mutants.
+      - Acceptances at `8d04125a`: D2 (7664021773), D6 (7664031456) and D3 (7664033283). D3 re-read the decoder change: it gives the stage no new way to place the slot differently from the collector.
+      - **D7 accepted the workflow at `b37f7ba0`** (7661641430), not at a later head. After it, #917 added the `z21` job and twelve mutant lines to `d4-sensor-holder-replay.yml`. D1 merged without a D7 pass on them, wrongly reading the change as only the last three mutant lines; records-auditor found it on #919.
+        - D1 read the whole diff `b37f7ba0..8d04125a -- .github` after the merge (`desk`). The `z21` job uses one action, `actions/checkout` at the pin the other workflows use. It inherits the workflow's `contents: read`, pulls the stock image named in `pins.env`, and runs it with `--network none`. It uses no secret. `replay` ran 33.7 minutes against its 45-minute limit.
+        - **Open item, owner D7:** read that diff in its pins check, due 2026-12-22 (item 4.7).
+      - D1's merge check at `8d04125a` passed, 55 of 55 runs `success`, including the twenty `integration-long` legs, `replay` and `rig`. `a6-gt-pcap` was dispatched (run 49050259591, 12 of 12 jobs) though no GT-PCAP path changed. `git merge-tree` is clean against `main` and #823.
+      - **The content path's memory at 4,096 entries, every allocation counted (X-14 at `8d04125a`, run 49050162895):** 20,588,008 octets on `CI-Linux` (job 150877065219) and 20,587,768 on `CI-Windows` (job 150877065267). The parts are 16,777,216 for the windows and holds, 2,097,152 for the presence maps, 262,144 for the tails, and the hash and entry state: 1,451,496 on Linux and 1,451,144 on Windows. On Windows the total also counts 112 octets of other allocations. The hash and entry state is fixed on Linux (1,451,496) and within 112 octets on Windows, and across six honest runs the totals spread by 464 octets (D6, 7664206335). X-14 asserts the total is under 20 MiB. D1 corrects C13 0.7 CH-73 §3.3, §8 and X-14's row to these figures. D3's report gave 20,588,120, which is control `bca78da2`'s Linux job (150874251601), not the merge head's, and is not used.
+      - **Z-21's other forms** (job 150877065063, `simulated`, the engine run with `-C` as every harness's `in-container.sh` runs it):
+        - A header length of 4 and a cut header are silent at the engine, as C13 0.6 §3.2's second limit states.
+        - A bad header checksum gives the same records as an honest frame, under `-C` only. §3.2 names the default `ignore_checksums` of F, which was not measured (D6's B2 on #919).
+        - A version nibble of 6 gives seven conn lines with proto `unknown_transport` and a `truncated_IP_len` weird, so that form is not silent. This contradicts §3.2's second limit, which D1 corrects in the 0.6 text.
+      - Owed to S4 part 2: Z-20, which #917's `l2_test.go` states is the agent's, and Z-30 (item 3.17). D2's N2 stays the open item of item 3.16.
+  20. **Open item, owner D3, in its next records PR** (7664033283): SL-3's residual paragraph and AP-33 (b) describe a missed slot only as an unknown prompt or forged server data. Neither names a known prompt in a position the stage's rule rejects, which #917's prompt comment states (CH-74's missed prompt, C13 0.7 §7.2, H-13). D3 adds it, citing H-13.
+  21. **Open item, owners D4 with D3, before S4 part 2 merges: which checksum setting the sensor's engine runs** (D6's B2 on #919). Every harness runs Zeek with `-C`, while CH-53, C13 0.6 §3.2 and `D3-sensor-link.md` reason at the default F. No ruling settles it. D4 proposes the setting with the measured outcome at it. Z-21's checksum form is re-run at that setting, and D3 reads what it does to the link's reasoning. D1 rules.
 - **4. Next, in order:**
-  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
+  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check. *Done (items 3.18 and 3.19).*
   2. S4 part 2, the agent, with X-22 and Z-20 (D4).
   3. The node-detector brief: the M7 comparison, the verdict, the stored check on the final body, X-5 to X-8 and X-27 (D4 with D5).
   4. S3b part (2), the redactor, carrying the shared slot function and the first sight's hash (D4-150 item 3.13.2).
@@ -4585,6 +4601,8 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
      - X-24's out-of-order rate;
      - D3's HR-23 and HR-24 rows;
      - D6's `ovl-53` and `ovl-54` and the HSR run.
+     - D3's SL-3 and AP-33 (b) line on the known prompt in a rejected position (item 3.20);
+     - the engine's checksum setting, before S4 part 2 merges (item 3.21).
   6. HR25-B3 (#823), after owner item 27.
-  7. D7's check of the pins, due 2026-12-22.
+  7. D7's check of the pins, due 2026-12-22, with #917's workflow diff after `b37f7ba0` (item 3.19).
 - **Next decision number:** D4-151.

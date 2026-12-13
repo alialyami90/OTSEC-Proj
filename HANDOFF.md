@@ -32,13 +32,10 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
   - #911, the C13 0.7 and C2 0.11 contracts (D4-150);
   - #912, C2 0.11 in the collector;
   - #913, C13 0.7's contract half;
-  - #914 and #916, the release record.
-- **Open PRs:**
-  - this records PR (#915), which merges before #918;
-  - #918, D3's text for S4, which merges before #917;
-  - #917, S4 part 1, in review, with D6's and D2's findings being fixed (D4-150 items 3.13 to 3.17);
-  - #823, which waits on owner item 27.
-- **Next, in order:** D4-150 item 4. Open items: D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+  - #914 and #916, the release record;
+  - #915 (D1's records), #918 (D3's text for S4) and #917 (S4 part 1) (D4-150 items 3.18 and 3.19).
+- **Open PRs:** the records PR that carries this checkpoint, and #823, which waits on owner item 27.
+- **Next, in order:** D4-150 item 4, from item 4.2 (S4 part 2). Open items: D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
 
 **Earlier checkpoint (D1), 2026-12-12 (D4-148), PAUSED at the owner's word, superseded by the checkpoint above.** The owner said: "keeping going untill open PR's are merged. then update handoff.md and pause." No agent is running.
 - **Merged:** #902 (the join's rule as text), #900 (C13 0.5 and C4 0.7 in code) and D1's records PR for D4-148 (D4-148 items 1 and 2).

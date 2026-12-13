@@ -4320,7 +4320,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - the table's evictions, counted with no `degraded` value;
   - B′'s flag;
   - the strict decoder for the new kind;
-  - Z-17 to Z-23 and Z-24's stage half, each with its control;
+  - Z-17 to Z-23 and Z-24's stage half, each with its control; *(D1's correction, D4-150 item 3.19: Z-20 is the agent's and lands in part 2, as #917's `l2_test.go` states.)*
   - a fuzz target on the new kind's decoder.
 - Acceptance tests: the above; the self-check list; `replay` and `a6-sensor-rig` with 0 unknown; `a6-gt-pcap` at the final head; both `go` jobs; `integration-long` under `full-ci`. The flood leg (Z-19 or its rig form) shows the stage never stalls on pipe 3 under a fresh-MAC flood.
 - Owed: the agent's half (part 2); D3's SL-3, SL-T25 (b) and AP-30 text, with part 2's records. *(Corrected by D4-150 item 3.14.3: D3's text merges before part 1, under P4-4-SB-S4-D3TXT. Z-30 moves to part 2 on D6's rig, D4-150 item 3.17.)*
@@ -4446,6 +4446,14 @@ C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 ap
 - **Part 1** also builds the frame stage's half of C13 0.7: the content path, the bounds, the slot rule's digest side and the pipe 3 fields. Pipe 3's Version 3 carries B′'s flag, the first-sight kind and 0.7's fields, with no further bump. Its tests are X-11 to X-21, with SL-T25 (f)'s fuzzing of the new paths. It merges after P4-4-C13-07-CODE.
 - **Part 2** also carries the agent's half (the four fields), with X-22.
 - The redactor's side of CH-74 goes with S3b part (2), whichever of the two merges first carrying the shared slot function.
+
+### P4-4-SB-S4, part 2: amended after part 1 merged (D4-150 items 3.17 and 3.19)
+Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's amendment, and with these additions:
+- **Z-20 and X-22 land in part 2** (C13 0.6 §3.6 and C13 0.7's table).
+- **Z-30 lands in part 2, on D6's rig** (D4-150 item 3.17). D4 writes it, as C13 0.6 §9's row says ("D4 (S4), on D6's rig"). Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3. N = 64 may change on its result, through D1.
+- **The OSPF line, decided before part 2 merges** (D4-150 item 3.17; C13 0.6 §3.2 as D1 corrected it). The engine writes a conn line for an IP protocol C13 has no `flow` for, such as OSPF. Whether the agent maps it to a `basis: none` record or drops it is open. The same question covers the `unknown_transport` lines of Z-21's wrong-version form. D4 proposes on part 2's PR, with Z-21's lines for both as the evidence, and D1 rules there before the merge. Contract text it needs goes through D1.
+- **The engine's checksum setting, decided before part 2 merges** (D4-150 item 3.21). D4 proposes the setting, with Z-21's checksum form re-run at it, and D3 reads what it does to the link. D1 rules.
+- **Inherited from part 1, not part 2's to fix:** D2's N2, urgent data, is open for the next C13 minor (D4-150 item 3.16). X-24's out-of-order rate is open for D6 and D4 (D4-150 item 3.15).
 
 ### P4-D7-C1306 (D7; records-auditor first, then D3 and D6 review): C13 0.6 and C4 0.8 in the release record
 - Objective and rationale: R8.7. D4-149 item 8.4. C13 0.6 and C4 0.8 merged in #909 (`9abf1e93`). Owed before any release.
