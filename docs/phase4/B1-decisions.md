@@ -4575,8 +4575,18 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
       A fresh D4 fixes these with D2's N1 and N3 in #917. D1's rulings:
       - **Z-30 lands with S4 part 2, on D6's rig.** Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3, so it needs the agent. N = 64 may change on its result, through D1 (C13 0.6 §4).
       - **The OSPF line** (D6's B1 on #915): whether an engine line for an IP protocol C13 has no `flow` for becomes a `basis: none` record is open. Owner D1 with D4, decided before S4 part 2 merges.
+  18. **#915 and #918 merged.** #915 (D1's records) merged as `6c8c11db` at `17d94635`, on D6's acceptance. #918 (D3's text for S4) merged as `25fadc71` at `08b3c339`, before #917 as item 3.14 rules.
+  19. **#917 (S4 part 1) merged as `d9bb6ffd` at `8d04125a`.** A fresh D4 fixed D6's B1, B2 and N1 to N3 and D2's N1 and N3 (`0c7f3118`).
+      - Controls: `d5782956`, B′'s flag on every record (job 150870785770), and `bca78da2`, a command after IAC inside SB kept in SB (`TestContentSBCommand`, job 150874251601). Each revert's tree equals `0c7f3118`'s. `replay` kills the three new mutants.
+      - Acceptances at `8d04125a`: D2 (7664021773), D6 (7664031456) and D3 (7664033283). D3 re-read the decoder change: it gives the stage no new way to place the slot differently from the collector.
+      - D7 accepted the workflow at `358f9464`. The later change adds three lines to its mutant list and nothing else, and `replay` ran 33.7 minutes against its 45-minute limit. D1 read that diff, and no new D7 pass was needed.
+      - D1's merge check at `8d04125a` passed, 55 of 55 runs `success`, including the twenty `integration-long` legs, `replay` and `rig`. `a6-gt-pcap` was dispatched (run 49050259591, 12 of 12 jobs) though no GT-PCAP path changed. `git merge-tree` is clean against `main` and #823.
+      - **The content path's memory at 4,096 entries, every allocation counted (X-14 at `8d04125a`, run 49050162895):** 20,588,008 octets on `CI-Linux` (job 150877065219) and 20,587,768 on `CI-Windows` (job 150877065267). The total is 16,777,216 for the windows and holds, 2,097,152 for the presence maps and 262,144 for the tails, plus the hash and entry state (1,451,496 on Linux and 1,451,144 on Windows). X-14 asserts it is under 20 MiB. D1 corrects C13 0.7 CH-73 §3.3 and §8 to these figures. D3's report gave 20,588,120, which is in neither job's log and is not used.
+      - **Z-21's other forms** (job 150877065063, `simulated`): a header length of 4 and a cut header are silent at the engine, a limit C13 0.6 already states. A bad checksum gives the same records as an honest frame. A version nibble of 6 gives `unknown_transport` lines.
+      - Owed to S4 part 2: Z-30 (item 3.17). D2's N2 stays the open item of item 3.16.
+  20. **Open item, owner D3, in its next records PR** (7664033283): SL-3's residual paragraph and AP-33 (b) describe a missed slot only as an unknown prompt or forged server data. Neither names a known prompt in a position the stage's rule rejects, which #917's prompt comment states (CH-74's missed prompt, C13 0.7 §7.2, H-13). D3 adds it, citing H-13.
 - **4. Next, in order:**
-  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
+  1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check. *Done (items 3.18 and 3.19).*
   2. S4 part 2, the agent, with X-22 and Z-20 (D4).
   3. The node-detector brief: the M7 comparison, the verdict, the stored check on the final body, X-5 to X-8 and X-27 (D4 with D5).
   4. S3b part (2), the redactor, carrying the shared slot function and the first sight's hash (D4-150 item 3.13.2).
@@ -4585,6 +4595,7 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
      - X-24's out-of-order rate;
      - D3's HR-23 and HR-24 rows;
      - D6's `ovl-53` and `ovl-54` and the HSR run.
+     - D3's SL-3 and AP-33 (b) line on the known prompt in a rejected position (item 3.20).
   6. HR25-B3 (#823), after owner item 27.
   7. D7's check of the pins, due 2026-12-22.
 - **Next decision number:** D4-151.
