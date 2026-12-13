@@ -4583,10 +4583,14 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
         - D1 read the whole diff `b37f7ba0..8d04125a -- .github` after the merge (`desk`). The `z21` job uses one action, `actions/checkout` at the pin the other workflows use. It inherits the workflow's `contents: read`, pulls the stock image named in `pins.env`, and runs it with `--network none`. It uses no secret. `replay` ran 33.7 minutes against its 45-minute limit.
         - **Open item, owner D7:** read that diff in its pins check, due 2026-12-22 (item 4.7).
       - D1's merge check at `8d04125a` passed, 55 of 55 runs `success`, including the twenty `integration-long` legs, `replay` and `rig`. `a6-gt-pcap` was dispatched (run 49050259591, 12 of 12 jobs) though no GT-PCAP path changed. `git merge-tree` is clean against `main` and #823.
-      - **The content path's memory at 4,096 entries, every allocation counted (X-14 at `8d04125a`, run 49050162895):** 20,588,008 octets on `CI-Linux` (job 150877065219) and 20,587,768 on `CI-Windows` (job 150877065267). The total is 16,777,216 for the windows and holds, 2,097,152 for the presence maps and 262,144 for the tails, plus the hash and entry state (1,451,496 on Linux and 1,451,144 on Windows). X-14 asserts it is under 20 MiB. D1 corrects C13 0.7 CH-73 §3.3 and §8 to these figures. D3's report gave 20,588,120, which is in neither job's log and is not used.
-      - **Z-21's other forms** (job 150877065063, `simulated`): a header length of 4 and a cut header are silent at the engine, a limit C13 0.6 already states. A bad checksum gives the same records as an honest frame. A version nibble of 6 gives `unknown_transport` lines.
-      - Owed to S4 part 2: Z-30 (item 3.17). D2's N2 stays the open item of item 3.16.
+      - **The content path's memory at 4,096 entries, every allocation counted (X-14 at `8d04125a`, run 49050162895):** 20,588,008 octets on `CI-Linux` (job 150877065219) and 20,587,768 on `CI-Windows` (job 150877065267). The parts are 16,777,216 for the windows and holds, 2,097,152 for the presence maps, 262,144 for the tails, and the hash and entry state: 1,451,496 on Linux and 1,451,144 on Windows. On Windows the total also counts 112 octets of other allocations. The hash and entry state is fixed per platform: across six honest runs the totals spread by 464 octets (D6, 7664206335). X-14 asserts the total is under 20 MiB. D1 corrects C13 0.7 CH-73 §3.3, §8 and X-14's row to these figures. D3's report gave 20,588,120, which is control `bca78da2`'s Linux job (150874251601), not the merge head's, and is not used.
+      - **Z-21's other forms** (job 150877065063, `simulated`, the engine run with `-C` as every harness's `in-container.sh` runs it):
+        - A header length of 4 and a cut header are silent at the engine, as C13 0.6 §3.2's second limit states.
+        - A bad header checksum gives the same records as an honest frame, under `-C` only. §3.2 names the default `ignore_checksums` of F, which was not measured (D6's B2 on #919).
+        - A version nibble of 6 gives seven conn lines with proto `unknown_transport` and a `truncated_IP_len` weird, so that form is not silent. This contradicts §3.2's second limit, which D1 corrects in the 0.6 text.
+      - Owed to S4 part 2: Z-20, which #917's `l2_test.go` states is the agent's, and Z-30 (item 3.17). D2's N2 stays the open item of item 3.16.
   20. **Open item, owner D3, in its next records PR** (7664033283): SL-3's residual paragraph and AP-33 (b) describe a missed slot only as an unknown prompt or forged server data. Neither names a known prompt in a position the stage's rule rejects, which #917's prompt comment states (CH-74's missed prompt, C13 0.7 §7.2, H-13). D3 adds it, citing H-13.
+  21. **Open item, owners D4 with D3, before S4 part 2 merges: which checksum setting the sensor's engine runs** (D6's B2 on #919). Every harness runs Zeek with `-C`, while CH-53, C13 0.6 §3.2 and `D3-sensor-link.md` reason at the default F. No ruling settles it. D4 proposes the setting with the measured outcome at it. Z-21's checksum form is re-run at that setting, and D3 reads what it does to the link's reasoning. D1 rules.
 - **4. Next, in order:**
   1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check. *Done (items 3.18 and 3.19).*
   2. S4 part 2, the agent, with X-22 and Z-20 (D4).
@@ -4597,7 +4601,8 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
      - X-24's out-of-order rate;
      - D3's HR-23 and HR-24 rows;
      - D6's `ovl-53` and `ovl-54` and the HSR run.
-     - D3's SL-3 and AP-33 (b) line on the known prompt in a rejected position (item 3.20).
+     - D3's SL-3 and AP-33 (b) line on the known prompt in a rejected position (item 3.20);
+     - the engine's checksum setting, before S4 part 2 merges (item 3.21).
   6. HR25-B3 (#823), after owner item 27.
   7. D7's check of the pins, due 2026-12-22, with #917's workflow diff after `b37f7ba0` (item 3.19).
 - **Next decision number:** D4-151.

@@ -4451,7 +4451,8 @@ C13 0.7 was approved before S4 part 1's build started, so the ruling's item 6 ap
 Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's amendment, and with these additions:
 - **Z-20 and X-22 land in part 2** (C13 0.6 §3.6 and C13 0.7's table).
 - **Z-30 lands in part 2, on D6's rig** (D4-150 item 3.17). D4 writes it, as C13 0.6 §9's row says ("D4 (S4), on D6's rig"). Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3. N = 64 may change on its result, through D1.
-- **The OSPF line, decided before part 2 merges** (D4-150 item 3.17; C13 0.6 §3.2 as D1 corrected it). The engine writes a conn line for an IP protocol C13 has no `flow` for, such as OSPF. Whether the agent maps it to a `basis: none` record or drops it is open. D4 proposes on part 2's PR, with Z-21's lines as the evidence, and D1 rules there before the merge. Contract text it needs goes through D1.
+- **The OSPF line, decided before part 2 merges** (D4-150 item 3.17; C13 0.6 §3.2 as D1 corrected it). The engine writes a conn line for an IP protocol C13 has no `flow` for, such as OSPF. Whether the agent maps it to a `basis: none` record or drops it is open. The same question covers the `unknown_transport` lines of Z-21's wrong-version form. D4 proposes on part 2's PR, with Z-21's lines for both as the evidence, and D1 rules there before the merge. Contract text it needs goes through D1.
+- **The engine's checksum setting, decided before part 2 merges** (D4-150 item 3.21). D4 proposes the setting, with Z-21's checksum form re-run at it, and D3 reads what it does to the link. D1 rules.
 - **Inherited from part 1, not part 2's to fix:** D2's N2, urgent data, is open for the next C13 minor (D4-150 item 3.16). X-24's out-of-order rate is open for D6 and D4 (D4-150 item 3.15).
 
 ### P4-D7-C1306 (D7; records-auditor first, then D3 and D6 review): C13 0.6 and C4 0.8 in the release record
