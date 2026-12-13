@@ -4606,3 +4606,53 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
   6. HR25-B3 (#823), after owner item 27.
   7. D7's check of the pins, due 2026-12-22, with #917's workflow diff after `b37f7ba0` (item 3.19).
 - **Next decision number:** D4-151.
+
+## D4-151: S4 part 2's first PR, and how an engine line names its ring frames (D1, 2026-12-13)
+
+Evidence: `desk` for D1's and the reviewers' readings; `CI-Linux` and `CI-Windows` for the runs named.
+
+- **1. Merged.**
+  1. **#919 (D1's records)** merged as `cd797955` at `59a3d0f2`, on D6's acceptance (7664234314). records-auditor read it first (its report went to D1 and was not posted). D6's B1 (the memory's parts and spread) and B2 (Z-21 under `-C`) were fixed in it. B1 corrected item 3.19's figures, and B2 gave D4-150 item 3.21.
+  2. **#920 (S4 part 2, PR 1: the agent package's reader, join, layer-2 first sight and counts)**: see item 2.
+- **2. #920.** D4's cut of part 2 into four PRs is in its body: PR 2 the engine-line reader (#922), PR 3 the mapping with citations, PR 4 heartbeats, `bound`, `carrier`, `egress_check`, the manifest, the command and Z-30.
+  1. **Reviews at `b027d66d`:** D2 accepted (7665031205). D3 (7665061568) and D6 (7665183624) asked for changes, and both found the join's queue unbounded by CH-64's 8,192 records (D3's and D6's B1).
+  2. **D1's rulings** (7665190161, with the addendum 7665827352):
+     - fixed in the PR: the queue's bounded compaction; `Counts.Restart` removed, since any end of pipe 3 ends the run (SL-14, C13 0.7 §2.3); the fuzz target reaching the first-record flag's refusal; every control run in CI; Y-27's and SL-T25 (l)'s join legs; `Ring.Frame` returning the file, its 1-based number in the file and the bytes from one ring state (D2's N1, D3's N1); D2's N2 and N4; D6's N2.
+     - The controls run as mutants in a new job, `agent`, in `d4-sensor-holder-replay.yml`. The job also runs `FuzzPipe3`'s campaign with its coverage condition, which is AP-30's coverage run under X-22 (D3's N2). D1 accepts the separate job here. D4's reason, in #920's body, is that `replay` already takes 38 of its 45 minutes.
+  3. **Acceptances at `ae92831f`:** D2 (7666359132), D3 (7666359011), D6 (7666350304) and D7 (7666358148, the workflow). The `agent` job killed all 28 mutants, each by a failing test, never a failed build (job 150929673891). The 5 rows that name a test in their fourth field were each killed by that test.
+  4. **Merged as `0e3af666` at `ae92831f`.** D1's merge check passed: 44 runs `success` from `github-actions`, including the twenty `integration-long` legs, both `go` jobs, both `go-node-windows` shards, `python`, `integration`, `govulncheck`, `replay`, `agent`, `rig` and `z21`. Of the five skipped runs, four are the `integration-long`, `long`, `long-r2a` and `long-r2a-controls` entries of the push before `full-ci` (runs 49066413054 and 49066413116). The fifth is a `rig` entry in run 49069469822 (job 150939418044), and `rig` also has a `success`. `git merge-tree` was clean against `main` and #823. #922 was retargeted to `main` before the merge.
+- **3. The merge check for `d4-sensor-holder-replay`** (D7's 7665798239, D6's 7665822127). When a PR changes a path in that workflow's `pull_request` paths (D4-143 item 3.4's condition), every job of that workflow that runs must pass: `replay`, `agent`, `z21` and `q16`. `rig` belongs to `a6-sensor-rig.yml`. CLAUDE.md's merge check says so. PR 4 adds `cmd/otsec-sensor-agent/` to the workflow's trigger paths.
+- **4. #921: how an engine line names its ring frames.** D1's ruling 7665992939, on D4's proposal and the comments of D2 (7665890696), D3 (7665903856) and D6 (7665982476). The ruling's text is the source, and its points are:
+  1. **Option A is adopted:** the frame stage writes a ring index beside each ring file, and the agent looks up an engine line's frames in it. C is rejected. B may come later only as a tie-breaker that checks key and microsecond, and only if a test shows the need.
+  2. **Its conditions are binding:**
+     - lookup rules per C13 kind and per stream and row kind, fixed by a measurement of Zeek 9.0.1 over GT-PCAP before PR 3 is built, which also states the engine's conn key;
+     - CH-53's unordered five-tuple as the lookup key, subject to that measurement;
+     - the L4 payload length in each index entry;
+     - an exact-key lookup, never a nearest match;
+     - every lookup that names no frame counted, never silent, in one "no citable frame" form;
+     - how the agent reads the index (the order of the stage's writes, a bounded wait, a torn tail, the move to file k+1), never stalling pipe 3;
+     - files opened with `O_NOFOLLOW`, accepted only as regular files owned by the stage, each with a header naming the run and `k`, and counted in the ring's disk bound;
+     - each key's first 8 frames and a running count kept across rotation, compared with the engine's `orig_pkts + resp_pkts`, with any difference counted;
+     - `frames_total`'s wording, which the node never refuses or alerts on;
+     - **with no ring (O-11), no index is written**, and every engine-line observation takes the "no citable frame" form. Every row runs with the ring both off and on.
+  3. **Text, written once:** C13 0.8 (D4 drafts); SL-3 and SL-T25 (w) (D3); rows J-1 to J-19 (D6's a1 to a7, r1 to r7, b1, b2, c1 to c3, in that order); the rig's additions and the GT-PCAP cases the measurement needs (D6). The ruling's item 2 binds each brief as written. The briefs restate it, but where a brief is silent the ruling's text governs. The briefs are in `docs/agent-handoffs.md`: P4-4-C13-08, P4-4-SL3-IDX and P4-4-RIG-IDX.
+  4. **Order:** PR 2 and PR 4's parts that cite nothing go ahead. PR 3 waits for the measurement, C13 0.8's approval and its contract code, and S3b part (3)'s index writer.
+  5. **D1 rules here: SL-T25 (c), (d), (g) and (i) move from PR 2 to PR 3.** This answers D4's question while it built #922, which #922's body records. They need the two-descriptor loop and TCP ends taken from conn lines, which are PR 3's.
+- **5. Open items:**
+  1. **D2's N3 on #920, owner D1 with D4, for C13 0.8:** no approved text covers a frame with VID 4095. Today the node refuses it as `range` (`TestL2VID4095Refused`), and the key gets no further first sight that run until it is evicted.
+  2. **D6's N7 on #920, owner D4, in the next PR that changes pipe 3's reader (`internal/pipe3`):** `Stream` has no range check on `KindL2`'s frame number, or on a `captured_len` of 0.
+  3. **N-8 (3) and N-19 (3) are D6's legs in the plan**, and D4's tests do not land them. D6 owes them with part 2's rig legs.
+  4. **Z-29's and Y-3's rows** say "across a frame stage restart within one run", which SL-14 and C13 0.7 §2.3 rule out. D1 corrects both rows: the totals never fall within a run, and a restart is a new run.
+  5. **D4-150 item 3.19's open item for D7 is closed:** D7 read #917's workflow diff after `b37f7ba0`, with no finding (7665798525).
+  6. **From #922's reviews (D1's rulings 7666773967):**
+     - D3's N4, owner D3: SL-22's "refuses and wipes" sentence is narrowed. The decoder's heap copies are live memory, kept off disk only by no swap and no core dumps.
+     - D3's N5, owners D4 with D3: the allow-list's one source (D4-141 item 5.5) is due before part 2's last PR and before S5's brief. Its earlier deadline, "before S3b's and S5's briefs", has passed for S3b's. SL-T12's leg reads the agent binary's digest in the manifest, and D3 amends SL-T12.
+     - D6's O1, owners D4 with D5, contract text through D1 in C13 0.8: `engine_lines_refused` counts lines of streams off the list, so its once-per-run alarm fires on every honest run.
+     - D2's notes for PR 3: `service` is split on commas, and DNP3 is named `dnp3_tcp` or `dnp3_udp`.
+- **6. Next, in order:**
+  1. This records PR (#920 is merged, item 2.4).
+  2. S4 part 2's PR 2 (#922: reviewed at `cb6b741b`; a fresh D4 fixes D1's rulings 7666773967, which take `otsec_viol` off the allow-list, add the resync fields, and pin a measured 9.0.1 start line), then PR 4's parts that cite nothing.
+  3. P4-4-C13-08's measurement and draft, with P4-4-SL3-IDX and P4-4-RIG-IDX; then S3b part (3)'s index writer; then S4 part 2's PR 3.
+  4. Before part 2's last PR merges: D4-150 items 3.17 (the OSPF and wrong-version lines) and 3.21 (the engine's checksum setting).
+  5. D4-150 item 4's items 3 to 6, unchanged, and item 7, D7's pins check due 2026-12-22, without #917's workflow diff, which item 5.5 closes.
+- **Next decision number:** D4-152.
