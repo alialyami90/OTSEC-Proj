@@ -62,13 +62,6 @@ func (p *Pipe) Take(r pipe3.Record) (*pipe3.Record, error) {
 	case pipe3.KindOverlap:
 		return nil, p.Join.Add(r)
 	case pipe3.KindL2:
-		if j := p.Join; j.live >= MaxOverlapJoinPending {
-			o := j.oldest()
-			j.drop(o)
-			w, m := j.bit(o.k)
-			*w |= m
-			j.refused++
-		}
 		return &r, nil
 	case pipe3.KindL2Counts:
 		p.Counts.l2(r)
