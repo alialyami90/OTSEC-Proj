@@ -104,10 +104,13 @@ as D3 conditioned it on 7669411253 and D6 on 7669580206): ended by
 OOM killer gives too, so the words claim no more); OOM kills the kernel's
 log shows during the campaign steps (hr25_fuzz.sh counts them into the
 private folder and never prints a log line); seed passes that did not end
-within the bound; seed passes that ended (libFuzzer's INITED line), which is
-withheld when any campaign ended by the fuzzer's own report (an exit code
-other than 0, 124 and 137, or an input left behind), since beside such a
-report it would tell whether a seed gave it; and campaigns in which
+within the bound; seed passes that ended (libFuzzer's INITED line). Both
+seed-pass counts are read from the INITED lines, and both are withheld when
+any campaign ended by the fuzzer's own report (an exit code other than 0,
+124 and 137, or an input left behind), since beside such a report either
+would tell whether a seed gave it (D3's B1 and D6's B1 on #823); the first
+still counts toward the verdict. No other printed line is read from an
+INITED line or an `inited` file. And campaigns in which
 libFuzzer turned off its leak check after each input (it does so after
 1,001 scans; ASan's check at the process's end still runs), counted with no
 verdict of its own and never netted out.
@@ -602,6 +605,12 @@ def lsan_control(f, dnp3cc, patch_sha):
 
 # --- the summary ------------------------------------------------------------
 
+# libFuzzer's INITED line (`#N<tab>INITED cov: ...`), as hr25_fuzz.sh's
+# watcher greps for it: one pattern, valid as a POSIX ERE and here (D6's N1
+# on #823; test_hr25_fuzz.py checks that the two are one).
+INITED_ERE = r"^#[0-9]+.INITED([^A-Za-z0-9_]|$)"
+
+
 def classify(own, r):
     """A replayed input's class; r maps each build to whether it reproduced."""
     if not r[own]:
@@ -648,7 +657,7 @@ def summary(f):
             kill += rc == 137
             own_report += (rc is not None and rc not in (0, 124, 137)) or n > 0
             log = read_text(os.path.join(d, "log"))
-            has_inited = re.search(r"^#\d+\s+INITED\b", log, re.M) is not None
+            has_inited = re.search(INITED_ERE, log, re.M) is not None
             inited += has_inited
             at = fuzz_judge.read_int(os.path.join(d, "inited"))
             seed_over += not has_inited or at is None or bound is None or at > bound
@@ -746,7 +755,8 @@ def summary(f):
             f"- Campaigns ended by `timeout`'s TERM (exit 124): {term}; ended by KILL (exit 137): {kill}; OOM "
             f"kills in the kernel's log during the campaign steps: {'-' if oom is None else oom}.",
             f"- Campaigns whose seed pass did not end within {'-' if bound is None else bound} s of the "
-            f"fuzzer's start (a log with no INITED line counts): {seed_over}.",
+            f"fuzzer's start (a log with no INITED line counts): " + (
+                "withheld, since a campaign ended by the fuzzer's own report." if own_report else f"{seed_over}."),
             "- Campaigns whose seed pass ended (libFuzzer's INITED line): " + (
                 "withheld, since a campaign ended by the fuzzer's own report." if own_report else f"{inited}."),
             f"- Campaigns in which libFuzzer turned off its leak check after each input (counted; no verdict "

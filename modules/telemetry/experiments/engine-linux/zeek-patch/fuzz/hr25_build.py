@@ -137,11 +137,13 @@ def in_tree(path, tree, cwd=None):
 def link_token_ok(tok, tree):
     """Whether one link-line token names only the build tree (tree: the
     unpacked source, which holds build/), LLVM's compiler runtime or a listed
-    runner library."""
+    runner library. A -Wl, token's parts are read by the same rule (an
+    -l part among them), so that --whole-archive's archive is read too."""
     if tok.startswith("-l"):
         return tok[2:] in RUNNER_L
     if tok.startswith("-Wl,"):
-        return all(link_token_ok(p, tree) for p in tok[4:].split(",") if p and not p.startswith("-"))
+        return all(link_token_ok(p, tree) for p in tok[4:].split(",")
+                   if p and (not p.startswith("-") or p.startswith("-l")))
     if tok.startswith("-"):
         return True
     for d in (x for x in tok.split(":") if x):  # one path, or an rpath list
@@ -160,7 +162,11 @@ def link_token_ok(tok, tree):
 
 def links(ninja, needed, tree=None):
     """D6's B1 (a) to (c); raises Refused. tree is the unpacked source,
-    zeek-9.0.1, which holds build/ (by default, from NINJA's path)."""
+    zeek-9.0.1, which holds build/ (by default, from NINJA's path). A link
+    line is its inputs, LINK_FLAGS, LINK_LIBRARIES and LINK_PATH (D6's B2 on
+    #823), as CMake's Ninja link rules pass them. A refusal names the source
+    path, token or soname it refused (D6's N4 on #823): public build data from
+    the pinned inputs, read before any fuzzer runs."""
     tree = tree or posixpath.dirname(posixpath.dirname(ninja.replace("\\", "/")))
     edges = ninja_edges(text(ninja))
     for outs, rule, ins, _ in edges:
@@ -169,17 +175,17 @@ def links(ninja, needed, tree=None):
                 rel = posixpath.relpath(i, tree) if i.startswith("/") else posixpath.normpath(
                     posixpath.join("build", i))
                 if any(rel.startswith(c) for c in COPYLEFT):
-                    raise Refused("a compile edge has a source under a copyleft path")
+                    raise Refused("a compile edge has a source under a copyleft path: " + rel)
     found = set()
     for outs, rule, ins, var in edges:
         hit = {w for w in LINKED for o in outs if o == w or o.endswith("/" + w)}
         if not hit or not re.match(r"C(XX)?_(EXECUTABLE|SHARED_LIBRARY)_LINKER", rule):
             continue
         found |= hit
-        for tok in ins + var.get("LINK_LIBRARIES", "").split() + var.get("LINK_PATH", "").split():
+        for tok in ins + [t for k in ("LINK_FLAGS", "LINK_LIBRARIES", "LINK_PATH") for t in var.get(k, "").split()]:
             if not link_token_ok(tok, tree):
                 raise Refused("a link line names a library outside the build tree, the compiler runtime and the "
-                              "listed runner libraries")
+                              "listed runner libraries: " + tok)
     if found != set(LINKED):
         raise Refused("a link edge of the fuzzers or of libzeek_fuzzer_shared.so is missing")
     seen, cur = {}, None
@@ -191,7 +197,7 @@ def links(ninja, needed, tree=None):
         m = re.search(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", x)
         if m:
             if cur is None or m.group(1) not in RUNNER_SONAMES | BUILD_SONAMES:
-                raise Refused("a NEEDED entry is outside the listed runner libraries")
+                raise Refused("a NEEDED entry is outside the listed runner libraries: " + m.group(1))
             seen[cur] += 1
     if len(seen) != len(LINKED) or not all(seen.values()):
         raise Refused("the NEEDED entries of the three binaries were not read")

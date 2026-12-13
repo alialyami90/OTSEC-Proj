@@ -1550,8 +1550,17 @@ def check_script(src):
     # only with grep -q, its watcher's output discarded.
     w = src[src.index("\nwatch_inited() {"):]
     w = w[:w.index("\n}\n")]
-    assert "    if grep -qs 'INITED' \"$1/log\"; then\n" in w and w.count("$1/log") == 1
+    assert "    if grep -Eqs \"$INITED_ERE\" \"$1/log\"; then\n" in w and w.count("$1/log") == 1
     assert src.count('      watch_inited "$d" "$s0" > /dev/null 2>&1 &\n') == 1
+    # D6's N5 on #823: one df line at each job's peak, after the tar is
+    # checked and its hash written, and after the hand-over passes.
+    pk = src[src.index("\npack() {"):]
+    pk = pk[:pk.index("\n}\n")]
+    assert pk.endswith('>> "$GITHUB_OUTPUT"\n  # The build job\'s disk at its peak, the build folders and the tar (D6\'s N5).\n'
+                       '  df -h "$work" | tail -1'), pk
+    assert ('  echo "hr25_fuzz.sh: hand-over ($kind): the tar\'s hash, members, path, runner, binaries and libraries '
+            'match"\n  # The fuzz job\'s disk at its peak before the campaigns (D6\'s N5).\n  df -h "$work" | tail -1\n'
+            '  ;;\n') in src
     # The build job's checks run before the tar's hash is written out
     # (D3's conditions 1 and 2; D6's B1).
     assert ('  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" \\\n'
@@ -1600,7 +1609,7 @@ SCRIPT_CONTROLS = [
     ("oom-count-printed", ('    echo $((oom1 - oom0)) > "$priv/oom-$t"', '    echo $((oom1 - oom0))')),
     ("kernel-log-printed", ("  k=$(sudo -n dmesg 2> /dev/null) ||", "  sudo -n dmesg\n  k=$(sudo -n dmesg 2> /dev/null) ||")),
     # The INITED watcher printing the log, or into the job's log.
-    ("inited-log-printed", ("    if grep -qs 'INITED' \"$1/log\"; then", "    if grep 'INITED' \"$1/log\"; then")),
+    ("inited-log-printed", ('    if grep -Eqs "$INITED_ERE" "$1/log"; then', '    if grep -E "$INITED_ERE" "$1/log"; then')),
     ("watcher-to-the-job-log", ('      watch_inited "$d" "$s0" > /dev/null 2>&1 &', '      watch_inited "$d" "$s0" &')),
     # lsan-control: the leak legs writing into C2A's profile, the end leg's
     # ASan check off too, and no per-replay reach.
@@ -1617,6 +1626,11 @@ SCRIPT_CONTROLS = [
                                '    || fail "the build tar failed its checks; nothing is uploaded"\n',
                                '')),
     ("tar-of-fuzz", ("printf 'fuzz/%s ' \"$b\"; done) fuzz/glibc-src)", "printf 'fuzz/%s ' \"$b\"; done) fuzz)")),
+    # D6's N5 on #823: no df line after pack, or after the hand-over.
+    ("no-df-after-pack", ('the build folders and the tar (D6\'s N5).\n  df -h "$work" | tail -1\n',
+                          'the build folders and the tar (D6\'s N5).\n')),
+    ("no-df-after-unpack", ('before the campaigns (D6\'s N5).\n  df -h "$work" | tail -1\n',
+                            'before the campaigns (D6\'s N5).\n')),
 ]
 
 
@@ -2134,6 +2148,85 @@ def test_script_campaign_counts_seed_pass_and_oom_privately(tmp_path):
     check_campaign_counts(read(SCRIPT), tmp_path)
 
 
+def check_inited_second(src, tmp_path):
+    """D6's N1 on #823: the watcher records the second, from the fuzzer's
+    start, at which the INITED line shows. Each fuzzer waits until all three
+    have started (so that every campaign's start reads 1000), sets the clock
+    601 s on, prints INITED, and waits for its `inited` file."""
+    marks = (tmp_path / "marks").as_posix()
+    body = ('for a; do last=$a; done\nd=${last%/corpus}\nmkdir -p ' + f"'{marks}'" + '\ntouch ' + f"'{marks}'" +
+            '/$$\nn=0\nwhile [ "$(ls ' + f"'{marks}'" + ' | wc -l)" -lt 3 ] && [ $n -lt 200000 ]; do n=$((n+1)); done\n'
+            "echo 1601 > 'CLOCK'\necho '#5\tINITED cov: 1 ft: 1 corp: 1/1b exec/s: 1 rss: 1Mb'\n"
+            'n=0\nwhile [ ! -s "$d/inited" ] && [ $n -lt 200000 ]; do n=$((n+1)); done\n'
+            "echo 'stat::number_of_executed_units: 1'")
+    run, work = step_rig(src, tmp_path, body)
+    rc, out, err = run("campaign", "dnp3_tcp", timeout=120)
+    assert rc == 0, err
+    for b in ("c1p", "c2", "c2a"):
+        p = work / "fuzz" / "private" / b / "dnp3_tcp" / "inited"
+        assert p.exists() and p.read_text().strip() == "601", (b, p.exists() and p.read_text())
+
+
+@needs_sh
+def test_script_inited_watcher_records_the_second(tmp_path):
+    check_inited_second(read(SCRIPT), tmp_path)
+
+
+@needs_sh
+def test_script_inited_watcher_control_records_zero_fails(tmp_path):
+    # The control: D6's mutant, which writes 0 whenever INITED shows.
+    edit = ('      echo $(($(date +%s) - $2)) > "$1/inited"', '      echo 0 > "$1/inited"')
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1
+    with pytest.raises(AssertionError):
+        check_inited_second(src.replace(*edit), tmp_path)
+
+
+INITED_LINES = [("#1622\tINITED cov: 900 ft: 1800 corp: 1622/80Kb exec/s: 9 rss: 600Mb", True),
+                ("#5\tINITED", True), ("INFO: INITED", False), ("#5\tINITEDX cov: 1", False),
+                ("x #5\tINITED cov: 1", False), ("#\tINITED cov: 1", False)]
+
+
+def check_one_inited_pattern(script_src, judge):
+    """D6's N1 on #823: the watcher's grep and the judge match INITED by one
+    pattern, which reads libFuzzer's line and not the word elsewhere."""
+    m = re.search(r"^INITED_ERE='([^']*)'$", script_src, re.M)
+    assert m and m.group(1) == judge.INITED_ERE, (m and m.group(1), judge.INITED_ERE)
+    for line, want in INITED_LINES:
+        assert (re.search(judge.INITED_ERE, "INFO: Seed: 1\n" + line + "\n", re.M) is not None) == want, line
+
+
+def test_watcher_and_judge_match_inited_by_one_pattern():
+    check_one_inited_pattern(read(SCRIPT), load(JUDGE, "j"))
+
+
+@needs_sh
+def test_watchers_pattern_reads_the_lines_as_the_judge_does(tmp_path):
+    # The same lines through grep -E, as the watcher runs it.
+    ere = re.search(r"^INITED_ERE='([^']*)'$", read(SCRIPT), re.M).group(1)
+    for i, (line, want) in enumerate(INITED_LINES):
+        p = tmp_path / f"log{i}"
+        p.write_text("INFO: Seed: 1\n" + line + "\n", newline="\n")
+        rc = subprocess.run(["sh", "-c", 'grep -Eqs "$1" "$2"', "sh", ere, p.as_posix()]).returncode
+        assert (rc == 0) == want, line
+
+
+INITED_PATTERN_CONTROLS = [
+    ("watcher-any-inited", ("INITED_ERE='^#[0-9]+.INITED([^A-Za-z0-9_]|$)'", "INITED_ERE='INITED'"), None),
+    ("judge-another-pattern", None, ('INITED_ERE = r"^#[0-9]+.INITED([^A-Za-z0-9_]|$)"', 'INITED_ERE = r"INITED"')),
+]
+
+
+@pytest.mark.parametrize("name,sedit,jedit", INITED_PATTERN_CONTROLS, ids=[c[0] for c in INITED_PATTERN_CONTROLS])
+def test_one_inited_pattern_control_fails(name, sedit, jedit):
+    src = read(SCRIPT)
+    if sedit:
+        assert src.count(sedit[0]) == 1
+        src = src.replace(*sedit)
+    with pytest.raises(AssertionError):
+        check_one_inited_pattern(src, load(JUDGE, "hr25_judge_ip_" + name.replace("-", "_"), jedit))
+
+
 CAMPAIGN_COUNT_CONTROLS = [
     ("oom-count-printed", ('    echo $((oom1 - oom0)) > "$priv/oom-$t"', '    echo $((oom1 - oom0))')),
     ("kernel-log-printed", ("  k=$(sudo -n dmesg 2> /dev/null) ||", "  sudo -n dmesg\n  k=$(sudo -n dmesg 2> /dev/null) ||")),
@@ -2216,6 +2309,65 @@ def check_unpack_refuses_before_unpacking(src, tmp_path):
 @needs_sh
 def test_script_unpack_refuses_before_unpacking(tmp_path):
     check_unpack_refuses_before_unpacking(read(SCRIPT), tmp_path)
+
+
+def check_unpack_refuses_on_post(src, tmp_path):
+    """D6's N6 on #823: when `post` refuses (the binaries or the libraries
+    they load differ from the record), the hand-over file holds its refusal,
+    not `ok`, and the step fails; when it passes, the hand-over reads `ok`
+    and one df line follows the match line (D6's N5)."""
+    for case, body in (("refused", '[ "$3" = post ] && { echo "the binaries differ from the record"; exit 1; }\n'
+                                    'exit 0'), ("passed", "exit 0")):
+        t = tmp_path / case
+        t.mkdir()
+        run, work = step_rig(src, t, "exit 0", python3_body=body)
+        for name, tool in (("ldd", "exit 0"), ("df", 'echo "df $*"')):
+            (t / "bin" / name).write_text("#!/bin/sh\n" + tool + "\n", newline="\n")
+            (t / "bin" / name).chmod(0o755)
+        tarf = t / "t.tar"
+        with tarfile.open(tarf, "w") as tf:
+            for b in ("c1p", "c2", "c2a"):
+                info = tarfile.TarInfo(f"fuzz/{b}/sharedlib")
+                info.size = 7
+                tf.addfile(info, io.BytesIO(b"lib.so\n"))
+        want = hashlib.sha256(tarf.read_bytes()).hexdigest()
+        # GNU tar reads "C:/..." as a remote host; Git Bash's form of the path
+        # on Windows, the path itself elsewhere.
+        tp = re.sub(r"^([A-Za-z]):/", lambda m: "/" + m.group(1).lower() + "/", tarf.as_posix())
+        rc, out, err = run("unpack", "build", tp, want)
+        hof = work / "fuzz" / "handover-build"
+        assert hof.exists(), (case, rc, out, err)
+        ho = hof.read_text().strip()
+        if case == "refused":
+            assert rc != 0 and ho == "the binaries differ from the record", (ho, out, err)
+            assert "df " not in out, out
+        else:
+            assert rc == 0 and ho == "ok", (ho, out, err)
+            last = out.rstrip("\n").split("\n")[-2:]
+            assert len(last) == 2 and last[0].endswith("libraries match") and re.fullmatch(r"df -h /\S+/w", last[1]), out
+
+
+@needs_sh
+def test_script_unpack_refuses_when_post_refuses(tmp_path):
+    check_unpack_refuses_on_post(read(SCRIPT), tmp_path)
+
+
+UNPACK_POST_CONTROLS = [
+    # D6's mutant: the line that refuses the hand-over when post fails, dropped.
+    ("post-refusal-dropped", ('  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n  echo ok > "$ho"\n',
+                              '  echo ok > "$ho"\n')),
+    ("no-df-after-unpack", ('before the campaigns (D6\'s N5).\n  df -h "$work" | tail -1\n',
+                            'before the campaigns (D6\'s N5).\n')),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", UNPACK_POST_CONTROLS, ids=[c[0] for c in UNPACK_POST_CONTROLS])
+def test_script_unpack_post_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_unpack_refuses_on_post(src.replace(*edit), tmp_path)
 
 
 @needs_sh
@@ -2364,18 +2516,27 @@ def test_summary_seed_pass_control_fails(tmp_path, name, edit):
 
 
 def check_inited_withheld(judge, f):
-    """D3's condition on 7669411253: the INITED count prints when no campaign
-    ended by the fuzzer's own report, and is withheld when one did (a report
-    exit, an input left, and no INITED line)."""
+    """D3's condition on 7669411253, with D3's B1 and D6's B1 on #823: the
+    two seed-pass counts print when no campaign ended by the fuzzer's own
+    report, and both are withheld when one did (a report exit and an input
+    left). No printed line is read from an INITED line or an `inited` file
+    then: the summary is the same whether the reporting campaign's log has
+    its INITED line or not, and whatever second its `inited` file holds."""
     run_judge(f / "clean")
-    assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): 6." in summary_lines(judge, f / "clean")
-    g = f / "report"
-    run_judge(g, ("c2a", "dnp3_udp", {"rc": 77, "artifacts": (ART,), "inited": None}))
-    write_replay(g, ("dnp3_udp", "c2a", "0", "0", "77"))
-    out = summary_lines(judge, g)
-    assert ("- Campaigns whose seed pass ended (libFuzzer's INITED line): withheld, since a campaign ended by the "
-            "fuzzer's own report.") in out, out
-    assert "INITED line): 5" not in out
+    out = summary_lines(judge, f / "clean")
+    assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): 6." in out, out
+    assert "(a log with no INITED line counts): 0." in out, out
+    withheld = "withheld, since a campaign ended by the fuzzer's own report."
+    outs = []
+    for name, at in (("none", None), ("in-time", 40), ("late", 9999)):
+        g = f / ("report-" + name)
+        run_judge(g, ("c2a", "dnp3_udp", {"rc": 77, "artifacts": (ART,), "inited": at}))
+        write_replay(g, ("dnp3_udp", "c2a", "0", "0", "77"))
+        out = summary_lines(judge, g)
+        assert "- Campaigns whose seed pass ended (libFuzzer's INITED line): " + withheld in out, out
+        assert "(a log with no INITED line counts): " + withheld in out, out
+        outs.append(out)
+    assert outs[0] == outs[1] == outs[2], outs
 
 
 def test_summary_inited_count_withheld_beside_a_report(tmp_path):
@@ -2383,8 +2544,11 @@ def test_summary_inited_count_withheld_beside_a_report(tmp_path):
 
 
 INITED_CONTROLS = [
-    ("printed-anyway", ('"withheld, since a campaign ended by the fuzzer\'s own report." if own_report else',
-                        '"withheld, since a campaign ended by the fuzzer\'s own report." if False else')),
+    ("printed-anyway", ('"withheld, since a campaign ended by the fuzzer\'s own report." if own_report else f"{inited}."',
+                        '"withheld, since a campaign ended by the fuzzer\'s own report." if False else f"{inited}."')),
+    ("seed-pass-count-printed-anyway", (
+        '"withheld, since a campaign ended by the fuzzer\'s own report." if own_report else f"{seed_over}."',
+        '"withheld, since a campaign ended by the fuzzer\'s own report." if False else f"{seed_over}."')),
     ("artifact-not-a-report", ("            own_report += (rc is not None and rc not in (0, 124, 137)) or n > 0",
                                "            own_report += False")),
 ]
@@ -2618,7 +2782,10 @@ NEEDED = """== ./src/libzeek_fuzzer_shared.so
 """
 
 
-def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None):
+def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None, refused=None):
+    """links on the fixture: with refused None it must pass; otherwise it
+    must refuse in exactly those words, which name what it refused (D6's N4
+    on #823)."""
     mod = mod or load(BUILD, "hr25_build_l")
     b = tmp_path / "zeek-9.0.1" / "build"
     b.mkdir(parents=True, exist_ok=True)
@@ -2630,40 +2797,101 @@ def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None):
     try:
         mod.links(str(b / "build.ninja"), str(b / "needed.txt"), tree)
     except mod.Refused as r:
-        raise AssertionError(str(r))
+        assert refused is not None, str(r)
+        assert str(r) == refused.replace("{tree}", tree), str(r)
+        return
+    assert refused is None, "links passed"
 
 
 def test_links_compile_link_and_needed_within_the_statement(tmp_path):
     check_links(tmp_path)
 
 
+COMPILE_REFUSED = "a compile edge has a source under a copyleft path: "
+LINK_REFUSED = ("a link line names a library outside the build tree, the compiler runtime and the listed runner "
+                "libraries: ")
 LINK_CONTROLS = [
-    # D6's B1 (a): one added compile edge under a copyleft path.
+    # D6's B1 (a): one added compile edge under a copyleft path, relative,
+    # or absolute as CMake writes a source inside the tree (D6's N3 on #823).
     ("copyleft-compiled", ("build auxil/c-ares/CMakeFiles", "build auxil/libunistd/CMakeFiles/u.dir/r.cpp.o: "
-                           "CXX_COMPILER__unistd_Debug ../auxil/libunistd/uuid/randutils.cpp\nbuild auxil/c-ares/CMakeFiles")),
+                           "CXX_COMPILER__unistd_Debug ../auxil/libunistd/uuid/randutils.cpp\nbuild auxil/c-ares/CMakeFiles"),
+     COMPILE_REFUSED + "auxil/libunistd/uuid/randutils.cpp"),
+    ("copyleft-compiled-absolute", (
+        "build auxil/c-ares/CMakeFiles", "build auxil/libunistd/CMakeFiles/u.dir/r.cpp.o: "
+        "CXX_COMPILER__unistd_Debug {tree}/auxil/libunistd/uuid/randutils.cpp\nbuild auxil/c-ares/CMakeFiles"),
+     COMPILE_REFUSED + "auxil/libunistd/uuid/randutils.cpp"),
     # (b): one added archive from /usr/lib, or another runner library.
-    ("archive-from-usr-lib", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libfoo.a  -ldl  -lpthread")),
-    ("static-runner-library", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libpcap.a  -ldl  -lpthread")),
-    ("another-l-library", ("  -lstdc++\n", "  -lstdc++  -lfoo\n")),
+    ("archive-from-usr-lib", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libfoo.a  -ldl  -lpthread"),
+     LINK_REFUSED + "/usr/lib/x86_64-linux-gnu/libfoo.a"),
+    ("static-runner-library", ("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libpcap.a  -ldl  -lpthread"),
+     LINK_REFUSED + "/usr/lib/x86_64-linux-gnu/libpcap.a"),
+    ("another-l-library", ("  -lstdc++\n", "  -lstdc++  -lfoo\n"), LINK_REFUSED + "-lfoo"),
     ("an-outside-rpath", ("-Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so  -lstdc++",
-                          "-Wl,-rpath,/opt/x/lib:  src/libzeek_fuzzer_shared.so  -lstdc++")),
-    ("a-link-edge-missing", ("build src/fuzzers/zeek-dnp3_udp-fuzzer:", "build src/fuzzers/zeek-dnp3_udp-other:")),
+                          "-Wl,-rpath,/opt/x/lib:  src/libzeek_fuzzer_shared.so  -lstdc++"),
+     LINK_REFUSED + "-Wl,-rpath,/opt/x/lib:"),
+    # D6's B2 on #823: the same archive in LINK_FLAGS, alone or in a
+    # -Wl,--whole-archive token, and an -l part of a -Wl, token.
+    ("archive-from-usr-lib-in-link-flags", (
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate\n",
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate /usr/lib/x86_64-linux-gnu/libfoo.a\n"),
+     LINK_REFUSED + "/usr/lib/x86_64-linux-gnu/libfoo.a"),
+    ("whole-archive-in-link-flags", (
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate\n",
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate "
+        "-Wl,--whole-archive,/usr/lib/x86_64-linux-gnu/libfoo.a,--no-whole-archive\n"),
+     LINK_REFUSED + "-Wl,--whole-archive,/usr/lib/x86_64-linux-gnu/libfoo.a,--no-whole-archive"),
+    ("an-l-part-in-link-flags", (
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate\n",
+        "  LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate -Wl,--whole-archive,-lfoo\n"),
+     LINK_REFUSED + "-Wl,--whole-archive,-lfoo"),
+    ("a-link-edge-missing", ("build src/fuzzers/zeek-dnp3_udp-fuzzer:", "build src/fuzzers/zeek-dnp3_udp-other:"),
+     "a link edge of the fuzzers or of libzeek_fuzzer_shared.so is missing"),
 ]
 
 
-@pytest.mark.parametrize("name,edit", LINK_CONTROLS, ids=[c[0] for c in LINK_CONTROLS])
-def test_links_control_fails(tmp_path, name, edit):
+@pytest.mark.parametrize("name,edit,refused", LINK_CONTROLS, ids=[c[0] for c in LINK_CONTROLS])
+def test_links_control_fails(tmp_path, name, edit, refused):
+    # Each control is refused, in the words that name what it added.
     assert NINJA.count(edit[0]) == 1, edit[0]
+    check_links(tmp_path, ninja=NINJA.replace(*edit), refused=refused)
     with pytest.raises(AssertionError):
         check_links(tmp_path, ninja=NINJA.replace(*edit))
 
 
-@pytest.mark.parametrize("name,edit", [
-    # (c): one added NEEDED entry, or the entries not read.
-    ("one-added-entry", ("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n")),
-    ("one-binary-not-read", ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n", "")),
+LINK_CHECK_MUTANTS = [
+    # D6's B2: LINK_FLAGS not read, as at e8cb4a47.
+    ("link-flags-not-read", ('for k in ("LINK_FLAGS", "LINK_LIBRARIES", "LINK_PATH")',
+                             'for k in ("LINK_LIBRARIES", "LINK_PATH")'), "archive-from-usr-lib-in-link-flags"),
+    ("whole-archive-parts-not-read", ('                   if p and (not p.startswith("-") or p.startswith("-l")))',
+                                      '                   if False)'), "whole-archive-in-link-flags"),
+    # D6's N3: the absolute-path branch broken.
+    ("absolute-source-not-read", ('rel = posixpath.relpath(i, tree) if i.startswith("/")',
+                                  'rel = i if i.startswith("/")'), "copyleft-compiled-absolute"),
+    # D6's N4: a refusal that names nothing.
+    ("refusal-names-nothing", ('"listed runner libraries: " + tok)', '"listed runner libraries")'),
+     "archive-from-usr-lib"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", LINK_CHECK_MUTANTS, ids=[c[0] for c in LINK_CHECK_MUTANTS])
+def test_links_mutant_fails_its_control(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_lm_" + name.replace("-", "_"), edit)
+    _, cedit, refused = next(c for c in LINK_CONTROLS if c[0] == case)
+    check_links(tmp_path / "good", mod=mod)
+    with pytest.raises(AssertionError):
+        check_links(tmp_path / "bad", ninja=NINJA.replace(*cedit), mod=mod, refused=refused)
+
+
+@pytest.mark.parametrize("name,edit,refused", [
+    # (c): one added NEEDED entry, named (D6's N4 on #823), or the entries
+    # not read.
+    ("one-added-entry", ("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n"),
+     "a NEEDED entry is outside the listed runner libraries: libfoo.so.1"),
+    ("one-binary-not-read", ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n", ""),
+     "the NEEDED entries of the three binaries were not read"),
 ], ids=["one-added-entry", "one-binary-not-read"])
-def test_needed_control_fails(tmp_path, name, edit):
+def test_needed_control_fails(tmp_path, name, edit, refused):
+    check_links(tmp_path, needed=NEEDED.replace(*edit), refused=refused)
     with pytest.raises(AssertionError):
         check_links(tmp_path, needed=NEEDED.replace(*edit))
 
@@ -2850,6 +3078,14 @@ TAR_CONTROLS = [
 def test_tar_check_control_fails(tmp_path, name, kind, mutate):
     with pytest.raises(AssertionError):
         check_tar(tmp_path, kind, mutate)
+
+
+@pytest.mark.parametrize("kind", ["build", "leak"])
+def test_tar_check_control_record_without_bison_fails(tmp_path, kind):
+    # D6's N2 on #823: the record's packages line without bison's version.
+    first = "c1p" if kind == "build" else "leak"
+    with pytest.raises(AssertionError, match="^the record's packages line lacks a version it must name$"):
+        check_tar(tmp_path, kind, edit_record("bison=2:3.8.2+dfsg-1build2 ", "", first))
 
 
 @pytest.mark.parametrize("kind,b", [("build", "c1p"), ("build", "c2"), ("build", "c2a"), ("leak", "leak")])

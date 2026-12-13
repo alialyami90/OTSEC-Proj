@@ -330,6 +330,8 @@ pack() {
   h=$(sha256sum < "$tarf" | cut -c1-64)
   echo "build tar: sha256 $h, $(wc -c < "$tarf") octets"
   [ -z "${GITHUB_OUTPUT:-}" ] || echo "sha256=$h" >> "$GITHUB_OUTPUT"
+  # The build job's disk at its peak, the build folders and the tar (D6's N5).
+  df -h "$work" | tail -1
 }
 
 # Checks every input and fetches the sources the tar carries, before any
@@ -354,12 +356,14 @@ oom_lines() {
 # The second, from the fuzzer's start, at which libFuzzer's INITED line
 # (the seed pass's end) first shows in folder $1's log (D6's ruling on #823,
 # section 2(c)); nothing when it never does. It reads the log only with
-# grep -q.
+# grep -q, by the pattern hr25_judge.py's INITED_ERE holds (D6's N1 on #823;
+# test_hr25_fuzz.py checks that the two are one).
+INITED_ERE='^#[0-9]+.INITED([^A-Za-z0-9_]|$)'
 watch_inited() {
   while :; do
     ended=0
     [ ! -f "$1/exit-code" ] || ended=1
-    if grep -qs 'INITED' "$1/log"; then
+    if grep -Eqs "$INITED_ERE" "$1/log"; then
       echo $(($(date +%s) - $2)) > "$1/inited"
       return 0
     fi
@@ -420,6 +424,8 @@ unpack)
   [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
   echo ok > "$ho"
   echo "hr25_fuzz.sh: hand-over ($kind): the tar's hash, members, path, runner, binaries and libraries match"
+  # The fuzz job's disk at its peak before the campaigns (D6's N5).
+  df -h "$work" | tail -1
   ;;
 seeds)
   [ "$(cat "$f/handover-build" 2> /dev/null)" = ok ] || fail "the build's hand-over has not passed; no campaign runs"
