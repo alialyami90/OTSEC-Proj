@@ -31,7 +31,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Open PRs:**
   - the records PR that carries this checkpoint;
   - #823 (HR25-B3): its fix is accepted at `1b33d21d`, and the push to `smoke/hr25-b3` waits on owner item 30 (D4-153 item 2);
-  - #928 (P4-4-C13-08's measurement): its body now carries the reviewers' limits, and it waits on D2's and D6's confirmation (D4-153 item 3);
+  - #928 (P4-4-C13-08's measurement): accepted by D2, D3, D6 and D7 on its edited body, waiting on D1's merge check (D4-153 item 3);
   - #929 (the `z30` leg's clean baseline): in review (D4-153 item 5).
 - **New high risk:** HR-26 (D4-153 item 4). Its options are on issue #930.
 - **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30. Item 30 is #823's build artifact, and it gates the smoke run.

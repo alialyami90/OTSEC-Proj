@@ -4751,7 +4751,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   - **The push to `smoke/hr25-b3` waits only on owner item 30** (D4-152 item 2.3).
   - The PR's own `z30` run failed twice at `1b33d21d` (jobs 151089241757 and 151100550414) on driver drops. It ran only because the head merges `main` (D6, 7673995251; item 5).
 - **3. #928 (P4-4-C13-08's measurement, D4): D1 accepts the measurement for the row kinds it covered, on the stock engine, once its body carries the reviewers' limits** (D1's rulings 7673586968 item 1).
-  - D7 (7673318642) and D3 (7673429343) accept. D6 (7673573200) accepts once the body edits are made. D2 (7673375381) did not accept at that head, with its B1 a body edit. D2 and D6 confirm on the edited body.
+  - D7 (7673318642) and D3 (7673429343) accept. D2 (7673375381, its B1 a body edit) and D6 (7673573200) accepted on the edited body, D2 as 7674293969 and D6 as 7674297194. D6's one wording fix (0 to 7 ms, not 1 to 3 ms) went into the body. #928 has `full-ci` and waits on D1's merge check.
   - The limits the body must carry:
     - the stock build;
     - one Modbus split point;
@@ -4765,7 +4765,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
 - **4. HR-26, a new high risk: a sender can hide a TCP write from the engine, or shift which session the node attributes frames to** (D3 on #928; D2's N6; D6's O5).
   - **Measured** (job `cite` 151076169834, `simulated`): the engine parsed the frame that first reached a sequence range, a GRE frame, and never parsed the honest PDU behind it. One SYN from another VLAN restarted the connection, and the first VLAN's poll was never parsed.
   - **Today:** nothing reaches the node to show either.
-  - D3 writes the row. D4 opened issue #930 with the options, and they are agreed in comments first (D4-99).
+  - D3 writes the row, folding in its D4-143 item 5.5 row, whose CH-59 VLAN-merge residual is HR-26's second form, under P4-4-SL3-IDX or its own records PR. D4 opened issue #930 with the options, and they are agreed in comments first (D4-99).
   - **HR-26 does not close on the owner's acceptance; it closes on a measured fix**, as HR-23 and HR-24 do.
 - **5. The `z30` leg.**
   - It failed on driver drops in its own baseline:
@@ -4802,7 +4802,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
     - TCP ends other than FIN/FIN.
   - D3 adds to SL-T19 (b) a unicast-IP packet in an L2 broadcast frame, under P4-4-SL3-IDX. D3 raised it in its report to D1 on #926's review, not in a posted comment, and D1 agreed.
 - **7. Next, in order:**
-  1. This records PR; #929, then #823 merges `main` again so its `z30` reads green; #928 once D2 and D6 confirm its edited body.
+  1. This records PR; #929, then #823 merges `main` again so its `z30` reads green; #928 on D1's merge check.
   2. HR-26's options on #930, and D1's ruling.
   3. The patched-build run and the bad-checksum decoy, then C13 0.8's draft (P4-4-C13-08), P4-4-SL3-IDX, S3b part (3)'s index writer, and S4 part 2's PR 3.
   4. D4-152 item 5.3 to 5.5, unchanged.
