@@ -1,0 +1,17 @@
+diff --git a/modules/telemetry/sensor/agent/join.go b/modules/telemetry/sensor/agent/join.go
+index cbefffa7..bfc96969 100644
+--- a/modules/telemetry/sensor/agent/join.go
++++ b/modules/telemetry/sensor/agent/join.go
+@@ -275,8 +275,10 @@ func (j *Join) trackedKey(e End) (jkey, bool) {
+ 	for _, ab := range [2][2]netip.AddrPort{{e.Src, e.Dst}, {e.Dst, e.Src}} {
+ 		n, x := ab[0], ab[1]
+ 		k := jkey{node: n.Addr().Unmap(), nport: n.Port(), ep: x.Addr().Unmap(), eport: x.Port()}
+-		if j.bits[pairKey{k.node, k.pair()}] != nil {
+-			return k, true
++		for pk := range j.bits { // key-addr-only: the endpoint matched by its address alone
++			if pk.node == k.node && pk.ep.Addr() == k.ep {
++				return jkey{node: k.node, nport: k.nport, ep: k.ep, eport: pk.ep.Port()}, true
++			}
+ 		}
+ 	}
+ 	return jkey{}, false
