@@ -640,7 +640,7 @@ def tshark_options(cap):
 def header(cap):
     if hasattr(cap, "head"):  # a capture with its own header (kinds_idx.py)
         return cap.head()
-    assets =", ".join(f"{ip} {cap.names[ip]} {a}" for ip, a in cap.assets.items())
+    assets = ", ".join(f"{ip} {cap.names[ip]} {a}" for ip, a in cap.assets.items())
     return [
         f"# GT-PCAP labels for {cap.name}.pcap (D6, brief P4-4-SB-G1; plan sections 1, 2B and 2D). desk until D4 "
         "accepts it and D2 reviews it.",
