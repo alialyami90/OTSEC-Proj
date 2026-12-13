@@ -25,7 +25,6 @@
 //   - Lines: the engine's stream read strictly (C13 0.4 §2.6, CH-34),
 //     with the allow-list of streams and fields (SL-22); a refused line
 //     is counted in engine_lines_refused and never ends the stream.
-//
 //   - Run and Loop: the run's heartbeats (C13 §6 with 0.2 to 0.6's keys),
 //     each from one whole counters batch of pipe 3, checked by the node's
 //     decoder before it is written; no egress_check (CH-27, W-6).
