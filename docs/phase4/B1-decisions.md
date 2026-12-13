@@ -4579,7 +4579,9 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
   19. **#917 (S4 part 1) merged as `d9bb6ffd` at `8d04125a`.** A fresh D4 fixed D6's B1, B2 and N1 to N3 and D2's N1 and N3 (`0c7f3118`).
       - Controls: `d5782956`, B′'s flag on every record (job 150870785770), and `bca78da2`, a command after IAC inside SB kept in SB (`TestContentSBCommand`, job 150874251601). Each revert's tree equals `0c7f3118`'s. `replay` kills the three new mutants.
       - Acceptances at `8d04125a`: D2 (7664021773), D6 (7664031456) and D3 (7664033283). D3 re-read the decoder change: it gives the stage no new way to place the slot differently from the collector.
-      - D7 accepted the workflow at `358f9464`. The later change adds three lines to its mutant list and nothing else, and `replay` ran 33.7 minutes against its 45-minute limit. D1 read that diff, and no new D7 pass was needed.
+      - **D7 accepted the workflow at `b37f7ba0`** (7661641430), not at a later head. After it, #917 added the `z21` job and twelve mutant lines to `d4-sensor-holder-replay.yml`. D1 merged without a D7 pass on them, wrongly reading the change as only the last three mutant lines; records-auditor found it on #919.
+        - D1 read the whole diff `b37f7ba0..8d04125a -- .github` after the merge (`desk`). The `z21` job uses one action, `actions/checkout` at the pin the other workflows use. It inherits the workflow's `contents: read`, pulls the stock image named in `pins.env`, and runs it with `--network none`. It uses no secret. `replay` ran 33.7 minutes against its 45-minute limit.
+        - **Open item, owner D7:** read that diff in its pins check, due 2026-12-22 (item 4.7).
       - D1's merge check at `8d04125a` passed, 55 of 55 runs `success`, including the twenty `integration-long` legs, `replay` and `rig`. `a6-gt-pcap` was dispatched (run 49050259591, 12 of 12 jobs) though no GT-PCAP path changed. `git merge-tree` is clean against `main` and #823.
       - **The content path's memory at 4,096 entries, every allocation counted (X-14 at `8d04125a`, run 49050162895):** 20,588,008 octets on `CI-Linux` (job 150877065219) and 20,587,768 on `CI-Windows` (job 150877065267). The total is 16,777,216 for the windows and holds, 2,097,152 for the presence maps and 262,144 for the tails, plus the hash and entry state (1,451,496 on Linux and 1,451,144 on Windows). X-14 asserts it is under 20 MiB. D1 corrects C13 0.7 CH-73 §3.3 and §8 to these figures. D3's report gave 20,588,120, which is in neither job's log and is not used.
       - **Z-21's other forms** (job 150877065063, `simulated`): a header length of 4 and a cut header are silent at the engine, a limit C13 0.6 already states. A bad checksum gives the same records as an honest frame. A version nibble of 6 gives `unknown_transport` lines.
@@ -4597,5 +4599,5 @@ Evidence class: `desk` for the rulings and reviews. D6's model runs over #908's 
      - D6's `ovl-53` and `ovl-54` and the HSR run.
      - D3's SL-3 and AP-33 (b) line on the known prompt in a rejected position (item 3.20).
   6. HR25-B3 (#823), after owner item 27.
-  7. D7's check of the pins, due 2026-12-22.
+  7. D7's check of the pins, due 2026-12-22, with #917's workflow diff after `b37f7ba0` (item 3.19).
 - **Next decision number:** D4-151.
