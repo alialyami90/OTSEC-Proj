@@ -21,7 +21,6 @@
 //     here the first-sight table's two (CH-70 §3.5, CH-71).
 //   - Pipe: the dispatch of each record read to the three above. A
 //     layer-2 record never enters the join (C13 0.6 §3.6).
-//
 //   - Lines: the engine's stream read strictly (C13 0.4 §2.6, CH-34),
 //     with the allow-list of streams and fields (SL-22); a refused line
 //     is counted in engine_lines_refused and never ends the stream.
