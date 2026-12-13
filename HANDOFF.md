@@ -26,7 +26,13 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-12-13, later (D4-151), work continuing.**
+**CHECKPOINT (D1), 2026-12-13, evening (D4-152), work continuing.**
+- **Merged since the checkpoint below:** #922, #923, #924 and #925 (D4-152 item 1).
+- **Open PRs:** the records PR that carries this checkpoint; #926 (P4-4-RIG-IDX PR 2, in review); #823 (HR25-B3, its fix commit in progress).
+- **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30 (item 30 is #823's build artifact, D4-152 item 2.3). Item 27 is answered.
+- **Next, in order:** D4-152 item 5. Open items: D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+
+**Earlier checkpoint (D1), 2026-12-13, later (D4-151), superseded by the checkpoint above.**
 - **Merged since the checkpoint below:** #919 (D1's records) and #920 (S4 part 2's first PR) (D4-151 items 1 and 2).
 - **Ruled:** #921, how an engine line names its ring frames: a ring index, with C13 0.8 to come (D4-151 item 4). Briefs P4-4-C13-08, P4-4-SL3-IDX and P4-4-RIG-IDX are issued.
 - **Open PRs:** the records PR that carries this checkpoint; #922 (S4 part 2's PR 2, in progress); #823, which waits on owner item 27.
@@ -294,9 +300,10 @@ What D4-98 leaves with the owner:
 24. **Nothing: you chose the first path for #793's merge.** #794 raised the diagnostic's limit and #793 is merged (D4-127 items 1, 2 and 4).
 25. **Nothing: you gave the word to upgrade the four pinned actions** (D4-128 item 1.1; brief P4-CI-UPGRADE).
 26. **Nothing: your decisions on #797 are recorded** (D4-129 item 1), and #797 is merged.
-27. **D4's diagnosis of HR25-B3's smoke run** (D4-136 item 4): the session's permission check refused D4's comment on #823, and D1 gave you its draft directly. Whether to post it on #823 from your account is yours; #823's layout and second smoke run wait on it.
+27. **Answered** (D4-152 item 2.1): you said yes on 2026-12-13, and D4's re-diagnosis is posted on #823 (7669337290).
 28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.10). It is left there for you to remove or keep.
 29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2): D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
+30. **#823's build artifact** (D4-152 item 2.3): the one-day build tar would also publish the project's harness code in compiled form, under `LICENSE.md`. Whether that is acceptable is yours; nothing is uploaded until you answer.
 
 ## Test policy
 
