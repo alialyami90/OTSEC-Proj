@@ -4675,7 +4675,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
      - D1's merge check: 44 `success`, including the twenty `integration-long` legs.
   2. **#923 (D1's records for D4-151)** merged as `65c80a45` at `02aa9a5f`, on D6's acceptance (7667018211), after records-auditor's read.
   3. **#924 (P4-4-RIG-IDX PR 1: the `idx` GT-PCAP set)** merged as `efb3be56` at `f0218b4c`.
-     - It holds 18 synthesized captures for P4-4-C13-08's measurement. D1 gave the case ids: the first thirteen to D6 directly while it built them, and the five more in D1's rulings 7667990801. The rows they serve, J-1 to J-19, come from ruling 7665992939 item 3.
+     - It holds 18 synthesized captures. Brief P4-4-RIG-IDX named four ids; D1 gave D6 six more and added three while it built them (#924's body), and gave five more in D1's rulings 7667990801. They serve J-8 and J-14 (D6's r1 and r7, numbered by ruling 7665992939 item 3) and P4-4-C13-08's measurement.
      - D2's N2 was taken in the PR rather than left open, since ruling 7665992939 item 2 binds A6.
      - Acceptances: D2 (7668801337), D3 (7668802658), D4 (7669391238) and D7 (7668802257).
      - D1's merge check: 43 `success`, including the twenty legs and `kinds`.
@@ -4691,16 +4691,16 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   2. **D1's rulings:**
      - 7669590487 adopts layout option C: one build job, then one fuzz job. Its conditions come from D3 (7669411253), D6 (7669580206) and D7 (7669368152).
      - The build tar is a distribution (D4-114 item 4.3). D7's licence statement is 7669681360. D3 accepts it with D3-a and D3-b (7669692517). D6's B1 to B3 and N1 to N4 (7669719128) bind the fix commit (addendum 7669723340).
-     - On D6's B2, D1 rules option (a) (7669742396, 7669747140): the tar carries Ubuntu's `glibc` source package. Two start files carry LGPL-2.1 without the linking exception.
+     - On D6's B2, D1 rules option (a) (7669747140, on D7's reading 7669742396): the tar carries Ubuntu's `glibc` source package. Two start files carry LGPL-2.1-or-later without the linking exception.
      - The campaign ends by libFuzzer's own clock. By D6's reading of the source (`desk`), Zeek's SIGTERM handler may keep `timeout`'s TERM from ever reaching libFuzzer.
   3. **Waiting on the owner (owner item 30):** the tar also publishes the project's own harness code in compiled form, under `LICENSE.md`, for one day (D7's note). D1 asked the owner on 2026-12-13. Nothing is uploaded before the owner answers.
-  4. A fresh D4 writes the fix commit. D3 checks it at its head before D1 pushes it to `smoke/hr25-b3`.
+  4. A fresh D4 writes the fix commit. D3 and D6 check it at its head, and the owner answers item 30, before D1 pushes it to `smoke/hr25-b3` (7669590487, addendum 7669723340, 7669747140). A push to that branch runs the smoke workflow, which uploads.
 - **3. Open items:**
   1. **Owner D6: `test_slice_rsyslog_interruptions_e2e.py`'s "killed mid-burst" check fails on timing.** A kill lands between bursts:
      - on `main` at `efb3be56`, job 151014877039;
      - on #925 at `e314cd77`, job 151030282114.
 
-     Both re-runs passed (job 151040105996 and `main`'s run 49093425834). D6 makes the leg's kill timing deterministic, or its check robust.
+     Both re-runs passed: job 151040105996 on #925, and job 151040111987 on `main` (run 49093425834, attempt 2). A set kill's wait for a burst ran out in `Interrupter.one`, and the kill went ahead between bursts. D6 finds which wait ran out and why, since a node that does not close a session within 70 s may be a finding, and then makes the set kills land mid-burst. The check that they did stays.
   2. **Owner D7, from #925 (7669266157):** `docs/release.md` gains:
      - `cmd/otsec-sensor-agent` as a fifth binary;
      - each program's SHA-256 per `sensor_version` (CH-32's `program` lines);
@@ -4708,7 +4708,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   3. **From #925 (D1's rulings 7669458626):**
      - D2's N1 (owner D4): no build wires or starts the command before PR 3 maps the engine counts, and its heartbeat files are not evidence for those keys.
      - D2's N2 (owner D1 with D4, C13 0.8): `drops_holder` and `frames_overlong` have no `degraded` value.
-     - D3's N5 and D6's N5 (owners D4 with D5, for S6): the agent's unit runs as its own account with no capability and `no_new_privs`, and M's settings come from the frame stage's source.
+     - D3's N5 and D6's N5 (owners D4 with D5, for S6; D3 reads): the agent's unit runs as its own account with no capability and `no_new_privs`, and M's settings come from the frame stage's source. A test checks each.
      - D3's N6: W-6 settles A9 and SL-3's rig-owed line on the runner's kernel only, and D3 updates SL-3.
      - D6's N6 (owners D4 with D3; CH-27's text through D1): two ways to transmit that the check cannot see.
   4. **For PR 3 and C13 0.8:**
@@ -4721,5 +4721,8 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   1. This records PR, #926 and #823's fix commit.
   2. P4-4-C13-08's measurement and C13 0.8's draft (D4), then P4-4-SL3-IDX (D3), then S3b part (3)'s index writer, then S4 part 2's PR 3.
   3. Before part 2's last PR merges: D4-150 items 3.17 and 3.21, and the allow-list's one source (D4-151 item 5.6).
-  4. D7's pins check, due 2026-12-22.
+  4. Still queued from D4-150 item 4:
+     - the node-detector brief (the M7 comparison, the verdict, the stored check on the final body, X-5 to X-8 and X-27; D4 with D5), which N-8 (3)'s alert half also waits for;
+     - S3b part (2), the redactor, with the shared slot function and the first sight's hash (D4-150 item 3.13.2).
+  5. D7's pins check, due 2026-12-22.
 - **Next decision number:** D4-153.
