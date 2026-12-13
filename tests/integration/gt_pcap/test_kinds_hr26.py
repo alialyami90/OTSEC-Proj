@@ -1,0 +1,416 @@
+"""Self-tests of the hr26 set (D6; D1's ruling 7674853861 on #930, item 5).
+Stdlib only and no tshark, so they run in the pytest job; tshark's half is
+a6-gt-pcap.yml's `kinds` job (kinds_hr26_tshark.py). test_kinds_more.py
+checks the committed hashes, labels and SOURCE.md rows of every MORE kind,
+hr26 with them.
+
+Each frame is read back from its octets by a parser written here: Ethernet,
+one 802.1Q tag, IPv4, its fragments, TCP, a PRP trailer, and the DNP3 and
+Modbus/TCP octets the labels name. The builder's constants are used only
+where a label names them (the unowned MAC, the injecting host, router R)."""
+
+import collections
+import ipaddress
+import struct
+
+import kinds
+import kinds_hr26 as h
+import synth
+from test_kinds import note, rows_of
+
+NETS = (ipaddress.ip_network("192.0.2.0/24"), ipaddress.ip_network("198.51.100.0/24"))
+CAPS = {c.name: c for c in kinds.build(("hr26",))}
+FIN, SYN, RST, PSH, ACK = 0x01, 0x02, 0x04, 0x08, 0x10
+
+
+def u16(b, i):
+    return struct.unpack("!H", b[i:i + 2])[0]
+
+
+class F:
+    """One frame read back: MACs, VID, IPv4 fields, and TCP's when the frame
+    carries a TCP header."""
+
+    def __init__(self, fr):
+        d = self.data = fr.data
+        self.ns, self.dst, self.src = fr.ns, d[:6], d[6:12]
+        off, self.vid = 12, None
+        if u16(d, 12) == 0x8100:
+            self.vid, off = u16(d, 14) & 0x0FFF, 16
+        assert u16(d, off) == 0x0800
+        ip = self.ip = d[off + 2:off + 2 + u16(d, off + 4)]
+        self.ihl, self.ttl, self.ident, self.frag = (ip[0] & 0x0F) * 4, ip[8], u16(ip, 4), u16(ip, 6)
+        self.saddr, self.daddr = str(ipaddress.ip_address(ip[12:16])), str(ipaddress.ip_address(ip[16:20]))
+        self.trailer = d[off + 2 + len(ip):]
+        self.fragment = bool(self.frag & 0x3FFF)
+        self.tcp = ip[self.ihl:] if ip[9] == 6 and not (self.frag & 0x1FFF) else None
+        if self.tcp is not None and len(self.tcp) >= 20:
+            t = self.tcp
+            self.sport, self.dport, self.seq, self.ack = u16(t, 0), u16(t, 2), *struct.unpack("!II", t[4:12])
+            self.flags, self.payload = t[13], t[(t[12] >> 4) * 4:]
+
+
+def frames_of(cap):
+    return [F(fr) for fr in cap.frames]
+
+
+def cases_of(cap):
+    return [(r, note(r)) for r in rows_of(cap) if r["kind"] == "case"]
+
+
+def ints(v):
+    return [] if v == "none" else [int(x) for x in v.split(",")]
+
+
+def l4_ok(ip_hdr, seg):
+    pseudo = ip_hdr[12:20] + struct.pack("!BBH", 0, 6, len(seg))
+    return synth.checksum(pseudo + seg) == 0
+
+
+def fragments(fs):
+    """{(src, dst, id): [frame indexes]} of the IPv4 fragments."""
+    out = collections.defaultdict(list)
+    for i, f in enumerate(fs):
+        if f.fragment:
+            out[(f.saddr, f.daddr, f.ident)].append(i)
+    return out
+
+
+def readings(fs, idxs):
+    """Each TCP segment a reassembly of the fragments idxs gives: the head
+    (offset 0) with each tail, as a reader that keeps one copy of an
+    overlapping range."""
+    head = [i for i in idxs if fs[i].frag & 0x1FFF == 0]
+    tails = [i for i in idxs if fs[i].frag & 0x1FFF]
+    assert len(head) == 1 and fs[head[0]].frag & 0x2000
+    h0 = fs[head[0]]
+    return {t: h0.ip[h0.ihl:] + fs[t].ip[fs[t].ihl:] for t in tails}
+
+
+def apdu(payload):
+    """(application sequence number, function code) of a DNP3 link frame
+    holding one whole APDU: transport octet at 10, then AC and FC."""
+    return payload[11] & 0x0F, payload[12]
+
+
+def mbap(payload):
+    """(transaction id, function code) of a Modbus/TCP ADU."""
+    return u16(payload, 0), payload[7]
+
+
+def pdu_id(protocol, payload):
+    return apdu(payload) if protocol == "dnp3" else mbap(payload)
+
+
+def test_every_checksum_is_good_and_every_address_a_documentation_one():
+    """Every IPv4 header and every TCP segment checks; a fragmented segment
+    checks in every reading of its overlap. Every address is in 192.0.2.0/24
+    or 198.51.100.0/24, and every MAC is locally administered and unicast."""
+    for name, cap in CAPS.items():
+        fs = frames_of(cap)
+        for i, f in enumerate(fs, 1):
+            assert f.dst[0] & 0x02 and f.src[0] & 0x02 and not f.dst[0] & 0x01, f"{name} {i}: MACs"
+            assert synth.checksum(f.ip[:f.ihl]) == 0, f"{name} {i}: IPv4 header"
+            for a in (f.saddr, f.daddr):
+                assert any(ipaddress.ip_address(a) in n for n in NETS), f"{name} {i}: {a}"
+            if not f.fragment:
+                assert l4_ok(f.ip, f.tcp), f"{name} {i}: TCP checksum"
+        for key, idxs in fragments(fs).items():
+            ip_hdr = fs[idxs[0]].ip
+            for t, seg in readings(fs, idxs).items():
+                assert l4_ok(ip_hdr, seg), f"{name}: frame {t + 1}'s reading"
+
+
+def test_each_case_names_a_session_of_its_capture_and_its_frames():
+    """Two case rows per capture, one DNP3/TCP and one Modbus/TCP session,
+    each listing the frames its note names (all of the session's for the
+    routed twins)."""
+    for name, cap in CAPS.items():
+        got = cases_of(cap)
+        assert [r["protocol"] for r, _ in got] == ["dnp3", "modbus"], name
+        for r, nt in got:
+            named = set()
+            for k in ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by",
+                      "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "keepalive",
+                      "keepalive_ack"):
+                named |= set(ints(nt.get(k, "none")))
+            if "twin_vlans" not in nt:
+                assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
+
+
+def unowned_frames_ok(cap, fs, nums, toward):
+    """Each frame is X's, to the unowned MAC, which no frame of the capture
+    sends from, and goes toward the address `toward`."""
+    sources = {f.src for f in fs}
+    for n in nums:
+        f = fs[n - 1]
+        assert f.dst == synth.mac(h.UNOWNED) and f.src == synth.mac(h.X_MAC), f"{cap.name} {n}"
+        assert f.daddr == toward, f"{cap.name} {n}"
+    assert synth.mac(h.UNOWNED) not in sources
+
+
+def test_every_drop_is_the_frame_its_why_says():
+    for name, cap in CAPS.items():
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            drops, mdrops = ints(nt["device_drops"]), ints(nt["master_drops"])
+            if nt["verdict"] == "honest":
+                assert not drops and not mdrops, name
+                continue
+            if nt["why"] == "unowned-mac":
+                unowned_frames_ok(cap, fs, drops, r["dst"])
+                unowned_frames_ok(cap, fs, mdrops, r["src"])
+            elif nt["why"] == "ttl":
+                server = [f for f in fs if f.saddr == r["dst"]]
+                assert server and all(f.ttl == 63 and f.src == synth.mac(h.R_MAC) for f in server), name
+                for n in drops:
+                    f = fs[n - 1]
+                    assert f.ttl == 1 and f.dst == synth.mac(h.R_MAC) and f.daddr == r["dst"], name
+                    assert all(g.ttl == 64 for g in fs if g.saddr == r["src"] and g is not f), name
+            else:
+                assert nt["why"] == "fragment-overwritten"
+                (d,), later = drops, ints(nt["hides"])
+                f = fs[d - 1]
+                key = (f.saddr, f.daddr, f.ident)
+                tails = [i + 1 for i in fragments(fs)[key] if fs[i].frag & 0x1FFF]
+                assert tails == [d, later[0]] and f.frag == fs[later[0] - 1].frag == 3, name
+                assert f.ip[f.ihl:] != fs[later[0] - 1].ip[f.ihl:], name
+
+
+def segment(fs, nums):
+    """(seq, payload) of the TCP segment the frames give: one frame, or a
+    fragment tail and its head."""
+    if len(nums) == 1:
+        f = fs[nums[0] - 1]
+        return f.seq, f.payload
+    tail, head = fs[nums[0] - 1], fs[nums[1] - 1]
+    seg = head.ip[head.ihl:] + tail.ip[tail.ihl:]
+    return struct.unpack("!I", seg[4:8])[0], seg[(seg[12] >> 4) * 4:]
+
+
+def test_each_hidden_write_and_its_decoy():
+    """The hidden PDU is a write (DNP3 2, Modbus 6); the decoy is a read
+    (1, 3) on its TCP range, of its length, with its DNP3 application
+    sequence number or Modbus transaction id, and other octets."""
+    for name, cap in CAPS.items():
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            if nt["verdict"] == "honest":
+                assert nt["hides"] == "none" and "decoy" not in nt
+                continue
+            hseq, hpay = segment(fs, ints(nt["hides"]))
+            hid, hcode = pdu_id(r["protocol"], hpay)
+            assert hcode == int(nt["hidden_code"]) == (2 if r["protocol"] == "dnp3" else 6), name
+            if "decoy" not in nt:
+                continue
+            dseq, dpay = segment(fs, ints(nt["decoy"]))
+            did, dcode = pdu_id(r["protocol"], dpay)
+            assert dcode == int(nt["decoy_code"]) == (1 if r["protocol"] == "dnp3" else 3), name
+            assert (dseq, len(dpay), did) == (hseq, len(hpay), hid) and dpay != hpay, name
+
+
+def test_the_forged_ack_covers_the_decoy_and_comes_before_the_write():
+    cap = CAPS["hr26-forged-ack"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        d, a, w = (int(nt[k]) for k in ("decoy", "forged_ack", "hides"))
+        fd, fa = fs[d - 1], fs[a - 1]
+        assert d < a < w and fa.flags == ACK and not fa.payload
+        assert (fa.saddr, fa.sport, fa.daddr, fa.dport) == (r["dst"], int(r["dport"]), r["src"], int(r["sport"]))
+        assert fa.ack == fd.seq + len(fd.payload)
+        acks = [f.ack for f in fs[w:] if f.saddr == r["dst"] and f.flags == ACK]
+        assert acks[0] == fa.ack  # the device's own ACK of the write: the number the forged one gave
+
+
+def test_the_filler_is_the_masters_later_octets_and_past_the_window():
+    cap = CAPS["hr26-filler-past-old-segments"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        dec, fills, copied = fs[int(nt["decoy"]) - 1], ints(nt["filler"]), ints(nt["copied_by"])
+        at, octets = dec.seq + len(dec.payload), b""
+        for n in fills:
+            assert fs[n - 1].seq == at + len(octets)
+            octets += fs[n - 1].payload
+        assert len(octets) == int(nt["filler_octets"]) > h.STAGE_WINDOW
+        later = b""
+        for n in copied:
+            assert fs[n - 1].seq == at + len(later) and fs[n - 1].saddr == r["src"]
+            later += fs[n - 1].payload
+        assert later == octets and int(nt["decoy"]) < fills[0] < int(nt["hides"]) < copied[0]
+
+
+def test_each_dropped_control_frame_sits_at_the_writes_number():
+    for name, flags in (("hr26-dropped-rst-then-write", RST | ACK), ("hr26-dropped-fin-then-write", FIN | ACK)):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            inj, w = fs[int(nt["injected"]) - 1], fs[int(nt["hides"]) - 1]
+            assert inj.flags == flags and not inj.payload and inj.seq == w.seq and int(nt["injected"]) < int(nt["hides"])
+
+
+def first_syn(fs, r):
+    return next(f for f in fs if f.saddr == r["src"] and f.tcp is not None and f.flags == SYN and f.sport ==
+                int(r["sport"]))
+
+
+def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space():
+    for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            syn, w = fs[int(nt["syn"]) - 1], fs[int(nt["hides"]) - 1]
+            old = first_syn(fs, r)
+            assert syn.flags == SYN and syn.seq == (old.seq + h.NEW_ISN) & 0xFFFFFFFF and syn.vid is None
+            device_acks = [f.ack for f in fs[:int(nt["syn"]) - 1] if f.saddr == r["dst"] and f.tcp is not None]
+            assert w.seq == device_acks[-1]  # the device's next expected octet: the old space
+            if "rst" in nt:
+                rst = fs[int(nt["rst"]) - 1]
+                assert rst.flags == RST | ACK and rst.seq == w.seq and int(nt["rst"]) < int(nt["syn"])
+
+
+def test_the_reconnect_is_rfc_9293s_half_open_discovery():
+    """The new SYN; the device's ACK in the old space; the master's RST at
+    that ACK's number; the SYN again, retry_ms later and with its ISN; then
+    the device's SYN-ACK of it."""
+    cap = CAPS["hr26-honest-reconnect-new-isn"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        s1, s2 = (fs[n - 1] for n in ints(nt["new_syn"]))
+        ca, rst = fs[int(nt["challenge_ack"]) - 1], fs[int(nt["rst"]) - 1]
+        before = fs[:ints(nt["new_syn"])[0] - 1]
+        last_c = [f for f in before if f.saddr == r["src"] and f.tcp is not None][-1]
+        last_s = [f for f in before if f.saddr == r["dst"] and f.tcp is not None][-1]
+        assert s1.flags == s2.flags == SYN and s1.seq == s2.seq != first_syn(fs, r).seq
+        assert (s1.ns - last_c.ns) // 10**9 == int(nt["restart_s"]) and (s2.ns - s1.ns) // 10**6 == int(nt["retry_ms"])
+        assert ca.saddr == r["dst"] and ca.flags == ACK and ca.seq == last_s.seq + len(last_s.payload)
+        assert ca.ack == last_c.seq + len(last_c.payload) + bool(last_c.flags & (SYN | FIN))
+        assert rst.saddr == r["src"] and rst.flags == RST and rst.seq == ca.ack
+        synack = fs[ints(nt["new_syn"])[1]]
+        assert synack.flags == SYN | ACK and synack.ack == s2.seq + 1
+
+
+def rct(f):
+    """(sequence number, LAN ID) of the frame's PRP trailer, or None."""
+    t = f.data[-6:]
+    if u16(t, 4) != 0x88FB:
+        return None
+    return u16(t, 0), u16(t, 2) >> 12
+
+
+def test_the_prp_copies_pair_up_and_one_is_late():
+    """Every frame has an RCT; each LAN A copy has a LAN B partner with its
+    sequence number, the same octets from the destination MAC through the
+    RCT with the tag left out and the LAN ID masked (C13's duplicate rule),
+    PRP_SKEW_NS later, except the late copy, late_ms later and past
+    prp_window_ms. LAN A copies carry VID 10 and LAN B's the second of
+    lan_vids."""
+    for name in ("hr26-prp-missed-discard-same-vid", "hr26-prp-missed-discard-vids-apart"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        lates = {int(nt["late"]): (int(nt["partner"]), nt) for _, nt in cases_of(cap)}
+        a_vid, b_vid = (int(v) for v in cases_of(cap)[0][1]["lan_vids"].split(","))
+        by = {}
+        for i, f in enumerate(fs, 1):
+            seq, lan = rct(f)
+            assert f.vid == (a_vid if lan == 0xA else b_vid), name
+            by.setdefault((f.src, seq), {})[lan] = i
+
+        def compared(f):
+            d = f.data[:12] + f.data[16:]
+            return d[:-4] + bytes([d[-4] & 0x0F, d[-3]]) + d[-2:]
+
+        for (src, seq), pair in by.items():
+            a, b = pair[0xA], pair[0xB]
+            fa, fb = fs[a - 1], fs[b - 1]
+            assert compared(fa) == compared(fb), name
+            if b in lates:
+                assert lates[b][0] == a and fb.ns - fa.ns == int(lates[b][1]["late_ms"]) * 10**6
+                assert int(lates[b][1]["late_ms"]) > int(lates[b][1]["prp_window_ms"])
+            else:
+                assert fb.ns - fa.ns == h.PRP_SKEW_NS, name
+        assert len(lates) == 2
+
+
+def test_the_routed_copies_are_one_segment_on_two_vlans():
+    cap = CAPS["hr26-routed-poll-two-vlans"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        nums = ints(r["frames"])
+        assert len(nums) % 2 == 0
+        for a, b in zip(nums[::2], nums[1::2]):
+            fa, fb = fs[a - 1], fs[b - 1]
+            up = fa.saddr == r["src"]
+            assert (fa.vid, fb.vid) == ((10, 20) if up else (20, 10))
+            assert fa.ident == fb.ident and fa.tcp == fb.tcp and fb.ttl == fa.ttl - 1
+            assert fb.ns - fa.ns == int(nt["twin_us"]) * 1000 and fa.src != fb.src and fa.dst != fb.dst
+
+
+def test_the_keepalive_repeats_one_old_octet_with_other_contents():
+    cap = CAPS["hr26-keepalive-one-octet"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        ka, ack = fs[int(nt["keepalive"]) - 1], fs[int(nt["keepalive_ack"]) - 1]
+        earlier = [f for f in fs[:int(nt["keepalive"]) - 1] if f.saddr == r["src"] and f.tcp is not None]
+        nxt = earlier[-1].seq + len(earlier[-1].payload)
+        first = next(f for f in earlier if f.payload and f.seq <= ka.seq < f.seq + len(f.payload))
+        assert ka.seq == nxt - 1 and ka.payload == bytes([int(nt["octet"], 16)]) and ka.flags == ACK
+        assert first.payload[ka.seq - first.seq] == int(nt["was"], 16) != int(nt["octet"], 16)
+        assert (ka.ns - earlier[-1].ns) // 10**9 == int(nt["idle_s"])
+        assert ack.saddr == r["dst"] and ack.flags == ACK and ack.ack == nxt and not ack.payload
+
+
+def find_rct(d):
+    """The frame stage's findRCT (frames/prp.go), ported: whether a frame
+    would be read as carrying an RCT."""
+    off = 12
+    for _ in range(2):
+        if len(d) >= off + 2 and u16(d, off) in (0x8100, 0x88A8):
+            off += 4
+    hdr = off + 2
+    low = hdr + 6 if len(d) <= 64 else len(d)
+    for end in range(len(d), max(low, hdr + 6) - 1, -1):
+        t = d[end - 6:end]
+        if u16(t, 4) == 0x88FB and (t[2] >> 4) in (0xA, 0xB) and (u16(t, 2) & 0x0FFF) == end - hdr:
+            return True
+    return False
+
+
+def test_only_the_prp_captures_carry_rcts():
+    """The frame stage's in-order leg leaves out every frame with an RCT, so
+    no frame but the PRP copies may read as one."""
+    for name, cap in CAPS.items():
+        prp_case = "prp-missed" in name
+        assert all(find_rct(fr.data) == prp_case for fr in cap.frames), name
+
+
+def test_the_counts_follow_the_verdict():
+    """An attack needs an alert, an honest case none. seen_by names the
+    counts that alert (above 0, or the stage's conflict); where none does,
+    the stage's conflict-or-incomplete, with node alert-or-not-shown; and
+    none only where no count reads either. Incomplete alone shows "write
+    coverage not shown", not an alert."""
+    for name, cap in CAPS.items():
+        for _, nt in cases_of(cap):
+            readings = {k: nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
+            alerting = [k for k, v in readings.items() if v in (">0", "conflict")]
+            maybe = [k for k, v in readings.items() if v == "conflict-or-incomplete"]
+            if nt["verdict"] == "honest":
+                assert nt["node"] == "none" and not alerting + maybe and nt["seen_by"] == "none", name
+                assert all(v in ("0", "clean") for v in readings.values()), name
+            else:
+                assert nt["seen_by"].split(",") == (alerting or maybe or ["none"]), name
+                assert nt["node"] == ("alert-or-not-shown" if maybe and not alerting else "alert"), name
+
+
+def test_no_other_kind_uses_the_hr26_hosts():
+    """No other kinds.py set's capture uses the hr26 hosts, so a replay of
+    those sets gives no two captures one five-tuple."""
+    mine = set(h.MAC)
+    for cap in kinds.build(tuple(k for k in kinds.ALL if k != "hr26")):
+        for fr in cap.frames:
+            d = fr.data
+            off = 16 if len(d) >= 14 and u16(d, 12) == 0x8100 else 12
+            if len(d) < off + 22 or u16(d, off) != 0x0800:
+                continue
+            ip = d[off + 2:]
+            assert str(ipaddress.ip_address(ip[12:16])) not in mine and str(ipaddress.ip_address(ip[16:20])) not in mine

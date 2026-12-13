@@ -104,3 +104,7 @@ GT-PCAP is the labelled capture set for V-M6 and R6.1 to R6.5. The plan is `docs
 ## The idx set: the ring-index cases (brief P4-4-RIG-IDX, first PR)
 
 `idx/` holds the SHA-256s and the builder's labels of the 18 captures that `tests/integration/gt_pcap/kinds_idx.py` writes, as a MORE kind of `kinds.py`. They are for P4-4-C13-08's measurement and for rows J-8 and J-14 (D4-151 item 4). `idx/SOURCE.md` describes them.
+
+## The hr26 set: HR-26's cases (D1's ruling 7674853861 on #930, item 5)
+
+`hr26/` holds the SHA-256s and the builder's labels of the 12 captures that `tests/integration/gt_pcap/kinds_hr26.py` writes, as a MORE kind of `kinds.py`. They are for D4's measurement of HR-26's counts and for the counted run that closes HR-26. `hr26/SOURCE.md` describes them.
