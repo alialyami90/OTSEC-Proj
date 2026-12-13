@@ -4561,6 +4561,10 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
       - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line, which corrects C13 0.6 §3.2's inference. D1 notes the correction in the 0.6 text.
       - **The content path's memory** measured, in all, at 4,096 entries: 20,320,544 octets on Linux and 20,325,512 on Windows (X-14 passing at `358f9464`, jobs 150853838978 and 150853838859). D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged. The figure 20,325,864 that D3 quoted in 7662915050 is from a killed mutant's run in `replay`, not from the code.
       - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
+  16. **D2 accepts #917 at `358f9464`** (7662995460). Its notes:
+      - **N1, fixed in #917:** the stage's device-side decoder stays in a subnegotiation after IAC followed by any octet other than SE, where C2's `stSBIAC` ends it.
+      - **N3, fixed in #917:** "OSPF is not silent" says "at the engine".
+      - **N2, recorded as an open item, owner D4, for the next C13 minor:** urgent data from the device. The collector's socket drops the urgent octet and the stage keeps it, so an honest run with urgent data reads `comparison M7`. The fix is a new CH-73 §3.4 cause, which is contract text. Until then the outcome is a false alert, not a missed one.
 - **4. Next, in order:**
   1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
   2. S4 part 2, the agent, with X-22 and Z-20 (D4).
