@@ -72,9 +72,9 @@ Where one of these differs from the brief below, the rule here wins.
   - `records-auditor` reads every records PR before D6 does.
   - Every implementer runs the self-check list in `docs/agent-handoffs.md` before asking for review.
 - **Agent context.** A new task for a role starts a fresh agent with its brief. An agent is resumed only to continue the same task, and then by the size of the job (D4-99):
-  - a narrow confirm ("does this commit do what the notes asked") continues a finished agent only if it finished less than about 5 minutes earlier or is under about 100,000 tokens; otherwise a fresh agent takes it, with the review comments' IDs and the diff range (D4-155);
+  - a narrow confirm ("does this commit do what the notes asked") continues a finished agent only within D4-155 item 2's limits, and otherwise goes to a fresh agent;
   - work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens, with the review comments' IDs and the diff range in its brief.
-- **Waiting (D4-155).** No tool call or wait inside an agent's task lasts longer than about 4 minutes. A longer command runs in the background and is checked in steps of under 4 minutes. An implementer does not wait for CI after its last push: it reports the head and ends, and D1 watches the runs and starts the reviewers once `ci.yml` has finished.
+- **Waiting (D4-155).** No wait inside an agent's task lasts longer than about 4 minutes, and an implementer ends after its last push; D1 watches CI.
 - **Reports to D1** are at most 15 lines: the verdict or result, the link, and the blocking findings. The detail is on GitHub.
 - **A re-review** reads only the diff since the last reviewed head, and the reviewer's own findings.
 - **Reviewers start together** on the same head (D4-99). A reviewer that §5.6 requires for a later change is still added.
