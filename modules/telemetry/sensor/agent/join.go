@@ -295,6 +295,9 @@ func (j *Join) End(e End) Result {
 		if !e.Close && p.start > e.LastUS {
 			continue
 		}
+		if p.start < e.StartUS {
+			continue
+		}
 		j.drop(p)
 		first := p.r.Flags&pipe3.FlagFirst != 0
 		if joined == nil && p.start == e.StartUS &&
