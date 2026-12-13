@@ -4519,7 +4519,11 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
      - CH-72 §2.2's placement rules bind the channel record. The stored form drops `to_device_digest` (§1 row 1), so it cannot carry the digest-and-content tie. A stored record is written only from a channel record the node has checked.
      - CH-77's 15-octet bound applies to a record or heartbeat stamped 0.7 or later, as its rule says. Coverage that an alert or checkpoint copies from an older record keeps that record's form.
      - The reviewers judge both.
-  8. **#914 merged as `77330f96` at `f309ec2c`** (P4-D7-C1306): the release record's C13 0.6 and C4 0.8 rows.
+  8. **#909 merged as `9abf1e93` at `8ce96737`** (P4-4-C13-06-CODE): C13 0.6 and C4 0.8 in code.
+     - Acceptances at `8ce96737`: D6 7656131497, D3 7656126822, D2 7656123846, D7 7656127081, D4 7656127433 (D5's and D6's legs) and D5 7656126541 (D4's part).
+     - D1's merge check passed, `a6-gt-pcap` run 49001432158 included.
+     - D4-149 item 9's next steps are superseded by D4-150 item 4.
+  8a. **#914 merged as `77330f96` at `f309ec2c`** (P4-D7-C1306): the release record's C13 0.6 and C4 0.8 rows.
      - records-auditor read `0b548375`.
      - Acceptances: D3 7657154143 and D6 7657228156 at `56bbb3cf`; confirms at `f309ec2c`, D3 7657247381 and D6 7657247628.
   9. **#912 merged as `9f36bbf7` at `55125b36`** (P4-IED-C211): C2 0.11 in the collector, by D2, with D3's dialer and test 9's runner leg and D6's moved tests and test 10's Linux leg.
@@ -4555,7 +4559,7 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
       - Controls: `99fedf34` (job 150846731491) and `2c06435a` (job 150850280589). Each revert's tree equals `6c7527f0`.
       - D3 accepts (7662915050).
       - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line, which corrects C13 0.6 §3.2's inference. D1 notes the correction in the 0.6 text.
-      - **The content path's memory** measured 20,325,864 octets in all at 4,096 entries. D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged.
+      - **The content path's memory** measured, in all, at 4,096 entries: 20,320,544 octets on Linux and 20,325,512 on Windows (X-14 passing at `358f9464`, jobs 150853838978 and 150853838859). D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged. The figure 20,325,864 that D3 quoted in 7662915050 is from a killed mutant's run in `replay`, not from the code.
       - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
 - **4. Next, in order:**
   1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
