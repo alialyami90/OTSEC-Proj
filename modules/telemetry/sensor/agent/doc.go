@@ -4,8 +4,9 @@
 // (contracts/netobs) records, and writes them. It opens no network: the
 // link to the node is S5's. It is not wired: no unit starts it yet.
 //
-// Part 2 is built in several pull requests. This one holds the agent's
-// pipe 3 half:
+// Part 2 is built in several pull requests. PRs 1, 2 and 4 hold the
+// agent's pipe 3 half, its engine-line reader and the parts that cite no
+// frame:
 //
 //   - Reader: pipe 3 read strictly through internal/pipe3's Stream. Any
 //     record the stream refuses, and an end of input inside a record,
@@ -21,8 +22,20 @@
 //     here the first-sight table's two (CH-70 §3.5, CH-71).
 //   - Pipe: the dispatch of each record read to the three above. A
 //     layer-2 record never enters the join (C13 0.6 §3.6).
+//   - Lines: the engine's stream read strictly (C13 0.4 §2.6, CH-34),
+//     with the allow-list of streams and fields (SL-22); a refused line
+//     is counted in engine_lines_refused and never ends the stream.
 //
-// The engine-line reader, the mapping of engine lines, heartbeats,
-// bound, carrier, egress_check, the manifest and the command come in the
-// later pull requests of part 2.
+//   - Run and Loop: the run's heartbeats (C13 §6 with 0.2 to 0.6's keys),
+//     each from one whole counters batch of pipe 3, checked by the node's
+//     decoder before it is written; no egress_check (CH-27, W-6).
+//   - Host: interface_check (ok, bound or unknown, CH-27) and each
+//     interface's carrier (CH-31), read through sysfs, procfs and
+//     rtnetlink with no capability.
+//   - Config, Manifest and Digest: the agent's configuration, the manifest
+//     M and config_digest (C13 0.2 CH-32).
+//
+// cmd/otsec-sensor-agent runs them over pipe 3 and writes heartbeats to a
+// file. The mapping of engine lines to C13 records, with their frame
+// citations, comes in part 2's PR 3.
 package agent
