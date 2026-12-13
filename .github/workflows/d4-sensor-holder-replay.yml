@@ -653,6 +653,8 @@ jobs:
       # CH-31's carrier) in a network namespace of the test's own, and W-6
       # (whether an unprivileged agent can read the egress rule), each with
       # its control. They change only that namespace and read nf_tables.
+      - name: gofmt over PR 4's files (diagnostic, to be removed)
+        run: gofmt -d cmd/otsec-sensor-agent modules/telemetry/sensor/agent modules/telemetry/sensor/frames/z30_linux_test.go || true
       - name: W-2, W-4 and W-6 on the rig, with their controls (S4 part 2, PR 4)
         run: |
           set -eu
@@ -729,7 +731,7 @@ jobs:
           CH-31 a part batch taken as whole	run.go	s/if len\(b\.in\) == len\(b\.slots\) \{/if len(b.in) >= 1 {/	TestHeartbeatWholeBatch
           CH-26 a holder's counts not required	run.go	s/\t\tif x\.Flags&pipe3\.FlagHolder == 0 \{\n\t\t\treturn nil, ErrNoBatch\n\t\t\}\n//	TestHeartbeatWholeBatch
           an interface record outside a batch taken	run.go	s/if !b\.open \|\| !slices/if !slices/	TestBatchRefusals
-          an interface record of a slot not configured taken	run.go	s/ \|\| !slices\.Contains\(b\.slots, r\.Slot\)//	TestBatchRefusals
+          an interface record of a slot not configured taken	run.go	s/!slices\.Contains\(b\.slots, r\.Slot\)/!slices.Contains(append(b.slots, r.Slot), r.Slot)/	TestBatchRefusals
           degraded on an equal count	run.go	s/now\[d\] > r\.prev\[d\]/now[d] >= r.prev[d]/	TestHeartbeatDegraded
           degraded against the run's start	run.go	s/\tr\.prev = now\n//	TestHeartbeatDegraded
           interface-bound not read	run.go	s/if check == CheckBound \{/if check == CheckUnknown {/	TestHeartbeatDegraded
@@ -804,6 +806,52 @@ jobs:
           fi
           echo "control: an unreachable site in reader.go fails the coverage condition"
           git checkout -- "$a/reader.go"
+  # Z-30 (C13 0.6 section 9; P4-4-SB-S4 part 2, PR 4): the first-sight
+  # flood beside an IP session and a DNP3 write, with the link agent's
+  # command reading pipe 3, on the frame stage's rig (two veth pairs, two
+  # holders, the frame stage in a namespace of its own); and its control,
+  # a frame stage with no first-sight budget. Every frame comes from the
+  # test; nothing touches a real NIC.
+  z30:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Z-30 on the rig, with its control
+        run: |
+          set -eu -o pipefail
+          for c in holder frames agent; do
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/otsec-sensor-$c" "./cmd/otsec-sensor-$c"
+          done
+          CGO_ENABLED=0 go test -c -trimpath -o "$RUNNER_TEMP/frames.test" ./modules/telemetry/sensor/frames
+          z30() { # z30 STAGE: TestRigZ30 with the frame stage STAGE
+            sudo env OTSEC_HOLDER_RIG="$RUNNER_TEMP/otsec-sensor-holder" OTSEC_FRAMES_RIG="$1" \
+              OTSEC_AGENT_BIN="$RUNNER_TEMP/otsec-sensor-agent" OTSEC_HOLDER_RIG_REQUIRED=1 \
+              "$RUNNER_TEMP/frames.test" -test.v -test.count=1 -test.timeout=10m -test.run '^TestRigZ30$'
+          }
+          z30 "$RUNNER_TEMP/otsec-sensor-frames" | tee "$RUNNER_TEMP/z30.log"
+          { echo "### Z-30"; grep -F "frames/s" "$RUNNER_TEMP/z30.log" | sed 's/^ *//'; } >> "$GITHUB_STEP_SUMMARY"
+          # The control: a frame stage with no first-sight budget.
+          p=modules/telemetry/sensor/frames/l2.go
+          perl -0pi -e 's/if t\.used >= FirstSightBudget \{/if false {/' "$p"
+          if git diff --quiet -- "$p"; then echo "Z-30's control did not apply"; exit 1; fi
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/frames-no-budget" ./cmd/otsec-sensor-frames
+          git checkout -- "$p"
+          if z30 "$RUNNER_TEMP/frames-no-budget" > "$RUNNER_TEMP/z30ctl.log" 2>&1; then
+            cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control passed"; exit 1
+          fi
+          grep -F "first_sights_deferred" "$RUNNER_TEMP/z30ctl.log" || { cat "$RUNNER_TEMP/z30ctl.log"; echo "Z-30's control failed without the budget's failure"; exit 1; }
+          if grep -F "lost IP visibility" "$RUNNER_TEMP/z30ctl.log"; then
+            v="with no budget the frame stage lost IP visibility at this rate"
+          else
+            v="with no budget the frame stage did not lose IP visibility at the rate this rig reached (C13 0.6 section 9: the leg says so)"
+          fi
+          echo "Z-30's control: $v"
+          { echo "Control, no budget: $v"; grep -F "frames/s" "$RUNNER_TEMP/z30ctl.log" | sed 's/^ *//'; } >> "$GITHUB_STEP_SUMMARY"
   # Z-21's engine leg (C13 0.6 section 3.2 and section 9; P4-4-SB-S4 part
   # 1, D1's ruling 2 of 7661791326 on #917): IPv4 and IPv6 behind zero to
   # four tags, and an IPv4 OSPF frame, through the pinned stock image in a
