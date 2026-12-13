@@ -4323,7 +4323,7 @@ The briefs below carry the exclusions listed under "After D4-140".
   - Z-17 to Z-23 and Z-24's stage half, each with its control;
   - a fuzz target on the new kind's decoder.
 - Acceptance tests: the above; the self-check list; `replay` and `a6-sensor-rig` with 0 unknown; `a6-gt-pcap` at the final head; both `go` jobs; `integration-long` under `full-ci`. The flood leg (Z-19 or its rig form) shows the stage never stalls on pipe 3 under a fresh-MAC flood.
-- Owed: the agent's half (part 2); D3's SL-3, SL-T25 (b) and AP-30 text, with part 2's records.
+- Owed: the agent's half (part 2); D3's SL-3, SL-T25 (b) and AP-30 text, with part 2's records. *(Corrected by D4-150 item 3.14.3: D3's text merges before part 1, under P4-4-SB-S4-D3TXT. Z-30 moves to part 2 on D6's rig, D4-150 item 3.17.)*
 - Explicit exclusions: the agent; any C13 text; wiring.
 - Uncertainty or safety risks: the `replay` job runs about 25.7 minutes against its 30-minute limit (D4-149's open item). If this PR adds time to it, it raises the limit or splits the job in the same PR, with D7 reading the workflow change.
 - Scratch files: `d4-s4f-*`

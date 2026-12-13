@@ -28,7 +28,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **CHECKPOINT (D1), 2026-12-13 (D4-149, D4-150), work continuing.** The owner said "continue work".
 - **Merged:**
-  - #905 to #909 (D4-149);
+  - #905 to #908 (D4-149), and #909 (D4-150 item 3.8);
   - #911, the C13 0.7 and C2 0.11 contracts (D4-150);
   - #912, C2 0.11 in the collector;
   - #913, C13 0.7's contract half;
@@ -36,7 +36,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Open PRs:**
   - this records PR (#915), which merges before #918;
   - #918, D3's text for S4, which merges before #917;
-  - #917, S4 part 1, in review at `358f9464` (D4-150 items 3.13 to 3.15);
+  - #917, S4 part 1, in review, with D6's and D2's findings being fixed (D4-150 items 3.13 to 3.17);
   - #823, which waits on owner item 27.
 - **Next, in order:** D4-150 item 4. Open items: D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
 

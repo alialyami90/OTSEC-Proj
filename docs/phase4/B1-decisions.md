@@ -4493,7 +4493,7 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
 - **2. The positions:** D3's 7654600595 (M7) and 7654949468, D4's 7654847769 (M7′), D2's 7655003950, D6's 7655527322 and D5's 7655618864. **D1's ruling is 7655633553,** and the issue is closed.
   1. **M7′ is adopted, judged beside M6b and M3.** It is one `sent_digest` per Telnet session in the C2 result, and the stream digest on each TCP `end`.
      - In D6's model it alerts on `ovl-51` and `ovl-52` and on both new miss forms.
-     - It raises nothing on 444,000 own runs once the collector's keep-alive is off. With the exemption removed and the keep-alive on, 8,070 of `tel-15`'s 12,000 runs alert.
+     - On 444,000 own runs with the collector's keep-alive off, it raises an alert only on the 84,000 runs labelled to alert, and on none of the others. With the exemption removed and the keep-alive on, 8,070 of `tel-15`'s 12,000 runs alert.
   2. **The comparison runs on the node, and only the verdict `node.sent_match` is stored.** The digest is removed before the store write.
      - D3's sensor-side option is refused: it needs a third node-to-sensor message (SL-19, SL-T12), and it gives a compromised node an online guessing channel.
      - D5 checks before any code that no spill path writes a held body to disk.
@@ -4516,7 +4516,7 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
   5. **C2 0.11 §9 test 11 moves to C13 0.7's X-24** (D6, against S4's frame stage). No sensor digest or M7 exists in code yet, so on #912 the test could only be a model checking itself.
   6. **D2 ran the owner's local `gofmt.exe`** on its changed files for #912. It downloads nothing, but it breaks owner item 28's rule, as D4-148 item 3.4 recorded before.
   7. **D1's readings of C13 0.7 for #913 (P4-4-C13-07-CODE), both as D4 built them:**
-     - CH-72 §2.2's placement rules bind the channel record. The stored form drops `to_device_digest` (§1 row 1), so it cannot carry the digest-and-content tie. A stored record is written only from a channel record the node has checked.
+     - CH-72 §2.2's placement rules bind the channel record. The stored form drops `to_device_digest` (§0, row 1), so it cannot carry the digest-and-content tie. A stored record is written only from a channel record the node has checked.
      - CH-77's 15-octet bound applies to a record or heartbeat stamped 0.7 or later, as its rule says. Coverage that an alert or checkpoint copies from an older record keeps that record's form.
      - The reviewers judge both.
   8. **#909 merged as `9abf1e93` at `8ce96737`** (P4-4-C13-06-CODE): C13 0.6 and C4 0.8 in code.
@@ -4558,13 +4558,23 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
   15. **#917 (S4 part 1) at `358f9464`:** D4 fixed D3's B1 (a) to (c), B2 and N1 in `content.go` and its tests, with no contract change.
       - Controls: `99fedf34` (job 150846731491) and `2c06435a` (job 150850280589). Each revert's tree equals `6c7527f0`.
       - D3 accepts (7662915050).
-      - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line, which corrects C13 0.6 §3.2's inference. D1 notes the correction in the 0.6 text.
-      - **The content path's memory** measured, in all, at 4,096 entries: 20,320,544 octets on Linux and 20,325,512 on Windows (X-14 passing at `358f9464`, jobs 150853838978 and 150853838859). D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged. The figure 20,325,864 that D3 quoted in 7662915050 is from a killed mutant's run in `replay`, not from the code.
+      - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line at the engine, which corrects C13 0.6 §3.2's inference about the engine. No record reaches the node from it, so the paragraph's decision stays open (item 3.17). D1 notes the correction in the 0.6 text.
+      - **The content path's memory** was first measured at `358f9464`, at 4,096 entries: 20,320,544 octets (`CI-Linux`, job 150853838978) and 20,325,512 (`CI-Windows`, job 150853838859). It varies by about 5 KB between runs: 20,325,864 is X-14's own line in #917's control jobs and in `replay`. That figure leaves out the 64-octet device tail per entry, 262,144 octets in all (D6's B1 on #917, 7663122181). The figure D1 corrects C13 0.7 CH-73 §3.3 and §8 to is X-14's at #917's merge head, every allocation counted. The octet bounds are unchanged.
       - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
   16. **D2 accepts #917 at `358f9464`** (7662995460). Its notes:
-      - **N1, fixed in #917:** the stage's device-side decoder stays in a subnegotiation after IAC followed by any octet other than SE, where C2's `stSBIAC` ends it.
-      - **N3, fixed in #917:** "OSPF is not silent" says "at the engine".
+      - **N1, to be fixed in #917:** the stage's device-side decoder stays in a subnegotiation after IAC followed by any octet other than SE, where C2's `stSBIAC` ends it.
+      - **N3, to be fixed in #917:** "OSPF is not silent" says "at the engine".
       - **N2, recorded as an open item, owner D4, for the next C13 minor:** urgent data from the device. The collector's socket drops the urgent octet and the stage keeps it, so an honest run with urgent data reads `comparison M7`. The fix is a new CH-73 §3.4 cause, which is contract text. Until then the outcome is a false alert, not a missed one.
+  17. **D6 does not accept #917 at `358f9464`** (7663122181). Every run is green, every control fails for its stated reason, and every revert restores its pre-control tree. Its findings:
+      - **B1:** X-14 leaves out the 64-octet device tail per entry, so the figure is stale.
+      - **B2:** B′'s flag has no control, so a flag on every record passes.
+      - **N1:** X-16 lacks its full-PRP-table and PRP-duplicates legs.
+      - **N2:** the prompt rule's comment misstates "first".
+      - **N3:** Z-21's four discarded-IP forms.
+
+      A fresh D4 fixes these with D2's N1 and N3 in #917. D1's rulings:
+      - **Z-30 lands with S4 part 2, on D6's rig.** Its flood runs beside an IP session and a DNP3 write, with the agent reading pipe 3, so it needs the agent. N = 64 may change on its result, through D1 (C13 0.6 §4).
+      - **The OSPF line** (D6's B1 on #915): whether an engine line for an IP protocol C13 has no `flow` for becomes a `basis: none` record is open. Owner D1 with D4, decided before S4 part 2 merges.
 - **4. Next, in order:**
   1. #915, D1's records, then #918, D3's text for S4, then #917, S4 part 1, each on its reviews and D1's merge check.
   2. S4 part 2, the agent, with X-22 and Z-20 (D4).
