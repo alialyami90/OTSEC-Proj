@@ -68,6 +68,8 @@ def lines(path):
 
 
 def row_label(ln):
+    if ln["kind"] == "done":
+        return "zeek_done"
     if ln["kind"] != "log":
         return ln["kind"]
     rec, path = ln["rec"], ln["path"]
@@ -199,8 +201,7 @@ def summary_table(allres):
             a["index differs"] += r["idx"] != r["own"]
             for f in r["own"]:
                 for role in cap.roles.get(f.n, []):
-                    if role in ("code_in", "completes", "out_of_order", "fills", "unanswered", "next", "between",
-                                "first", "non_first", "encapsulated", "same_seq_as"):
+                    if role in lb.FRAME_ROLES:
                         a["names " + role] += 1
     out = ["| row | field | feeds (D4's reading, desk) | lines | own key's frame in the microsecond | exactly one | none, other key's | no frame at all | index lookup differs | named case frames |",
            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
@@ -238,9 +239,14 @@ def sec_connkey(allres, connkey):
         out.append("- `idx-tuple-two-vlans`: the label has %d flow rows on one five-tuple (%s); the engine wrote %d start line(s) (vlan %s) and %d conn line(s)." % (
             len(flows), ", ".join("vlan=%s" % lb.flow_vlan(f) for f in flows), len(starts),
             ", ".join(str(s["ln"].get("vlan", "-")) for s in starts), len(conns)))
-        out.append("- **VIDs count in the engine's conn key: %s.**" % (
-            "no (two VLANs' sessions were one connection)" if len(starts) == 1 and len(flows) == 2 else
-            "yes (one connection per VLAN)" if len(starts) == len(flows) else "unclear, see the detail"))
+        weirds = sorted(set(r["row"] for r in res if r["row"].startswith("weird")))
+        out.append("  - weirds in it: %s; its stream's function rows: %s." % (
+            ", ".join(weirds) or "none",
+            "; ".join("%s fc=%s at frame %s" % (r["row"], r["ln"]["rec"].get("fc"), ",".join(str(f.n) for f in r["own"]) or "-")
+                      for r in res if r["row"].startswith("probe fc") and r["field"] == "ts") or "none"))
+    fac = [c for c in connkey if c.startswith("ConnKey::factory:")]
+    out.append("- **The factory the pinned image runs: %s.** Whether VIDs count is read from it and from `ctx`, never from the count of start lines alone: a second connection on one five-tuple can also come from a SYN that reuses it (the weirds above)." % (
+        "`" + fac[0] + "`" if fac else "not printed"))
     return out
 
 
@@ -310,7 +316,7 @@ def sec_cases(allres):
         back = []
         last = None
         for r in res:
-            if r["field"] == "ts" and r["ln"]["kind"] in ("start", "log"):
+            if r["field"] == "ts" and r["ln"]["kind"] in ("start", "log") and r["ln"].get("path") != "packet_filter":
                 if last is not None and r["us"] < last[0]:
                     back.append("line %d (%s, %s ms) after line %d (%s ms)" % (r["i"], r["row"], cap.ms(r["us"]), last[1], cap.ms(last[0])))
                 last = (r["us"], r["i"])
@@ -331,8 +337,8 @@ def sec_cases(allres):
 
 def sec_counts(allres):
     out = ["### The engine's `orig_pkts + resp_pkts` against the label's frames", "",
-           "| capture | conn uid | key | engine | label flow frames | own key's frames in [ts, end] | index entries with that key in [ts, end] |",
-           "| --- | --- | --- | --- | --- | --- | --- |"]
+           "| capture | conn uid | key | engine | label flow frames | own key's frames in the capture | own key's frames in [ts, end] | index entries with that key in [ts, end] |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for cap, res in allres:
         for r in res:
             if r["row"] != "conn.log" or r["field"] != "ts":
@@ -342,11 +348,12 @@ def sec_counts(allres):
             e = end[0]["us"] if end else r["us"]
             eng = int(rec.get("orig_pkts", 0)) + int(rec.get("resp_pkts", 0))
             lab = [len(lb.frames_of(f)) for f in cap.rows if f.get("kind") == "flow" and lb.row_key(f) == r["key"]]
+            whole = sum(1 for f in cap.frames if f.deep == r["key"])
             own = sum(1 for f in cap.frames if f.deep == r["key"] and r["us"] <= f.us <= e)
             ix = sum(1 for f in cap.frames if f.index == r["key"] and r["us"] <= f.us <= e)
             flag = "" if [eng] == lab and own == eng and ix == eng else " **differs**"
-            out.append("| %s | %s | %s | %d%s | %s | %d | %d |" % (cap.name, r["uid"][:8], r["key"], eng, flag,
-                                                                 "+".join(map(str, lab)) or "-", own, ix))
+            out.append("| %s | %s | %s | %d%s | %s | %d | %d | %d |" % (cap.name, r["uid"][:8], r["key"], eng, flag,
+                                                                      "+".join(map(str, lab)) or "-", whole, own, ix))
     return out
 
 
@@ -414,12 +421,13 @@ def main(work):
         a = dict((cap.name, res) for cap, res in per_mode[modes[0]])
         b = dict((cap.name, res) for cap, res in per_mode[modes[1]])
         for name in a:
-            la = canon(r["ln"] for r in a[name] if r["field"] == "ts")
-            lb_ = canon(r["ln"] for r in b.get(name, []) if r["field"] == "ts")
+            # packet_filter.log's ts is the wall clock, so it differs on every run.
+            la = canon(r["ln"] for r in a[name] if r["field"] == "ts" and r["ln"].get("path") != "packet_filter")
+            lb_ = canon(r["ln"] for r in b.get(name, []) if r["field"] == "ts" and r["ln"].get("path") != "packet_filter")
             if la != lb_:
                 diffs.append("- %s: %d line(s) only under `%s`, %d only under `%s`" % (
                     name, sum((la - lb_).values()), modes[0], sum((lb_ - la).values()), modes[1]))
-        out += diffs or ["- Every capture's stream lines are the same in both modes."]
+        out += diffs or ["- Every capture's stream lines are the same in both modes (packet_filter.log, whose `ts` is the wall clock, left out)."]
         out.append("")
     out += ["### Detail, mode `%s`" % first]
     for cap, res in per_mode[first]:

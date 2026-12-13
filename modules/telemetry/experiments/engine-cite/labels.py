@@ -7,6 +7,9 @@ import re
 from frames import key
 
 INT_LIST = re.compile(r"^\d+(,\d+)*$")
+# The case notes' keys whose values are frame numbers (the idx set's header).
+FRAME_ROLES = ("code_in", "completes", "out_of_order", "fills", "unanswered", "next", "between", "first",
+               "non_first", "encapsulated", "same_seq_as")
 
 
 def read(path):
@@ -55,7 +58,7 @@ def roles(rows):
             continue
         if k == "case":
             for name, v in note(r).items():
-                if INT_LIST.match(v):
+                if name in FRAME_ROLES and INT_LIST.match(v):
                     for n in v.split(","):
                         out.setdefault(int(n), []).append(name)
             continue
