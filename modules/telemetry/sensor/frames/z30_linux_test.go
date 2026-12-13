@@ -144,6 +144,7 @@ type z30Result struct {
 	took                        time.Duration
 	sights, deferred, evictions uint64
 	dropsHolder, dropsDecoder   uint64
+	dropsDriver, packets        uint64
 	beats                       int
 	missing                     int // IP frames the engine did not read
 }
@@ -283,11 +284,12 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 	k := last.Counters
 	res.deferred, res.evictions = *k.FirstSightsDeferred, *last.Agent.FirstSightEvictions
 	res.dropsHolder, res.dropsDecoder = *k.DropsHolder, k.DropsDecoder
+	res.dropsDriver, res.packets = *k.DropsDriver, k.Packets
 	t.Logf("distinct %v: %d flood frames and %d IP frames in %v (%.0f frames/s); the agent's last heartbeat of %d: packets %d, "+
-		"interface_check %s, carriers %s %s, first sights read %d, deferred %d, evictions %d, drops_holder %d, drops_decoder %d; "+
+		"interface_check %s, carriers %s %s, first sights read %d, deferred %d, evictions %d, drops_driver %d, drops_holder %d, drops_decoder %d; "+
 		"IP frames the engine did not read %d",
 		distinct, n, len(ip), res.took, float64(n+len(ip))/res.took.Seconds(), res.beats, k.Packets, last.InterfaceCheck,
-		last.Interfaces[0].Carrier, last.Interfaces[1].Carrier, res.sights, res.deferred, res.evictions, res.dropsHolder,
+		last.Interfaces[0].Carrier, last.Interfaces[1].Carrier, res.sights, res.deferred, res.evictions, res.dropsDriver, res.dropsHolder,
 		res.dropsDecoder, res.missing)
 	return res
 }
@@ -311,6 +313,12 @@ func TestRigZ30(t *testing.T) {
 	}
 	base := r.z30Run(t, agentBin, n, rate, false)
 	got := r.z30Run(t, agentBin, n, rate, true)
+	// The rate must be one the rig carries with no first-sight path: every
+	// frame sent read by the frame stage, none lost before it.
+	if base.packets != uint64(n+len(z30IP())) {
+		t.Errorf("the flood with no first-sight path: the frame stage read %d of %d frames (drops_driver %d): the rate is above what the rig carries",
+			base.packets, n+len(z30IP()), base.dropsDriver)
+	}
 	if base.missing != 0 || base.sights != 1 || base.deferred != 0 {
 		t.Errorf("the flood with no first-sight path: %d IP frames lost, %d first sights, %d deferred; want 0, 1 and 0",
 			base.missing, base.sights, base.deferred)

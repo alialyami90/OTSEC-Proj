@@ -881,8 +881,10 @@ jobs:
           cache: false
       - name: Z-30 on the rig, with its control
         env:
-          # The rate the leg sets, frames a second (C13 0.6 section 9).
-          Z30_RATE: '200000'
+          # The rate the leg sets, frames a second (C13 0.6 section 9). At
+          # 200,000 the rig lost frames before the frame stage with no
+          # first-sight path at all (head 8d71cb2e, job 150970301774).
+          Z30_RATE: '50000'
         run: |
           set -eu -o pipefail
           for c in holder frames agent; do
