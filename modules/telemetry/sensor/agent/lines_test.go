@@ -135,6 +135,18 @@ func TestLinesRefuses(t *testing.T) {
 	}
 }
 
+// The bounds at their edges: port 65535, VLAN 4095 and a time of 0 are
+// taken (and port 65536, VLAN 4096 and a negative time are refused, in
+// TestLinesRefuses). Controls, as mutants in job agent: each bound one
+// step tighter.
+func TestLinesEdges(t *testing.T) {
+	start := strings.Replace(strings.Replace(lnStart, `"port":502`, `"port":65535`, 1), `"vlan":10`, `"vlan":4095`, 1)
+	got, refused, _ := readAll(t, start+"\n"+`{"kind":"done","ts":0}`+"\n")
+	if refused != 0 || len(got) != 2 || got[0].ID.RespP.Port != 65535 || *got[0].VLAN != 4095 || got[1].TS != 0 {
+		t.Fatalf("refused %d lines %d, want both taken at their edges", refused, len(got))
+	}
+}
+
 // U-1's and U-2's line half (C13 0.2 CH-48 and CH-49): the reader passes
 // on what the engine wrote and infers nothing. A conn line with no
 // service, on a port the engine names nothing for (modbus-moved-port's
