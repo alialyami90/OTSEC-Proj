@@ -4,8 +4,8 @@
 // (contracts/netobs) records, and writes them. It opens no network: the
 // link to the node is S5's. It is not wired: no unit starts it yet.
 //
-// Part 2 is built in several pull requests. This one holds the agent's
-// pipe 3 half:
+// Part 2 is built in several pull requests. The first two hold the
+// agent's pipe 3 half and its engine-line reader:
 //
 //   - Reader: pipe 3 read strictly through internal/pipe3's Stream. Any
 //     record the stream refuses, and an end of input inside a record,
@@ -22,7 +22,11 @@
 //   - Pipe: the dispatch of each record read to the three above. A
 //     layer-2 record never enters the join (C13 0.6 §3.6).
 //
-// The engine-line reader, the mapping of engine lines, heartbeats,
-// bound, carrier, egress_check, the manifest and the command come in the
-// later pull requests of part 2.
+//   - Lines: the engine's stream read strictly (C13 0.4 §2.6, CH-34),
+//     with the allow-list of streams and fields (SL-22); a refused line
+//     is counted in engine_lines_refused and never ends the stream.
+//
+// The mapping of engine lines, heartbeats, bound, carrier, egress_check,
+// the manifest and the command come in the later pull requests of part
+// 2.
 package agent
