@@ -18,7 +18,11 @@ reads differently:
   key of the frame whose ip.fragment list holds it (a single pass sets no
   ip.reassembled_in on it). Each flow is then read alone,
   from a capture of its own frames, so two flows of one five-tuple on two
-  VLANs are never dissected as one, and nothing in it may be malformed;
+  VLANs are never dissected as one, and nothing in it may be malformed. A
+  flow's frames in a tunnel (their outer IPv4 addresses) are read apart
+  from its plain frames, so a tunnelled frame on a plain session's
+  five-tuple is read as a reader that keys on the tunnel reads it, and the
+  plain session's stream as its two ends sent it;
 - `flow`: the frames of its key, their count and the sum of frame.len; its
   first frame is src's; client-server exactly when that frame is a SYN
   without ACK, and none for UDP. A row's note vlan picks the key's VLAN
@@ -26,7 +30,9 @@ reads differently:
 - `service`: each cited frame is in a flow whose server is the row's, and
   tshark decodes the row's protocol in it; every flow's server has one row;
 - `function`: tshark's PDUs, each with the frames tshark built it from (its
-  TCP segments or IPv4 fragments, else its own frame). A row's frames are a
+  TCP segments, its IPv4 fragments or its DNP3 transport segments, else its
+  own frame; for Modbus/TCP, of the octets each PDU spans by its MBAP
+  length, since one reassembly can deliver two PDUs). A row's frames are a
   request's, with the row's code, objects and sender (DNP3: dnp3.ctl.dir
   set; Modbus: sent to the flow's server, with mbtcp.unit_id the row's
   unit), then, for DNP3, the first 129 with its sequence number within
@@ -37,12 +43,20 @@ reads differently:
 - `case`: the form, from tshark's fields: the segments tshark reassembles
   the PDU from and the payload range of each (tcp-split, tcp-gap-filled),
   with tcp.analysis.lost_segment on out_of_order and fills ending where it
-  starts; the requests and the times (sa-timeout); ip.flags.mf,
+  starts; the item and the harmless request, each read from its own frame
+  alone and both delivered at fills (tcp-gap-harmless-fill); the requests
+  and the times, and the first frame of any flow past the timeout
+  (sa-timeout); ip.flags.mf,
   ip.frag_offset, ip.id and the frames tshark reassembles (ipv4-fragments);
   the keys' VLANs (one-tuple-two-vlans); the frame's tags, with IPv4
   (vlan.etype 0800h) after the last (tags); mpls.label and mpls.bottom by direction (mpls); the PPPoE
-  session and PPP protocol 0021h (pppoe); and gre.proto with the outer
-  addresses (gre).
+  session and PPP protocol 0021h (pppoe); gre.proto with the outer
+  addresses (gre); the GRE frame's key, outer addresses, and TCP sequence
+  and acknowledgement numbers against the plain segment's
+  (gre-on-plain-tuple); frame.time_epoch, each frame's lag behind the
+  latest time before it (time-back); and dnp3.len against tcp.len for each
+  segment, with the DNP3 transport segments' ranges and the code's octet
+  (dnp3-fragment-segments).
 """
 
 import collections
@@ -106,11 +120,24 @@ def truth(p, name):
     return any(s in ("1", "True") for s in p.shows(name))
 
 
+def encap(p):
+    """The outer IPv4 address pairs of a frame's tunnels, each sorted,
+    outermost first: () for a plain frame."""
+    return tuple(tuple(sorted(x)) for x in zip(p.shows("ip.src")[:-1], p.shows("ip.dst")[:-1]))
+
+
+def link_octets(length):
+    """A DNP3 link frame's octets from its header's length field: the
+    10-octet header, then the user data in 16-octet blocks, each with a CRC."""
+    user = length - 5
+    return 10 + user + 2 * -(-user // 16)
+
+
 def pdu(p, j, nums):
     """The PDU tshark dissects in local frame j (1-based): [(global frame,
-    first octet, last octet)] of the TCP segments or IPv4 fragments it was
-    built from, or the frame itself, unranged."""
-    for name in ("tcp.segment", "ip.fragment"):
+    first octet, last octet)] of the TCP segments, IPv4 fragments or DNP3
+    transport segments it was built from, or the frame itself, unranged."""
+    for name in ("tcp.segment", "ip.fragment", "dnp3.al.fragment"):
         if p.fields.get(name):
             out = []
             for f in p.fields[name]:
@@ -121,7 +148,8 @@ def pdu(p, j, nums):
 
 
 class View:
-    """One flow read alone: its global frame numbers and tshark's PDUs in it."""
+    """One flow, or its frames in one tunnel, read alone: its global frame
+    numbers and tshark's PDUs in it."""
 
     def __init__(self, k, nums, pkts, servers):
         self.key, self.nums, self.pkts, self.pdus = k, nums, pkts, []
@@ -137,9 +165,18 @@ class View:
                                       code=code, seq=p.ints("dnp3.al.seq")[0], objects=",".join(objs),
                                       answer=not master and code == 129))
             elif p.shows("modbus.func_code"):
-                to_server = base["dst"] in servers
-                self.pdus.append(dict(base, proto="modbus", request=to_server, code=p.ints("modbus.func_code")[0],
-                                      unit=p.ints("mbtcp.unit_id")[:1], answer=False))
+                # Each Modbus/TCP PDU in the packet, with the frames holding the
+                # octets its MBAP length gives it in the reassembled data.
+                to_server, start = base["dst"] in servers, 0
+                fields = [p.ints(name) for name in ("modbus.func_code", "mbtcp.unit_id", "mbtcp.len")]
+                if len({len(x) for x in fields}) != 1:
+                    raise SystemExit(f"frame {base['n']}: tshark reads {fields} as Modbus codes, units and lengths")
+                for code, unit, length in zip(*fields):
+                    end = start + 6 + length - 1
+                    held = sorted({f for f, lo, hi in parts if lo < 0 or (lo <= end and hi >= start)})
+                    self.pdus.append(dict(base, frames=held, proto="modbus", request=to_server, code=code,
+                                          unit=[unit], answer=False))
+                    start = end + 1
 
 
 def check(cap, d, log):
@@ -190,13 +227,18 @@ def check(cap, d, log):
         if k not in flow_rows:
             bad.append(f"{cap.name}: tshark reads a flow {k} that no flow row holds")
 
-    views = {}
+    alone = collections.OrderedDict()
+    for k, nums in groups.items():
+        for n in nums:
+            alone.setdefault((k, encap(whole[n - 1])), []).append(n)
+    views, view_of = {}, {}
     with tempfile.TemporaryDirectory() as t:
-        for i, (k, nums) in enumerate(groups.items()):
+        for i, ((k, e), nums) in enumerate(alone.items()):
             one = os.path.join(t, f"{i}.pcap")
             pcapfile.write(one, [frames[n - 1] for n in nums])
-            views[k] = View(k, nums, read(one, cap.prefs), servers)
-            for j, p in enumerate(views[k].pkts, 1):
+            v = views[(k, e)] = View(k, nums, read(one, cap.prefs), servers)
+            view_of.update(dict.fromkeys(nums, v))
+            for j, p in enumerate(v.pkts, 1):
                 if "_ws.malformed" in p.protos:
                     bad.append(f"{cap.name}: frame {nums[j - 1]}: tshark reads it as malformed")
     pdus = sorted((x for v in views.values() for x in v.pdus), key=lambda x: x["n"])
@@ -237,7 +279,7 @@ def check(cap, d, log):
         elif r["kind"] == "service":
             proto = kt.PROTO.get(r["protocol"], r["protocol"])
             for n in fs:
-                v = views.get(keys.get(n))
+                v = view_of.get(n)
                 fr = flow_rows.get(v.key) if v else None
                 if not fr or (fr["dst"], int(fr["dport"]), fr["l4"]) != (r["dst"], int(r["dport"]), r["l4"]) or \
                         proto not in v.pkts[v.nums.index(n)].protos:
@@ -268,8 +310,9 @@ def check(cap, d, log):
             want = [n for n in groups.get(k, []) if whole[n - 1].ints("tcp.len")[:1] not in ([], [0])]
             proto = kt.PROTO.get(r["protocol"], r["protocol"])
             got = f"payload frames {want}"
-            if fs != want or nt.get("reason") != "modbus-tcp" or not any(proto in p.protos for p in views[k].pkts):
-                fail(r, f"tshark reads {got}, {proto} decoded: {any(proto in p.protos for p in views[k].pkts)}")
+            decoded = any(proto in p.protos for (vk, _), v in views.items() if vk == k for p in v.pkts)
+            if fs != want or nt.get("reason") != "modbus-tcp" or not decoded:
+                fail(r, f"tshark reads {got}, {proto} decoded: {decoded}")
         elif r["kind"] == "case":
             got = case(r, nt, fs, whole, keys, groups, requests, pdus, answer_of, ns, fail)
         else:
@@ -314,12 +357,73 @@ def case(r, nt, fs, whole, keys, groups, requests, pdus, answer_of, ns, fail):
         later = [x for x in requests if keys[x["n"]] == keys[u["n"]] and x["n"] > u["n"]]
         after = (ns(n["n"]) - ns(u["n"])) // 1_000_000
         got = f"after {after} ms; answered {bool(answer_of(u))}, {bool(answer_of(n))}"
+        between = [int(nt["between"])] if "between" in nt else []
         if fs != [u["n"], n["n"]] or not later or later[0] is not n or answer_of(u) or not answer_of(n) or \
                 str(after) != nt["after_ms"] or after <= int(nt["sa_reply_timeout_ms"]):
             fail(r, f"tshark reads {got}")
         if any(a["answer"] and a["seq"] == u["seq"] and (a["dst"][0], a["src"][0]) == (u["src"][0], u["dst"][0])
                for a in pdus):
             fail(r, "a 129 with the unanswered request's sequence number is in the capture")
+        if between:
+            # The first frame of any flow at or after the timeout is another
+            # flow's, and the key's own first frame then is the next request.
+            due = ns(u["n"]) + int(nt["sa_reply_timeout_ms"]) * 1_000_000
+            past = [m for m in range(1, len(whole) + 1) if ns(m) >= due]
+            own = [m for m in past if keys.get(m) == keys[u["n"]]]
+            got += f"; first past the timeout {past[:1]}, the key's first {own[:1]}"
+            if past[:1] != between or keys.get(between[0]) == keys[u["n"]] or own[:1] != [n["n"]]:
+                fail(r, f"tshark reads {got}")
+        return got
+    if form == "tcp-gap-harmless-fill":
+        o, fl = int(nt["out_of_order"]), int(nt["fills"])
+        held = {f: [(x["code"], x["n"]) for x in requests if x["frames"] == [f]] for f in (o, fl)}
+        late, again = whole[o - 1], whole[fl - 1]
+        ends_at = again.ints("tcp.seq_raw")[0] + again.ints("tcp.len")[0]
+        got = f"requests held wholly by out_of_order {held[o]} and by fills {held[fl]}, as (code, delivered at)"
+        if fs != [o, fl] or o > fl or held[o] != [(int(nt["item_code"]), fl)] or \
+                held[fl] != [(int(nt["fill_code"]), fl)] or not late.fields.get("tcp.analysis.lost_segment") or \
+                ends_at != late.ints("tcp.seq_raw")[0]:
+            fail(r, f"tshark reads {got}")
+        return got
+    if form == "gre-on-plain-tuple":
+        e, nx = int(nt["encapsulated"]), int(nt["same_seq_as"])
+        pe, pn = whole[e - 1], whole[nx - 1]
+        plain = [m for m in groups.get(keys.get(e), []) if m != e]
+        got = (f"GRE {pe.ints('gre.proto')}, outer {encap(pe)}, seq and ack {pe.ints('tcp.seq_raw')} "
+               f"{pe.ints('tcp.ack_raw')} against {pn.ints('tcp.seq_raw')} {pn.ints('tcp.ack_raw')}")
+        if fs != [e] or e > nx or nx not in plain or any(encap(whole[m - 1]) for m in plain) or \
+                pe.ints("gre.proto")[:1] != [0x0800] or pe.ints("ip.proto")[:1] != [47] or \
+                encap(pe) != (tuple(nt["outer"].split(",")),) or sender(pe) != sender(pn) or \
+                pe.ints("tcp.seq_raw") != pn.ints("tcp.seq_raw") or pe.ints("tcp.ack_raw") != pn.ints("tcp.ack_raw"):
+            fail(r, f"tshark reads {got}")
+        return got
+    if form == "time-back":
+        top, behind = 0, []
+        for m in range(1, len(whole) + 1):
+            if ns(m) < top:
+                behind.append((m, top - ns(m)))
+            top = max(top, ns(m))
+        in_order = all(ns(a) <= ns(b) for g in groups.values() for a, b in zip(g, g[1:]))
+        got = f"behind {behind} ns; each flow in time order {in_order}"
+        if fs != [m for m, _ in behind] or not in_order or \
+                [d for _, d in behind] != [int(x) * 1_000_000 for x in nt["behind_ms"].split(",")]:
+            fail(r, f"tshark reads {got}")
+        return got
+    if form == "dnp3-fragment-segments":
+        q = next((x for x in requests if x["n"] == int(nt["completes"])), None)
+        if q is None:
+            fail(r, f"tshark completes no request at frame {nt['completes']}")
+            return "no request"
+        whole_links = [whole[m - 1].ints("tcp.len")[:1] == [link_octets(x) for x in whole[m - 1].ints("dnp3.len")]
+                       for m in fs]
+        first, off = whole[int(nt["code_in"]) - 1], int(nt["code_offset"])
+        code_at = first.data[int(first.fields["dnp3"][0]["pos"]) + off] if first.fields.get("dnp3") else None
+        holder = [f for f, lo, hi in q["ranges"] if lo <= 1 <= hi]  # the APDU's octet 1, its function code
+        got = f"transport segments {q['ranges']}; one whole link frame each {whole_links}; octet {off}: {code_at}"
+        if q["frames"] != fs or len(fs) != int(nt["link_frames"]) or len(q["ranges"]) != len(fs) or \
+                not all(whole_links) or off != CODE_OFFSET["dnp3"] or code_at != q["code"] or \
+                holder != [int(nt["code_in"])] or fs[-1] != q["n"]:
+            fail(r, f"tshark reads {got}")
         return got
     if form == "ipv4-fragments":
         a, b = whole[int(nt["first"]) - 1], whole[int(nt["non_first"]) - 1]
@@ -402,4 +506,22 @@ CONTROLS = [
     ("idx", "idx-mpls", "case", "labels_to_client=1002,2002", "labels_to_client=1001,2001"),
     ("idx", "idx-pppoe", "case", "session=0x0042", "session=0x0043"),
     ("idx", "idx-dnp3-gre", "case", "outer=192.0.2.130,192.0.2.131", "outer=192.0.2.110,192.0.2.120"),
+    # The item cited by the frame that fills the gap, which holds none of its
+    # octets, and the item and the harmless request swapped.
+    ("idx", "idx-modbus-gap-harmless-fill", "function", "\t4\t", "\t6\t"),
+    ("idx", "idx-modbus-gap-harmless-fill", "case", "item_code=16;fill_code=3", "item_code=3;fill_code=16"),
+    # The GRE frame left out of the plain flow, its operate given no row, and
+    # its sequence numbers matched to another plain frame of the same sender.
+    ("idx", "idx-gre-on-plain-tuple", "flow", ",7,8,9,", ",7,9,"),
+    ("idx", "idx-gre-on-plain-tuple", "function", "\t8\t", None),
+    ("idx", "idx-gre-on-plain-tuple", "case", "same_seq_as=9", "same_seq_as=12"),
+    # A frame that goes back left out, and a lag one millisecond short.
+    ("idx", "idx-two-if-time-back", "case", "\t6,7,8,13,14,15,16\t", "\t7,8,13,14,15,16\t"),
+    ("idx", "idx-two-if-time-back", "case", "behind_ms=4,", "behind_ms=3,"),
+    # The fragment cited by its completing segment alone, and its code placed
+    # in that segment.
+    ("idx", "idx-dnp3-fragment-three-segments", "function", "\t8,9,10,12\t", "\t10,12\t"),
+    ("idx", "idx-dnp3-fragment-three-segments", "case", "code_in=8", "code_in=10"),
+    # The first frame past the timeout named as the other flow's second frame.
+    ("idx", "idx-dnp3-timeout-interleaved", "case", "between=6", "between=7"),
 ]

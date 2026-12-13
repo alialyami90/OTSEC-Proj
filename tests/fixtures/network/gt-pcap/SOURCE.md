@@ -103,4 +103,4 @@ GT-PCAP is the labelled capture set for V-M6 and R6.1 to R6.5. The plan is `docs
 
 ## The idx set: the ring-index cases (brief P4-4-RIG-IDX, first PR)
 
-`idx/` holds the SHA-256s and the builder's labels of the 13 captures that `tests/integration/gt_pcap/kinds_idx.py` writes, as a MORE kind of `kinds.py`. They are for P4-4-C13-08's measurement and for rows J-8 and J-14 (D4-151 item 4). `idx/SOURCE.md` describes them.
+`idx/` holds the SHA-256s and the builder's labels of the 18 captures that `tests/integration/gt_pcap/kinds_idx.py` writes, as a MORE kind of `kinds.py`. They are for P4-4-C13-08's measurement and for rows J-8 and J-14 (D4-151 item 4). `idx/SOURCE.md` describes them.

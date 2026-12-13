@@ -1,18 +1,24 @@
 """GT-PCAP's ring-index cases: the forms that P4-4-C13-08's measurement and
 rows J-8 and J-14 need and that no other set holds (D6, brief P4-4-RIG-IDX,
 first PR; D4-151 item 4; D1's ruling 7665992939 on #921; D6's r1 and r7 in
-7665982476 there).
+7665982476 there; D1's rulings 7667990801 on #924).
 
 Each capture holds one form:
 - a TCP PDU split over two segments, its function code in the first (Modbus
   and DNP3);
-- a segment gap that a retransmission fills;
+- a segment gap that a retransmission fills, the lost segment holding the
+  item's function code, or a harmless request with the item beyond it;
 - a DNP3 request left unanswered past sa_reply_timeout_ms, with the
-  master's next request after it (TCP and UDP);
+  master's next request after it (TCP and UDP), and with another flow's
+  frames between the timeout and the next request;
 - a UDP datagram in two IPv4 fragments;
 - one five-tuple on two VLANs;
 - DNP3/TCP behind three and four tags, a lone 0x9100 tag, an MPLS label
-  stack, a PPPoE session and GRE.
+  stack, a PPPoE session and GRE;
+- a GRE frame on a plain session's five-tuple;
+- two interfaces' frames written in the order they are read, so times go
+  back;
+- one DNP3 application fragment in three link frames, one per TCP segment.
 
 The captures ask what the engine and the ring index make of each form. None
 of them says what the answer should be: C13 0.8 states that.
@@ -60,6 +66,16 @@ CUT = {"modbus": 10, "dnp3": 18}
 # stack sends it in two fragments.
 ANALOGS = bytes([30, 1, 0x01]) + struct.pack("<HH", 0, 255) + b"".join(struct.pack("<Bi", 0x01, 10 * i)
                                                                          for i in range(256))
+# A write of 256 analog input deadbands (g34v1, qualifier 00h: 8-bit start
+# and stop, 0 to 255): an APDU of 519 octets, which the master's transport
+# layer sends in three link frames.
+DEADBANDS = bytes([34, 1, 0x00, 0, 255]) + b"".join(struct.pack("<H", 100 + i) for i in range(256))
+OTHER_AT_NS = 5_500_000_000  # another flow's first frame: past sa_reply_timeout_ms, before the next request
+PASS_NS = 8_000_000  # a stage's pass over two interfaces: A's frames of the pass, then B's
+# The frame a sender puts on the span in GRE: its own IP identification, and
+# transport and application sequence numbers that no frame of the plain
+# session carries, so the session's frames are as they would be without it.
+INJECTED_IP_ID, INJECTED_SEQ = 0x5A00, 9
 
 
 def head_lines(cap):
@@ -87,13 +103,30 @@ def head_lines(cap):
         "# case: the form under test, read from the frames' octets. tcp-split: one PDU in two TCP segments. "
         "code_offset is the function code's octet in the PDU (Modbus/TCP 7, after the MBAP header; DNP3 12, after "
         "the link header, the transport octet and the application control octet), code_in is the segment that "
-        "carries it, and completes is the segment that ends the PDU. tcp-gap-filled: the PDU's first segment was "
+        "carries it, and completes is the segment that ends the PDU. A DNP3 cut at octet 18 leaves the first data "
+        "block's CRC (octets 26 and 27) in the completing segment, so a reader that checks block CRCs can accept "
+        "the code only once that segment has arrived; Modbus/TCP has no checksum, and its code can be read from "
+        "the first segment with the MBAP header alone. So code_in is the segment that holds the octet, not the "
+        "segment at which a decoder can know the code. tcp-gap-filled: the PDU's first segment was "
         "lost before the sensor; out_of_order is its second segment, which the capture holds first, and fills is "
-        "the first segment's retransmission. sa-timeout: unanswered is a request no 129 answers; next is the "
-        "master's next request, after_ms later. ipv4-fragments: first and non_first are the datagram's two "
+        "the first segment's retransmission. tcp-gap-harmless-fill: a harmless request's segment was lost before "
+        "the sensor; out_of_order is the next segment, which holds every octet of the item (item_code) and which "
+        "the capture holds first, and fills is the harmless request's (fill_code) retransmission, which fills "
+        "the gap and holds none of the item's octets; in sequence order the harmless request comes first, so a "
+        "reassembler that delivers in order delivers the item only at fills. sa-timeout: unanswered is a request "
+        "no 129 answers; next is the master's next request, after_ms later; between, where present, is the first "
+        "frame of any flow at or after the unanswered request's time plus sa_reply_timeout_ms, and is another "
+        "flow's. ipv4-fragments: first and non_first are the datagram's two "
         "fragments, and ip_id is their identification. one-tuple-two-vlans: vlans. tags: tpids and vids, outer "
         "first. mpls: labels_to_server and labels_to_client, top of stack first. pppoe: session. gre: outer, the "
-        "tunnel's two addresses.",
+        "tunnel's two addresses. gre-on-plain-tuple: encapsulated is a frame in GRE (outer, the tunnel's two "
+        "addresses) whose inner five-tuple is a plain session's, with the TCP sequence and acknowledgement numbers "
+        "of same_seq_as, the session's next plain segment from the same sender. time-back: two interfaces' frames "
+        "written in the order they are read; each cited frame's time is earlier, by behind_ms, than the latest "
+        "time written before it, and each flow's own frames are in time order. dnp3-fragment-segments: one DNP3 "
+        "application fragment in link_frames link frames, each a TCP segment of its own; code_in holds the whole "
+        "first link frame, with the function code at its octet code_offset and that block's CRC, and completes "
+        "ends the fragment.",
         "# frames are 1-based; frame_sha256 hashes each frame's link-layer bytes, no record header. A row lists "
         "every frame that shows it; a citation of any one of them matches.",
         *cap.notes,
@@ -172,22 +205,36 @@ class Dnp3(kinds.Flow):
                      sa="none" if resp else "")
 
 
-def segments(f, octets, cut):
-    """One PDU from the client in two TCP segments, the first unacknowledged
-    when the second goes, and the peer's bare ACK after the second; returns
-    the two segments' frame numbers."""
-    a = f.cap.add(f.conv.send(True, octets[:cut], acked=False))
-    b = f.cap.add(f.conv.send(True, octets[cut:]))
-    f.nums += a + b
-    f.data += [a[0], b[0]]
-    return [a[0], b[0]]
+def segments(f, octets, *cuts):
+    """One PDU from the client in TCP segments cut at cuts, each but the
+    last unacknowledged when the next goes, and the peer's bare ACK after
+    the last; returns the segments' frame numbers."""
+    edges = [0, *cuts, len(octets)]
+    out = []
+    for k in range(len(edges) - 1):
+        nums = f.cap.add(f.conv.send(True, octets[edges[k]:edges[k + 1]], acked=k == len(edges) - 2))
+        f.nums += nums
+        f.data.append(nums[0])
+        out.append(nums[0])
+    return out
+
+
+def link_ends(octets):
+    """Where each DNP3 link frame in octets ends: its 10-octet header, then
+    its user data in 16-octet blocks, each with a 2-octet CRC."""
+    ends, at = [], 0
+    while at < len(octets):
+        user = octets[at + 2] - 5
+        at += 10 + user + 2 * -(-user // 16)
+        ends.append(at)
+    return ends
 
 
 def gap_filled(s, octets, cut):
-    """One PDU from the master in two segments whose first transmission of
-    the first was lost before the sensor: the second, the outstation's
-    duplicate ACK, the first's retransmission after RTO_NS, and the ACK of
-    both. Returns [the second's frame, the retransmission's frame]."""
+    """Octets from the client in two segments, cut at cut, whose first
+    transmission of the first was lost before the sensor: the second, the
+    server's duplicate ACK, the first's retransmission after RTO_NS, and the
+    ACK of both. Returns [the second's frame, the retransmission's frame]."""
     conv, first, second = s.conv, octets[:cut], octets[cut:]
     start = conv.seq[True]
     conv.clock.tick()  # the first segment's first transmission, lost: it is not in the capture
@@ -444,6 +491,174 @@ def dnp3_timeout(i, l4):
     return cap
 
 
+def modbus_read(f, tid):
+    """A read of registers 100 to 103 (function 3), and its response."""
+    n = f.send(True, kinds.mbap(tid, 1, struct.pack("!BHH", 3, 100, 4)))
+    f.send(False, kinds.mbap(tid, 1, struct.pack("!BB", 3, 8) + struct.pack("!4H", 10, 11, 12, 13)))
+    return n
+
+
+def modbus_rows(f, read):
+    """A Modbus/TCP session's rows: its flow, its service at the read, the
+    read, and its insecure row."""
+    f.flow_row()
+    f.service_row([read])
+    f.cap.row("function", f, [read], **f.ends(), code=3, note="unit=1")
+    f.insecure_row("modbus-tcp")
+
+
+def modbus_gap_harmless_fill(i):
+    cap = Capture(i, "modbus-gap-harmless-fill", "M's Modbus/TCP session with Q: a read (function 3) whose segment was "
+                                                 "lost before the sensor, then a write of four registers (function "
+                                                 "16), whole, in the next segment, which the capture holds first; Q's "
+                                                 "duplicate ACK; the read's retransmission 200 ms later, which fills "
+                                                 "the gap and holds none of the write's octets; then Q's two responses",
+                  prefs=("-o", "tcp.reassemble_out_of_order:TRUE"))
+    f = kinds.Flow(cap, kinds.host(M, 47101 + i), kinds.host(Q, 502), "modbus")
+    f.open()
+    read = kinds.mbap(1, 1, struct.pack("!BHH", 3, 100, 4))
+    write = kinds.mbap(2, 1, struct.pack("!BHHB", 16, 100, 4, 8) + struct.pack("!4H", 20, 21, 22, 23))
+    item, fill = gap_filled(f, read + write, len(read))
+    f.send(False, kinds.mbap(1, 1, struct.pack("!BB", 3, 8) + struct.pack("!4H", 10, 11, 12, 13)))
+    f.send(False, kinds.mbap(2, 1, struct.pack("!BHH", 16, 100, 4)))
+    f.close()
+    f.flow_row()
+    f.service_row([fill])
+    cap.row("function", f, [fill], **f.ends(), code=3, note="unit=1")
+    cap.row("function", f, [item], **f.ends(), code=16, note="unit=1")
+    f.insecure_row("modbus-tcp")
+    case_row(cap, f, [item, fill], form="tcp-gap-harmless-fill", out_of_order=item, fills=fill, item_code=16,
+             fill_code=3)
+    return cap
+
+
+def gre_on_plain_tuple(i):
+    cap = Capture(i, "gre-on-plain-tuple", "M's plain DNP3/TCP session with O: an integrity poll, answered; then a "
+                                           "direct operate on the session's five-tuple, at M's next sequence number "
+                                           f"and acknowledging O's, carried in GRE between {GRE_A} and {GRE_B}, "
+                                           "which no 129 answers; then M's next integrity poll, plain, at that same "
+                                           "sequence number, answered")
+    s = Dnp3(cap, M, 47101 + i)
+    s.open()
+    poll = s.exchange(dnp3.READ, INTEGRITY)
+    apdu = dnp3.request(INJECTED_SEQ, dnp3.DIRECT_OPERATE, dnp3.crob(3))
+    octets = dnp3.link(LINK_O, LINK_M, True, bytes([0xC0 | INJECTED_SEQ]) + apdu)
+    seg = synth.tcp(M, O, s.client.port, s.server.port, s.conv.seq[True], s.conv.seq[False], synth.PSH | synth.ACK,
+                    octets)
+    inner = synth.eth(s.server.mac, s.client.mac, synth.ETH_IPV4, synth.ipv4(M, O, synth.TCP, seg, INJECTED_IP_ID))
+    enc = cap.add([pcapfile.Frame(cap.clock.tick(), gre()(inner))])
+    s.nums += enc
+    poll2 = s.exchange(dnp3.READ, INTEGRITY)
+    s.close()
+    s.flow_row()
+    s.service_row(poll[0])
+    s.function_row(*poll, dnp3.READ, INTEGRITY_OBJECTS)
+    s.function_row(enc, [], dnp3.DIRECT_OPERATE, "g12v1")
+    s.function_row(*poll2, dnp3.READ, INTEGRITY_OBJECTS)
+    case_row(cap, s, enc, form="gre-on-plain-tuple", encapsulated=enc[0], outer=f"{GRE_A},{GRE_B}",
+             same_seq_as=poll2[0][0])
+    return cap
+
+
+def two_interfaces(cap, a, b):
+    """The capture rewritten in the order a stage writes two interfaces'
+    frames (frames/doc.go): in passes of PASS_NS from the first frame, each
+    pass A's frames (flow a's), then B's (flow b's), each interface's in its
+    own order. Renumbers both flows; returns {old frame number: new}."""
+    side = {n: 0 for n in a.nums} | {n: 1 for n in b.nums}
+    assert len(side) == len(cap.frames)
+    t0 = cap.frames[0].ns
+    order = sorted(side, key=lambda n: ((cap.frames[n - 1].ns - t0) // PASS_NS, side[n], n))
+    new = {old: k for k, old in enumerate(order, 1)}
+    cap.frames = [cap.frames[n - 1] for n in order]
+    for f in (a, b):
+        f.nums, f.data = sorted(new[n] for n in f.nums), sorted(new[n] for n in f.data)
+    return new
+
+
+def two_if_time_back(i):
+    cap = Capture(i, "two-if-time-back", "two sessions at the same times on two monitored interfaces, written in the "
+                                         "order a stage reads them, not in time order: on interface A, M's DNP3/TCP "
+                                         "session with O (an integrity poll, answered); on interface B, M's "
+                                         "Modbus/TCP session with Q (a read, answered). Each "
+                                         f"{PASS_NS // 1_000_000} ms pass writes A's frames, then B's, so B's frames "
+                                         "carry times earlier than A's last")
+    a = Dnp3(cap, M, 47101 + i)
+    b = kinds.Flow(cap, kinds.host(M, 47201 + i), kinds.host(Q, 502), "modbus")
+    a.open()
+    b.open()
+    req, seq = a.request(dnp3.READ, INTEGRITY)
+    poll = a.put(True, req)
+    read = modbus_read(b, 1)
+    resp = a.put(False, a.response(seq))
+    a.close()
+    b.close()
+    new = two_interfaces(cap, a, b)
+    a.flow_row()
+    a.service_row([new[poll[0]]])
+    a.function_row([new[poll[0]]], [new[resp[0]]], dnp3.READ, INTEGRITY_OBJECTS)
+    modbus_rows(b, new[read])
+    top, behind = 0, []
+    for n, fr in enumerate(cap.frames, 1):
+        if fr.ns < top:
+            assert (top - fr.ns) % 1_000_000 == 0
+            behind.append((n, (top - fr.ns) // 1_000_000))
+        top = max(top, fr.ns)
+    case_row(cap, b, [n for n, _ in behind], form="time-back", behind_ms=",".join(str(d) for _, d in behind))
+    return cap
+
+
+def dnp3_fragment_three_segments(i):
+    cap = Capture(i, "dnp3-fragment-three-segments", "M's integrity poll, then a write of 256 analog input deadbands "
+                                                     "(function 2, g34v1, 519 octets) that M's transport layer sends "
+                                                     "in three link frames, each in a TCP segment of its own, the "
+                                                     "first holding the whole first link frame with the function "
+                                                     "code; each answered")
+    s = Dnp3(cap, M, 47101 + i)
+    s.open()
+    poll = s.exchange(dnp3.READ, INTEGRITY)
+    req, seq = s.request(dnp3.WRITE, DEADBANDS)
+    segs = segments(s, req, *link_ends(req)[:-1])
+    resp = s.put(False, s.response(seq))
+    s.close()
+    s.flow_row()
+    s.service_row(poll[0])
+    s.function_row(*poll, dnp3.READ, INTEGRITY_OBJECTS)
+    s.function_row(segs, resp, dnp3.WRITE, "g34v1")
+    case_row(cap, s, segs, form="dnp3-fragment-segments", link_frames=len(segs), code_offset=CODE_OFFSET["dnp3"],
+             code_in=segs[0], completes=segs[-1])
+    return cap
+
+
+def dnp3_timeout_interleaved(i):
+    cap = Capture(i, "dnp3-timeout-interleaved", "DNP3 over TCP: M's integrity poll that O never answers; "
+                                                 f"{OTHER_AT_NS / 1e9:g} s later, past sa_reply_timeout_ms, M's "
+                                                 "Modbus/TCP session with Q (a read, answered); then M's next "
+                                                 "integrity poll 6 s after the first, which O answers")
+    s = Dnp3(cap, M, 47101 + i, isn=0x1200)
+    other = kinds.Flow(cap, kinds.host(M, 47201 + i), kinds.host(Q, 502), "modbus")
+    s.open()
+    req, _ = s.request(dnp3.READ, INTEGRITY)
+    first = s.put(True, req)
+    t = cap.frames[first[0] - 1].ns
+    cap.clock.ns = t + OTHER_AT_NS - cap.clock.step
+    other.open()
+    read = modbus_read(other, 1)
+    other.close()
+    req, seq = s.request(dnp3.READ, INTEGRITY)
+    nxt = s.put(True, req, gap_ns=t + NEXT_AFTER_NS - cap.clock.ns)
+    resp = s.put(False, s.response(seq))
+    s.close()
+    s.flow_row()
+    s.service_row(first)
+    s.function_row(first, [], dnp3.READ, INTEGRITY_OBJECTS)
+    s.function_row(nxt, resp, dnp3.READ, INTEGRITY_OBJECTS)
+    modbus_rows(other, read)
+    case_row(cap, s, first + nxt, form="sa-timeout", unanswered=first[0], next=nxt[0],
+             after_ms=NEXT_AFTER_NS // 1_000_000, sa_reply_timeout_ms=SA_REPLY_TIMEOUT_MS, between=other.nums[0])
+    return cap
+
+
 def cases():
     labels = (1001, 2001), (1002, 2002)
     return [
@@ -475,4 +690,9 @@ def cases():
         encapsulated(12, "pppoe", "M's DNP3/TCP session with O inside PPPoE session 0x0042 between M's router and "
                                   "an access concentrator; the capture holds the session stage only",
                      pppoe(0x0042), form="pppoe", session="0x0042"),
+        modbus_gap_harmless_fill(13),
+        gre_on_plain_tuple(14),
+        two_if_time_back(15),
+        dnp3_fragment_three_segments(16),
+        dnp3_timeout_interleaved(17),
     ]
