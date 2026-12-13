@@ -188,7 +188,7 @@ type overlapRecord struct {
 
 // out fills a record's entry fields from the entry it is written for.
 func (o *overlap) out(e *oentry, r overlapRecord) overlapRecord {
-	r.first, e.firstDone = true, true
+	r.first, e.firstDone = !e.firstDone, true
 	r.entry = e.serial
 	r.conflicts, r.content, r.digest = e.c.state(r.incomplete)
 	return r
