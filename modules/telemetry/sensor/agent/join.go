@@ -218,7 +218,7 @@ func (j *Join) Frame(ns uint64) {
 	}
 	for j.live > 0 {
 		p := j.oldest()
-		if j.aged-p.born <= j.leaveNS {
+		if j.aged-p.born < j.leaveNS {
 			return
 		}
 		j.drop(p)
