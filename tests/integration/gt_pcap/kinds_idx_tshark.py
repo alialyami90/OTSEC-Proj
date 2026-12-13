@@ -9,9 +9,14 @@ reads differently:
 
 - every frame: every IPv4, TCP and UDP checksum tshark checks, outer and
   inner, is Good, and every frame is in a flow;
+- a frame's tags: each layer tshark dissects as one (`vlan`, and
+  `ieee8021ad` for an 88A8h tag), its TPID the two octets before the
+  layer's position and its VID the low 12 bits of the two at it, a `vlan`
+  layer's equal to its vlan.id;
 - a frame's key: its innermost IPv4 addresses, its TCP or UDP ports and its
-  VLAN IDs. A first fragment, which holds no ports tshark reads, takes the
-  key of the frame tshark reassembles it in. Each flow is then read alone,
+  tags' VIDs. A first fragment, which holds no ports tshark reads, takes the
+  key of the frame whose ip.fragment list holds it (a single pass sets no
+  ip.reassembled_in on it). Each flow is then read alone,
   from a capture of its own frames, so two flows of one five-tuple on two
   VLANs are never dissected as one, and nothing in it may be malformed;
 - `flow`: the frames of its key, their count and the sum of frame.len; its
@@ -34,8 +39,8 @@ reads differently:
   with tcp.analysis.lost_segment on out_of_order and fills ending where it
   starts; the requests and the times (sa-timeout); ip.flags.mf,
   ip.frag_offset, ip.id and the frames tshark reassembles (ipv4-fragments);
-  the keys' VLANs (one-tuple-two-vlans); eth.type and vlan.etype with
-  vlan.id (tags); mpls.label and mpls.bottom by direction (mpls); the PPPoE
+  the keys' VLANs (one-tuple-two-vlans); the frame's tags, with IPv4
+  (vlan.etype 0800h) after the last (tags); mpls.label and mpls.bottom by direction (mpls); the PPPoE
   session and PPP protocol 0021h (pppoe); and gre.proto with the outer
   addresses (gre).
 """
@@ -81,10 +86,20 @@ def receiver(p):
     return (p.shows("ip.dst")[-1], p.ints(l4 + ".dstport")[0])
 
 
+def tags(p):
+    """[(TPID, VID)] of the layers tshark dissects as tags, outer first."""
+    at = sorted(int(a["pos"]) for name in ("vlan", "ieee8021ad") for a in p.fields.get(name, []))
+    out = [(int.from_bytes(p.data[i - 2:i], "big"), int.from_bytes(p.data[i:i + 2], "big") & 0x0FFF) for i in at]
+    vlan = sorted(int(a["pos"]) for a in p.fields.get("vlan", []))
+    if [v for (_, v), i in zip(out, at) if i in vlan] != p.ints("vlan.id"):
+        raise SystemExit(f"tags at {at} read VIDs {out}, tshark's vlan.id {p.ints('vlan.id')}")
+    return out
+
+
 def key(p):
     if not l4_of(p) or not p.shows("ip.src"):
         return None
-    return (l4_of(p), tuple(sorted([sender(p), receiver(p)])), tuple(p.ints("vlan.id")))
+    return (l4_of(p), tuple(sorted([sender(p), receiver(p)])), tuple(v for _, v in tags(p)))
 
 
 def truth(p, name):
@@ -142,11 +157,14 @@ def check(cap, d, log):
             for s in p.shows(name):
                 if s not in ("1", "Good"):
                     bad.append(f"{cap.name}: frame {i}: {name} {s!r}")
-    keys = {}
+    keys, built_in = {}, {}
+    for i, p in enumerate(whole, 1):
+        for f in p.ints("ip.fragment"):
+            built_in[f] = i
     for i, p in enumerate(whole, 1):
         k = key(p)
-        if k is None and p.ints("ip.reassembled_in"):
-            k = key(whole[p.ints("ip.reassembled_in")[0] - 1])
+        if k is None and i in built_in:
+            k = key(whole[built_in[i] - 1])
         if k is None:
             bad.append(f"{cap.name}: frame {i}: tshark reads no key for it")
         else:
@@ -331,8 +349,8 @@ def case(r, nt, fs, whole, keys, groups, requests, pdus, answer_of, ns, fail):
     for n in fs:
         p = whole[n - 1]
         if form == "tags":
-            seen.add((",".join("0x%04x" % t for t in p.ints("eth.type")[:1] + p.ints("vlan.etype")[:-1]),
-                      ",".join(map(str, p.ints("vlan.id"))), p.ints("vlan.etype")[-1:] == [0x0800]))
+            seen.add((",".join("0x%04x" % t for t, _ in tags(p)), ",".join(str(v) for _, v in tags(p)),
+                      p.ints("vlan.etype")[-1:] == [0x0800]))
         elif form == "mpls":
             up = p.shows("ip.dst")[-1] == r["dst"]
             stack = p.ints("mpls.label")
