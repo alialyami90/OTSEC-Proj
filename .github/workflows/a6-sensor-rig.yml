@@ -8,8 +8,14 @@
 #          source (c13peer), its fault modes on loopback, and on the link
 #          between the sensor's namespace and the node's with netem's cut,
 #          stall and drop, and the peer that never speaks TLS; the
-#          fault-injecting disk, a loop file under device-mapper. Every
-#          trigger.
+#          fault-injecting disk, a loop file under device-mapper. Then
+#          P4-4-RIG-IDX's legs that need no ring index (D4-151 item 4.3):
+#          the release-form holders and frame stage on LAN A and LAN B
+#          with GT-PCAP's PRP pairs, the engine paused to force
+#          drops_decoder, and W-2's C-11 frames half, each with its
+#          controls; and N-8 (3) and N-19 (3), D6's Go legs on the agent's
+#          join, whose controls are patches applied on D4-85's four
+#          conditions, as long-r2a-controls applies them. Every trigger.
 #   long   item 3: the node's namespace, with the slice in it (about four
 #          minutes). On a pull request only under the `full-ci` label, as
 #          ci-long.yml's legs (D4-97); always on a push to main.
@@ -145,6 +151,57 @@ jobs:
           sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_NO_DM=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -rA \
             -p no:cacheprovider -k disk --junitxml="$RUNNER_TEMP/nodm.xml" tests/integration/sensor_rig/test_rig_r1_selftest.py || true
           python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/nodm.xml" --expect-unknown
+      # P4-4-RIG-IDX, PR 2 (D6): the binaries in their release form
+      # (docs/release.md section 1), built as the runner's user into the
+      # job's temporary folder; the legs run as root in namespaces of
+      # their own.
+      - name: The capture chain on LAN A and LAN B, the engine paused, and W-2's C-11 frames, as root
+        run: |
+          bin="$RUNNER_TEMP/idx-bin"
+          CGO_ENABLED=0 go build -trimpath -o "$bin/otsec-sensor-holder" ./cmd/otsec-sensor-holder
+          CGO_ENABLED=0 go build -trimpath -o "$bin/otsec-sensor-frames" ./cmd/otsec-sensor-frames
+          sudo env "PATH=$PATH" OTSEC_RIG_REQUIRED=1 OTSEC_RIG_HOLDER="$bin/otsec-sensor-holder" \
+            OTSEC_RIG_FRAMES="$bin/otsec-sensor-frames" PYTHONDONTWRITEBYTECODE=1 \
+            python -m pytest -q -rA -p no:cacheprovider --junitxml="$RUNNER_TEMP/idx.xml" \
+            tests/integration/sensor_rig/test_rig_idx.py || true
+          python3 tests/integration/sensor_rig/rig_counts.py "$RUNNER_TEMP/idx.xml"
+      # N-8 (3) and N-19 (3) (D4-151 item 5.3). ci.yml's go jobs run the
+      # legs unmutated; here each control's patch is applied to this job's
+      # checkout only. A patch that does not apply, or a mutant that does
+      # not build, is an error and never a kill; a kill is only the named
+      # test's own failure on the condition the control breaks.
+      - name: N-8 (3) and N-19 (3), each control on D4-85's four conditions
+        run: |
+          set -e
+          pkg=./tests/integration/sensor_rig/agentjoin
+          if grep -nE 'git apply|patch -p|controls/' .github/workflows/ci.yml; then
+            echo "::error::CONDITION 4 does not hold: ci.yml applies a patch"; exit 1
+          fi
+          echo "CONDITION 4 holds: ci.yml applies no patch (no git apply, patch -p or controls/ in it)"
+          go test -count=1 -v "$pkg" > "$RUNNER_TEMP/aj.txt" 2>&1 || { tail -50 "$RUNNER_TEMP/aj.txt"; echo "::error::CONDITION 1 does not hold: the legs did not pass unmutated first"; exit 1; }
+          grep -E -- '--- (PASS|FAIL)' "$RUNNER_TEMP/aj.txt"
+          echo "CONDITION 1 holds: TestN19LeavesAtTheThirdSpell and TestN8UnjoinedEndOffTheLists passed unmutated, in this job"
+          while IFS='|' read -r name test want; do
+            patch="tests/integration/sensor_rig/controls/$name.patch"
+            git apply "$patch" || { echo "::error::CONDITION 2: $name.patch did not apply: an error, not a kill"; exit 1; }
+            go vet ./modules/telemetry/sensor/agent "$pkg" || { git apply -R "$patch"; echo "::error::CONDITION 2: the mutant $name did not build: an error, not a kill"; exit 1; }
+            echo "CONDITION 2 holds: $name.patch applied and the mutant built (go vet compiles the package and the legs)"
+            rc=0
+            go test -count=1 -v -run "^$test\$" "$pkg" > "$RUNNER_TEMP/m.txt" 2>&1 || rc=$?
+            git apply -R "$patch"
+            grep -E -- '--- (PASS|FAIL)|spell|incomplete' "$RUNNER_TEMP/m.txt" | head -20
+            if [ "$rc" -ne 0 ] && grep -qF -- "$want" "$RUNNER_TEMP/m.txt"; then
+              echo "CONDITION 3 holds: the kill is $test's own failure: $want"
+              echo "CONTROL $name KILLED"
+            else
+              echo "::error::CONDITION 3: control $name not killed by $test's own failure on '$want' (exit $rc)"; exit 1
+            fi
+          done <<'EOF'
+          join-step-zero|TestN19LeavesAtTheThirdSpell|spell 3: 1 pending, overlap_unjoined 0
+          join-no-cap|TestN19LeavesAtTheThirdSpell|spell 1: 0 pending, overlap_unjoined 1
+          end-unmarked|TestN8UnjoinedEndOffTheLists|incomplete not set on an end no record joined
+          EOF
+          git diff --exit-code -- modules/telemetry/sensor/agent
   long:
     if: >-
       github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
