@@ -204,6 +204,37 @@ func TestJoinBackwardHalf(t *testing.T) {
 	}
 }
 
+// Y-30's leg 1b (C13 0.5 §9; D6's N2 on #920): leg 1a's orphan R1, with
+// the quiet spells given as forward clock steps of frame time, each more
+// than flow_idle_s. Each step counts flow_idle_s toward R1's wait, so
+// after two steps (20 s against the 25 s leave age) R1 is still pending
+// when the collector's run and its end arrive, and the backward half
+// takes it: the end reads incomplete with its own record's count.
+// Controls, as mutants in job agent: no backward half, under which R1
+// stays pending and the end reads complete; a step counted uncapped,
+// under which R1 has left by age before the end.
+func TestJoinBackwardHalfClockSteps(t *testing.T) {
+	for _, close := range []bool{false, true} {
+		j := newJoin(t)
+		mustAdd(t, j, ovl(t0, 50001, pipe3.FlagFirst))
+		j.Frame(uint64(t0 * 1000))
+		j.Frame(uint64(t0*1000 + 600*sec))
+		j.Frame(uint64(t0*1000 + 1200*sec))
+		if j.Pending() != 1 || j.Unjoined() != 0 {
+			t.Fatalf("close %v: after two steps: pending %d unjoined %d, want R1 still pending", close, j.Pending(), j.Unjoined())
+		}
+		run := t0 + 1200_000_000
+		mustAdd(t, j, ovl(run, 50001, pipe3.FlagFirst))
+		res := j.End(end(50001, run, run+1_000_000, close))
+		if !res.Incomplete || res.Overlap == nil || res.Content != nil {
+			t.Errorf("close %v: %+v, want incomplete with the joined count and no content", close, res)
+		}
+		if j.Pending() != 0 || j.Unjoined() != 1 {
+			t.Errorf("close %v: pending %d unjoined %d, want 0 and 1", close, j.Pending(), j.Unjoined())
+		}
+	}
+}
+
 // ageOut steps frame time in three capped spells, enough for any record
 // read before it to leave (N-19 (3)).
 func ageOut(j *Join, from int64) {
@@ -414,6 +445,28 @@ func TestJoinFirstRecordFlag(t *testing.T) {
 		}
 		if !tc.joins && j.Unjoined() != 1 {
 			t.Errorf("%s: unjoined %d, want 1", tc.name, j.Unjoined())
+		}
+	}
+}
+
+// Y-34's two orders one microsecond apart (C13 0.5 §9; D3's 7647350654;
+// D6's N2 on #920): an entry's first record, flagged, at T, and the
+// engine's midstream end of its key (not client-server, src the relay)
+// starting at T + 1 µs, which the backward half takes, or at T − 1 µs,
+// which the span takes. Neither start equals T, so the record leaves
+// unjoined and the end reads incomplete: the key alerts. Controls, as
+// mutants in job agent: no backward half (T + 1 µs: the record stays
+// pending); a span that ends at the end's start (T − 1 µs: the same).
+func TestJoinFlagOneMicrosecond(t *testing.T) {
+	for _, d := range []int64{1, -1} {
+		j := newJoin(t)
+		mustAdd(t, j, ovl(t0, 50001, pipe3.FlagFirst))
+		res := j.End(End{Src: fxEP, Dst: jNode, StartUS: t0 + d, LastUS: t0 + 1000})
+		if !res.Incomplete || res.Overlap != nil {
+			t.Errorf("end at T%+d µs: %+v, want incomplete with no count", d, res)
+		}
+		if j.Pending() != 0 || j.Unjoined() != 1 {
+			t.Errorf("end at T%+d µs: pending %d unjoined %d, want 0 and 1: the record taken and left unjoined", d, j.Pending(), j.Unjoined())
 		}
 	}
 }
