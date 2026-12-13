@@ -4551,4 +4551,10 @@ Evidence class: `desk`. D6's model runs over #908's head are `simulated`. It fol
          - **Z-21's engine leg runs in #917 before it merges** (three and four tags, and OSPF). C13 0.6 §3.2 says S4 "stops and brings it to D1 before merging" if IP behind those tags is silent.
          - **D3's text for S4 merges before #917.** That is SL-3's "What crosses it" and its stall paragraph, SL-T25 (b) and AP-30. C13 0.6 §3.6 places it "before S4's pipe code merges", and the approved text wins over the brief, which put it with part 2's records. That was D1's error.
          - **Review order:** D4 fixes B1, B2 and N1. D3 re-reviews that diff, then D6 and D2 review the head together.
+  15. **#917 (S4 part 1) at `358f9464`:** D4 fixed D3's B1 (a) to (c), B2 and N1 in `content.go` and its tests, with no contract change.
+      - Controls: `99fedf34` (job 150846731491) and `2c06435a` (job 150850280589). Each revert's tree equals `6c7527f0`.
+      - D3 accepts (7662915050).
+      - **Z-21** (job 150853838857, `simulated`): IP behind three and four tags is not silent, so S4 does not stop. OSPF gets a conn line, which corrects C13 0.6 §3.2's inference. D1 notes the correction in the 0.6 text.
+      - **The content path's memory** measured 20,325,864 octets in all at 4,096 entries. D1 notes the correction in C13 0.7 CH-73 §3.3 and §8. The octet bounds are unchanged.
+      - **Open item, owners D6 and D4, before HR-24 closes:** B1 (b)'s rule makes an honest run read `unjudged M7:incomplete` when the stage reads the two directions out of order. It fails closed. X-24's out-of-order cell reports the rate of both ACK-ahead rules. If the rate is high, the placement or the merge order is fixed and the rule is kept (D3, 7662915050).
 - **Next decision number:** D4-151.
