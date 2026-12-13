@@ -26,7 +26,9 @@ import (
 // OTSEC_Z30_RATE (frames a second, default 50,000), with an IP session and
 // a DNP3 write on other flows sent among it. The same flood from one
 // source MAC, which makes one first sight, is the run with no first-sight
-// path. Pass: at most FirstSightBudget first sights per interval the flood
+// path; it is the baseline, and the budget is measured only after a
+// baseline that dropped no frame at the driver (z30Clean). Pass: at most
+// FirstSightBudget first sights per interval the flood
 // spanned, read by the agent; counters.first_sights_deferred in the
 // agent's last heartbeat equal to the rest; drops_holder no higher than
 // the run with no first-sight path; and every frame of the session and of
@@ -303,6 +305,16 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 	return res
 }
 
+// z30Attempts is how many baselines the leg runs, at most, to get one
+// the runner carried.
+const z30Attempts = 3
+
+// z30Clean reports whether a baseline measured the rig: it dropped no
+// frame at the driver. The workflow's controls replace its body.
+func z30Clean(base z30Result) bool {
+	return base.dropsDriver == 0
+}
+
 func TestRigZ30(t *testing.T) {
 	agentBin := os.Getenv("OTSEC_AGENT_BIN")
 	if agentBin == "" {
@@ -320,7 +332,23 @@ func TestRigZ30(t *testing.T) {
 			t.Fatalf("OTSEC_Z30_RATE %q", v)
 		}
 	}
-	base := r.z30Run(t, agentBin, n, rate, false)
+	// The budget is measured only after a baseline the runner carried:
+	// none of its frames dropped at the driver. A baseline that dropped is
+	// run again, up to z30Attempts in all; if none is clean, the leg fails
+	// with "budget not measured" and runs none of the budget's checks (D1's
+	// ruling 7673586968 item 5 on #928).
+	var base z30Result
+	for a := 1; ; a++ {
+		base = r.z30Run(t, agentBin, n, rate, false)
+		if z30Clean(base) {
+			t.Logf("attempt %d of %d: the baseline dropped no frame at the driver; the budget is measured on this attempt", a, z30Attempts)
+			break
+		}
+		t.Logf("attempt %d of %d: the baseline's drops_driver is %d, so the runner did not carry %d frames/s", a, z30Attempts, base.dropsDriver, rate)
+		if a == z30Attempts {
+			t.Fatalf("budget not measured: the baseline dropped frames at the driver in all %d attempts, so the runner did not carry %d frames/s", z30Attempts, rate)
+		}
+	}
 	got := r.z30Run(t, agentBin, n, rate, true)
 	// The rate must be one the rig carries with no first-sight path: every
 	// frame sent read by the frame stage, none lost before it.
