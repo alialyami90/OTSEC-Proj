@@ -25,9 +25,17 @@ const ringLen = ContentWindowBytes + ContentHoldBytes
 const tcpURG = 0x20
 
 // passwordPrompt is 0.1 section 3.2's Telnet password prompt, the SEL ASCII
-// port's (S22 p. 7.33), read as C2's rule reads it (modules/ied/sel751,
-// promptOf): NUL, XON and XOFF ignored, trailing spaces ignored, and the
-// prompt first in the stream or right after CR, LF, STX or ETX.
+// port's (S22 p. 7.33), placed as CH-74 places it (0.1's prompt,
+// unchanged): NUL, XON and XOFF ignored, trailing spaces ignored, and the
+// prompt first in the device's whole stream or right after CR, LF, STX or
+// ETX. C2's rule (modules/ied/sel751, promptOf) reads the same octets, but
+// its "first" is first in the reply since the adapter's last send. So a
+// reply that is the prompt alone, after output that does not end in CR, LF,
+// STX or ETX, is a prompt to the collector and not to the stage: the stage
+// hashes the secret, and every own run to that relay reads comparison M7
+// (CH-74's missed prompt; its residual is C13 0.7 section 7.2). It fails
+// loud, never as a miss. Whether a SEL relay sends that form is unknown
+// (H-13; D6's N2 on #917).
 var passwordPrompt = []byte("Password: ?")
 
 // content is one tracked entry's content path (C13 0.7, CH-72 to CH-74): the
@@ -344,10 +352,15 @@ func (c *content) device(b byte) {
 		if b == 0xFF {
 			c.tst = 4
 		}
-	case 4:
-		c.tst = 3
-		if b == 0xF0 {
+	case 4: // IAC inside SB, as C2's stSBIAC (modules/ied/telnet) reads it
+		switch b {
+		case 0xF0: // SE ends the subnegotiation
 			c.tst = 0
+		case 0xFF: // IAC IAC is an octet of the subnegotiation
+			c.tst = 3
+		default: // any other command ends it, and is read as after IAC (D2's N1 on #917)
+			c.tst = 1
+			c.device(b)
 		}
 	default:
 		if b == 0xFF {

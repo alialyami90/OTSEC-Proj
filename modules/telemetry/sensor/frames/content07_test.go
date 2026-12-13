@@ -234,10 +234,12 @@ func TestContentBounds(t *testing.T) {
 		}
 	}
 
-	// The memory, on the content path alone: every entry's state from the
-	// handshake, then its first payload.
+	// The memory, on the content path alone, every allocation it makes:
+	// every entry's state from the handshake, its first payload toward the
+	// device (the window, the hold and the presence map), and its first data
+	// octet from the device (the 64-octet tail; D6's B1 on #917).
 	cs := make([]*content, MaxOverlapFlows)
-	var m0, m1, m2 runtime.MemStats
+	var m0, m1, m2, m3 runtime.MemStats
 	runtime.ReadMemStats(&m0)
 	for i := range cs {
 		cs[i] = newContent(1000, 7001)
@@ -247,16 +249,24 @@ func TestContentBounds(t *testing.T) {
 		c.data(1000, []byte{'a'})
 	}
 	runtime.ReadMemStats(&m2)
-	var octets, maps int
+	for _, c := range cs {
+		c.fromDevice(7001, []byte{'x'})
+	}
+	runtime.ReadMemStats(&m3)
+	var octets, maps, tails int
 	for _, c := range cs {
 		octets += len(c.ring)
 		maps += len(c.have)
+		tails += cap(c.tail)
 	}
-	all := m2.TotalAlloc - m0.TotalAlloc
-	t.Logf("X-14 at %d entries: window and hold %d octets; presence maps %d; hash states and entry state %d; all of the content path %d octets allocated",
-		len(cs), octets, maps, m1.TotalAlloc-m0.TotalAlloc, all)
+	all := m3.TotalAlloc - m0.TotalAlloc
+	t.Logf("X-14 at %d entries: window and hold %d octets; presence maps %d; tails %d; hash states and entry state %d; all of the content path %d octets allocated",
+		len(cs), octets, maps, tails, m1.TotalAlloc-m0.TotalAlloc, all)
 	if octets > 16<<20 {
 		t.Errorf("X-14: %d octets of window and hold, above 16 MiB", octets)
+	}
+	if tails != 64*len(cs) || m3.TotalAlloc-m2.TotalAlloc < uint64(tails) {
+		t.Errorf("X-14: tails %d octets, %d allocated for them, want %d counted", tails, m3.TotalAlloc-m2.TotalAlloc, 64*len(cs))
 	}
 	if all > 20<<20 {
 		t.Errorf("X-14: the content path allocated %d octets at %d entries, above 20 MiB", all, len(cs))
@@ -550,6 +560,61 @@ func TestContentBenign(t *testing.T) {
 			t.Errorf("X-16 %s: %s, want match", c.name, v)
 		}
 	}
+
+	// PRP duplicates: each frame on LAN A and on LAN B. The discard takes
+	// the second copy; with the PRP table full, both copies pass (P-3's
+	// rule), and the content path reads the second as a copy.
+	for _, c := range []struct {
+		name    string
+		entries int
+		both    bool // every copy past the first four passes
+	}{{"PRP duplicates", DefaultPRPEntries, false}, {"PRP duplicates with a full PRP table", MinPRPTable, true}} {
+		o := newPRPOStage(t, ovlConfig(), c.entries)
+		k := newConn(nodePort, relay, 1000, 7000)
+		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.login()
+		s.line([]byte("ID\r\n"))
+		s.put(s.k.finC())
+		s.put(s.k.finS())
+		s.put(s.k.ack())
+		var rs []pipe3.Record
+		frames := 0
+		for _, it := range o.end() {
+			switch it.kind {
+			case "overlap":
+				rs = append(rs, it.rec)
+			case "frame":
+				frames++
+			}
+		}
+		want := int(o.rct)
+		if c.both {
+			want = 2*int(o.rct) - MinPRPTable
+		}
+		if frames != want {
+			t.Errorf("X-16 %s: %d frames to the engine of %d sent on each LAN, want %d", c.name, frames, o.rct, want)
+		}
+		if v := s.verdict(rs); v != "match" {
+			t.Errorf("X-16 %s: %s, want match", c.name, v)
+		}
+	}
+}
+
+// TestContentSBCommand: a command other than SE after IAC inside a
+// subnegotiation ends it, as C2's stSBIAC reads it (modules/ied/telnet;
+// D2's N1 on #917), so the prompt after it arms the slot and the run reads
+// match. Read as still inside SB, the prompt is missed, the secret is
+// hashed, and the run reads comparison M7.
+func TestContentSBCommand(t *testing.T) {
+	s := newSess(t)
+	s.line([]byte("ACC\r\n"))
+	s.dev([]byte("\xff\xfa\x18\xff\xfb\x01\r\nPassword: ?"))
+	s.line([]byte{0xff, 0xfe, 0x01})
+	s.secret([]byte("Test#pw-1\r\n"))
+	s.line([]byte("ID\r\n"))
+	if v := s.verdict(s.close()); v != "match" {
+		t.Errorf("an IAC WILL inside SB, then the prompt: %s, want match", v)
+	}
 }
 
 // TestContentMetamorphic: X-18's header-only leg. Every payload octet
@@ -639,15 +704,23 @@ func TestContentSerial(t *testing.T) {
 	o.send(us+4000, b.rst())
 	o.send(us+5000, a.rst())
 	var got []uint64
+	var first []bool
 	for _, it := range o.end() {
 		if it.kind == "overlap" {
 			got = append(got, it.rec.W[pipe3.OEntry])
+			first = append(first, it.rec.Flags&pipe3.FlagFirst != 0)
 		}
 	}
 	// a's close (1), a's replacement flag (1), b's close (2), the
 	// replacing entry's close (3).
 	if want := []uint64{1, 1, 2, 3}; !slices.Equal(got, want) {
 		t.Errorf("X-21: stage_entry %v, want %v", got, want)
+	}
+	// Y-34, the frame stage's leg (B′): each entry's first record carries
+	// FlagFirst, an entry that replaced a kept one included, and no later
+	// record does.
+	if want := []bool{true, false, true, true}; !slices.Equal(first, want) {
+		t.Errorf("Y-34: FlagFirst %v, want %v", first, want)
 	}
 
 	s := newSess(t)
@@ -664,6 +737,9 @@ func TestContentSerial(t *testing.T) {
 			n = append(n, r.W[pipe3.OConflicts])
 		}
 		t.Errorf("X-21, the running total: conflicts %v, want [1 1]", n)
+	}
+	if len(rs) == 2 && (rs[0].Flags&pipe3.FlagFirst == 0 || rs[1].Flags&pipe3.FlagFirst != 0) {
+		t.Errorf("Y-34, across an idle cut: flags %#x then %#x, want FlagFirst on the first record only", rs[0].Flags, rs[1].Flags)
 	}
 }
 

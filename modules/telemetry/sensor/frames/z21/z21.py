@@ -13,6 +13,12 @@ device's, and nothing is sent.
 - v6-tN-q: one IPv6 UDP datagram behind N 802.1Q tags, N = 0, 3 and 4.
 - v4-ospf: an IPv4 OSPF Hello (protocol 89), untagged: an IPv4 protocol
   for which the engine makes no connection (C13 0.6 section 3.2's limit).
+- v4-bad-version, v4-bad-ihl, v4-trunc, v4-bad-sum: v4-t0-q's frames with
+  every IPv4 header broken one way, the IP-typed frames the engine may
+  discard (C13 0.6 section 3.2's second limit; D6's N7, and D6's N3 on
+  #917): a version nibble of 6, an IHL of 4, the header cut to 10 octets,
+  and a bad header checksum. The stage's half is TestFirstSightDecodedList,
+  with the same four forms.
 - ctl-arp: an ARP request, the leg's control: no IP, so no connection.
 
 judge ZDIR: reads each case's engine output (in-container.sh's
@@ -92,6 +98,26 @@ def arp_frames(synth, pcapfile):
     return [pcapfile.Frame(synth.Clock().tick(), eth + b"\0" * max(0, 60 - len(eth)))]
 
 
+def broken(form):
+    """v4_frames with every IPv4 header broken by form."""
+    def build(synth, pcapfile):
+        out = []
+        for f in v4_frames(synth, pcapfile):
+            d = bytearray(f.data)
+            ip = 14
+            if form == "version":
+                d[ip] = 0x65
+            elif form == "ihl":
+                d[ip] = 0x44
+            elif form == "trunc":
+                d = d[:ip + 10]
+            else:
+                d[ip + 10] ^= 0xFF
+            out.append(pcapfile.Frame(f.ns, bytes(d)))
+        return out
+    return build
+
+
 def cases():
     """(name, builder, tags, outer, want): want is "record" (the leg's own
     check), "measure" (the outcome recorded; silence is S4's stop),
@@ -99,7 +125,10 @@ def cases():
     out = [(f"v4-t{n}-q", v4_frames, n, TAG_Q, "record" if n < 3 else "measure") for n in range(5)]
     out += [(f"v4-t{n}-ad", v4_frames, n, TAG_AD, "measure") for n in (3, 4)]
     out += [(f"v6-t{n}-q", v6_frames, n, TAG_Q, "record" if n < 3 else "measure") for n in (0, 3, 4)]
-    out += [("v4-ospf", ospf_frames, 0, TAG_Q, "recorded"), ("ctl-arp", arp_frames, 0, TAG_Q, "silent")]
+    out += [("v4-ospf", ospf_frames, 0, TAG_Q, "recorded")]
+    out += [(f"v4-{n}", broken(form), 0, TAG_Q, "recorded")
+            for n, form in (("bad-version", "version"), ("bad-ihl", "ihl"), ("trunc", "trunc"), ("bad-sum", "sum"))]
+    out += [("ctl-arp", arp_frames, 0, TAG_Q, "silent")]
     return out
 
 
