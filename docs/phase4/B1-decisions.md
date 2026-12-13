@@ -4874,14 +4874,14 @@ Evidence: `desk`. D1 read the token use in this project's 30 Claude Code session
   - A subagent's prompt cache lasts 5 minutes. When it lapses, the agent's next request writes its whole context again. That happened 1,311 times, about 16% of the cost:
     - about half when D1 continued a finished agent more than 5 minutes after its report;
     - most of the rest while an agent waited inside its own task on CI, a `Monitor` watch or a long command.
-  - Every role agent's request also carried about 11,000 tokens of definitions for three tools the role agents did not use (`Artifact`, `Agent`, `Skill`). That is about 4% of the cost.
+  - Every role agent's request also carried about 11,000 tokens of definitions for three tools the role agents did not use, apart from one `Agent` call by D4 to start records-auditor on #768 (`Artifact`, `Agent`, `Skill`). That is about 4% of the cost.
 - **1. Waiting.**
-  - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each.
-  - An implementer does not wait for CI after its last push. It reports the head and the jobs that have already finished, then ends.
-  - D1 watches the head's runs, and starts the reviewers once `ci.yml`'s jobs have finished. Self-check item 7's job URLs are then cited by the reviewers.
-  - An agent whose next step needs a run's result, such as a control run or a re-run, waits for it under the first bullet.
-- **2. Continuing a finished agent.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
-  - D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
+  - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each. A `Monitor` watch is given a timeout under 4 minutes, since its default is 5.
+  - An implementer does not wait for CI after its last push, unless its next step needs a run's result (the fourth bullet). It reports the head and the jobs that have already finished, then ends.
+  - D1 watches the head's runs, and starts the reviewers once every run that the head's push triggered has finished, the path-triggered workflows included. The primary reviewer under CLAUDE.md §5.6 then cites self-check item 7's job URLs and named passes.
+  - An agent whose next step needs a run's result, such as a control run, a mutant pushed to show a test fails, a D4-109 item 4 draft PR or a re-run, waits for it under the first bullet.
+- **2. Continuing a finished agent for a narrow confirm.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
+  - For a narrow confirm, D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
   - Otherwise the work goes to a fresh agent of the role. Its brief gives the review comments' IDs and the diff range.
   - D4-99's other limit stands: work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens.
 - **3. Tools.** The role files of D2 to D7 deny `Artifact`, `Agent` and `Skill` (`disallowedTools` in their frontmatter). D1's and D8's files are unchanged, and D8 keeps `Skill` for the impeccable skill.
