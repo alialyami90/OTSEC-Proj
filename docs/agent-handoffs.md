@@ -4521,3 +4521,71 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
 - Explicit exclusions: code; any C13 text; any other section.
 - Scratch files: `d3-s4txt-*`
+
+### P4-4-C13-08 (D4; D1, D2, D3, D5 and D6 review): the measurement for engine-line citations, and C13 0.8's text
+- Objective and rationale: R6, HR-23 and HR-24. D1's ruling 7665992939 on #921 (D4-151 item 4) adopts option A, the ring index. Its lookup rules must be fixed by a measurement before S4 part 2's PR 3 is built. The contract text it needs is written once, as C13 0.8.
+- Owner and reviewers: D4. D1, D2, D3, D5 and D6 review the proposal together. records-auditor reads the proposal first.
+- Required inputs and dependencies:
+  - the #921 issue, its three comments and D1's ruling;
+  - C13 0.4 to 0.7, with D1's corrections;
+  - #920's `RingFrame` and its merged agent package;
+  - the HR-23 design §3;
+  - `engine-stream/stream.zeek` and `probe.zeek`;
+  - the GT-PCAP sets.
+- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` (D7 reads it).
+- Expected interfaces: C13 0.8, proposed. Nothing is coded in this brief.
+- Deliverable:
+  1. **The measurement**, `simulated`, on Zeek 9.0.1 with the project's script over GT-PCAP. It gives:
+     - the engine's conn key (whether VIDs count);
+     - for each C13 kind and each stream's row kind, the frame or frames a line's fields name (`ts`, `req_ts`, the segment carrying a DNP3 or Modbus function code, timer-raised rows, `snmp.log`);
+     - the forms that give a five-tuple the index never holds (`0x9100`, MPLS, PPPoE, GRE, a non-first fragment).
+  2. **The C13 0.8 proposal:**
+     - the index's entry and header, with the L4 payload length;
+     - the lookup rules from the measurement;
+     - the "no citable frame" form, counted, with its causes;
+     - `frames_total`'s wording;
+     - the PRP sentence for copies the engine sees twice;
+     - a citation across ring files k and k+1;
+     - what a TCP protocol line's citation means when Zeek raised it at a later frame;
+     - the no-ring rule (no index; every engine-line observation in the "no citable frame" form);
+     - VID 4095 (D4-151 item 5.1);
+     - rows J-1 to J-19 from D6's #921 comment, plus the rows D4 adds, each with its control.
+- Acceptance tests: the measurement's job green with its table in the step summary; the reviewers' acceptance; D1's approval.
+- Explicit exclusions: code outside the experiment; SL-3 text (P4-4-SL3-IDX); the rig (P4-4-RIG-IDX); S3b part (3)'s index writer.
+- Uncertainty or safety risks: a lookup rule that names the wrong frame cites the wrong evidence for an alert. Every rule is measured, never inferred.
+- Scratch files: `d4-c1308-*`
+
+### P4-4-SL3-IDX (D3; records-auditor first, then D6 and D4 review): SL-3 and SL-T25 (w) for the ring index
+- Objective and rationale: D4-151 item 4.3. Option A adds a file the agent reads, beside each ring file. D3's draft is in its #921 comment (7665903856).
+- Owner and reviewers: D3. records-auditor reads first, then D6 and D4 review together.
+- Required inputs and dependencies: #921 and D1's ruling; `docs/phase4/D3-sensor-link.md`; P4-4-C13-08's proposal once it is posted. It merges after C13 0.8 is approved, or with it.
+- Files or modules each role may modify: D3, `docs/phase4/D3-sensor-link.md` and `docs/threat-model.md`.
+- Expected interfaces: none changes.
+- Deliverable: one documents-only PR off `main`, branch `agent/security-ring-index`:
+  - SL-3's new crossing, the index;
+  - the file-safety rules (`O_NOFOLLOW`, regular file, owner, header);
+  - SL-T25 (w), with a control for each leg;
+  - the no-ring rule;
+  - any threat-model row change.
+- Acceptance tests: records-auditor's read, then D6's and D4's acceptance.
+- Explicit exclusions: code; C13 text.
+- Scratch files: `d3-sl3idx-*`
+
+### P4-4-RIG-IDX (D6; D4 and D3 review): the rig's ring-index legs
+- Objective and rationale: D4-151 item 4.3, from D6's #921 comment (7665982476). Rows J-1 to J-19 need a reader for the ring and its index, and PRP LAN B needs a second interface.
+- Owner and reviewers: D6. D4 and D3 review together.
+- Required inputs and dependencies: #921 and D1's ruling; the rig (`sensor_rig`); P4-4-C13-08's proposal. The legs that read the index run once S3b part (3) writes it.
+- Files or modules each role may modify: D6, `tests/integration/` (the rig) and its workflow.
+- Expected interfaces: none changes.
+- Deliverable: PRs off `main`, branch `agent/verification-rig-index`:
+  - the ring and index reader;
+  - the exact and rotation legs;
+  - an engine pause to force `drops_decoder`;
+  - a second monitoring interface for PRP LAN B;
+  - the `frames_total` equals `flow.packets` assertion on every honest TCP and UDP end;
+  - every leg run with the ring both off and on.
+
+  N-8 (3) and N-19 (3) are owed with part 2's rig legs (D4-151 item 5.3).
+- Acceptance tests: the self-check list; each leg with a control; D4's and D3's acceptance.
+- Explicit exclusions: code outside the rig.
+- Scratch files: `d6-rigidx-*`

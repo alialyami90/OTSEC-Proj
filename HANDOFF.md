@@ -26,7 +26,13 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-12-13 (D4-149, D4-150), work continuing.** The owner said "continue work".
+**CHECKPOINT (D1), 2026-12-13, later (D4-151), work continuing.**
+- **Merged since the checkpoint below:** #919 (D1's records) and #920 (S4 part 2's first PR) (D4-151 items 1 and 2).
+- **Ruled:** #921, how an engine line names its ring frames: a ring index, with C13 0.8 to come (D4-151 item 4). Briefs P4-4-C13-08, P4-4-SL3-IDX and P4-4-RIG-IDX are issued.
+- **Open PRs:** the records PR that carries this checkpoint; #922 (S4 part 2's PR 2, in progress); #823, which waits on owner item 27.
+- **Next, in order:** D4-151 item 6. Open items: D4-151 item 5, D4-150 item 3 and D4-149 item 8. Owner items 1, 18, 20, 21 and 27 to 29 stand.
+
+**Earlier checkpoint (D1), 2026-12-13 (D4-149, D4-150), superseded by the checkpoint above.** The owner said "continue work".
 - **Merged:**
   - #905 to #908 (D4-149), and #909 (D4-150 item 3.8);
   - #911, the C13 0.7 and C2 0.11 contracts (D4-150);
