@@ -80,8 +80,9 @@ func replayTurns(r adapter.Result) []turn {
 
 // farEndOn accepts one connection on l and plays turns on it. With hangUp
 // it closes after the last reply; otherwise anything more it receives is a
-// line the script does not have.
-func farEndOn(l net.Listener, turns []turn, hangUp bool) <-chan error {
+// line the script does not have, and once it reads the run's FIN it sends
+// afterFIN, if any, before it closes.
+func farEndOn(l net.Listener, turns []turn, hangUp bool, afterFIN ...byte) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		// A run that never connects ends the far end, not the test binary.
@@ -113,6 +114,12 @@ func farEndOn(l net.Listener, turns []turn, hangUp bool) <-chan error {
 			if extra, _ := io.ReadAll(c); len(extra) > 0 {
 				done <- fmt.Errorf("after the script: received %q", extra)
 				return
+			}
+			if len(afterFIN) > 0 {
+				if _, err := c.Write(afterFIN); err != nil {
+					done <- fmt.Errorf("after the FIN: %v", err)
+					return
+				}
 			}
 		}
 		done <- nil

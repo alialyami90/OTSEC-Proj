@@ -202,6 +202,27 @@ func DegradesIP(degraded []string) bool {
 	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred })
 }
 
+// MaxInterfaceName bounds each coverage.interfaces[].name of a record or
+// heartbeat stamped 0.7 or later, in octets (CH-77): Linux's IFNAMSIZ less
+// its NUL, so no capture interface the sensor can open has a longer name.
+const MaxInterfaceName = 15
+
+// checkInterfaceNames applies CH-77 to the coverage of a record or a
+// heartbeat: from 0.7 an interface name longer than MaxInterfaceName is
+// refused as range. An alert's and a checkpoint's coverage are not
+// bounded here, since they may carry an earlier record's coverage; below
+// 0.7 the token form alone applies, so no stored record is newly refused.
+func (cv *Coverage) checkInterfaceNames(c *checker, field string) {
+	if c.minor < 7 {
+		return
+	}
+	for i, in := range cv.Interfaces {
+		if len(in.Name) > MaxInterfaceName {
+			c.fail(CodeRange, fmt.Sprintf("%s.interfaces[%d].name", field, i), "%d octets, above %d (CH-77)", len(in.Name), MaxInterfaceName)
+		}
+	}
+}
+
 var (
 	attachments   = []string{"span", "tap", "unknown"}
 	interfaceLANs = []string{"a", "b", "single", "unknown"}

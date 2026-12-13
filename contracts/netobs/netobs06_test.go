@@ -264,7 +264,7 @@ func TestZ4FirstSightsDeferredValue(t *testing.T) {
 	for _, schema := range channelIdentifiers {
 		o := sweepFlow(schema)
 		o.Coverage.Degraded = fsd
-		want := schema == Identifier06
+		want := minorOf(schema) >= 6
 		if _, err := DecodeFromSensorIn(mustJSON(t, o), schema); want != (err == nil) || (!want && !refusedAt(err, CodeForm, "coverage.degraded[0]")) {
 			t.Errorf("a %s record with %v: %v, want accepted %v", schema, fsd, err, want)
 		}

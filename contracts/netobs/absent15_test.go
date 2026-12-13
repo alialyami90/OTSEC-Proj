@@ -26,6 +26,10 @@ var optional15 = []string{
 	// A member of a resync record's counts, which holds only the causes
 	// counted (C13 0.4 CH-62 §6.1): the sweep record counts one cause.
 	"flow.dnp3_resync.counts.header_crc",
+	// Refused as form when absent beside to_device_content complete or
+	// open, not as missing: its presence follows the content's value (C13
+	// 0.7 CH-72 §2.2).
+	"flow.to_device_digest",
 }
 
 // new15 are the keys §15 adds to a record. A stored record written before
@@ -59,6 +63,9 @@ func sweepEnd(l4 string) func(string) *Observation {
 		}
 		o := fxEnd03(l4)
 		o.Schema = schema
+		if minorOf(schema) >= 7 {
+			fxEnd07(o)
+		}
 		return o
 	}
 }
@@ -86,10 +93,14 @@ func sweepRecords() map[string]func(string) *Observation {
 }
 
 // sweepStored is o as the node stores it: not a first sight, with node set
-// as the intake would set it for these records.
+// as the intake would set it for these records, and to_device_digest taken
+// out, as the intake takes it out (C13 0.7 CH-75).
 func sweepStored(o *Observation) *Observation {
 	o = asStored(o)
 	o.FirstSight, o.Frames = false, nil
+	if o.Flow != nil {
+		o.Flow.ToDeviceDigest = nil
+	}
 	if o.IP == nil {
 		o.Node.SrcAsset, o.Node.DstAsset, o.Node.ResolvedBy = AssetUnresolved, AssetUnresolved, "none"
 	}

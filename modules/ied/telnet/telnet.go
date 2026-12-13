@@ -50,12 +50,21 @@
 // refusals written, and the octets read from the socket that the decoder did
 // not deliver as data. AtEOF says whether the session ended at the peer's
 // end of stream with the decoder in no error (D4-102).
+//
+// SentDigest gives C2 0.11's session.telnet.sent_digest: the SHA-256 of
+// every octet a Write without an error put on the socket, in the order
+// written, raw (no Telnet encoding sits between: 0xFF never passes as data),
+// with SendSecret's one write, the secret and CR LF, left out. It is none
+// once any write has returned an error (D4-150; D2-c2-0.11 §1, §2, §6.1).
 package telnet
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"time"
@@ -118,7 +127,9 @@ type Conn struct {
 	pending    []byte           // data decoded but not yet returned
 	readBuf    []byte
 	secretSent bool
-	wrote      bool // a line, the wake or the secret was written
+	wrote      bool      // a line, the wake or the secret was written
+	sent       hash.Hash // every octet written without error, less the secret's write
+	writeErr   bool      // a write returned an error
 }
 
 type parseState int
@@ -142,7 +153,7 @@ func New(nc net.Conn, cfg Config) (*Conn, error) {
 	case cfg.Egress == nil:
 		return nil, errors.New("telnet: an egress check is required")
 	}
-	return &Conn{nc: nc, cfg: cfg, refused: map[[2]byte]bool{}, readBuf: make([]byte, 4096)}, nil
+	return &Conn{nc: nc, cfg: cfg, refused: map[[2]byte]bool{}, readBuf: make([]byte, 4096), sent: sha256.New()}, nil
 }
 
 // Read returns NVT data. It reads from the socket until it has at least one
@@ -276,9 +287,12 @@ func (c *Conn) answer(verb, opt byte) error {
 		return nil
 	}
 	c.refused[key] = true
-	if _, err := c.nc.Write([]byte{cmdIAC, reply, opt}); err != nil {
+	b := []byte{cmdIAC, reply, opt}
+	if _, err := c.nc.Write(b); err != nil {
+		c.writeErr = true
 		return fmt.Errorf("telnet: refusing option %d: %w", opt, err)
 	}
+	c.sent.Write(b)
 	c.stats.Refusals++
 	return nil
 }
@@ -302,7 +316,7 @@ func (c *Conn) Send(line []byte) error {
 	if err := c.cfg.Egress(append([]byte(nil), text...)); err != nil {
 		return fmt.Errorf("%w: %v", ErrEgress, err)
 	}
-	return c.write(b)
+	return c.write(b, true)
 }
 
 // SendSecret writes secret and CR LF in one Write, once per session. The
@@ -322,7 +336,7 @@ func (c *Conn) SendSecret(secret []byte) error {
 	b := make([]byte, 0, len(secret)+2)
 	b = append(append(b, secret...), '\r', '\n')
 	defer clear(b)
-	return c.write(b)
+	return c.write(b, false)
 }
 
 // SendWake writes CR LF, once, before any other line or the secret.
@@ -333,10 +347,12 @@ func (c *Conn) SendWake() error {
 	if c.wrote {
 		return fmt.Errorf("%w: the wake is sent once, before any other line", ErrEgress)
 	}
-	return c.write([]byte("\r\n"))
+	return c.write([]byte("\r\n"), true)
 }
 
-func (c *Conn) write(b []byte) error {
+// write writes b in one Write. When it returns no error, b joins the sent
+// digest if hashed is true; SendSecret's write is the only one that is not.
+func (c *Conn) write(b []byte, hashed bool) error {
 	c.wrote = true
 	n, err := c.nc.Write(b)
 	if err == nil && n != len(b) {
@@ -344,8 +360,13 @@ func (c *Conn) write(b []byte) error {
 	}
 	if err != nil {
 		c.err = err
+		c.writeErr = true
+		return err
 	}
-	return err
+	if hashed {
+		c.sent.Write(b)
+	}
+	return nil
 }
 
 // cutLineEnd returns b without its line end, when b is non-empty text
@@ -403,6 +424,18 @@ func (c *Conn) Counts() Counts { return Counts{Stats: c.stats, Received: c.recei
 // still pending, so every data octet has been returned. Any other error, a
 // failed refusal's write included, is sticky and is never EOF.
 func (c *Conn) AtEOF() bool { return c.err == io.EOF && len(c.pending) == 0 }
+
+// SentDigest returns the SHA-256, in 64 lowercase hexadecimal characters,
+// of the octets written so far without an error, in order, less the
+// SendSecret write, and true. It returns "" and false once any write has
+// returned an error, a refusal's included: that write may have put part of
+// its octets on the wire. It writes nothing (C2 0.11 §3 rule 3, §6.1).
+func (c *Conn) SentDigest() (string, bool) {
+	if c.writeErr {
+		return "", false
+	}
+	return hex.EncodeToString(c.sent.Sum(nil)), true
+}
 
 // Close closes the socket.
 func (c *Conn) Close() error { return c.nc.Close() }

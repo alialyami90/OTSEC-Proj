@@ -1008,12 +1008,18 @@ var errDialRefused = errors.New("collector: dial refused: not the run's endpoint
 
 // endpointDialer permits exactly the endpoint's host and port, over UDP for
 // an snmpv3 endpoint and TCP for any other, and checks D2-10 again at dial
-// time.
+// time. A telnet endpoint is dialed with TCP keep-alive off (C2 0.11 §4): a
+// probe resends one octet the to-device digest cannot tell from a changed
+// one. The setting comes from the endpoint's transport alone.
 func endpointDialer(ep asset.Endpoint) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	want := net.JoinHostPort(ep.Host, strconv.Itoa(ep.Port))
 	proto := "tcp"
 	if ep.Transport == asset.SNMPv3 {
 		proto = "udp"
+	}
+	var d net.Dialer
+	if ep.Transport == asset.Telnet {
+		d.KeepAlive = -1 // "keep-alive probes are disabled" (net.Dialer)
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if (network != proto && network != proto+"4" && network != proto+"6") || addr != want {
@@ -1022,7 +1028,6 @@ func endpointDialer(ep asset.Endpoint) func(ctx context.Context, network, addr s
 		if err := loopbackLiteral(ep.Host); err != nil {
 			return nil, fmt.Errorf("%w: %v", errDialRefused, err)
 		}
-		var d net.Dialer
 		return d.DialContext(ctx, network, addr)
 	}
 }
