@@ -4529,21 +4529,25 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
   - the #921 issue, its three comments and D1's ruling;
   - C13 0.4 to 0.7, with D1's corrections;
   - #920's `RingFrame` and its merged agent package;
-  - `engine-stream/stream.zeek` and `probe.zeek`;
+  - `modules/telemetry/sensor/engine-stream/stream.zeek`, `modules/telemetry/experiments/engine-linux/probe.zeek` and `zeek-patch/resync.zeek`;
+  - the GT-PCAP cases P4-4-RIG-IDX adds first (below).
   - the GT-PCAP sets.
-- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` (D7 reads it).
+- Files or modules each role may modify: D4, `docs/phase4/D4-c13-0.8-proposal.md` (new), and an experiment folder under `modules/telemetry/experiments/` for the measurement, with its workflow job in `d4-sensor-holder-replay.yml` and the folder added to that workflow's trigger paths (D7 reads it).
 - Expected interfaces: C13 0.8, proposed. Nothing is coded in this brief.
 - Deliverable:
   1. **The measurement**, `simulated`, on Zeek 9.0.1 with the project's script over GT-PCAP. It gives:
      - the engine's conn key (whether VIDs count);
      - for each C13 kind and each stream's row kind, the frame or frames a line's fields name (`ts`, `req_ts`, the segment carrying a DNP3 or Modbus function code, timer-raised rows, `snmp.log`);
-     - the forms that give a five-tuple the index never holds (`0x9100`, MPLS, PPPoE, GRE, a non-first fragment).
+     - the forms that give a five-tuple the index never holds (`0x9100`, MPLS, PPPoE, GRE, a non-first fragment);
+     - U-3's two-key citation (CH-50): the request and its 129, on two keys at two times.
   2. **The C13 0.8 proposal:**
      - the index's entry and header, with the L4 payload length;
      - the lookup key, CH-53's unordered five-tuple, as the measurement settles it, and an exact-key miss, never a nearest match;
      - how the agent reads the index: the order of the stage's writes, a bounded wait, a torn entry at a file's tail, the move to file k+1, and a lookup that never stalls pipe 3;
      - each key's first 8 frames and a running count kept across rotation, compared with the engine's `orig_pkts + resp_pkts`, with any difference counted;
-     - the file-safety rules (`O_NOFOLLOW`, regular file, owner, header naming the run and `k`, the ring's disk bound);
+     - the file-safety rules (`openat` with `O_NOFOLLOW`, regular file, owner, header naming the run and `k`, the ring's disk bound);
+     - a lookup bounded and retried from the file;
+     - `frames_total`: "the key's frames written whole to pipe 2 in the flow's span", and the node never refuses a record or alerts on a difference from `flow.packets`;
      - the lookup rules from the measurement;
      - the "no citable frame" form, counted, with its causes;
      - `frames_total`'s wording;
@@ -4552,7 +4556,9 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - what a TCP protocol line's citation means when Zeek raised it at a later frame;
      - the no-ring rule (no index; every engine-line observation in the "no citable frame" form);
      - VID 4095 (D4-151 item 5.1);
-     - rows J-1 to J-19 from D6's #921 comment, plus the rows D4 adds, each with its control.
+     - rows J-1 to J-19 from D6's #921 comment, plus the rows D4 adds, each with its control, and every row run with the ring both off and on.
+
+  PRs in order, off `main`: first the measurement (branch `agent/telemetry-c13-08-measure`), after P4-4-RIG-IDX's GT-PCAP cases merge; then the proposal (branch `agent/telemetry-c13-08`). D1's ruling 7665992939 item 2 binds as written where this brief is silent.
 - Acceptance tests: the measurement's job green with its table in the step summary; the reviewers' acceptance; D1's approval.
 - Owed: the code (the contract half after approval; S3b part (3)'s index writer; S4 part 2's PR 3); D6's O1 on #922 and D2's N3 on #920 in the same minor (D4-151 items 5.1 and 5.6).
 - Explicit exclusions: code outside the experiment; SL-3 text (P4-4-SL3-IDX); the rig (P4-4-RIG-IDX); S3b part (3)'s index writer.
@@ -4567,7 +4573,8 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Expected interfaces: none changes.
 - Deliverable: one documents-only PR off `main`, branch `agent/security-ring-index`:
   - SL-3's new crossing, the index;
-  - the file-safety rules (`O_NOFOLLOW`, regular file, owner, header);
+  - the file-safety rules (`openat` with `O_NOFOLLOW`, regular file, owner, header);
+  - a lookup bounded and retried from the file, never stalling pipe 3;
   - SL-T25 (w), with a control for each leg;
   - the no-ring rule;
   - any threat-model row change.
@@ -4578,11 +4585,18 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 
 ### P4-4-RIG-IDX (D6; D4 and D3 review): the rig's ring-index legs
 - Objective and rationale: D4-151 item 4.3, from D6's #921 comment (7665982476). Rows J-1 to J-19 need a reader for the ring and its index, and PRP LAN B needs a second interface.
-- Owner and reviewers: D6. D4 and D3 review together.
+- Owner and reviewers: D6. D4 and D3 review together, and D7 reads any workflow change.
 - Required inputs and dependencies: #921 and D1's ruling; the rig (`sensor_rig`); P4-4-C13-08's proposal. The legs that read the index run once S3b part (3) writes it.
-- Files or modules each role may modify: D6, `tests/integration/` (the rig) and its workflow.
+- Files or modules each role may modify: D6, `tests/integration/` (the rig and GT-PCAP), `tests/fixtures/network/gt-pcap/` (the new cases), `.github/workflows/a6-sensor-rig.yml` and `a6-gt-pcap.yml`.
 - Expected interfaces: none changes.
-- Deliverable: PRs off `main`, branch `agent/verification-rig-index`:
+- Deliverable: PRs off `main`, in order:
+  1. **First, the GT-PCAP cases P4-4-C13-08's measurement needs** (D6's B2 on #923), branch `agent/verification-gt-index`, with their labels:
+     - `idx-modbus-write-split` (a Modbus write split over two TCP segments);
+     - `idx-dnp3-gre` (DNP3 carried in GRE);
+     - `idx-udp-ip-fragments` (a UDP datagram in two IP fragments);
+     - `idx-tuple-two-vlans` (one five-tuple on two VLANs);
+     - any other case J-8's or J-14's list needs that GT-PCAP lacks, with ids D1 gives out on request.
+  2. **Then the rig**, branch `agent/verification-rig-index`:
   - the ring and index reader;
   - the exact and rotation legs;
   - an engine pause to force `drops_decoder`;
