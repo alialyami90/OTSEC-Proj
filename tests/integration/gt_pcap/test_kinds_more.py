@@ -32,8 +32,9 @@ MULTICAST = {bytes.fromhex("010ccd010001"), bytes.fromhex("0180c200000e")}  # GO
 
 def test_every_ip_frame_has_good_checksums_and_test_addresses():
     """AP-30's frames are exempt: their defects are the point, and
-    test_ap30_twins_and_defects checks them."""
-    for cap in kinds.build(tuple(k for k in kinds.MORE if k != "ap30")):
+    test_ap30_twins_and_defects checks them. So are the idx set's, whose
+    encapsulations and fragments test_kinds_idx.py reads."""
+    for cap in kinds.build(tuple(k for k in kinds.MORE if k not in ("ap30", "idx"))):
         for i, fr in enumerate(cap.frames, 1):
             d = fr.data
             assert (d[0] & 0x02 or d[:6] in MULTICAST) and d[6] & 0x02, f"{cap.name} {i}: MACs"

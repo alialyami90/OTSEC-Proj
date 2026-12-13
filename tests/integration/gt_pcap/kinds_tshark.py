@@ -49,6 +49,9 @@ frame. What each row kind must show:
   bytes, and the from-device marker is in the cited frames from the relay
   and in no frame to it.
 
+The idx set's rows (P4-4-RIG-IDX) are read by kinds_idx_tshark.py, which
+this calls for that kind, and its controls run with these.
+
 It writes OUTDIR/kinds-tshark.tsv, one line per row with what tshark read.
 
 Its controls (`--controls`) mutate one committed row at a time as a wrong
@@ -491,6 +494,9 @@ def check_l2(r, nt, pkts, ip_frames, fail):
 def check_capture(kind, cap, d, log):
     if kind == "ap30":
         return check_ap30(cap, d, log)
+    if kind == "idx":
+        import kinds_idx_tshark  # the idx set's own check (P4-4-RIG-IDX); it imports this module
+        return kinds_idx_tshark.check(cap, d, log)
     path = os.path.join(d, kind, cap.name + ".pcap")
     pkts = read(path, cap.decode, cap.enable)
     rows = label_rows(os.path.join(d, kind, cap.name + ".tsv"))
@@ -891,11 +897,13 @@ CONTROLS = [
 
 
 def controls(d):
-    """Each control's mutated label must fail check_capture."""
+    """Each control's mutated label must fail check_capture: CONTROLS, and
+    the idx set's (kinds_idx_tshark.CONTROLS)."""
     import shutil
     import tempfile
+    import kinds_idx_tshark
     bad = []
-    for kind, name, start, old, new in CONTROLS:
+    for kind, name, start, old, new in CONTROLS + kinds_idx_tshark.CONTROLS:
         cap = next(c for c in kinds.builder(kind)() if c.name == name)
         with tempfile.TemporaryDirectory() as t:
             shutil.copytree(os.path.join(d, kind), os.path.join(t, kind))
