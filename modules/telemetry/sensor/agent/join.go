@@ -318,7 +318,7 @@ func (j *Join) End(e End) Result {
 	if !res.Incomplete && r.Flags&pipe3.FlagPasswordLines != 0 {
 		res.PasswordLines = i64(r.W[pipe3.OPasswordLines])
 	}
-	if own && false {
+	if own {
 		return res
 	}
 	content := netobs.ContentComplete
