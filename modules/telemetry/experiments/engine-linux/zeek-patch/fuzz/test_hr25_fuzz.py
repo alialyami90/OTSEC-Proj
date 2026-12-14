@@ -1971,7 +1971,12 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
     check, and stand-ins on PATH: `date` reads a clock file, `sleep` prints
     its argument and refuses a negative one, `sudo`, `unshare` and `setpriv`
     run the command, `dmesg` prints a kernel-log file (DMESG in a fuzzer's
-    body), `python3` runs python3_body (by default it does nothing)."""
+    body), `python3` runs python3_body (by default it does nothing).
+    `date` never prints nothing: a fuzzer's `echo N > CLOCK` empties the file
+    before it writes N, and the other fuzzers' watchers run `date` all the
+    while, so `date` reads the file again while it reads empty (up to 1000
+    times). Without that, a watcher read the clock empty and stored -1000
+    (#823's job 151128723151)."""
     work, clock, bin_, dmesg = tmp_path / "w", tmp_path / "clock", tmp_path / "bin", tmp_path / "dmesg"
     f = work / "fuzz"
     clock.write_text("1000\n")
@@ -1986,7 +1991,8 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
     tool(bin_ / "unshare", drop)
     tool(bin_ / "setpriv", drop)
     tool(bin_ / "sudo", 'shift\nexec "$@"')
-    tool(bin_ / "date", f"cat '{clock.as_posix()}'")
+    tool(bin_ / "date", f"n=0\nwhile v=$(cat '{clock.as_posix()}'); [ -z \"$v\" ] && [ $n -lt 1000 ]; do n=$((n+1)); done\n"
+                        'echo "$v"')
     tool(bin_ / "dmesg", f"cat '{dmesg.as_posix()}'")
     tool(bin_ / "python3", python3_body)
     tool(bin_ / "sleep", 'case $1 in -*) echo "negative sleep $1" >&2; exit 1 ;; esac\necho "slept $1"')
