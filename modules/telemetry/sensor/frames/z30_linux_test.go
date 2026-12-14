@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -26,7 +27,9 @@ import (
 // OTSEC_Z30_RATE (frames a second, default 50,000), with an IP session and
 // a DNP3 write on other flows sent among it. The same flood from one
 // source MAC, which makes one first sight, is the run with no first-sight
-// path. Pass: at most FirstSightBudget first sights per interval the flood
+// path; it is the baseline, and the budget is measured only after a
+// baseline that dropped no frame at the driver (z30Clean). Pass: at most
+// FirstSightBudget first sights per interval the flood
 // spanned, read by the agent; counters.first_sights_deferred in the
 // agent's last heartbeat equal to the rest; drops_holder no higher than
 // the run with no first-sight path; and every frame of the session and of
@@ -144,6 +147,85 @@ func z30IP() [][]byte {
 	)
 }
 
+// z30Pace is the sender's own account of one run: how evenly it kept the
+// rate. Frames sent with no sleep between them are a burst, which the
+// holder's socket must hold (D1's ruling on #929, option 2).
+type z30Pace struct {
+	sleeps   int           // times the sender slept to stay on schedule
+	maxBurst int           // most flood frames sent with no sleep between them
+	maxLag   time.Duration // longest the sender was behind its schedule when it sent
+}
+
+// z30Sample is the holder's packet socket's receive queue at one instant,
+// read from /proc/<holder pid>/net/packet (Rmem is sk_rmem_alloc: octets
+// the kernel charges to the socket, in skb truesize, not octets of frame
+// data).
+type z30Sample struct {
+	at   time.Duration // since the sender started
+	rmem uint64
+}
+
+// z30Queue reads the largest Rmem of the holder's namespace's packet
+// sockets every 5 ms until stop is closed, then sends the samples on out.
+// It reads one proc file and sends no frame.
+func z30Queue(pid int, start time.Time, stop <-chan struct{}, out chan<- []z30Sample) {
+	var s []z30Sample
+	path := fmt.Sprintf("/proc/%d/net/packet", pid)
+	tk := time.NewTicker(5 * time.Millisecond)
+	defer tk.Stop()
+	for {
+		select {
+		case <-stop:
+			out <- s
+			return
+		case now := <-tk.C:
+			b, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			var m uint64
+			for i, line := range strings.Split(string(b), "\n") {
+				// The header is line 0; Rmem is the seventh column.
+				if f := strings.Fields(line); i > 0 && len(f) >= 7 {
+					if v, err := strconv.ParseUint(f[6], 10, 64); err == nil {
+						m = max(m, v)
+					}
+				}
+			}
+			s = append(s, z30Sample{now.Sub(start), m})
+		}
+	}
+}
+
+// z30QueueLine summarizes the samples: the peak and when it was read, how
+// many samples were at or above 90% of rcvbuf, and each 100 ms of the run
+// whose largest sample was not zero, as "seconds:octets".
+func z30QueueLine(s []z30Sample, rcvbuf uint64) (peak uint64, line string) {
+	var peakAt time.Duration
+	near := 0
+	buckets := map[int]uint64{}
+	last := -1
+	for _, x := range s {
+		if x.rmem > peak {
+			peak, peakAt = x.rmem, x.at
+		}
+		if rcvbuf > 0 && x.rmem*10 >= rcvbuf*9 {
+			near++
+		}
+		k := int(x.at / (100 * time.Millisecond))
+		buckets[k] = max(buckets[k], x.rmem)
+		last = max(last, k)
+	}
+	var b strings.Builder
+	for k := 0; k <= last; k++ {
+		if buckets[k] > 0 {
+			fmt.Fprintf(&b, " %.1f:%d", float64(k)/10, buckets[k])
+		}
+	}
+	return peak, fmt.Sprintf("peak %d at %v, %d of %d samples at or above 90%% of rcvbuf %d; non-zero 100 ms maxima, seconds:octets:%s",
+		peak, peakAt.Round(time.Millisecond), near, len(s), rcvbuf, b.String())
+}
+
 // z30Result is what one run measured.
 type z30Result struct {
 	took                        time.Duration
@@ -152,6 +234,17 @@ type z30Result struct {
 	dropsDriver, packets        uint64
 	beats                       int
 	missing                     int // IP frames the engine did not read
+	pace                        z30Pace
+	peakRmem, rcvbuf            uint64 // the holder socket's fullest queue, and the kernel's default rcvbuf
+}
+
+// z30U formats a counter for the heartbeat log; a counter the agent could
+// not read (nil) is "unknown", not 0.
+func z30U(p *uint64) string {
+	if p == nil {
+		return "unknown"
+	}
+	return strconv.FormatUint(*p, 10)
 }
 
 var z30L2Read = regexp.MustCompile(`otsec-sensor-agent: ([0-9]+) layer-2 first sights read`)
@@ -213,19 +306,30 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 	tap := packetSocket(t, r.rigNS, "tap0")
 	ip := z30IP()
 	every := n / (len(ip) + 1)
+	// The sender holds its schedule frame by frame: it sleeps whenever it is
+	// ahead of frame i's time, so a burst is as long as one sleep's overshoot
+	// at the rate, not 1,000 frames (D1's ruling on #929, option 2).
+	var res z30Result
 	start := time.Now()
+	stopQ, gotQ := make(chan struct{}), make(chan []z30Sample, 1)
+	go z30Queue(holders[0].cmd.Process.Pid, start, stopQ, gotQ)
+	burst := 0
 	for i := range n {
-		if i%1000 == 0 {
-			if d := time.Until(start.Add(time.Duration(i) * time.Second / time.Duration(rate))); d > 0 {
-				time.Sleep(d)
-			}
+		due := start.Add(time.Duration(i) * time.Second / time.Duration(rate))
+		if d := time.Until(due); d > 0 {
+			time.Sleep(d)
+			res.pace.sleeps++
+			burst = 0
 		}
+		burst++
+		res.pace.maxBurst = max(res.pace.maxBurst, burst)
+		res.pace.maxLag = max(res.pace.maxLag, time.Since(due))
 		if k := i / every; i > 0 && i%every == 0 && k <= len(ip) {
 			send(t, tap, ip[k-1])
 		}
 		send(t, tap, z30Flood(i, distinct))
 	}
-	res := z30Result{took: time.Since(start)}
+	res.took = time.Since(start)
 	// The chain drains: the engine's count stops rising for a second.
 	for last, deadline := -1, time.Now().Add(30*time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
 		got := len(eng.snapshot())
@@ -234,6 +338,12 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		}
 		last = got
 	}
+	close(stopQ)
+	if b, err := os.ReadFile("/proc/sys/net/core/rmem_default"); err == nil {
+		res.rcvbuf, _ = strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	}
+	var queue string
+	res.peakRmem, queue = z30QueueLine(<-gotQ, res.rcvbuf)
 	for i := range holders {
 		holders[i].cmd.Process.Signal(syscall.SIGTERM)
 	}
@@ -285,6 +395,12 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 			t.Fatalf("the agent's record %d: %v", res.beats+1, err)
 		}
 		last = h.Heartbeat
+		// The agent writes one heartbeat when it starts, one every
+		// SensorTickInterval (10 s) and one at the end, so a run of about
+		// five seconds has two; the queue samples below give the timing.
+		c := h.Heartbeat.Counters
+		t.Logf("heartbeat %d at %s: packets %d, drops_driver %s, drops_holder %s, drops_decoder %d",
+			res.beats+1, h.Heartbeat.AtUTC, c.Packets, z30U(c.DropsDriver), z30U(c.DropsHolder), c.DropsDecoder)
 	}
 	if last.InterfaceCheck != "ok" || last.Interfaces[0].Carrier != "up" || last.Interfaces[1].Carrier != "up" {
 		t.Errorf("the agent read interface_check %s, carriers %s and %s on the rig's sensor namespace; want ok, up and up",
@@ -300,7 +416,19 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		distinct, n, len(ip), res.took, float64(n+len(ip))/res.took.Seconds(), res.beats, k.Packets, last.InterfaceCheck,
 		last.Interfaces[0].Carrier, last.Interfaces[1].Carrier, res.sights, res.deferred, res.evictions, res.dropsDriver, res.dropsHolder,
 		res.dropsDecoder, res.missing)
+	t.Logf("sender, flood distinct sources %v: slept %d times in %d flood frames, longest burst %d frames, longest lag behind its schedule %v; "+
+		"the holder socket's receive queue: %s", distinct, res.pace.sleeps, n, res.pace.maxBurst, res.pace.maxLag.Round(time.Microsecond), queue)
 	return res
+}
+
+// z30Attempts is how many baselines the leg runs, at most, to get one
+// the runner carried.
+const z30Attempts = 3
+
+// z30Clean reports whether a baseline measured the rig: it dropped no
+// frame at the driver. The workflow's controls replace its body.
+func z30Clean(base z30Result) bool {
+	return base.dropsDriver == 0
 }
 
 func TestRigZ30(t *testing.T) {
@@ -320,7 +448,31 @@ func TestRigZ30(t *testing.T) {
 			t.Fatalf("OTSEC_Z30_RATE %q", v)
 		}
 	}
-	base := r.z30Run(t, agentBin, n, rate, false)
+	// The budget is measured only after a baseline the runner carried:
+	// none of its frames dropped at the driver. A baseline that dropped is
+	// run again, up to z30Attempts in all; if none is clean, the leg fails
+	// with "budget not measured" and runs none of the budget's checks (D1's
+	// ruling 7673586968 item 5 on #928).
+	var base z30Result
+	var dropped []uint64
+	for a := 1; ; a++ {
+		base = r.z30Run(t, agentBin, n, rate, false)
+		if z30Clean(base) {
+			t.Logf("attempt %d of %d: the baseline dropped no frame at the driver; the budget is measured on this attempt", a, z30Attempts)
+			break
+		}
+		// What failed is the holder's packet socket, not the average rate:
+		// the sender's average is logged beside the drops (D1's ruling on
+		// #929; every failing run so far carried its average).
+		dropped = append(dropped, base.dropsDriver)
+		t.Logf("attempt %d of %d: the baseline's holder socket dropped %d of %d frames at the driver (drops_driver), at an average send rate of %.0f frames/s against %d asked; "+
+			"fullest receive queue %d of rcvbuf %d octets, longest burst %d frames",
+			a, z30Attempts, base.dropsDriver, n+len(z30IP()), float64(n+len(z30IP()))/base.took.Seconds(), rate, base.peakRmem, base.rcvbuf, base.pace.maxBurst)
+		if a == z30Attempts {
+			t.Fatalf("budget not measured: the baseline's holder socket dropped frames at the driver in all %d attempts (drops_driver %v of %d frames each), so no baseline measured the rig",
+				z30Attempts, dropped, n+len(z30IP()))
+		}
+	}
 	got := r.z30Run(t, agentBin, n, rate, true)
 	// The rate must be one the rig carries with no first-sight path: every
 	// frame sent read by the frame stage, none lost before it.

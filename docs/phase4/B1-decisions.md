@@ -1825,8 +1825,8 @@ The owner's words in the CLI on 2026-11-12: "update the project so that it canno
 - **Three agents change model**, in the owner's working tree, committed at their word. This supersedes the first line of D4-79's "Model and effort" for these three, and that line is marked.
   - D1 and D3: `fable` to `opus`, effort `high` as before. (Superseded for D3 by D4-93: D3's effort is `medium` since 2026-11-13.)
   - D6: `fable` to `opus`, and effort `high` to `xhigh`.
-  - Every role is now on `opus`. The helpers are unchanged (`records-auditor` on `sonnet`, `ci-triage` on `haiku`).
-  - The owner gave no reason, and D1 did not ask for one. One consequence, for the record: D4-79 noted that D6 reviews the implementing roles from a different model than their author's. That no longer holds, for any role.
+  - Every role is now on `opus`. The helpers are unchanged (`records-auditor` on `sonnet`, `ci-triage` on `haiku`). (Superseded by D4-156: D2, D3, D4, D5, D7 and D8 are on `sonnet` since 2026-12-14.)
+  - The owner gave no reason, and D1 did not ask for one. One consequence, for the record: D4-79 noted that D6 reviews the implementing roles from a different model than their author's. That no longer holds, for any role. (Superseded by D4-156: it holds again for D2, D3, D4, D5, D7 and D8.)
 - **The Python venv exists on the PC.** D1 created `tools/venv` on 2026-11-12 to run the hook's tests, as `HANDOFF.md`'s step 3 describes: `pytest` 9.2.0 and `asyncssh` 2.24.1 with what they depend on, and nothing else. `HANDOFF.md` had said it did not exist.
 - **Review.** D1 wrote this PR, so it merges on D6's acceptance (D4-85). It adds a settings file and a script, so both workflows run on it. `records-auditor` read each of the first two commits. D6 did not accept `5ee8d21d`: a missing test (B1), "fails closed" said of all five steps when it holds for one (B2), and limits left out (B3). The third commit answers them, and takes two of D6's notes into the script: only a file's frontmatter names an agent, and `TaskStop`'s older `shell_id` releases a lock. D6 found the `Workflow` deny and the sentence about new agent files should both stay. D6 accepted `eb6ce5c6`, with three notes that the fourth commit takes: which steps fail on an undecodable agent file, a role file saved with a byte-order mark (it was refused as undefined), and CLAUDE.md's wording on forked skills.
 
@@ -1882,11 +1882,11 @@ The owner's words in the CLI on 2026-11-13: "can you make a modification and all
 
 ## D4-93: six roles' effort lowered to `medium` (owner, 2026-11-13)
 
-*Partly superseded by D4-98: D3's effort is `high`.*
+*Partly superseded by D4-98: D3's effort is `high`. Superseded by D4-157: D2, D4, D5, D7 and D8 are at `high` since 2026-12-14.*
 
 The owner's words in the CLI on 2026-11-13, asked whether the uncommitted `effort` lines in six role files should be committed: "Keep and commit them". The owner had made the change in the working tree; D1 did not write it. Evidence class: `desk`. D4-92 is the number D1 announced on #640 to #645 for the approval of P4-4-L6's documents, which is open, so this entry takes the next number, as D4-89 did.
 
-- **The change.** `effort` goes from `high` to `medium` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Every role stays on `opus`.
+- **The change.** `effort` goes from `high` to `medium` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Every role stays on `opus`. (Superseded by D4-156: these six roles are on `sonnet` since 2026-12-14. Superseded for the effort by D4-157: all six are at `high` since 2026-12-14.)
 - **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Superseded:** D4-79's line for D2, D4, D5, D7 and D8, and D4-89's line for D3's effort. Both are marked.
 - **The owner gave no reason, and D1 did not ask for one.** One consequence, for the record: D3, the boundary's owner, now works at a lower effort than D6, which reviews it. D4-79's advice still stands: raise a role again if its reviewers find what a review at its effort missed.
@@ -2081,7 +2081,7 @@ The owner's words in D1's session on 2026-11-13: "Do all 2 to 5 and the drop bui
 Evidence class: `desk`. D1's first proposal 1, a restart habit for the main session, is not adopted as a rule.
 
 - **2. Resume by the size of the job** (CLAUDE.md, "Working rules").
-  - A narrow confirm resumes the agent, whatever its size. Today's resumed confirms took 4 to 13 tool calls, while fresh reviewers took 30 to 66.
+  - *Superseded by D4-155 item 2.* A narrow confirm resumes the agent, whatever its size. Today's resumed confirms took 4 to 13 tool calls, while fresh reviewers took 30 to 66.
   - Work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens, with the review comments' IDs and the diff range in its brief.
 - **3. Reviewers start together on the same head, and a finding that needs a new mechanism is settled in comments before it is written.**
   - On #664, D6 joined after D2 and D3 had passed, which cost at least one round.
@@ -4807,3 +4807,106 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   3. The patched-build run and the bad-checksum decoy, then C13 0.8's draft (P4-4-C13-08), P4-4-SL3-IDX, S3b part (3)'s index writer, and S4 part 2's PR 3.
   4. D4-152 item 5.3 to 5.5, unchanged.
 - **Next decision number:** D4-154.
+
+## D4-154: #928 and #929 merged, HR-26's ruling, #932 in review, #823's new test failure, two agents stopped (D1, 2026-12-14)
+
+Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for the runs named; `simulated` for the engine and rig legs.
+
+- **1. Merged.**
+  1. **#928 (P4-4-C13-08's measurement, D4)** merged as `85cec5e9` at `98488f50`. Acceptances: D7 (7673318642), D3 (7673429343), D2 (7674293969) and D6 (7674297194), the last two on the edited body. D1 corrected D6's one figure in the body (0 to 7 ms). D1's merge check: 33 `success`, including the twenty `integration-long` legs, `z30` and `cite`.
+  2. **#929 (the `z30` leg's clean baseline, D4)** merged as `fb679f2d` at `4b0d0f42`.
+     - Acceptances: D6 (7674616088; D1 added its two body lines, 7674622970) and D7 (7674598430).
+     - D1's merge check: 45 `success`, including the twenty `integration-long` legs. `test_slice_busy_open_e2e.py`'s leg failed in `apt` with a 403 from `packages.microsoft.com` (job 151114839938), before any test ran, and passed on re-run (job 151126137017).
+     - The rate stays 20,000 frames/s: the first run's loss is about the same at every rate measured (D6).
+  3. **#931 (D1's records for D4-153)** squash-merged as `02dc37b5` on D6's acceptance (7674423342), after records-auditor's read.
+- **2. HR-26's ruling** (D1, 7674853861 on #930; D2 7674634771, D3 7674676067, D6 7674842766; addendum 7676050964).
+  - **No single option closes HR-26.** It is met by a combination, each part adopted only once its cases pass:
+    - (i), a count of `rexmit_inconsistency` at the default `tcp_max_old_segments`;
+    - (ii), counted on `connection_reused` and `tunnel_changed`, with honest reconnects told apart by whether the old sequence space continues (measured);
+    - (vii), the frame stage's content comparison extended to TCP flows at known asset addresses in both directions, failing closed as `incomplete`, through C13 0.8 or its own minor.
+  - **D3's fail-open is closed first.** `rexmit_inconsistent` is required on every TCP end, but no script produces it. With S4 part 2's PR 3, the agent refuses to start, or marks every TCP end `incomplete`, unless the script for each required count is loaded. D2's conn-key factory check is part of the same check.
+  - (iv) stays on D4-150 item 3.21's path. (iii) is rejected; (v) and (vi) are not fixes.
+  - **The node's rule:** alert on any count above 0 at a known asset, with no threshold.
+  - **CH-59 sites** alert by default. An owner's site fact makes the cross-VLAN form a named residual.
+  - **Latency:** non-zero counts ride the next heartbeat. The bound is two heartbeat intervals plus intake, and C13 0.8 states it.
+  - **The dropped-RST and dropped-FIN forms:** D4 measures them. If no adopted count sees them, a count of their own is agreed first. Until then they are named residuals.
+  - **HR-26 closes only on a counted run** on the shipped build, with the stage, agent and node in the loop.
+- **3. #932 (GT-PCAP set `hr26`, D6, head `2f645365`): accepted by D2 (7676139558), D3 (7676166841) and D7 (7676070301), with no blocking finding.** D4's review follows its #823 task.
+  - Fixes for this PR:
+    - D2's N1 (the receivers' replies to the late PRP copy);
+    - D2's N2 and D3's N3 (a `weird=` field, and the overlap policies in Limits);
+    - D3's N2 (the filler control and its bound);
+    - three new cases, with ids from D1: `hr26-honest-rst-reconnect` (D2's N3), `hr26-forged-ack-with-filler` and `hr26-forged-ack-cross-vlan` (D3's N1), with `counts_ok`'s "not shown" fix and SOURCE.md's too-broad line corrected.
+  - The D6 instance making these fixes stopped on a billing error (item 5) before pushing.
+- **4. #823 (HR25-B3) at `d78fcbd7`,** a clean merge of `1b33d21d` and `main` at `fb679f2d` (D1 checked the tree).
+  - `z30` passed (151128723303).
+  - **`python` failed** in `test_script_campaign_counts_seed_pass_and_oom_privately`: `private/c1p/dnp3_tcp/inited` read `-1000` (job 151128723151). The same code passed at `1b33d21d` (job 151089240866), and the merge touched no fuzz file. So the test, or the script's seed-pass timing, does not give the same result every run. This blocks the merge.
+  - `kinds` failed in `apt` with the same 403 and was re-run.
+  - The D4 instance fixing the test stopped on a billing error (item 5) before pushing.
+  - The push to `smoke/hr25-b3` still waits on owner item 30. That branch does not exist.
+- **5. Two agents stopped on 2026-12-14 with an API billing error (HTTP 403, `oauth_org_not_allowed`), before pushing.** Their uncommitted work is local only, on the owner's PC, and is not reviewed:
+  - D4's on #823: branch `d4-823f-clock` in worktree `.claude/worktrees/agent-adc0a161ac86f79c6`, with changes to `hr25_fuzz.sh`, `hr25_judge.py` and `test_hr25_fuzz.py`;
+  - D6's on #932: branch `d6-932f-work` in worktree `.claude/worktrees/agent-a8d56451ca1f4ea84`, with a change to `kinds_hr26.py`.
+
+  The next instance of each role reads that diff as a draft, or starts again from the PR head.
+- **6. This records PR merged on the owner's word ("Update handoff.md and merge", 2026-12-14) without records-auditor's or D6's read,** because subagents could not run. records-auditor and D6 read it after the fact, and D1 fixes what they find in the next records PR.
+- **7. Open items:**
+  - D6's O1 on #929 (owner D4, options under D4-99): why a job's first runs drop frames at the holder's socket. The words "so the runner did not carry N frames/s" name an unmeasured cause.
+  - D3's N4 on #932: the count D4 proposes for the dropped RST and FIN is tested with an out-of-window RST, and with an RST from each end.
+  - D3's N5 on #932: before the closing run is pinned, E1 inside GRE, in MPLS or 0x9100, and a hidden write toward a device that is the TCP client.
+  - For C13 0.8: (vii)'s stage key ignores the VID, while C13's flow key holds the VLAN. The text states this.
+  - D2's site question on #930 (do sites reuse address plans across VLANs with fixed source ports?) joins CH-59's placement questions for the owner.
+- **8. Next, in order:**
+  1. #823's test fix, then D3's and D6's confirmations, and D7's if build files change. The smoke push still waits on owner item 30.
+  2. #932's fixes, then D4's review, `full-ci` and the merge.
+  3. D4's measurement of (i) and (ii) on the `hr26` set, stock and patched, including the dropped RST and FIN.
+  4. C13 0.8 (P4-4-C13-08): the probe rows, (vii), the start check, the latency bound and (vi)'s limit.
+  5. D3's HR-26 row, under P4-4-SL3-IDX or its own records PR.
+  6. D4-153 item 7.3 and D4-152 items 5.3 to 5.5, unchanged.
+- **Next decision number:** D4-155.
+
+## D4-155: three rules that cut the agents' token use (the owner, 2026-12-14)
+
+Evidence: `desk`. D1 read the token use in this project's 30 Claude Code sessions and their 1,454 subagent runs (2026-11-10 to 2026-12-13). On 2026-12-14 the owner approved items 1 to 3 of D1's seven proposals. The other four are not adopted. The rules hold for work started after this entry merges.
+
+- **What was measured.**
+  - At API list prices, subagents carried 86% of the cost, and D6 alone 37.5%. Cached context, read and written, was 78% of it. Output, thinking included, was 22%.
+  - A subagent's prompt cache lasts 5 minutes. When it lapses, the agent's next request writes its whole context again. That happened 1,311 times, about 16% of the cost:
+    - about half when D1 continued a finished agent more than 5 minutes after its report;
+    - most of the rest while an agent waited inside its own task on CI, a `Monitor` watch or a long command.
+  - Every role agent's request also carried about 11,000 tokens of definitions for three tools the role agents did not use, apart from one `Agent` call by D4 to start records-auditor on #768 (`Artifact`, `Agent`, `Skill`). That is about 4% of the cost.
+- **1. Waiting.**
+  - No tool call and no wait inside an agent's task lasts longer than about 4 minutes. A command that may run longer runs in the background, and the agent reads its state in checks of under 4 minutes each. A `Monitor` watch is given a timeout under 4 minutes, since its default is 5.
+  - An implementer does not wait for CI after its last push, unless its next step needs a run's result (the fourth bullet). It reports the head and the jobs that have already finished, then ends.
+  - D1 watches the head's runs, and starts the reviewers once every run that the head's push triggered has finished, the path-triggered workflows included. The primary reviewer under CLAUDE.md §5.6 (for D6's own tests, the owner of the code they test) then cites self-check item 7's job URLs and named passes.
+  - An agent whose next step needs a run's result, such as a control run, a mutant pushed to show a test fails, a D4-109 item 4 draft PR or a re-run, waits for it under the first bullet.
+- **2. Continuing a finished agent for a narrow confirm.** This replaces D4-99's "a narrow confirm resumes the agent whatever its size".
+  - For a narrow confirm, D1 continues a finished agent with `SendMessage` only if it finished less than about 5 minutes earlier, or its completion notice shows under about 100,000 tokens.
+  - Otherwise the work goes to a fresh agent of the role. Its brief gives the review comments' IDs and the diff range.
+  - D4-99's other limit stands: work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens.
+- **3. Tools.** The role files of D2 to D7 deny `Artifact`, `Agent` and `Skill` (`disallowedTools` in their frontmatter). D1's and D8's files are unchanged, and D8 keeps `Skill` for the impeccable skill.
+- **Next decision number:** D4-156.
+
+## D4-156: six roles move from `opus` to `sonnet` (the owner, 2026-12-14)
+
+The owner's words in the CLI on 2026-12-14: "The subagents models and efforts can we reduce the opus ones except for the D1 and D6?" Evidence class: `desk`. D1 wrote the change in #935.
+
+- **The change.** `model` goes from `opus` to `sonnet` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Efforts are unchanged: D3 stays at `high` (D4-98), and the others at `medium`. (Superseded by D4-157: all six are at `high` since 2026-12-14.)
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Why no effort was lowered.** The owner asked for the models and efforts to come down. D1 moved the model only, since a move from `opus` to `sonnet` already cuts each run's price, and lowering the effort too would weaken the work twice at once. D2, D4, D5, D7 and D8 are already at `medium`, the lowest effort any role runs at. D3 stays at `high` because it is the security reviewer (D4-98). The owner may lower any effort later with one line. (Superseded by D4-157: the owner raised D2, D4, D5, D7 and D8 to `high` on 2026-12-14.)
+- **Superseded:** D4-89's line "Every role is now on `opus`" and its line about D6 reviewing from a different model, and D4-93's "Every role stays on `opus`". All three are marked.
+- **What follows.**
+  - D6 again reviews D2's, D4's, D5's, D7's and D8's work from a different model than their author's, as D4-79 intended.
+  - D3 is no longer on the strongest model, which D4-79 gave to D1, D3 and D6 for the trust boundaries. D3's work is now reviewed by D6 on a stronger model, and D3's security reviews of other roles come from `sonnet`. D4-79's advice still stands: raise a role again if its reviewers find what a review at its model and effort missed.
+  - Agent files load from the session's working tree, and a running session reloads them (D4-79, D4-91). So the new model applies to launches once the checkout holds this change, merged or not, and a checkout on a branch without it keeps launching these six roles on `opus`.
+- **Next decision number:** D4-157.
+
+## D4-157: six roles at `high` effort (the owner, 2026-12-14)
+
+The owner's words in the CLI on 2026-12-14: "D2,D3, D4, D5, D7, D8 make them high effort". Evidence class: `desk`. D1 wrote the change in #936.
+
+- **The change.** `effort` goes from `medium` to `high` in the role files of D2, D4, D5, D7 and D8. D3 was already at `high` (D4-98). Nothing else in those files changes, and all six stay on `sonnet` (D4-156).
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Superseded:** D4-93's effort change, and D4-156's effort line and its bullet on why no effort was lowered. All are marked.
+- **What follows.** Every role, D1 to D8, now runs at `high` or above; `ci-triage` stays at `medium`. As D4-156 records, the change applies to launches once the session's checkout holds it (D4-79, D4-91).
+- **Next decision number:** D4-158.
