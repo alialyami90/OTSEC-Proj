@@ -4910,3 +4910,35 @@ The owner's words in the CLI on 2026-12-14: "D2,D3, D4, D5, D7, D8 make them hig
 - **Superseded:** D4-93's effort change, and D4-156's effort line and its bullet on why no effort was lowered. All are marked.
 - **What follows.** Every role, D1 to D8, now runs at `high` or above; `ci-triage` stays at `medium`. As D4-156 records, the change applies to launches once the session's checkout holds it (D4-79, D4-91).
 - **Next decision number:** D4-158.
+
+## D4-158: #823, #937 and #932 merged, `z30`'s failures explained, three risks recorded (D1, 2026-12-15)
+
+Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for the runs named; `simulated` for the engine and rig legs.
+
+- **1. Merged.**
+  1. **#823 (HR25-B3, the fuzz run, D4)** merged as `1cc992de` at `c6a3328d`.
+     - The test failure of D4-154 item 4 was a race in the test rig, not in the script: the rig's `date` stand-in could read the clock file while a fake fuzzer rewrote it, and an empty read gave `-1000`. D4 fixed the stand-in, with no assertion changed; D6 reproduced the race by widening its window (18 of 30 campaigns on the old stand-in, 0 of 30 on the new).
+     - D6's N1, fixed in the same PR: the judge counted a negative `inited` as a seed pass. It now reads `unknown`; 0 stays a pass.
+     - Acceptances at the merged head: D3 (7714681110) and D6 (7714670837). D1's merge check: 45 `success`, the twenty `integration-long` legs included.
+     - The smoke push to `smoke/hr25-b3` still waits on owner item 30.
+  2. **#937 (the `z30` leg's pacing, D4)** merged as `2b3b9cae` at `492f7779`. Acceptances: D2 (7716388307) and D6 (7716404806). D1's merge check: 46 `success`, the twenty `integration-long` legs included.
+  3. **#932 (GT-PCAP set `hr26`, D6)** merged as `2cbef56a` at `1fcfeccd`, a clean merge of `51eefddb` and `main` (D1 checked the tree). It holds 16 captures and 29 controls.
+     - Acceptances at `51eefddb`: D2 (7715181566), D3 (7715163892), D4 (7715122225) and D7 (7715161710). D1's merge check: 45 `success`, the twenty `integration-long` legs included.
+     - D4's blocking finding is answered by D1's ruling 7713669456: a one-octet mismatch at `ce-1` reads `incomplete`, never `clean`, and the attack it would hide is the case `hr26-last-octet-decoy`. D4 writes the rule in C13 0.8.
+     - D4's recollection that the engine skips a one-octet overlap holding 00h is refuted from the source (`TCP_Reassembler::Overlap`, v9.0.1).
+- **2. `z30`'s failures (D6's O1 on #929, D4-154 item 7), explained in part.**
+  - D1's ruling (7713668809 on #929): log the drops, pace the sender per frame, and correct the failure message. The bar, the attempts and the place of `z30` in the checks stay.
+  - The old sender released blocks of 1,000 frames. It dropped frames at the driver on 15 of 15 jobs on AWS runners and on 0 of 16 on Azure runners. AWS runners' default receive buffer is 212,992 octets, and Azure's 1,048,576. The new sender, in bursts of at most 61 frames, dropped none on 5 AWS and 7 Azure jobs (D6, 7715487932; D2, 7715259689).
+  - Which AWS property causes it is unproven. `z30`'s rate must be found again with this sender, since the 200,000 frames/s run it cites used the old one.
+- **3. Merged on the owner's word without D6's read:** #936 (D4-157), at `126920fc`, after records-auditor's read and D1's fixes. The owner said "Merge it".
+- **4. A rule broken and corrected.** D4, fixing #823 on 2026-12-14, made a Python venv in the session's scratch folder and installed `pytest` from PyPI into it. `HANDOFF.md`'s test policy allows only the venv inside the project folder, which already had it. D1 deleted the new one. Briefs that run Python now name `tools/venv` and say to install nothing.
+- **5. Open items, new:**
+  1. **One bad frame ends the engine's DNP3 parsing on a flow.** D6 read in Zeek 9.0.1's source that a DNP3 frame with a bad data CRC makes `DNP3_TCP_Analyzer::DeliverStream` stop the analyzer for the rest of the flow (#932, 7714169246; D4 and D2 agree on the source). The device drops such a frame, so a sender can blind DNP3 detection with one frame. D4 measures it with item 8.3 of D4-154, and D3 then rates it and writes the threat-model row.
+  2. **An honest keep-alive and two hidden-write cases read the same at the node** (`incomplete`, `not-shown`; D3, 7715163892): `hr26-forged-ack-with-filler` and the DNP3 form of `hr26-last-octet-decoy`. C13 0.8 gives a way to tell them apart, or HR-26 names the gap as a residual.
+  3. **The holder's receive buffer** (D6 on #937): the shipped holder takes the kernel's default, which dropped about 5% of a 1,000-frame block on a 212,992-octet default. D4 sizes it. This is a product question, not one for the `z30` leg.
+  4. **D3's pointer** (D1's ruling item 7.4 on #930, missing from D4-154 item 8.5): HR-25's row points to HR-26's, and to HR-24's for the node's own session. D3 writes it with HR-26's row.
+- **6. Still open from D4-154 item 7:** D3's N4 and N5 on #932, (vii)'s VID statement for C13 0.8, and D2's site question on #930. D4-154 item 6's read is done for records-auditor (no error found); D6 reads #933 with this PR.
+- **7. Next, in order:**
+  1. D4-154 item 8.3: D4's measurement of (i) and (ii) on the `hr26` set, stock and patched, with item 5.1 above. Started at this entry.
+  2. D4-154 items 8.4 to 8.6, with items 5.2 to 5.4 above.
+- **Next decision number:** D4-159.

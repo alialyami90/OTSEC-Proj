@@ -26,7 +26,14 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 
 **Beside the first pause (D1), 2026-11-22 and 2026-11-23 (D4-126 to D4-130).** The owner hardened the public repository and gave a rule on text from other accounts (CLAUDE.md, "Safety and the public repository"). Every action in the workflows is pinned to a full commit: #793 is merged, after #794 raised the `a6-windows-restart-marker` diagnostic's limit (D4-127 items 2 and 4). The setting that requires pinned actions is on (D4-130). #789 conflicted with `main` after #797, took `main` and merged (D4-130 item 5.2, D4-131 item 2.1). The four actions are upgraded to their v7 lines (#797, D4-129 item 2), and private vulnerability reporting is on (D4-128). **The pins' tags were last resolved for #797, by D7 on 2026-11-22 (UTC) and again by D6 for its review, and the advisories read then: none. D7's next check is due on 2026-12-22** (D4-127 item 5). The upgrade's open items are D4-129 item 6: item 6.2 for D4 (item 6.1 is done, #800), items 6.3 to 6.5 for D7, and item 6.6 for D1. The checkpoint below gives what is open and the order to resume in.
 
-**CHECKPOINT (D1), 2026-12-14 (D4-154), paused: subagents stopped on a billing error.**
+**CHECKPOINT (D1), 2026-12-15 (D4-158).** Subagents run again. D2, D3, D4, D5, D7 and D8 are on `sonnet`, every role at `high` effort or above (D4-156, D4-157).
+- **Merged since the checkpoint below:** #933 to #936 (records, the waiting rules, the models and efforts), #823, #937 and #932 (D4-158 item 1).
+- **Open PRs:** the records PR that carries this checkpoint. D4's HR-26 measurement is in progress, on branch `agent/telemetry-hr26-measure` (D4-158 item 7.1).
+- **New risks and open items:** D4-158 item 5.
+- **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30. Item 30 is #823's build artifact, and it gates the smoke run.
+- **Next, in order:** D4-158 item 7. Open items: D4-158 items 5 and 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+
+**Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).
 - **HR-26's ruling** is on #930 (D4-154 item 2).
 - **Open PRs:**
