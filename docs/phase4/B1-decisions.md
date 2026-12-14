@@ -1825,8 +1825,8 @@ The owner's words in the CLI on 2026-11-12: "update the project so that it canno
 - **Three agents change model**, in the owner's working tree, committed at their word. This supersedes the first line of D4-79's "Model and effort" for these three, and that line is marked.
   - D1 and D3: `fable` to `opus`, effort `high` as before. (Superseded for D3 by D4-93: D3's effort is `medium` since 2026-11-13.)
   - D6: `fable` to `opus`, and effort `high` to `xhigh`.
-  - Every role is now on `opus`. The helpers are unchanged (`records-auditor` on `sonnet`, `ci-triage` on `haiku`).
-  - The owner gave no reason, and D1 did not ask for one. One consequence, for the record: D4-79 noted that D6 reviews the implementing roles from a different model than their author's. That no longer holds, for any role.
+  - Every role is now on `opus`. The helpers are unchanged (`records-auditor` on `sonnet`, `ci-triage` on `haiku`). (Superseded by D4-156: D2, D3, D4, D5, D7 and D8 are on `sonnet` since 2026-12-14.)
+  - The owner gave no reason, and D1 did not ask for one. One consequence, for the record: D4-79 noted that D6 reviews the implementing roles from a different model than their author's. That no longer holds, for any role. (Superseded by D4-156: it holds again for D2, D3, D4, D5, D7 and D8.)
 - **The Python venv exists on the PC.** D1 created `tools/venv` on 2026-11-12 to run the hook's tests, as `HANDOFF.md`'s step 3 describes: `pytest` 9.2.0 and `asyncssh` 2.24.1 with what they depend on, and nothing else. `HANDOFF.md` had said it did not exist.
 - **Review.** D1 wrote this PR, so it merges on D6's acceptance (D4-85). It adds a settings file and a script, so both workflows run on it. `records-auditor` read each of the first two commits. D6 did not accept `5ee8d21d`: a missing test (B1), "fails closed" said of all five steps when it holds for one (B2), and limits left out (B3). The third commit answers them, and takes two of D6's notes into the script: only a file's frontmatter names an agent, and `TaskStop`'s older `shell_id` releases a lock. D6 found the `Workflow` deny and the sentence about new agent files should both stay. D6 accepted `eb6ce5c6`, with three notes that the fourth commit takes: which steps fail on an undecodable agent file, a role file saved with a byte-order mark (it was refused as undefined), and CLAUDE.md's wording on forked skills.
 
@@ -1886,7 +1886,7 @@ The owner's words in the CLI on 2026-11-13: "can you make a modification and all
 
 The owner's words in the CLI on 2026-11-13, asked whether the uncommitted `effort` lines in six role files should be committed: "Keep and commit them". The owner had made the change in the working tree; D1 did not write it. Evidence class: `desk`. D4-92 is the number D1 announced on #640 to #645 for the approval of P4-4-L6's documents, which is open, so this entry takes the next number, as D4-89 did.
 
-- **The change.** `effort` goes from `high` to `medium` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Every role stays on `opus`.
+- **The change.** `effort` goes from `high` to `medium` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Every role stays on `opus`. (Superseded by D4-156: these six roles are on `sonnet` since 2026-12-14.)
 - **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Superseded:** D4-79's line for D2, D4, D5, D7 and D8, and D4-89's line for D3's effort. Both are marked.
 - **The owner gave no reason, and D1 did not ask for one.** One consequence, for the record: D3, the boundary's owner, now works at a lower effort than D6, which reviews it. D4-79's advice still stands: raise a role again if its reviewers find what a review at its effort missed.
@@ -4886,3 +4886,17 @@ Evidence: `desk`. D1 read the token use in this project's 30 Claude Code session
   - D4-99's other limit stands: work of more than about 20 steps goes to a fresh agent once the earlier one is over about 200,000 tokens.
 - **3. Tools.** The role files of D2 to D7 deny `Artifact`, `Agent` and `Skill` (`disallowedTools` in their frontmatter). D1's and D8's files are unchanged, and D8 keeps `Skill` for the impeccable skill.
 - **Next decision number:** D4-156.
+
+## D4-156: six roles move from `opus` to `sonnet` (the owner, 2026-12-14)
+
+The owner's words in the CLI on 2026-12-14: "The subagents models and efforts can we reduce the opus ones except for the D1 and D6?" Evidence class: `desk`. D1 wrote the change in #935.
+
+- **The change.** `model` goes from `opus` to `sonnet` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Efforts are unchanged: D3 stays at `high` (D4-98), and the others at `medium`.
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Why D3's effort was not lowered.** The owner asked for the models and efforts to come down. D1 moved the model and kept D3's effort, since D3 is the security reviewer and lowering both at once weakens that review the most. The owner may lower it later with one line.
+- **Superseded:** D4-89's line "Every role is now on `opus`" and its line about D6 reviewing from a different model, and D4-93's "Every role stays on `opus`". All three are marked.
+- **What follows.**
+  - D6 again reviews D2's, D4's, D5's, D7's and D8's work from a different model than their author's, as D4-79 intended.
+  - D3 is no longer on the strongest model, which D4-79 gave to D1, D3 and D6 for the trust boundaries. D3's work is now reviewed by D6 on a stronger model, and D3's security reviews of other roles come from `sonnet`. D4-79's advice still stands: raise a role again if its reviewers find what a review at its model and effort missed.
+  - Agents started after #935 merges use the new model. A session already open may keep the old definitions until it restarts.
+- **Next decision number:** D4-157.
