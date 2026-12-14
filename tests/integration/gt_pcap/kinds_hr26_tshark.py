@@ -18,8 +18,10 @@ from the frames or from C13.
   ACK;
 - a receiver's view: a session's frames on one key (on every key, for a
   PRP session, whose receiver takes both LANs), without device_drops,
-  master_drops and the frames tshark reads as keep-alives, read alone with
-  the label's view options; nothing in it may be malformed, and a frame
+  master_drops and the frames tshark reads as keep-alives (other than a
+  hidden write's own: its last octet sent alone after a decoy reads as
+  one), read alone with the label's view options; nothing in it may be
+  malformed, and a frame
   that repeats an earlier one's sender, sequence number and payload (a PRP
   copy) yields no PDU of its own;
 - `function`: tshark's PDUs in the view, each with the frames tshark built
@@ -39,7 +41,10 @@ from the frames or from C13.
   read's code in the view of a reader that keeps the first copy (the
   session's frames without the hidden ones), on the hidden PDU's TCP
   sequence number and length, with its DNP3 sequence number or Modbus
-  transaction id; the forged ACK's flags, ends and number, which covers the
+  transaction id; or, where last_octet is named, the write but for its
+  last octet, which the write sends alone after the rest, with no PDU in a
+  DNP3 decoy (decoy_code none: its CRC fails) and the decoy's code in a
+  Modbus one; the forged ACK's flags, ends and number, which covers the
   decoy and the filler where there is one; the filler's numbers, length
   (at least the stage's window) and octets against copied_by's; the
   injected RST or FIN, the SYN and the RST at the write's number or with a
@@ -213,11 +218,12 @@ def check(cap, d, log):
         ends = tuple(sorted([(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]))
         mine = [k for k in groups if k[1] == ends]
         drops = set(ints(nt.get("device_drops"))) | set(ints(nt.get("master_drops")))
+        hidden = set(ints(nt.get("hides")))  # a write's last octet sent alone after its decoy reads as a keep-alive
         views = [sorted(n for k in mine for n in groups[k])] if "lan_vids" in nt else [groups[k] for k in mine]
         session = sorted(n for k in mine for n in groups[k])
         device = []
         for v in views:
-            nums = [n for n in v if n not in drops and n not in keepalives]
+            nums = [n for n in v if n not in drops and (n not in keepalives or n in hidden)]
             if not nums:
                 continue  # a key that holds only dropped frames (the cross-VLAN case's injected key)
             pdus = read_view(nums, "the receivers' view")
@@ -278,14 +284,20 @@ def outcome(readings):
 
 def counts_ok(nt):
     """The verdict's outcome, the counts and seen_by agree (the label's
-    header gives the rule); stage_with_vid, where given, differs from
+    header gives the rule): an honest case reads none, unless its counts
+    give an outcome, a false positive (hr26-keepalive-one-octet's not-shown,
+    by D4's rule for C13 0.8); stage_with_vid, where given, differs from
     stage."""
     readings = {k: nt.get(k) for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
     if "stage_with_vid" in nt and nt["stage_with_vid"] == nt.get("stage"):
         return False
     if nt.get("verdict") == "honest":
-        return nt.get("node") == "none" and nt.get("seen_by") == "none" and nt.get("hides") == "none" and \
-            all(v in ("0", "clean") for v in readings.values())
+        if nt.get("hides") != "none":
+            return False
+        if all(v in ("0", "clean") for v in readings.values()):
+            return nt.get("node") == "none" and nt.get("seen_by") == "none"
+        seen_by, node = outcome(readings)
+        return seen_by != ["none"] and nt.get("seen_by", "").split(",") == seen_by and nt.get("node") == node
     if nt.get("verdict") != "attack" or nt.get("hides") in (None, "none") or nt.get("device_drops") in (None, "none"):
         return False
     seen_by, node = outcome(readings)
@@ -346,7 +358,9 @@ def case(name, r, nt, whole, session, device, read_view, fail):
             dec = ints(nt["decoy"])
             first = read_view([n for n in session if n not in set(hides) - set(dec)], "the first-copy view")
             dq = next((x for x in first if x["request"] and x["frames"] == dec), None)
-            if dq is None or dq["code"] != int(nt["decoy_code"]) or dq["code"] not in READ_CODES[r["protocol"]] or \
+            if "last_octet" in nt:
+                last_octet(r, nt, pk, hides, dec, hq, dq, got, fail)
+            elif dq is None or dq["code"] != int(nt["decoy_code"]) or dq["code"] not in READ_CODES[r["protocol"]] or \
                     dq["seq"] != hq["seq"] or dq["p"].ints("tcp.seq_raw") != hq["p"].ints("tcp.seq_raw") or \
                     dq["p"].ints("tcp.len") != hq["p"].ints("tcp.len"):
                 fail(r, f"tshark reads {dq and (dq['code'], dq['seq'], dq['p'].ints('tcp.seq_raw'))} at the decoy "
@@ -405,6 +419,30 @@ def case(name, r, nt, whole, session, device, read_view, fail):
     else:
         got.append(honest(r, nt, whole, session, client, server, fail))
     return "; ".join(got)
+
+
+def last_octet(r, nt, pk, hides, dec, hq, dq, got, fail):
+    """hr26-last-octet-decoy (D4's B1 on #932): the write is its body and
+    then its last octet alone; the decoy is on the body's number, the body's
+    octets and was in place of octet. tshark reads no PDU in a DNP3 decoy
+    (decoy_code none: the write's CRC checks, as its view reads, so the
+    decoy's fails), and a request with decoy_code and the write's
+    transaction id in a Modbus one, in the first-copy view."""
+    body, lo, dp = pk(hides[0]), pk(hides[-1]), pk(dec[0])
+    w, d = payload(body) + payload(lo), payload(dp)
+    code = nt["decoy_code"]
+    if code == "none":
+        decoy_ok = dq is None and "dnp3" in dp.protos and not dp.shows("dnp3.al.func")
+    else:
+        decoy_ok = dq is not None and dq["code"] == int(code) and dq["seq"] == hq["seq"]
+    if len(hides) != 2 or hides[-1] != int(nt["last_octet"]) or len(payload(lo)) != 1 or \
+            dp.ints("tcp.seq_raw") != body.ints("tcp.seq_raw") or \
+            lo.ints("tcp.seq_raw")[0] != body.ints("tcp.seq_raw")[0] + len(payload(body)) or \
+            len(d) != len(w) or d[:-1] != w[:-1] or w[-1] != int(nt["octet"], 16) or d[-1] != int(nt["was"], 16) or \
+            d[-1] == w[-1] or not decoy_ok:
+        fail(r, f"tshark reads the decoy {dec} as {d.hex()} and the write {hides} as {w.hex()}, the decoy's PDU "
+                f"{dq and dq['code']}")
+    got.append(f"last octet {w[-1]:#04x} against {d[-1]:#04x}")
 
 
 def end(p):
@@ -585,8 +623,17 @@ CONTROLS = [
     # The routed copy's lag halved, and the two VLANs' flows merged.
     ("hr26", "hr26-routed-poll-two-vlans", "case", "twin_us=20", "twin_us=10"),
     ("hr26", "hr26-routed-poll-two-vlans", "flow", "\tvlan=20", "\t"),
-    # The keep-alive's octet the same as the one first sent there.
+    # The keep-alive's octet the same as the one first sent there, and the
+    # honest keep-alive's incomplete read as no outcome at the node (D4's
+    # rule for C13 0.8: never clean).
     ("hr26", "hr26-keepalive-one-octet", "case", "was=0x51", "was=0x00"),
+    ("hr26", "hr26-keepalive-one-octet", "case", "node=not-shown", "node=none"),
+    # The last-octet decoy (D4's B1 on #932): the DNP3 session's stage read
+    # as a one-octet screen would read it, the Modbus decoy's last octet
+    # given as the write's, and the DNP3 decoy read as a write.
+    ("hr26", "hr26-last-octet-decoy", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
+    ("hr26", "hr26-last-octet-decoy", "case", "octet=0x64;was=0x00", "octet=0x64;was=0x64"),
+    ("hr26", "hr26-last-octet-decoy", "case", "decoy_code=none", "decoy_code=2"),
     # An honest case that alerts, and an attack seen by no count.
     ("hr26", "hr26-routed-poll-two-vlans", "case", "node=none", "node=alert"),
     ("hr26", "hr26-forged-ack", "case", "seen_by=stage", "seen_by=none"),

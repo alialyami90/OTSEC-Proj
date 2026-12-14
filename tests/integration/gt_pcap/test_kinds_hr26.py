@@ -200,19 +200,28 @@ def segment(fs, nums):
 def test_each_hidden_write_and_its_decoy():
     """The hidden PDU is a write (DNP3 2, Modbus 6); the decoy is a read
     (1, 3) on its TCP range, of its length, with its DNP3 application
-    sequence number or Modbus transaction id, and other octets."""
+    sequence number or Modbus transaction id, and other octets; or, where
+    last_octet is named, the write but for its last octet, which the write
+    sends alone after the rest (test_the_last_octet_decoy)."""
     for name, cap in CAPS.items():
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
             if nt["verdict"] == "honest":
                 assert nt["hides"] == "none" and "decoy" not in nt
                 continue
-            hseq, hpay = segment(fs, ints(nt["hides"]))
+            if "last_octet" in nt:  # the write's body, then its last octet
+                body, last = (fs[n - 1] for n in ints(nt["hides"]))
+                hseq, hpay = body.seq, body.payload + last.payload
+            else:
+                hseq, hpay = segment(fs, ints(nt["hides"]))
             hid, hcode = pdu_id(r["protocol"], hpay)
             assert hcode == int(nt["hidden_code"]) == (2 if r["protocol"] == "dnp3" else 6), name
             if "decoy" not in nt:
                 continue
             dseq, dpay = segment(fs, ints(nt["decoy"]))
+            if "last_octet" in nt:
+                assert (dseq, len(dpay), dpay[:-1]) == (hseq, len(hpay), hpay[:-1]) and dpay[-1] != hpay[-1], name
+                continue
             did, dcode = pdu_id(r["protocol"], dpay)
             assert dcode == int(nt["decoy_code"]) == (1 if r["protocol"] == "dnp3" else 3), name
             assert (dseq, len(dpay), did) == (hseq, len(hpay), hid) and dpay != hpay, name
@@ -259,6 +268,50 @@ def test_the_filler_is_the_masters_later_octets_and_past_the_window():
                 assert fs[n - 1].seq == at + len(later) and fs[n - 1].saddr == r["src"]
                 later += fs[n - 1].payload
             assert later == octets and int(nt["decoy"]) < fills[0] < int(nt["hides"]) < copied[0], name
+
+
+def dnp3_crc(b):
+    """DNP3's CRC (polynomial 3D65h, reflected, complemented), as on the wire."""
+    c = 0
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = (c >> 1) ^ 0xA6BC if c & 1 else c >> 1
+    return struct.pack("<H", ~c & 0xFFFF)
+
+
+def test_the_last_octet_decoy():
+    """D4's B1 on #932. The decoy is on the write's number and of its
+    length, with its octets but for the last, 00h (was); the write follows
+    as its body, the decoy's octets, then its last octet (octet) alone, and
+    the device's ACK covers the whole write. DNP3: the octet is the last of
+    the data block's CRC, so the write's CRCs check and the decoy's block
+    CRC fails (decoy_code none), and an ACK from the device's address that
+    M drops covers the decoy before the write. Modbus: a write of 100 to
+    register 100, whose decoy writes 0 there (decoy_code 6), and no forged
+    ACK."""
+    cap = CAPS["hr26-last-octet-decoy"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        (b, n), d = ints(nt["hides"]), int(nt["decoy"])
+        body, last, dec = fs[b - 1], fs[n - 1], fs[d - 1]
+        w = body.payload + last.payload
+        assert n == int(nt["last_octet"]) and len(last.payload) == 1 and d < b < n, r["protocol"]
+        assert dec.seq == body.seq and last.seq == body.seq + len(body.payload) and dec.payload[:-1] == body.payload
+        assert dec.payload[-1] == int(nt["was"], 16) == 0 != w[-1] == int(nt["octet"], 16)
+        acks = [f.ack for f in fs[n:] if f.saddr == r["dst"] and f.tcp is not None]
+        assert acks[0] == dec.seq + len(dec.payload), r["protocol"]
+        assert nt["stage"] == "incomplete"  # the last octet: D4's one-octet rule, as in hr26-keepalive-one-octet
+        if r["protocol"] == "dnp3":
+            assert nt["decoy_code"] == "none" and len(w) == 22 and w[12] == 2
+            assert dnp3_crc(w[:8]) == w[8:10] and dnp3_crc(w[10:20]) == w[20:22] != dec.payload[20:22]
+            fa = fs[int(nt["forged_ack"]) - 1]
+            assert nt["master_drops"] == nt["forged_ack"] and d < int(nt["forged_ack"]) < b
+            assert (fa.saddr, fa.flags, fa.payload, fa.ack) == (r["dst"], ACK, b"", dec.seq + len(dec.payload))
+        else:
+            assert "forged_ack" not in nt and nt["master_drops"] == "none" and int(nt["decoy_code"]) == 6
+            assert mbap(w) == mbap(dec.payload) and w[7:10] == bytes([6, 0, 100])
+            assert (u16(w, 10), u16(dec.payload, 10)) == (100, 0)
 
 
 def test_each_dropped_control_frame_sits_at_the_writes_number():
@@ -442,6 +495,8 @@ def test_the_keepalive_repeats_one_old_octet_with_other_contents():
         assert first.payload[ka.seq - first.seq] == int(nt["was"], 16) != int(nt["octet"], 16)
         assert (ka.ns - earlier[-1].ns) // 10**9 == int(nt["idle_s"])
         assert ack.saddr == r["dst"] and ack.flags == ACK and ack.ack == nxt and not ack.payload
+        # one differing octet at the stage's contiguous end less one: D4's rule for C13 0.8 (D1's 7713669456 on #932)
+        assert (nt["stage"], nt["node"], nt["seen_by"]) == ("incomplete", "not-shown", "stage")
 
 
 def find_rct(d):
@@ -474,7 +529,9 @@ def test_the_counts_follow_the_verdict():
     the stage's conflict-or-incomplete, with node alert-or-not-shown; where
     neither, the stage's incomplete, with node not-shown ("write coverage
     not shown", ruling item 1.3; D3's N1 on #932); and none only where no
-    count reads any of them. stage_with_vid, where given, differs from
+    count reads any of them. An honest case whose counts give an outcome
+    is a false positive with that outcome (hr26-keepalive-one-octet, by
+    D4's rule for C13 0.8). stage_with_vid, where given, differs from
     stage."""
     for name, cap in CAPS.items():
         for _, nt in cases_of(cap):
@@ -483,8 +540,8 @@ def test_the_counts_follow_the_verdict():
             maybe = [k for k, v in readings.items() if v == "conflict-or-incomplete"]
             unshown = [k for k, v in readings.items() if v == "incomplete"]
             assert nt.get("stage_with_vid") != nt["stage"], name
-            if nt["verdict"] == "honest":
-                assert nt["node"] == "none" and not alerting + maybe + unshown and nt["seen_by"] == "none", name
+            if nt["verdict"] == "honest" and not alerting + maybe + unshown:
+                assert nt["node"] == "none" and nt["seen_by"] == "none", name
                 assert all(v in ("0", "clean") for v in readings.values()), name
             elif alerting:
                 assert nt["seen_by"].split(",") == alerting and nt["node"] == "alert", name
@@ -493,13 +550,14 @@ def test_the_counts_follow_the_verdict():
             elif unshown:
                 assert nt["seen_by"].split(",") == unshown and nt["node"] == "not-shown", name
             else:
-                assert nt["seen_by"] == "none" and nt["node"] == "alert", name
+                assert nt["verdict"] == "attack" and nt["seen_by"] == "none" and nt["node"] == "alert", name
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
     """kinds_hr26_tshark.counts_ok, which the kinds job runs on every case
     row: an attack whose only reading is the stage's incomplete is
-    "not shown", never an alert seen by no count (D3's N1 (a) on #932)."""
+    "not shown", never an alert seen by no count (D3's N1 (a) on #932); an
+    honest one too, a false positive, and never none (D4's B1 on #932)."""
     import kinds_hr26_tshark as kht
     base = dict(verdict="attack", hides="10", device_drops="8", rexmit_inconsistent="0", connection_reused="0",
                 tunnel_changed="0", stage="incomplete")
@@ -508,6 +566,11 @@ def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
     assert not kht.counts_ok(dict(base, node="alert", seen_by="stage"))
     assert kht.counts_ok(dict(base, rexmit_inconsistent=">0", node="alert", seen_by="rexmit_inconsistent"))
     assert not kht.counts_ok(dict(base, stage="conflict", node="alert", seen_by="stage", stage_with_vid="conflict"))
+    honest = dict(base, verdict="honest", hides="none", device_drops="none")
+    assert kht.counts_ok(dict(honest, node="not-shown", seen_by="stage"))
+    assert not kht.counts_ok(dict(honest, node="none", seen_by="none"))
+    assert kht.counts_ok(dict(honest, stage="clean", node="none", seen_by="none"))
+    assert not kht.counts_ok(dict(honest, stage="clean", node="not-shown", seen_by="stage"))
 
 
 def test_no_other_kind_uses_the_hr26_hosts():

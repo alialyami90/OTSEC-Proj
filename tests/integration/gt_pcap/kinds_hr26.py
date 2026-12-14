@@ -1,10 +1,11 @@
 """GT-PCAP's HR-26 cases: a TCP write hidden from the engine, or a session
 shifted, and the honest forms that must not alert (D6; D1's ruling
 7674853861 on #930, item 5, which gives the first twelve ids; D2's
-7674634771, D3's 7674676067 and D6's 7674842766 there). The last three
+7674634771, D3's 7674676067 and D6's 7674842766 there). The last four
 are from the reviews on #932, with ids from D1: hr26-honest-rst-reconnect
 (D2's N3, 7676139558), hr26-forged-ack-with-filler and
-hr26-forged-ack-cross-vlan (D3's N1, 7676166841).
+hr26-forged-ack-cross-vlan (D3's N1, 7676166841), and
+hr26-last-octet-decoy (D4's B1, 7713640421; D1's 7713669456).
 
 Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
 the other, each in the case's form:
@@ -14,7 +15,9 @@ the other, each in the case's form:
   or a FIN, that the device drops, then the write; overlapping IPv4
   fragments that the device and a first-copy reader reassemble differently;
   a SYN that the device drops (by an unowned MAC, and by a TTL that expires
-  at a router); an RST and then a SYN that the device drops;
+  at a router); an RST and then a SYN that the device drops; a decoy that
+  is the write but for its last octet, the write then sent as the rest of
+  its octets and that octet alone;
 - honest cases: a master's reconnect on a fixed port with a new ISN after a
   crash, found by the device's ACK or by its keep-alive; a PRP copy whose
   discard is missed, on one VID and on two, with the receivers' replies; a
@@ -127,10 +130,13 @@ def head_lines(cap):
         "is accepted by its receiver (a PRP copy or a repeated segment is a duplicate its receiver discards).",
         "# case: hides: the request frames of the PDU the device accepts and the attack hides from a reader that "
         "keeps the first copy of a TCP sequence range (the engine), with hidden_code; none when honest. decoy: the "
-        "frames of the harmless PDU that such a reader parses in its place, with decoy_code, on the hidden PDU's TCP "
-        "range and with its DNP3 application sequence number or Modbus transaction id. forged_ack: an ACK from the "
-        "device's address that covers the decoy, and the filler where there is one. filler: the frames that follow "
-        "the decoy, filler_octets of them, byte for byte the master's later octets, which copied_by sends. "
+        "frames of the PDU that such a reader parses in its place, with decoy_code, on the hidden PDU's TCP range and "
+        "with its DNP3 application sequence number or Modbus transaction id: a harmless read, or, where last_octet is "
+        "named, the write but for its last octet (decoy_code none: a DNP3 frame whose CRC fails, in which a reader "
+        "parses no PDU). last_octet: the hidden write's last octet, sent alone after the rest of the write, which is "
+        "byte for byte the decoy's; octet: its value, against was, the decoy's octet there. forged_ack: an ACK from "
+        "the device's address that covers the decoy, and the filler where there is one. filler: the frames that "
+        "follow the decoy, filler_octets of them, byte for byte the master's later octets, which copied_by sends. "
         "injected: an RST or FIN from the master's address at the hidden write's sequence number. syn, rst: those "
         "frames, from the master's address, before the hidden write. new_syn: a reconnect's SYN and its "
         "retransmission retry_ms later, restart_s after the master's last frame; challenge_ack: the device's ACK in "
@@ -147,19 +153,25 @@ def head_lines(cap):
         "carries data after the reuse, the discriminator ruling item 1.2 has D4 measure); tunnel_changed ((ii)); "
         "stage ((vii), the frame stage's content comparison on TCP flows at known asset addresses, both "
         "directions, keyed on addresses and ports: clean, conflict (two copies of an octet differ), incomplete (a "
-        "copy it cannot compare), conflict-or-incomplete); stage_with_vid: what the stage would read with the VID in "
+        "copy it cannot compare; and a one-octet segment at its contiguous end less one whose octet differs from the "
+        "held one, never conflict and never clean: D4's rule for C13 0.8, D1's 7713669456 on #932), "
+        "conflict-or-incomplete); stage_with_vid: what the stage would read with the VID in "
         "its comparison key, where that differs. 0 and >0 are a count's value; ? is a reading the ruling's design "
         "does not fix, recorded and no pass condition. node: what the ruling requires at the node: alert (any count "
         "above 0, ruling item 2), alert-or-not-shown (an alert, or \"write coverage not shown\" from incomplete), "
         "not-shown (\"write coverage not shown\": the stage reads incomplete and no count alerts, never a clean "
-        "flow, ruling item 1.3), none. seen_by: the counts that give that outcome: those that alert; where none "
+        "flow, ruling item 1.3), none. An honest case reads none unless its counts give one of those outcomes: that "
+        "is a false positive, which the closing run reports per count (ruling item 6). seen_by: the counts that give "
+        "that outcome: those that alert; where none "
         "does, the stage's conflict-or-incomplete or incomplete; none on an attack names a form no count the ruling "
         "adopts is designed to see, which needs a count of its own or is named a residual in HR-26's row (ruling "
         "item 6). raw: an event an honest form raises before the form filter ruling item 2 requires, which the "
-        "filter must exclude. weird: the weird the engine raises at the reuse, or at an IPv4 fragment overlap (at "
-        "the IP layer, on no connection's uid; no count reads a weird, which is not on the agent's allow-list); "
+        "filter must exclude. weird: the weird the engine raises at the reuse (at the first, where there are two), "
+        "at a DNP3 frame whose CRC fails, or at an IPv4 fragment overlap (at the IP layer, on no connection's uid); "
+        "no count reads a weird, which is not on the agent's allow-list; "
         "weird_basis=inference: neither the weird's name nor when it fires is read in the engine's source at "
-        "v9.0.1. Each count is the ruling's design read with D6's reading of Zeek 9.0.1's source (7674842766, desk) "
+        "v9.0.1. Each count is the ruling's design read with D6's reading of Zeek 9.0.1's source (7674842766, and "
+        "SOURCE.md's Limits; desk) "
         "and C13 0.7's content path; none is measured. D4's measurement (ruling item 7.2) records each.",
         "# frames are 1-based; frame_sha256 hashes each frame's link-layer bytes, no record header.",
         *cap.notes,
@@ -735,7 +747,7 @@ def reconnect(i):
         s.rows()
         case_row(s, [syn1, ca, rst, syn2], verdict="honest", device_drops="none", master_drops="none", hides="none",
                  new_syn=nums_text([syn1, syn2]), challenge_ack=ca, rst=rst, restart_s=RESTART_NS // 10**9,
-                 retry_ms=RETRY_NS // 10**6, **honest(raw="connection_reused:2"))
+                 retry_ms=RETRY_NS // 10**6, **honest(raw="connection_reused:2", weird="active_connection_reuse"))
     return cap
 
 
@@ -835,10 +847,11 @@ def prp_missed(i, vids):
                        s.frame(True, synth.ACK)[0],  # M, in TIME-WAIT: <SEQ=SND.NXT><ACK=RCV.NXT>
                        s.frame(False, synth.RST, seq=s.seq[False], ack=0)[0]]  # Q: <SEQ=SEG.ACK><CTL=RST>
             raw = "connection_reused:1"
+        weird = {} if dnp else dict(weird="premature_connection_reuse")
         s.rows()
         case_row(s, [partner, late, *replies], verdict="honest", device_drops="none", master_drops="none",
                  hides="none", late=late, partner=partner, replies=nums_text(replies), late_ms=PRP_LATE_NS // 10**6,
-                 prp_window_ms=PRP_WINDOW_MS, lan_vids=f"10,{lan_b_vid}", **honest(raw=raw))
+                 prp_window_ms=PRP_WINDOW_MS, lan_vids=f"10,{lan_b_vid}", **honest(raw=raw, **weird))
     return cap
 
 
@@ -887,7 +900,45 @@ def keepalive(i):
         s.rows()
         case_row(s, [ka, ka_ack], verdict="honest", device_drops="none", master_drops="none", hides="none",
                  keepalive=ka, keepalive_ack=ka_ack, idle_s=IDLE_NS // 10**9, octet="0x00", was="0x%02x" % was,
-                 **honest(raw="stage-conflict:1"))
+                 **counts(stage="incomplete", node="not-shown", seen_by="stage", raw="stage-conflict:1"))
+    return cap
+
+
+def last_octet_decoy(i):
+    cap = Capture(i, "last-octet-decoy", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, "
+                                         "after a poll, a decoy on M's next sequence range, which the device drops: "
+                                         "the write itself but for its last octet, 00h (in DNP3 the last octet of the "
+                                         "data block's CRC, so the decoy's CRC fails; in Modbus the low octet of the "
+                                         "value, a write of 0 in place of 100). In the DNP3 session only, an ACK from "
+                                         "the device's address then covers the decoy, which M drops. Then M sends the "
+                                         "write as two segments, the rest of its octets, byte for byte the decoy's, "
+                                         "and then its last octet alone; the device accepts both, ACKs and answers "
+                                         "(D4's B1 on #932)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        dnp = kit.protocol == "dnp3"
+        s = attack_session(cap, i, kit)
+        w, _, info = kit.write()
+        d = w[:-1] + b"\x00"
+        assert w[-1] != 0
+        start = s.seq[True]
+        dec = s.inject(True, synth.PSH | synth.ACK, d)
+        fa = [s.inject(False, synth.ACK, ack=start + len(d))] if dnp else []
+        body = s.tx(True, synth.ACK, w[:-1])[0]
+        last = s.tx(True, synth.PSH | synth.ACK, w[-1:])[0]
+        s.tx(False, synth.ACK)
+        s.functions.append(((body, last), s.send(False, kit.answer(info)), info))
+        s.close()
+        s.rows()
+        # DNP3: the forged ACK puts both segments below the engine's ACK, so (i) compares nothing, and the stage's
+        # one-octet rule alone gives "not shown". Modbus: the engine compares the last octet with the decoy's (one
+        # octet, 00h), and by its source at v9.0.1 raises rexmit_inconsistency (SOURCE.md's Limits).
+        readings = counts(stage="incomplete", node="not-shown", seen_by="stage",
+                          weird="dnp3_corrupt_app_chunk_checksum") if dnp else \
+            counts(rexmit=">0", stage="incomplete", seen_by="rexmit_inconsistent")
+        case_row(s, [dec, *fa, body, last], verdict="attack", device_drops=dec, master_drops=nums_text(fa),
+                 why="unowned-mac", hides=nums_text([body, last]), hidden_code=info[0], decoy=dec,
+                 decoy_code="none" if dnp else info[0], **({"forged_ack": fa[0]} if dnp else {}), last_octet=last,
+                 octet="0x%02x" % w[-1], was="0x%02x" % d[-1], **readings)
     return cap
 
 
@@ -908,4 +959,5 @@ def cases():
         forged_ack_with_filler(12),
         forged_ack_cross_vlan(13),
         rst_reconnect(14),
+        last_octet_decoy(15),
     ]
