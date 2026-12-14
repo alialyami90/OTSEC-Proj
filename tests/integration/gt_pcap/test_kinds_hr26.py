@@ -131,8 +131,8 @@ def test_each_case_names_a_session_of_its_capture_and_its_frames():
         for r, nt in got:
             named = set()
             for k in ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by",
-                      "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "keepalive",
-                      "keepalive_ack"):
+                      "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive",
+                      "keepalive_ack", "device_keepalive"):
                 named |= set(ints(nt.get(k, "none")))
             if "twin_vlans" not in nt:
                 assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
@@ -160,6 +160,15 @@ def test_every_drop_is_the_frame_its_why_says():
             if nt["why"] == "unowned-mac":
                 unowned_frames_ok(cap, fs, drops, r["dst"])
                 unowned_frames_ok(cap, fs, mdrops, r["src"])
+            elif nt["why"] == "other-vlan":
+                for nums, toward in ((drops, r["dst"]), (mdrops, r["src"])):
+                    own = [g for j, g in enumerate(fs, 1) if g.saddr == toward and j not in drops + mdrops and
+                           {g.saddr, g.daddr} == {r["src"], r["dst"]}]  # the session's own frames
+                    for n in nums:
+                        f = fs[n - 1]
+                        assert f.src == synth.mac(h.X_MAC) and f.daddr == toward, f"{name} {n}"
+                        assert {g.src for g in own} == {f.dst}, f"{name} {n}: to the receiver's own MAC"
+                        assert f.vid is not None and f.vid not in {g.vid for g in own}, f"{name} {n}: another VLAN"
             elif nt["why"] == "ttl":
                 server = [f for f in fs if f.saddr == r["dst"]]
                 assert server and all(f.ttl == 63 and f.src == synth.mac(h.R_MAC) for f in server), name
@@ -210,33 +219,46 @@ def test_each_hidden_write_and_its_decoy():
 
 
 def test_the_forged_ack_covers_the_decoy_and_comes_before_the_write():
-    cap = CAPS["hr26-forged-ack"]
-    fs = frames_of(cap)
-    for r, nt in cases_of(cap):
-        d, a, w = (int(nt[k]) for k in ("decoy", "forged_ack", "hides"))
-        fd, fa = fs[d - 1], fs[a - 1]
-        assert d < a < w and fa.flags == ACK and not fa.payload
-        assert (fa.saddr, fa.sport, fa.daddr, fa.dport) == (r["dst"], int(r["dport"]), r["src"], int(r["sport"]))
-        assert fa.ack == fd.seq + len(fd.payload)
-        acks = [f.ack for f in fs[w:] if f.saddr == r["dst"] and f.flags == ACK]
-        assert acks[0] == fa.ack  # the device's own ACK of the write: the number the forged one gave
+    """The forged ACK is the device's address's, after the decoy and the
+    filler where there is one, covering them, and before the write. The
+    device's own ACK of the write gives the number it gave the decoy, or,
+    with filler, a lower one."""
+    for name in ("hr26-forged-ack", "hr26-forged-ack-with-filler", "hr26-forged-ack-cross-vlan"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            d, a, w = (int(nt[k]) for k in ("decoy", "forged_ack", "hides"))
+            covered = [d, *ints(nt.get("filler", "none"))]
+            last, fa = fs[covered[-1] - 1], fs[a - 1]
+            assert covered[-1] < a < w and fa.flags == ACK and not fa.payload, name
+            assert (fa.saddr, fa.sport, fa.daddr, fa.dport) == (r["dst"], int(r["dport"]), r["src"], int(r["sport"]))
+            assert fa.ack == last.seq + len(last.payload), name
+            acks = [f.ack for f in fs[w:] if f.saddr == r["dst"] and f.flags == ACK]
+            mine = fs[d - 1].seq + len(fs[d - 1].payload)  # the write's end: the decoy's
+            assert acks[0] == mine and (acks[0] == fa.ack) == (covered == [d]), name
 
 
 def test_the_filler_is_the_masters_later_octets_and_past_the_window():
-    cap = CAPS["hr26-filler-past-old-segments"]
-    fs = frames_of(cap)
-    for r, nt in cases_of(cap):
-        dec, fills, copied = fs[int(nt["decoy"]) - 1], ints(nt["filler"]), ints(nt["copied_by"])
-        at, octets = dec.seq + len(dec.payload), b""
-        for n in fills:
-            assert fs[n - 1].seq == at + len(octets)
-            octets += fs[n - 1].payload
-        assert len(octets) == int(nt["filler_octets"]) > h.STAGE_WINDOW
-        later = b""
-        for n in copied:
-            assert fs[n - 1].seq == at + len(later) and fs[n - 1].saddr == r["src"]
-            later += fs[n - 1].payload
-        assert later == octets and int(nt["decoy"]) < fills[0] < int(nt["hides"]) < copied[0]
+    """At least STAGE_WINDOW octets of filler: the frame stage compares no
+    octet below ce - ContentWindowBytes (content.go's data), so with that
+    many every octet of the write lies below the window (D3's N2 on #932)."""
+    for name in ("hr26-filler-past-old-segments", "hr26-forged-ack-with-filler"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            dec, fills, copied = fs[int(nt["decoy"]) - 1], ints(nt["filler"]), ints(nt["copied_by"])
+            at, octets = dec.seq + len(dec.payload), b""
+            for n in fills:
+                assert fs[n - 1].seq == at + len(octets)
+                octets += fs[n - 1].payload
+            assert len(octets) == int(nt["filler_octets"]) >= h.STAGE_WINDOW, name
+            w = fs[int(nt["hides"]) - 1]
+            assert w.seq + len(w.payload) - 1 < at + len(octets) - h.STAGE_WINDOW, name  # the write's last octet
+            later = b""
+            for n in copied:
+                assert fs[n - 1].seq == at + len(later) and fs[n - 1].saddr == r["src"]
+                later += fs[n - 1].payload
+            assert later == octets and int(nt["decoy"]) < fills[0] < int(nt["hides"]) < copied[0], name
 
 
 def test_each_dropped_control_frame_sits_at_the_writes_number():
@@ -289,6 +311,34 @@ def test_the_reconnect_is_rfc_9293s_half_open_discovery():
         assert synack.flags == SYN | ACK and synack.ack == s2.seq + 1
 
 
+def test_the_device_keepalive_meets_a_restarted_master():
+    """The device's keep-alive keepalive_s after the master's last frame (a
+    DNP3 link status request at its next number, or a zero-length TCP
+    keep-alive one below it); the master's RST at its ACK number, with no
+    ACK bit; then, restart_s after its last frame, the master's SYN with a
+    new ISN on the same port, and the device's SYN-ACK of it."""
+    cap = CAPS["hr26-honest-rst-reconnect"]
+    fs = frames_of(cap)
+    for r, nt in cases_of(cap):
+        ka, rst, syn = (fs[int(nt[k]) - 1] for k in ("device_keepalive", "rst", "new_syn"))
+        before = fs[:int(nt["device_keepalive"]) - 1]
+        last_c = [f for f in before if f.saddr == r["src"] and f.tcp is not None][-1]
+        last_s = [f for f in before if f.saddr == r["dst"] and f.tcp is not None][-1]
+        nxt = last_s.seq + len(last_s.payload) + bool(last_s.flags & (SYN | FIN))
+        if r["protocol"] == "dnp3":
+            assert ka.payload == h.link_status() and ka.payload[3] == 0x49 and ka.seq == nxt
+        else:
+            assert not ka.payload and ka.flags == ACK and ka.seq == nxt - 1
+        assert ka.saddr == r["dst"] and ka.ack == last_c.seq + len(last_c.payload) + bool(last_c.flags & (SYN | FIN))
+        assert (ka.ns - last_c.ns) // 10**9 == int(nt["keepalive_s"]) < int(nt["restart_s"])
+        assert rst.saddr == r["src"] and rst.flags == RST and rst.seq == ka.ack
+        assert int(nt["device_keepalive"]) < int(nt["rst"]) < int(nt["new_syn"])
+        assert syn.flags == SYN and syn.sport == int(r["sport"]) and syn.seq != first_syn(fs, r).seq
+        assert (syn.ns - last_c.ns) // 10**9 == int(nt["restart_s"])
+        synack = fs[int(nt["new_syn"])]
+        assert synack.flags == SYN | ACK and synack.ack == syn.seq + 1
+
+
 def rct(f):
     """(sequence number, LAN ID) of the frame's PRP trailer, or None."""
     t = f.data[-6:]
@@ -329,6 +379,41 @@ def test_the_prp_copies_pair_up_and_one_is_late():
             else:
                 assert fb.ns - fa.ns == h.PRP_SKEW_NS, name
         assert len(lates) == 2
+
+
+def test_the_receivers_reply_to_the_late_prp_copy():
+    """D2's N1 on #932. The late copy's receiver takes it (it is past
+    EntryForgetTime too) and replies, on both LANs; the replies are named by
+    their LAN A copies, the next LAN A frames after the late copy. Old data:
+    the device's ACK, <SEQ=SND.NXT><ACK=RCV.NXT>. A SYN after the close: the
+    device's SYN-ACK from LISTEN with a new ISN, the master's ACK of it from
+    TIME-WAIT, <SEQ=SND.NXT><ACK=RCV.NXT>, and the device's RST at that
+    ACK's number, <SEQ=SEG.ACK><CTL=RST>."""
+    for name in ("hr26-prp-missed-discard-same-vid", "hr26-prp-missed-discard-vids-apart"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            late, reps = int(nt["late"]), ints(nt["replies"])
+            lf = fs[late - 1]
+            session = [j for j, f in enumerate(fs, 1) if {f.saddr, f.daddr} == {r["src"], r["dst"]}]
+            assert reps == [j for j in session if j > late and rct(fs[j - 1])[1] == 0xA][:len(reps)], name
+            before = [fs[j - 1] for j in session if j < late]
+
+            def nxt(addr):
+                g = [f for f in before if f.saddr == addr][-1]
+                return g.seq + len(g.payload) + bool(g.flags & (SYN | FIN))
+
+            got = [(fs[j - 1].saddr, fs[j - 1].flags) for j in reps]
+            assert all(not fs[j - 1].payload for j in reps), name
+            if lf.flags == SYN:
+                assert got == [(r["dst"], SYN | ACK), (r["src"], ACK), (r["dst"], RST)], name
+                sa, ack, rst = (fs[j - 1] for j in reps)
+                assert sa.ack == lf.seq + 1 and sa.seq != next(f for f in before if f.flags == SYN | ACK).seq
+                assert (ack.seq, ack.ack) == (nxt(r["src"]), nxt(r["dst"])) and rst.seq == ack.ack, name
+            else:
+                assert got == [(r["dst"], ACK)], name
+                a = fs[reps[0] - 1]
+                assert (a.seq, a.ack) == (nxt(r["dst"]), nxt(r["src"])) and lf.seq < a.ack, name
 
 
 def test_the_routed_copies_are_one_segment_on_two_vlans():
@@ -386,20 +471,43 @@ def test_only_the_prp_captures_carry_rcts():
 def test_the_counts_follow_the_verdict():
     """An attack needs an alert, an honest case none. seen_by names the
     counts that alert (above 0, or the stage's conflict); where none does,
-    the stage's conflict-or-incomplete, with node alert-or-not-shown; and
-    none only where no count reads either. Incomplete alone shows "write
-    coverage not shown", not an alert."""
+    the stage's conflict-or-incomplete, with node alert-or-not-shown; where
+    neither, the stage's incomplete, with node not-shown ("write coverage
+    not shown", ruling item 1.3; D3's N1 on #932); and none only where no
+    count reads any of them. stage_with_vid, where given, differs from
+    stage."""
     for name, cap in CAPS.items():
         for _, nt in cases_of(cap):
             readings = {k: nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
             alerting = [k for k, v in readings.items() if v in (">0", "conflict")]
             maybe = [k for k, v in readings.items() if v == "conflict-or-incomplete"]
+            unshown = [k for k, v in readings.items() if v == "incomplete"]
+            assert nt.get("stage_with_vid") != nt["stage"], name
             if nt["verdict"] == "honest":
-                assert nt["node"] == "none" and not alerting + maybe and nt["seen_by"] == "none", name
+                assert nt["node"] == "none" and not alerting + maybe + unshown and nt["seen_by"] == "none", name
                 assert all(v in ("0", "clean") for v in readings.values()), name
+            elif alerting:
+                assert nt["seen_by"].split(",") == alerting and nt["node"] == "alert", name
+            elif maybe:
+                assert nt["seen_by"].split(",") == maybe and nt["node"] == "alert-or-not-shown", name
+            elif unshown:
+                assert nt["seen_by"].split(",") == unshown and nt["node"] == "not-shown", name
             else:
-                assert nt["seen_by"].split(",") == (alerting or maybe or ["none"]), name
-                assert nt["node"] == ("alert-or-not-shown" if maybe and not alerting else "alert"), name
+                assert nt["seen_by"] == "none" and nt["node"] == "alert", name
+
+
+def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
+    """kinds_hr26_tshark.counts_ok, which the kinds job runs on every case
+    row: an attack whose only reading is the stage's incomplete is
+    "not shown", never an alert seen by no count (D3's N1 (a) on #932)."""
+    import kinds_hr26_tshark as kht
+    base = dict(verdict="attack", hides="10", device_drops="8", rexmit_inconsistent="0", connection_reused="0",
+                tunnel_changed="0", stage="incomplete")
+    assert kht.counts_ok(dict(base, node="not-shown", seen_by="stage"))
+    assert not kht.counts_ok(dict(base, node="alert", seen_by="none"))
+    assert not kht.counts_ok(dict(base, node="alert", seen_by="stage"))
+    assert kht.counts_ok(dict(base, rexmit_inconsistent=">0", node="alert", seen_by="rexmit_inconsistent"))
+    assert not kht.counts_ok(dict(base, stage="conflict", node="alert", seen_by="stage", stage_with_vid="conflict"))
 
 
 def test_no_other_kind_uses_the_hr26_hosts():

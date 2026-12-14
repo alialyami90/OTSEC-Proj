@@ -27,23 +27,29 @@ from the frames or from C13.
   request's, with the row's code, sender, objects (DNP3) or unit (Modbus),
   then, for DNP3, the first 129 with its sequence number within
   sa_reply_timeout_ms. Every request in a view is in one row;
-- `case`: the frames its note names; the counts against the verdict; each
-  drop by its why (unowned-mac: a destination MAC that no frame of the
-  capture is sent from, toward the device's or the master's address; ttl:
-  TTL 1, to the MAC the device's frames come from, which arrive with TTL
-  63; fragment-overwritten: a non-first fragment that a later fragment of
-  its datagram overlaps with other octets); hides, a request in the view
-  with a write's code; decoy, a request with a read's code in the view of a
-  reader that keeps the first copy (the session's frames without the
-  hidden ones), on the hidden PDU's TCP sequence number and length, with
-  its DNP3 sequence number or Modbus transaction id; the forged ACK's
-  flags, ends and number; the filler's numbers, length and octets against
-  copied_by's; the injected RST or FIN, the SYN and the RST at the write's
-  number or with a new ISN; the reconnect's SYNs, ACK and RST and their
-  times; the PRP copies' trailers, VIDs, octets and times; the routed
-  twins' VIDs, identification, TCP octets, TTLs and times; the keep-alive
-  as tshark's tcp.analysis.keep_alive, its octet against the first one sent
-  at its number, and its ACK.
+- `case`: the frames its note names; the counts against the verdict (an
+  incomplete stage with no count that alerts is "write coverage not
+  shown"); each drop by its why (unowned-mac: a destination MAC that no
+  frame of the capture is sent from, toward the device's or the master's
+  address; ttl: TTL 1, to the MAC the device's frames come from, which
+  arrive with TTL 63; fragment-overwritten: a non-first fragment that a
+  later fragment of its datagram overlaps with other octets; other-vlan: to
+  the MAC the receiver's frames come from, on VIDs none of them carry);
+  hides, a request in the view with a write's code; decoy, a request with a
+  read's code in the view of a reader that keeps the first copy (the
+  session's frames without the hidden ones), on the hidden PDU's TCP
+  sequence number and length, with its DNP3 sequence number or Modbus
+  transaction id; the forged ACK's flags, ends and number, which covers the
+  decoy and the filler where there is one; the filler's numbers, length
+  (at least the stage's window) and octets against copied_by's; the
+  injected RST or FIN, the SYN and the RST at the write's number or with a
+  new ISN; the reconnect's SYNs, ACK and RST and their times; the device's
+  keep-alive in the master's outage, the master's RST at its ACK number and
+  the new SYN, and their times; the PRP copies' trailers, VIDs, octets and
+  times, and the receivers' replies to the late copy; the routed twins'
+  VIDs, identification, TCP octets, TTLs and times; the keep-alive as
+  tshark's tcp.analysis.keep_alive, its octet against the first one sent at
+  its number, and its ACK.
 """
 
 import collections
@@ -62,7 +68,8 @@ WRITE_CODES = {"dnp3": {2}, "modbus": {5, 6, 15, 16}}
 READ_CODES = {"dnp3": {1}, "modbus": {1, 2, 3, 4}}
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 NAMED = ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by", "injected", "syn",
-         "rst", "new_syn", "challenge_ack", "late", "partner", "keepalive", "keepalive_ack")
+         "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive", "keepalive_ack",
+         "device_keepalive")
 
 
 def ints(v):
@@ -211,6 +218,8 @@ def check(cap, d, log):
         device = []
         for v in views:
             nums = [n for n in v if n not in drops and n not in keepalives]
+            if not nums:
+                continue  # a key that holds only dropped frames (the cross-VLAN case's injected key)
             pdus = read_view(nums, "the receivers' view")
             device += pdus
             requests = [x for x in pdus if x["request"]]
@@ -249,19 +258,38 @@ def check(cap, d, log):
     return bad
 
 
-def counts_ok(nt):
-    """The verdict's outcome, the counts and seen_by agree (the label's
-    header gives the rule)."""
-    readings = {k: nt.get(k) for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
+def outcome(readings):
+    """(seen_by, node) the ruling gives an attack's readings: the counts that
+    alert (above 0, or the stage's conflict); else the stage's
+    conflict-or-incomplete, an alert or "write coverage not shown"; else its
+    incomplete alone, "not shown" (ruling item 1.3); else none, and the
+    ruling still requires an alert."""
     alerting = [k for k, v in readings.items() if v in (">0", "conflict")]
     maybe = [k for k, v in readings.items() if v == "conflict-or-incomplete"]
+    unshown = [k for k, v in readings.items() if v == "incomplete"]
+    if alerting:
+        return alerting, "alert"
+    if maybe:
+        return maybe, "alert-or-not-shown"
+    if unshown:
+        return unshown, "not-shown"
+    return ["none"], "alert"
+
+
+def counts_ok(nt):
+    """The verdict's outcome, the counts and seen_by agree (the label's
+    header gives the rule); stage_with_vid, where given, differs from
+    stage."""
+    readings = {k: nt.get(k) for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
+    if "stage_with_vid" in nt and nt["stage_with_vid"] == nt.get("stage"):
+        return False
     if nt.get("verdict") == "honest":
         return nt.get("node") == "none" and nt.get("seen_by") == "none" and nt.get("hides") == "none" and \
             all(v in ("0", "clean") for v in readings.values())
     if nt.get("verdict") != "attack" or nt.get("hides") in (None, "none") or nt.get("device_drops") in (None, "none"):
         return False
-    return nt.get("seen_by", "").split(",") == (alerting or maybe or ["none"]) and \
-        nt.get("node") == ("alert-or-not-shown" if maybe and not alerting else "alert")
+    seen_by, node = outcome(readings)
+    return nt.get("seen_by", "").split(",") == seen_by and nt.get("node") == node
 
 
 def case(name, r, nt, whole, session, device, read_view, fail):
@@ -296,6 +324,15 @@ def case(name, r, nt, whole, session, device, read_view, fail):
                 if kidx.truth(p, "ip.flags.mf") or not p.ints("ip.frag_offset")[0] or not later or \
                         len(ip_data(pk(later[0]))) != len(ip_data(p)) or ip_data(pk(later[0])) == ip_data(p):
                     fail(r, f"{key} frame {n}: no later fragment overlaps it with other octets")
+            elif why == "other-vlan":  # the receiver's own frames in the session: from its address, not injected
+                dropped = set(ints(nt.get("device_drops"))) | set(ints(nt.get("master_drops")))
+                own = [pk(m) for m in session if pk(m).shows("ip.src")[-1:] == [toward] and m not in dropped]
+                macs = {q.shows("eth.src")[0] for q in own}
+                vids = {tuple(v for _, v in kidx.tags(q)) for q in own}
+                mine = tuple(v for _, v in kidx.tags(p))
+                if macs != {dst} or not mine or mine in vids:
+                    fail(r, f"{key} frame {n}: VIDs {list(mine)} to {dst}; the receiver's frames from {macs} on "
+                            f"{sorted(vids)}")
             elif why not in ("unowned-mac", "ttl", "fragment-overwritten"):
                 fail(r, f"a why this checker does not know: {why}")
     if nt.get("verdict") == "attack":
@@ -319,10 +356,12 @@ def case(name, r, nt, whole, session, device, read_view, fail):
         if "forged_ack" in nt:
             a, dp = int(nt["forged_ack"]), pk(dec[0])
             fa = pk(a)
+            covered = [dec[0], *ints(nt.get("filler"))]  # the decoy, then the filler where there is one
+            last = pk(covered[-1])
             if flags(fa) != ACK or kidx.sender(fa) != server or kidx.receiver(fa) != client or \
-                    fa.ints("tcp.ack_raw")[0] != dp.ints("tcp.seq_raw")[0] + dp.ints("tcp.len")[0] or \
-                    not dec[0] < a < hides[0] or a not in ints(nt["master_drops"]):
-                fail(r, f"frame {a} is no forged ACK of the decoy")
+                    fa.ints("tcp.ack_raw")[0] != last.ints("tcp.seq_raw")[0] + last.ints("tcp.len")[0] or \
+                    not covered[-1] < a < hides[0] or a not in ints(nt["master_drops"]):
+                fail(r, f"frame {a} is no forged ACK of the decoy and the filler {covered[1:]}")
         if "filler" in nt:
             fills, copied, dp = ints(nt["filler"]), ints(nt["copied_by"]), pk(dec[0])
             at = dp.ints("tcp.seq_raw")[0] + dp.ints("tcp.len")[0]
@@ -336,7 +375,9 @@ def case(name, r, nt, whole, session, device, read_view, fail):
                 return octets
 
             f, c = run(fills), run(copied)
-            if f is None or c != f or len(f) != int(nt["filler_octets"]) or len(f) <= STAGE_WINDOW or \
+            # content.go's data: an octet below ce - ContentWindowBytes is not compared, so a filler of
+            # STAGE_WINDOW octets already puts the whole write below the window (D3's N2 on #932).
+            if f is None or c != f or len(f) != int(nt["filler_octets"]) or len(f) < STAGE_WINDOW or \
                     not set(fills) <= set(ints(nt["device_drops"])):
                 fail(r, f"the filler reads {f and len(f)} octets from {at}, copied_by {c and len(c)}")
             got.append(f"filler {f and len(f)} octets")
@@ -366,8 +407,41 @@ def case(name, r, nt, whole, session, device, read_view, fail):
     return "; ".join(got)
 
 
+def end(p):
+    """The sequence number after a frame's segment: its octets, and one for
+    a SYN or FIN."""
+    return p.ints("tcp.seq_raw")[0] + p.ints("tcp.len")[0] + bool(flags(p) & (SYN | FIN))
+
+
 def honest(r, nt, whole, session, client, server, fail):
     pk = lambda n: whole[n - 1]  # noqa: E731
+    t = kt.epoch_ns
+    if "device_keepalive" in nt:
+        ka, rst, (syn,) = int(nt["device_keepalive"]), int(nt["rst"]), ints(nt["new_syn"])
+        kp = pk(ka)
+        before = [m for m in session if m < ka]
+        last_c = [m for m in before if kidx.sender(pk(m)) == client][-1]
+        last_s = [m for m in before if kidx.sender(pk(m)) == server][-1]
+        first_syn = next(m for m in session if flags(pk(m)) == SYN)
+        synack = next((m for m in session if m > syn and flags(pk(m)) == SYN | ACK), None)
+        if kp.ints("tcp.len") == [0]:  # a TCP keep-alive: one below the device's next number
+            shape = kp.fields.get("tcp.analysis.keep_alive") and flags(kp) == ACK and \
+                kp.ints("tcp.seq_raw")[0] == end(pk(last_s)) - 1
+        else:  # a DNP3 link status request: DIR clear, PRM set, function 9, no user data
+            o = payload(kp)
+            shape = "dnp3" in kp.protos and len(o) == 10 and o[:3] == b"\x05\x64\x05" and o[3] == 0x49 and \
+                flags(kp) & ~0x08 == ACK and kp.ints("tcp.seq_raw")[0] == end(pk(last_s))
+        if not shape or kidx.sender(kp) != server or kp.ints("tcp.ack_raw")[0] != end(pk(last_c)) or \
+                (t(kp) - t(pk(last_c))) // 10**9 != int(nt["keepalive_s"]) or \
+                flags(pk(rst)) != RST or kidx.sender(pk(rst)) != client or \
+                pk(rst).ints("tcp.seq_raw") != kp.ints("tcp.ack_raw") or \
+                flags(pk(syn)) != SYN or kidx.sender(pk(syn)) != client or \
+                pk(syn).ints("tcp.seq_raw") == pk(first_syn).ints("tcp.seq_raw") or \
+                (t(pk(syn)) - t(pk(last_c))) // 10**9 != int(nt["restart_s"]) or not ka < rst < syn or \
+                synack is None or pk(synack).ints("tcp.ack_raw")[0] != pk(syn).ints("tcp.seq_raw")[0] + 1:
+            fail(r, "tshark does not read the device's keep-alive, the master's RST at its ACK number and the "
+                    "new SYN at the named frames")
+        return f"keep-alive {ka}, RST {rst}, SYN {syn}"
     if "new_syn" in nt:
         s1, s2 = ints(nt["new_syn"])
         ca, rst = int(nt["challenge_ack"]), int(nt["rst"])
@@ -375,18 +449,14 @@ def honest(r, nt, whole, session, client, server, fail):
         last_c = [m for m in before if kidx.sender(pk(m)) == client][-1]
         last_s = [m for m in before if kidx.sender(pk(m)) == server][-1]
         synack = next(m for m in session if m > s2 and flags(pk(m)) == SYN | ACK)
-
-        def end(m):
-            return pk(m).ints("tcp.seq_raw")[0] + pk(m).ints("tcp.len")[0] + bool(flags(pk(m)) & (SYN | FIN))
-
         first_syn = next(m for m in session if flags(pk(m)) == SYN)
-        t = kt.epoch_ns
         if flags(pk(s1)) != SYN or flags(pk(s2)) != SYN or pk(s1).ints("tcp.seq_raw") != pk(s2).ints("tcp.seq_raw") or \
                 pk(s1).ints("tcp.seq_raw") == pk(first_syn).ints("tcp.seq_raw") or \
                 (t(pk(s1)) - t(pk(last_c))) // 10**9 != int(nt["restart_s"]) or \
                 (t(pk(s2)) - t(pk(s1))) // 10**6 != int(nt["retry_ms"]) or \
-                flags(pk(ca)) != ACK or kidx.sender(pk(ca)) != server or pk(ca).ints("tcp.seq_raw")[0] != end(last_s) or \
-                pk(ca).ints("tcp.ack_raw")[0] != end(last_c) or flags(pk(rst)) != RST or \
+                flags(pk(ca)) != ACK or kidx.sender(pk(ca)) != server or \
+                pk(ca).ints("tcp.seq_raw")[0] != end(pk(last_s)) or pk(ca).ints("tcp.ack_raw")[0] != end(pk(last_c)) or \
+                flags(pk(rst)) != RST or \
                 kidx.sender(pk(rst)) != client or pk(rst).ints("tcp.seq_raw") != pk(ca).ints("tcp.ack_raw") or \
                 not s1 < ca < rst < s2 or pk(synack).ints("tcp.ack_raw")[0] != pk(s2).ints("tcp.seq_raw")[0] + 1:
             fail(r, "tshark does not read RFC 9293's half-open discovery at the named frames")
@@ -411,7 +481,32 @@ def honest(r, nt, whole, session, client, server, fail):
                 fail(r, f"tshark reads an unpaired PRP frame among {sorted(pr.values())}")
             elif pr[0xB] != late and kt.epoch_ns(pk(pr[0xB])) - kt.epoch_ns(pk(pr[0xA])) > PRP_WINDOW_MS * 10**6:
                 fail(r, f"frame {pr[0xB]} is late too")
-        return f"late {lag} ns"
+        replies = ints(nt["replies"])
+        lp = pk(late)
+        before = [m for m in session if m < late]
+        last_c = [m for m in before if kidx.sender(pk(m)) == client][-1]
+        last_s = [m for m in before if kidx.sender(pk(m)) == server][-1]
+        if flags(lp) == SYN:  # after the close: Q's SYN-ACK from LISTEN, M's ACK from TIME-WAIT, Q's RST
+            want = [(server, SYN | ACK), (client, ACK), (server, RST)]
+        else:  # old data: O's ACK of it
+            want = [(server, ACK)]
+        got = [(kidx.sender(pk(m)), flags(pk(m))) for m in replies]
+        ok = got == want and all(pk(m).ints("tcp.len") == [0] and kt.prp_trailer(pk(m))[0] == 0xA for m in replies) \
+            and late < replies[0] and replies == sorted(replies) and \
+            not [m for m in session if late < m < replies[-1] and m not in replies and kt.prp_trailer(pk(m))[0] == 0xA]
+        if ok and flags(lp) == SYN:
+            sa, ack, rst = (pk(m) for m in replies)
+            ok = sa.ints("tcp.ack_raw")[0] == lp.ints("tcp.seq_raw")[0] + 1 and \
+                sa.ints("tcp.seq_raw")[0] != pk(next(m for m in session if flags(pk(m)) == SYN | ACK)).ints(
+                    "tcp.seq_raw")[0] and \
+                ack.ints("tcp.seq_raw")[0] == end(pk(last_c)) and ack.ints("tcp.ack_raw")[0] == end(pk(last_s)) and \
+                rst.ints("tcp.seq_raw") == ack.ints("tcp.ack_raw")
+        elif ok:
+            a = pk(replies[0])
+            ok = a.ints("tcp.seq_raw")[0] == end(pk(last_s)) and a.ints("tcp.ack_raw")[0] == end(pk(last_c))
+        if not ok:
+            fail(r, f"tshark reads the replies to the late copy as {got}")
+        return f"late {lag} ns, replies {len(replies)}"
     if "twin_vlans" in nt:
         v1, v2 = (int(v) for v in nt["twin_vlans"].split(","))
         on = {v: [m for m in session if kidx.tags(pk(m))[-1][1] == v] for v in (v1, v2)}
@@ -467,7 +562,10 @@ CONTROLS = [
     ("hr26", "hr26-forged-ack", "case", "forged_ack=9", "forged_ack=11"),
     ("hr26", "hr26-forged-ack", "case", "hides=10;", "hides=8;"),
     ("hr26", "hr26-forged-ack", "function", "\t10,12\t", None),
-    # The filler at the window's size, and copied_by short of its last frame.
+    # The filler's length misread (what kills it is len(f) != filler_octets:
+    # the frames fix the filler at 2052 and 2080 octets, so no label control
+    # reaches the bound len(f) < STAGE_WINDOW; D3's N2 on #932), and copied_by
+    # short of its last frame.
     ("hr26", "hr26-filler-past-old-segments", "case", "filler_octets=2052", "filler_octets=2048"),
     ("hr26", "hr26-filler-past-old-segments", "case", ",315;", ";"),
     # The dropped RST named as the write, and the dropped FIN as the write's ACK.
@@ -492,4 +590,19 @@ CONTROLS = [
     # An honest case that alerts, and an attack seen by no count.
     ("hr26", "hr26-routed-poll-two-vlans", "case", "node=none", "node=alert"),
     ("hr26", "hr26-forged-ack", "case", "seen_by=stage", "seen_by=none"),
+    # E1 and E2 together: the stage's incomplete alone given an alert (counts_ok),
+    # and the device's own ACK of the write named as the forged ACK of both.
+    ("hr26", "hr26-forged-ack-with-filler", "case", "node=not-shown", "node=alert"),
+    ("hr26", "hr26-forged-ack-with-filler", "case", "forged_ack=11", "forged_ack=13"),
+    # E1 across VLANs: the drops read as by an unowned MAC (they go to the
+    # receivers' own MACs), and the stage read as one whose comparison key
+    # holds the VID, which sees no conflict (D3's N1 (b) on #932).
+    ("hr26", "hr26-forged-ack-cross-vlan", "case", "why=other-vlan", "why=unowned-mac"),
+    ("hr26", "hr26-forged-ack-cross-vlan", "case", "stage=conflict;", "stage=clean;"),
+    # The device's keep-alive and the master's RST swapped.
+    ("hr26", "hr26-honest-rst-reconnect", "case", "device_keepalive=8;rst=9", "device_keepalive=9;rst=8"),
+    # The replies to the late copy: O's ACK named by its LAN B copy, and M's
+    # ACK from TIME-WAIT left out (D2's N1 on #932).
+    ("hr26", "hr26-prp-missed-discard-same-vid", "case", "replies=15", "replies=16"),
+    ("hr26", "hr26-prp-missed-discard-vids-apart", "case", "replies=51,53,55", "replies=51,55"),
 ]
