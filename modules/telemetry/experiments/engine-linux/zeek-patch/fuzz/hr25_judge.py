@@ -660,7 +660,9 @@ def summary(f):
             has_inited = re.search(INITED_ERE, log, re.M) is not None
             inited += has_inited
             at = fuzz_judge.read_int(os.path.join(d, "inited"))
-            seed_over += not has_inited or at is None or bound is None or at > bound
+            # A negative second cannot be a time since the start (a clock that stepped back, or a
+            # bad file): it counts like one past the bound. 0 stays: a pass that ends within the first second.
+            seed_over += not has_inited or at is None or bound is None or at < 0 or at > bound
             leak_off += "INFO: libFuzzer disabled leak detection after every mutation." in log
             rows.append((t, b, state, "-" if secs is None else str(secs), "-" if ex is None else str(ex), str(reps)))
     classes = {k: 0 for k in ("against-a", "against-i", "stock", "stock-not-a", "c1p-only", "unknown")}

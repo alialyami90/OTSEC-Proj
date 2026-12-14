@@ -2494,10 +2494,12 @@ def test_summary_leak_check_off_control_fails(tmp_path):
 
 def check_seed_pass_bound(judge, f):
     """D6's ruling on #823 section 2(c): a seed pass that ends at the bound
-    counts as within it; one second over, or a log with no INITED line,
-    is counted and reads `unknown`."""
+    counts as within it; one second over, a negative second, or a log with
+    no INITED line, is counted and reads `unknown`."""
     bound = int(env_file()["HR25_FUZZ_SEED_PASS_SECONDS"])
-    for at, want, verdict in ((bound, 0, "pass"), (bound + 1, 1, "unknown"), (None, 1, "unknown")):
+    # 0 is a pass that ended within the first second; a negative second is no time since the start.
+    for at, want, verdict in ((bound, 0, "pass"), (0, 0, "pass"), (bound + 1, 1, "unknown"), (None, 1, "unknown"),
+                              (-1, 1, "unknown"), (-1000, 1, "unknown")):
         g = f / str(at)
         run_judge(g, ("c2a", "dnp3_tcp", {"inited": at}))
         out = summary_lines(judge, g)
@@ -2513,7 +2515,8 @@ def test_summary_seed_pass_bound(tmp_path):
 SEED_PASS_CONTROLS = [
     ("off-by-one", ("or at > bound", "or at >= bound")),
     ("count-ignored", (" or (seed_over or own_report)", " or own_report")),
-    ("no-inited-not-counted", ("            seed_over += not has_inited or at is None or bound is None or at > bound",
+    ("negative-passes", ("or at < 0 or at > bound", "or at > bound")),
+    ("no-inited-not-counted", ("            seed_over += not has_inited or at is None or bound is None or at < 0 or at > bound",
                                "            seed_over += at is not None and at > bound")),
 ]
 
