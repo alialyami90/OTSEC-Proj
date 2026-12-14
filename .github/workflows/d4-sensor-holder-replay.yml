@@ -990,9 +990,12 @@ jobs:
             grep -oE "distinct (true|false):" "$RUNNER_TEMP/z30-$1.log" | sed -e 's/distinct false:/F/' -e 's/distinct true:/T/' | tr -d '\n'
           }
           if z30ctl never; then cat "$RUNNER_TEMP/z30-never.log"; echo "the clean-baseline control (1) passed"; exit 1; fi
+          # The failure names the holder socket's drops, never "did not carry"
+          # (D1's ruling on #929: the average rate was carried every time).
           if [ "$(runs never)" != FFF ] || ! grep -qF "budget not measured" "$RUNNER_TEMP/z30-never.log" \
+            || ! grep -qF "holder socket dropped" "$RUNNER_TEMP/z30-never.log" || grep -qF "did not carry" "$RUNNER_TEMP/z30-never.log" \
             || grep -qE "first sights over|first_sights_deferred|lost IP visibility|rate is above" "$RUNNER_TEMP/z30-never.log"; then
-            cat "$RUNNER_TEMP/z30-never.log"; echo "the clean-baseline control (1): want runs FFF, \"budget not measured\" and no budget check; got runs $(runs never)"; exit 1
+            cat "$RUNNER_TEMP/z30-never.log"; echo "the clean-baseline control (1): want runs FFF, \"budget not measured\", the holder socket's drops named and no budget check; got runs $(runs never)"; exit 1
           fi
           z30ctl third || true
           if [ "$(runs third)" != FFFT ] || ! grep -qF "attempt 3 of 3: the baseline dropped no frame at the driver" "$RUNNER_TEMP/z30-third.log"; then
