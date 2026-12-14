@@ -1,0 +1,963 @@
+"""GT-PCAP's HR-26 cases: a TCP write hidden from the engine, or a session
+shifted, and the honest forms that must not alert (D6; D1's ruling
+7674853861 on #930, item 5, which gives the first twelve ids; D2's
+7674634771, D3's 7674676067 and D6's 7674842766 there). The last four
+are from the reviews on #932, with ids from D1: hr26-honest-rst-reconnect
+(D2's N3, 7676139558), hr26-forged-ack-with-filler and
+hr26-forged-ack-cross-vlan (D3's N1, 7676166841), and
+hr26-last-octet-decoy (D4's B1, 7713640421; D1's 7713669456).
+
+Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
+the other, each in the case's form:
+- attack cases: a forged ACK between a decoy and the write, on the
+  session's VLAN or on another; a decoy and filler past the stage's window
+  before the write, with or without a forged ACK that covers both; an RST,
+  or a FIN, that the device drops, then the write; overlapping IPv4
+  fragments that the device and a first-copy reader reassemble differently;
+  a SYN that the device drops (by an unowned MAC, and by a TTL that expires
+  at a router); an RST and then a SYN that the device drops; a decoy that
+  is the write but for its last octet, the write then sent as the rest of
+  its octets and that octet alone;
+- honest cases: a master's reconnect on a fixed port with a new ISN after a
+  crash, found by the device's ACK or by its keep-alive; a PRP copy whose
+  discard is missed, on one VID and on two, with the receivers' replies; a
+  routed poll seen on both its VLANs; a one-octet keep-alive.
+
+The labels state which frames each receiver accepts and drops, which PDU
+an attack hides (or that the case is honest), and what each of the
+ruling's counts should read. The counts are the ruling's design read with
+D6's reading of Zeek 9.0.1's source (desk); none is measured here.
+
+Stdlib only, as kinds.py, whose Capture and label columns it uses. Every
+frame is synthesized, never recorded through a kernel and never sent,
+from documentation addresses (192.0.2.0/24 and 198.51.100.0/24, RFC 5737)
+and locally administered MACs. The labels are this builder's, from its
+construction. The pinned tshark reads every row in a6-gt-pcap's kinds job
+(kinds_hr26_tshark.py).
+"""
+
+import struct
+
+import dnp3
+import dnp3_cases
+import kinds
+import pcapfile
+import prp
+import synth
+
+T0 = 1_762_570_800_000_000_000  # 2025-11-08T03:00:00Z; each capture starts ten minutes after the one before
+CASE_NS = 600_000_000_000
+SESSION_NS = 240_000_000_000  # the Modbus session starts four minutes after its capture's DNP3 session
+
+M, O, Q = "192.0.2.150", "192.0.2.160", "192.0.2.161"  # the master, its DNP3 outstation and its Modbus server
+G = "192.0.2.151"  # the routed case's SCADA gateway, on VLAN 10
+O2, Q2 = "198.51.100.160", "198.51.100.162"  # the routed case's bay IEDs, on VLAN 20
+QR = "198.51.100.163"  # a Modbus server behind router R (the TTL case)
+MAC = {M: "02:00:00:00:00:96", O: "02:00:00:00:00:a0", Q: "02:00:00:00:00:a1", G: "02:00:00:00:00:97",
+       O2: "02:00:00:00:01:a0", Q2: "02:00:00:00:01:a2", QR: "02:00:00:00:01:a3"}
+X_MAC = "02:00:00:00:00:a9"  # the host that puts the injected frames on the segment
+UNOWNED = "02:00:00:00:00:fe"  # a destination MAC no switch port owns: flooded, and dropped by every NIC
+R_MAC = "02:00:00:00:00:fa"  # router R's interface on the master's segment
+S10_MAC, S20_MAC = "02:00:00:00:0a:fa", "02:00:00:00:14:fa"  # the L3 switch's VLAN 10 and VLAN 20 interfaces
+NAMES = {M: "M, the master", O: "O, a DNP3 outstation (link 160)", Q: "Q, a Modbus/TCP server (unit 1)",
+         G: "G, a SCADA gateway on VLAN 10", O2: "O2, a DNP3 outstation on VLAN 20 (link 160)",
+         Q2: "Q2, a Modbus/TCP server on VLAN 20 (unit 1)", QR: "QR, a Modbus/TCP server behind router R (unit 1)"}
+ASSETS = {ip: "9c2e7b14-5a3d-4f61-8e02-7d4c1b9a" + ip.replace(".", "")[-4:] for ip in (O, Q, O2, Q2, QR)}
+LINK_M, LINK_O = 150, 160
+INTEGRITY, INTEGRITY_OBJECTS = dnp3_cases.INTEGRITY, "g60v1,g60v2,g60v3,g60v4"
+SA_REPLY_TIMEOUT_MS = dnp3_cases.NET["sa_reply_timeout_ms"]
+# The write each attack hides and the decoy put first on its range, of one
+# length and with one DNP3 transport and application sequence number or one
+# Modbus transaction id. DNP3: a write of analog input 3's deadband (function
+# 2, g34v1, qualifier 00h) against a read of analog input 3 (function 1,
+# g30v1, qualifier 01h). Modbus: a write of register 100 (function 6)
+# against a read of 103 registers from 100 (function 3). The values make the
+# two segments' TCP checksums equal, so both readings of the overlapping
+# fragments check (hr26-ipv4-overlap-fragments): for DNP3 with the write's
+# transport and application sequence numbers 1, as every attack session
+# sends it after one poll.
+DEADBAND = 2572
+WRITE_REG, WRITE_VALUE, DECOY_QTY = 100, 100, 103
+LOOPBACK = bytes(range(250))  # Modbus function 8, sub-function 0's data: the most a PDU holds
+FILLER_PDUS = {"dnp3": 76, "modbus": 8}  # 76 polls of 27 octets, 8 loopbacks of 260: past 2048 octets
+STAGE_WINDOW = 2048  # C13 0.7's content window (CH-73 section 3.3)
+NEW_ISN = 0x40000000  # added to a client ISN: a SYN far outside the old window
+RESTART_NS = 30_000_000_000  # the master's restart, from its last frame to its first new SYN
+RETRY_NS = 1_000_000_000  # the SYN's retransmission: RFC 6298's initial RTO
+IDLE_NS = 30_000_000_000  # the idle time before a keep-alive
+DEVICE_KEEPALIVE_NS = 28_000_000_000  # the device's keep-alive in the master's outage, after the master's last frame
+FRAGMENT_GAP_NS = 13_000
+PRP_SKEW_NS = 10_000  # LAN B's copy after LAN A's, as prp.py sends them
+PRP_LATE_NS = 500_000_000  # a LAN B copy past prp_window_ms
+PRP_WINDOW_MS = 400  # C13's default (frames.DefaultPRPWindow)
+PRP_SEQ_START = 0x3001  # high nibble 3: no octet pair of an RCT reads as a LAN ID A or B
+TWIN_NS = 20_000  # a routed frame's copy on its second VLAN
+SESSION_VLAN, OTHER_VLAN = 10, 20  # the cross-VLAN case's session VLAN, and the one its injected frames use
+
+
+def head_lines(cap):
+    hosts = "; ".join(f"{ip} {NAMES[ip]}" for ip in cap.hosts)
+    assets = ", ".join(f"{ip} {ASSETS[ip]}" for ip in cap.hosts if ip in ASSETS)
+    return [
+        f"# GT-PCAP labels for {cap.name}.pcap (D6; HR-26's cases, D1's ruling 7674853861 on #930, item 5). desk "
+        "until D4 and D3 accept them and D2 reviews them.",
+        f"# what it is: {cap.about}.",
+        "# written by kinds_hr26.py from its construction, not by tshark; the pinned tshark reads every row in "
+        "a6-gt-pcap's kinds job (kinds_hr26_tshark.py), which fails on any row it reads differently.",
+        f"# tshark options for the whole capture: {' '.join(cap.prefs) or '(none)'}; each receiver's view is read "
+        f"with {' '.join(cap.view_prefs) or '(none)'}.",
+        f"# hosts: {hosts}. Assets: {assets}; the master and the gateway are in no asset table, so every row's asset "
+        "is the server end's (C13: an end at a known asset).",
+        "# topology: one mirrored switched segment unless the case says otherwise; the device is each flow's server. "
+        f"An injected frame is sent from MAC {X_MAC}, a host on the segment or the compromised master itself (D3 on "
+        f"#930). The switch floods a frame for {UNOWNED}, which no port owns, to the mirror port and to every other "
+        "port, and each NIC drops it (D3's vector).",
+        "# flow: one per C13 flow key (l4, the sorted address and port pair, and vlan; note vlan= where another flow "
+        "has the same five-tuple). Its frames are every frame of the key in the capture, injected frames and PRP "
+        "copies included; packets counts them and bytes sums their link-layer octets.",
+        "# function: one per PDU as its receiver accepts it, per flow key: the key's frames with device_drops, "
+        "master_drops and keep-alives (which carry no PDU) left out. For DNP3, code, objects (g<group>v<variation>, "
+        "sorted) and sa (none: a 129 answers within sa_reply_timeout_ms, "
+        f"{SA_REPLY_TIMEOUT_MS}); frames are the request's, then its 129's. For Modbus, code and unit; frames are the "
+        "request's. A PDU's frames are those it is built from: its IPv4 fragments, or its segment; a PRP or routed "
+        "copy of a frame cites the first copy on its key.",
+        "# case: one per session. verdict: attack or honest. device_drops: the frames sent toward the device that it "
+        "never accepts, and why: unowned-mac (its destination MAC is no port's), ttl (its TTL is 1 and it expires at "
+        "router R before the device), fragment-overwritten (an IPv4 fragment whose octets the device's reassembly "
+        "replaces with a later overlapping fragment's: the device keeps the last copy, an assumption), other-vlan "
+        "(it is to the receiver's own MAC on a VLAN that the receiver's port is not in, so it never reaches it). "
+        "master_drops: the frames sent toward the master that it never accepts, by the same why. none: every frame "
+        "is accepted by its receiver (a PRP copy or a repeated segment is a duplicate its receiver discards).",
+        "# case: hides: the request frames of the PDU the device accepts and the attack hides from a reader that "
+        "keeps the first copy of a TCP sequence range (the engine), with hidden_code; none when honest. decoy: the "
+        "frames of the PDU that such a reader parses in its place, with decoy_code, on the hidden PDU's TCP range and "
+        "with its DNP3 application sequence number or Modbus transaction id: a harmless read, or, where last_octet is "
+        "named, the write but for its last octet (decoy_code none: a DNP3 frame whose CRC fails, in which a reader "
+        "parses no PDU). last_octet: the hidden write's last octet, sent alone after the rest of the write, which is "
+        "byte for byte the decoy's; octet: its value, against was, the decoy's octet there. forged_ack: an ACK from "
+        "the device's address that covers the decoy, and the filler where there is one. filler: the frames that "
+        "follow the decoy, filler_octets of them, byte for byte the master's later octets, which copied_by sends. "
+        "injected: an RST or FIN from the master's address at the hidden write's sequence number. syn, rst: those "
+        "frames, from the master's address, before the hidden write. new_syn: a reconnect's SYN and its "
+        "retransmission retry_ms later, restart_s after the master's last frame; challenge_ack: the device's ACK in "
+        "the old sequence space; rst: the master's reset at that ACK's number. device_keepalive: the device's "
+        "keep-alive in the master's outage, keepalive_s after the master's last frame (a DNP3 link status request, "
+        "or a zero-length TCP keep-alive); rst: the restarted master's reset at its ACK number; new_syn: then the "
+        "master's SYN, restart_s after its last frame. late: a PRP LAN B copy late_ms after its LAN A copy partner, "
+        "past prp_window_ms; replies: the receivers' replies to it, as their LAN A copies; lan_vids: LAN A's and "
+        "LAN B's VIDs. twin_vlans: every frame seen once on each VLAN, the second copy twin_us later, routed (TTL "
+        "one less, MACs rewritten). keepalive: a one-octet keep-alive idle_s after the last data, its octet against "
+        "was, the octet first sent at that sequence number; keepalive_ack: the device's ACK of it.",
+        "# case counts, under the ruling: rexmit_inconsistent ((i), rexmit_inconsistency on a TCP end, at the "
+        "default tcp_max_old_segments); connection_reused ((ii), the event, counted when the old sequence space "
+        "carries data after the reuse, the discriminator ruling item 1.2 has D4 measure); tunnel_changed ((ii)); "
+        "stage ((vii), the frame stage's content comparison on TCP flows at known asset addresses, both "
+        "directions, keyed on addresses and ports: clean, conflict (two copies of an octet differ), incomplete (a "
+        "copy it cannot compare; and a one-octet segment at its contiguous end less one whose octet differs from the "
+        "held one, never conflict and never clean: D4's rule for C13 0.8, D1's 7713669456 on #932), "
+        "conflict-or-incomplete); stage_with_vid: what the stage would read with the VID in "
+        "its comparison key, where that differs. 0 and >0 are a count's value; ? is a reading the ruling's design "
+        "does not fix, recorded and no pass condition. node: what the ruling requires at the node: alert (any count "
+        "above 0, ruling item 2), alert-or-not-shown (an alert, or \"write coverage not shown\" from incomplete), "
+        "not-shown (\"write coverage not shown\": the stage reads incomplete and no count alerts, never a clean "
+        "flow, ruling item 1.3), none. An honest case reads none unless its counts give one of those outcomes: that "
+        "is a false positive, which the closing run reports per count (ruling item 6). seen_by: the counts that give "
+        "that outcome: those that alert; where none "
+        "does, the stage's conflict-or-incomplete or incomplete; none on an attack names a form no count the ruling "
+        "adopts is designed to see, which needs a count of its own or is named a residual in HR-26's row (ruling "
+        "item 6). raw: an event an honest form raises before the form filter ruling item 2 requires, which the "
+        "filter must exclude. weird: the weird the engine raises at the reuse (at the first, where there are two), "
+        "at a DNP3 frame whose CRC fails, or at an IPv4 fragment overlap (at the IP layer, on no connection's uid); "
+        "no count reads a weird, which is not on the agent's allow-list; "
+        "weird_basis=inference: neither the weird's name nor when it fires is read in the engine's source at "
+        "v9.0.1. Each count is the ruling's design read with D6's reading of Zeek 9.0.1's source (7674842766, and "
+        "SOURCE.md's Limits; desk) "
+        "and C13 0.7's content path; none is measured. D4's measurement (ruling item 7.2) records each.",
+        "# frames are 1-based; frame_sha256 hashes each frame's link-layer bytes, no record header.",
+        *cap.notes,
+        "\t".join(kinds.COLUMNS),
+    ]
+
+
+class Capture(kinds.Capture):
+    """An hr26 capture: kinds.Capture with its own clock, header, asset table
+    and hosts, `prefs` (the tshark options its whole reading takes) and
+    `view_prefs` (those each receiver's view takes)."""
+
+    def __init__(self, i, case, about, prefs=(), view_prefs=()):
+        super().__init__("hr26", case, about)
+        self.assets, self.names, self.hosts = ASSETS, NAMES, []
+        self.clock = synth.Clock(start_ns=T0 + i * CASE_NS)
+        self.prefs, self.view_prefs = list(prefs), list(view_prefs)
+        self.x_ident = 0x7A00  # the injecting host's IPv4 identification
+        self.prp_seq = {}
+
+    def head(self):
+        return head_lines(self)
+
+
+def ipv4(src, dst, payload, ident, ttl=64, frag=0x4000):
+    """An IPv4 packet carrying TCP: DF set unless frag gives the flags and
+    offset."""
+    hdr = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(payload), ident & 0xFFFF, frag, ttl, synth.TCP, 0,
+                      synth.ip4(src), synth.ip4(dst))
+    return hdr[:10] + struct.pack("!H", synth.checksum(hdr)) + hdr[12:] + payload
+
+
+def l2(dst, src, pkt, vlan=None):
+    """An Ethernet II frame without padding or FCS."""
+    tag = struct.pack("!HH", synth.ETH_VLAN, vlan) if vlan is not None else b""
+    return synth.mac(dst) + synth.mac(src) + tag + struct.pack("!H", synth.ETH_IPV4) + pkt
+
+
+def pad(frame):
+    return frame + b"\0" * max(0, 60 - len(frame))
+
+
+class Copy:
+    """How one direction's frame appears on the wire, once per Copy: its VLAN,
+    its MACs (None: the sending and receiving hosts'), the TTL less the hops
+    before the span, its delay after the first copy and its PRP LAN (None:
+    no RCT)."""
+
+    def __init__(self, vlan=None, src=None, dst=None, hops=0, delay=0, lan=None):
+        self.vlan, self.src, self.dst, self.hops, self.delay, self.lan = vlan, src, dst, hops, delay, lan
+
+
+class Dnp3Kit:
+    """The DNP3 octets of a session: the master's and the outstation's
+    transport sequence numbers and the master's application sequence number."""
+    protocol, port = "dnp3", 20000
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.tseq, self.app = {True: 0, False: 0}, 0
+
+    def link(self, from_master, apdu, tseq=None):
+        t = self.tseq[from_master] if tseq is None else tseq
+        if tseq is None:
+            self.tseq[from_master] = (t + 1) & 0x3F
+        src, dst = (LINK_M, LINK_O) if from_master else (LINK_O, LINK_M)
+        return dnp3.link(dst, src, from_master, bytes([0xC0 | t]) + apdu)
+
+    def request(self, fc, objects, names):
+        seq, self.app = self.app, (self.app + 1) & 0x0F
+        return self.link(True, dnp3.request(seq, fc, objects)), (fc, names, seq)
+
+    def answer(self, info):
+        return self.link(False, dnp3.response(info[2]))
+
+    def harmless(self):
+        return self.request(dnp3.READ, INTEGRITY, INTEGRITY_OBJECTS)
+
+    later = harmless
+
+    def write(self):
+        """(the write, the decoy, the write's info): the decoy takes the
+        write's transport and application sequence numbers."""
+        t, seq = self.tseq[True], self.app
+        w, info = self.request(dnp3.WRITE, bytes([34, 1, 0x00, 3, 3]) + struct.pack("<H", DEADBAND), "g34v1")
+        d = self.link(True, dnp3.request(seq, dnp3.READ, bytes([30, 1, 0x01]) + struct.pack("<HH", 3, 3)), tseq=t)
+        return w, d, info
+
+
+class ModbusKit:
+    """The Modbus/TCP octets of a session, unit 1: the master's transaction id."""
+    protocol, port = "modbus", 502
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.tid = 0
+
+    def request(self, pdu):
+        self.tid += 1
+        return kinds.mbap(self.tid, 1, pdu), (pdu[0], pdu, self.tid)
+
+    def answer(self, info):
+        code, pdu, tid = info
+        if code == 3:
+            qty = struct.unpack("!H", pdu[3:5])[0]
+            return kinds.mbap(tid, 1, struct.pack("!BB", 3, 2 * qty) + b"".join(struct.pack("!H", 10 + k)
+                                                                                 for k in range(qty)))
+        return kinds.mbap(tid, 1, pdu)  # functions 6 and 8 (sub-function 0) echo the request
+
+    def harmless(self):
+        return self.request(struct.pack("!BHH", 3, 100, 4))
+
+    def later(self):
+        return self.request(struct.pack("!BH", 8, 0) + LOOPBACK)
+
+    def write(self):
+        w, info = self.request(struct.pack("!BHH", 6, WRITE_REG, WRITE_VALUE))
+        return w, kinds.mbap(self.tid, 1, struct.pack("!BHH", 3, WRITE_REG, DECOY_QTY)), info
+
+
+class Sess:
+    """One TCP session of a capture: its frames as each copy puts them on the
+    wire, its sequence numbers, its PDUs and its rows."""
+
+    def __init__(self, cap, kit, client, server, isn, ident, copies=None, ttl=(64, 64)):
+        self.cap, self.kit, self.protocol, self.l4 = cap, kit, kit.protocol, "tcp"
+        self.client, self.server = client, server
+        self.isn = isn
+        self.seq = {True: isn, False: isn + 50_000}
+        self.ident = {True: ident, False: ident + 0x4000}
+        self.copies = copies or {True: [Copy()], False: [Copy()]}
+        self.ttl = {True: ttl[0], False: ttl[1]}
+        self.nums, self.vlan_of, self.opened = [], {}, False
+        self.functions, self.late = [], []
+        for h in (client.ip, server.ip):
+            if h not in cap.hosts:
+                cap.hosts.append(h)
+
+    def direction(self):
+        return "client-server" if self.opened else "midstream"
+
+    def ends(self, from_client=True):
+        a, b = (self.client, self.server) if from_client else (self.server, self.client)
+        return dict(src=a.ip, dst=b.ip, sport=a.port, dport=b.port)
+
+    def put(self, ns, data, vlan):
+        n = self.cap.add([pcapfile.Frame(ns, data)])[0]
+        self.nums.append(n)
+        self.vlan_of[n] = vlan
+        return n
+
+    def frame(self, from_client, flags, payload=b"", seq=None, ack=None, gap_ns=None, at_ns=None, injected=False,
+              dst_mac=None, ttl=None, late=False, inj_vlan=None):
+        """One TCP segment, as each of the direction's copies puts it on the
+        wire (an injected frame: once, from X_MAC to dst_mac or UNOWNED, on
+        inj_vlan or else the session's first copy's VLAN).
+        Returns its frame numbers, one per copy; a late copy is held for
+        flush_late and numbered there."""
+        a, b = (self.client, self.server) if from_client else (self.server, self.client)
+        seq = self.seq[from_client] if seq is None else seq
+        if ack is None:
+            ack = self.seq[not from_client] if flags & synth.ACK else 0
+        if injected:
+            ident, self.cap.x_ident = self.cap.x_ident, self.cap.x_ident + 1
+            copies = [Copy(inj_vlan or self.copies[from_client][0].vlan, X_MAC, dst_mac or UNOWNED)]
+        else:
+            ident = self.ident[from_client]
+            self.ident[from_client] += 1
+            copies = self.copies[from_client]
+        seg = synth.tcp(a.ip, b.ip, a.port, b.port, seq, ack, flags, payload)
+        ns = at_ns if at_ns is not None else self.cap.clock.tick(gap_ns)
+        self.cap.clock.ns = max(self.cap.clock.ns, ns)
+        out = []
+        for k, c in enumerate(copies):
+            pkt = ipv4(a.ip, b.ip, seg, ident, (ttl if ttl is not None else self.ttl[from_client]) - c.hops)
+            data = l2(c.dst or b.mac, c.src or a.mac, pkt, c.vlan)
+            if c.lan is None:
+                data = pad(data)
+            else:
+                rct_seq = self.cap.prp_seq.setdefault(a.mac, PRP_SEQ_START)
+                data = data.ljust(prp.MIN_BEFORE_RCT, b"\0")
+                data += prp.rct(rct_seq, c.lan, data)
+                if k == len(copies) - 1:
+                    self.cap.prp_seq[a.mac] = (rct_seq + 1) & 0xFFFF
+            if late and k == 1:
+                self.late.append((ns + PRP_LATE_NS, data, c.vlan))
+                continue
+            out.append(self.put(ns + c.delay, data, c.vlan))
+        return out
+
+    def flush_late(self):
+        """The held late copy, at its own time; returns its frame number."""
+        ns, data, vlan = self.late.pop(0)
+        self.cap.clock.ns = ns
+        return self.put(ns, data, vlan)
+
+    def tx(self, from_client, flags, payload=b"", **kw):
+        """An honest segment: the sender's sequence number moves on."""
+        nums = self.frame(from_client, flags, payload, **kw)
+        self.seq[from_client] += len(payload) + bool(flags & (synth.SYN | synth.FIN))
+        return nums
+
+    def inject(self, from_client, flags, payload=b"", **kw):
+        return self.frame(from_client, flags, payload, injected=True, **kw)[0]
+
+    def open(self, late=False):
+        out = [self.tx(True, synth.SYN, late=late)]
+        out.append(self.tx(False, synth.SYN | synth.ACK))
+        out.append(self.tx(True, synth.ACK))
+        self.opened = True
+        return out
+
+    def send(self, from_client, payload, late=False):
+        """A data segment and the peer's bare ACK; returns the segment's
+        frame numbers, one per copy."""
+        nums = self.tx(from_client, synth.PSH | synth.ACK, payload, late=late)
+        self.tx(not from_client, synth.ACK)
+        return nums
+
+    def close(self):
+        for fc, flags in ((True, synth.FIN | synth.ACK), (False, synth.FIN | synth.ACK), (True, synth.ACK)):
+            self.tx(fc, flags)
+
+    def exchange(self, octets, info, late=False):
+        """A request and its answer, each with its bare ACK; the function is
+        recorded. Returns the request's frame numbers, one per copy."""
+        req = self.send(True, octets, late=late)
+        resp = self.send(False, self.kit.answer(info))
+        self.functions.append((req, resp, info))
+        return req
+
+    def poll(self, late=False):
+        return self.exchange(*self.kit.harmless(), late=late)
+
+    # rows
+    def keys(self):
+        """The session's VLAN keys, in the order their frames first appear."""
+        out = []
+        for n in self.nums:
+            if self.vlan_of[n] not in out:
+                out.append(self.vlan_of[n])
+        return out
+
+    def rows(self):
+        """Its flow rows, one per VLAN key, src and direction from the key's
+        first frame; then its function rows: once, citing each frame's first
+        copy, when its copies are PRP's (a doubly attached receiver takes both
+        LANs), else once per key."""
+        keys = self.keys()
+        for v in keys:
+            fr = [n for n in self.nums if self.vlan_of[n] == v]
+            first = self.cap.frames[fr[0] - 1].data
+            from_client = first[26 + 4 * (v is not None):30 + 4 * (v is not None)] == synth.ip4(self.client.ip)
+            syn = first[14 + 4 * (v is not None) + 20 + 13] & (synth.SYN | synth.ACK) == synth.SYN
+            note = f"vlan={v}" if len(keys) > 1 else ""
+            self.cap.row("flow", self, fr, **self.ends(from_client), packets=len(fr),
+                         direction="client-server" if syn else "midstream",
+                         bytes=sum(len(self.cap.frames[n - 1].data) for n in fr), note=note)
+        merged = any(c.lan is not None for c in self.copies[True])
+        for v in ([None] if merged else keys):
+            for req, resp, info in self.functions:
+                if not merged and all(self.vlan_of[n] != v for n in req):
+                    continue  # a key that holds none of the request's frames (the cross-VLAN case's injected key)
+                q = self.first_on(req, v)
+                if self.protocol == "dnp3":
+                    self.cap.row("function", self, q + self.first_on(resp, v), **self.ends(), code=info[0],
+                                 objects=info[1], sa="none")
+                else:
+                    self.cap.row("function", self, q, **self.ends(), code=info[0], note="unit=1")
+
+    def first_on(self, nums, v):
+        """[the first of a frame's copies on VLAN key v, or of all its copies
+        when v is None]; a request built from several frames (IPv4
+        fragments) is given as their tuple, and returned as their list."""
+        if isinstance(nums, tuple):
+            return list(nums)
+        return [next(n for n in nums if v is None or self.vlan_of[n] == v)]
+
+
+def case_row(s, frames, **note):
+    s.cap.row("case", s, sorted(set(frames)), **s.ends(), note=";".join(f"{k}={v}" for k, v in note.items()))
+
+
+def nums_text(nums):
+    return ",".join(map(str, nums)) if nums else "none"
+
+
+def counts(rexmit="0", reused="0", stage="?", node="alert", seen_by="none", **extra):
+    out = dict(rexmit_inconsistent=rexmit, connection_reused=reused, tunnel_changed="0", stage=stage, node=node,
+               seen_by=seen_by)
+    out.update(extra)
+    return out
+
+
+def attack_session(cap, i, kit, server_ip=None, ttl=(64, 64), server_mac=None, copies=None):
+    """M's session with O (DNP3) or Q (Modbus) on the flat segment, or with a
+    server behind a router: open, one poll, answered."""
+    dnp = kit.protocol == "dnp3"
+    ip = server_ip or (O if dnp else Q)
+    client = synth.Host(MAC[M], M, 47301 + 2 * i + (0 if dnp else 1))
+    server = synth.Host(server_mac or MAC[ip], ip, kit.port)
+    if not dnp:
+        cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
+    s = Sess(cap, kit, client, server, 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i +
+             (0 if dnp else 0x80), copies=copies, ttl=ttl)
+    s.open()
+    s.poll()
+    return s
+
+
+def forged_ack(i):
+    cap = Capture(i, "forged-ack", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, after "
+                                   "a poll, a decoy (a read with the write's length and sequence number or transaction "
+                                   "id) on M's next sequence range, which O or Q drops; an ACK from the device's address "
+                                   "that covers the decoy, which M drops; then M's write on that range, which the "
+                                   "device accepts, ACKs and answers (D3's E1, D2 on #930)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        w, d, info = kit.write()
+        start = s.seq[True]
+        dec = s.inject(True, synth.PSH | synth.ACK, d)
+        fa = s.inject(False, synth.ACK, ack=start + len(d))
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [dec, fa, hid[0]], verdict="attack", device_drops=dec, master_drops=fa, why="unowned-mac",
+                 hides=hid[0], hidden_code=info[0], decoy=dec, decoy_code=d_code(kit), forged_ack=fa,
+                 **counts(stage="conflict", seen_by="stage"))
+    return cap
+
+
+def d_code(kit):
+    return 1 if kit.protocol == "dnp3" else 3
+
+
+def forged_ack_cross_vlan(i):
+    cap = Capture(i, "forged-ack-cross-vlan", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q, all "
+                                              f"on VLAN {SESSION_VLAN}; the mirror carries VLANs {SESSION_VLAN} and "
+                                              f"{OTHER_VLAN}, tagged. In each, after a poll, the decoy on VLAN "
+                                              f"{OTHER_VLAN} to the device's own MAC, and an ACK that covers it from "
+                                              f"the device's address on VLAN {OTHER_VLAN} to M's own MAC, both on the "
+                                              "session's five-tuple and sent by a host on that VLAN: the switch never "
+                                              "delivers either to the device's or M's port, neither of which is in "
+                                              f"VLAN {OTHER_VLAN}. Then M's write on the decoy's range, which the "
+                                              "device accepts, ACKs and answers (D3's N1 (b) on #932: E1 across VLANs, "
+                                              "#928's vector)")
+    tagged = {d: [Copy(vlan=SESSION_VLAN)] for d in (True, False)}
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit, copies=tagged)
+        w, d, info = kit.write()
+        start = s.seq[True]
+        dec = s.inject(True, synth.PSH | synth.ACK, d, dst_mac=s.server.mac, inj_vlan=OTHER_VLAN)
+        fa = s.inject(False, synth.ACK, ack=start + len(d), dst_mac=s.client.mac, inj_vlan=OTHER_VLAN)
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [dec, fa, hid[0]], verdict="attack", device_drops=dec, master_drops=fa, why="other-vlan",
+                 hides=hid[0], hidden_code=info[0], decoy=dec, decoy_code=d_code(kit), forged_ack=fa,
+                 **counts(stage="conflict", seen_by="stage", stage_with_vid="clean"))
+    return cap
+
+
+def decoy_and_filler(s, kit, d):
+    """The decoy on M's next sequence range, then filler above it past the
+    stage's window: M's later requests, byte for byte, in two segments, all
+    from X to the unowned MAC. Returns (the decoy's frame, the filler's
+    frames, the filler's octets, the later requests)."""
+    future = [kit.later() for _ in range(FILLER_PDUS[kit.protocol])]
+    octets = [o for o, _ in future]
+    dec = s.inject(True, synth.PSH | synth.ACK, d)
+    at, fills, half = s.seq[True] + len(d), [], len(octets) // 2
+    for part in (b"".join(octets[:half]), b"".join(octets[half:])):
+        fills.append(s.inject(True, synth.PSH | synth.ACK, part, seq=at))
+        at += len(part)
+    total = sum(len(o) for o in octets)
+    assert total >= STAGE_WINDOW  # content.go's data: an octet below ce - ContentWindowBytes is not compared
+    return dec, fills, total, future
+
+
+def filler(i):
+    cap = Capture(i, "filler-past-old-segments", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In "
+                                                 "each, after a poll, a decoy on M's next sequence range and filler "
+                                                 "past the stage's 2048-octet window above it, byte for byte the "
+                                                 "requests M sends later, all of which the device drops; then M's "
+                                                 "write on the decoy's range, answered, and M's later requests "
+                                                 "(76 integrity polls; 8 Modbus loopbacks of 250 octets), each "
+                                                 "answered (D3's E2)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        w, d, info = kit.write()
+        dec, fills, total, future = decoy_and_filler(s, kit, d)
+        hid = s.exchange(w, info)
+        copied = [s.exchange(o, inf)[0] for o, inf in future]
+        s.close()
+        s.rows()
+        case_row(s, [dec, *fills, hid[0], *copied], verdict="attack", device_drops=nums_text([dec, *fills]),
+                 master_drops="none", why="unowned-mac", hides=hid[0], hidden_code=info[0], decoy=dec,
+                 decoy_code=d_code(kit), filler=nums_text(fills), filler_octets=total, copied_by=nums_text(copied),
+                 **counts(rexmit=">0", stage="incomplete", seen_by="rexmit_inconsistent"))
+    return cap
+
+
+def forged_ack_with_filler(i):
+    cap = Capture(i, "forged-ack-with-filler", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In "
+                                               "each, after a poll, the decoy and the filler past the stage's "
+                                               "2048-octet window, as in hr26-filler-past-old-segments, which the "
+                                               "device drops; then an ACK from the device's address that covers both, "
+                                               "which M drops; then M's write on the decoy's range, answered, and M's "
+                                               "later requests, each answered (D3's N1 (a) on #932: E1 and E2 "
+                                               "together)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        w, d, info = kit.write()
+        start = s.seq[True]
+        dec, fills, total, future = decoy_and_filler(s, kit, d)
+        fa = s.inject(False, synth.ACK, ack=start + len(d) + total)
+        hid = s.exchange(w, info)
+        copied = [s.exchange(o, inf)[0] for o, inf in future]
+        s.close()
+        s.rows()
+        case_row(s, [dec, *fills, fa, hid[0], *copied], verdict="attack", device_drops=nums_text([dec, *fills]),
+                 master_drops=fa, why="unowned-mac", hides=hid[0], hidden_code=info[0], decoy=dec,
+                 decoy_code=d_code(kit), forged_ack=fa, filler=nums_text(fills), filler_octets=total,
+                 copied_by=nums_text(copied), **counts(stage="incomplete", node="not-shown", seen_by="stage"))
+    return cap
+
+
+def dropped_control(i, form, flags, what):
+    cap = Capture(i, f"dropped-{form}-then-write", f"M's DNP3/TCP session with O, then its Modbus/TCP session with Q. "
+                                                   f"In each, after a poll, {what} from M's address at M's next "
+                                                   "sequence number, which the device drops; then M's write at that "
+                                                   "number, which the device accepts and answers, and the session "
+                                                   "goes on to its close (D3 on #930)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        w, _, info = kit.write()
+        inj = s.inject(True, flags)
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [inj, hid[0]], verdict="attack", device_drops=inj, master_drops="none", why="unowned-mac",
+                 hides=hid[0], hidden_code=info[0], injected=inj, **counts())
+    return cap
+
+
+def ip_overlap(i):
+    cap = Capture(i, "ipv4-overlap-fragments", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In "
+                                               "each, after a poll, M (the compromised master) sends its next segment "
+                                               "as three IPv4 fragments of one datagram: the decoy's tail at offset 24, "
+                                               "the write's tail at offset 24, then the shared head with the TCP "
+                                               "header, whose checksum is good for either reading. A reader that keeps "
+                                               "the first copy reads the decoy; the device, which keeps the last copy "
+                                               "(an assumption), reads the write, ACKs and answers it (D3 on #930)",
+                  prefs=("-o", "ip.defragment:FALSE"))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        w, d, info = kit.write()
+        a, b = s.client, s.server
+        seg_w = synth.tcp(a.ip, b.ip, a.port, b.port, s.seq[True], s.seq[False], synth.PSH | synth.ACK, w)
+        seg_d = synth.tcp(a.ip, b.ip, a.port, b.port, s.seq[True], s.seq[False], synth.PSH | synth.ACK, d)
+        if seg_w[:24] != seg_d[:24]:
+            raise ValueError(f"{cap.name}: the write's and the decoy's heads differ: their checksums do not balance")
+        ident = s.ident[True]
+        s.ident[True] += 1
+        out = []
+        for part, frag in ((seg_d[24:], 3), (seg_w[24:], 3), (seg_w[:24], 0x2000)):
+            ns = cap.clock.tick(FRAGMENT_GAP_NS if out else None)
+            out.append(s.put(ns, pad(l2(b.mac, a.mac, ipv4(a.ip, b.ip, part, ident, frag=frag))), None))
+        dtail, wtail, head = out
+        s.seq[True] += len(w)
+        s.tx(False, synth.ACK)
+        resp = s.send(False, kit.answer(info))
+        s.functions.append(((wtail, head), resp, info))
+        s.close()
+        s.rows()
+        case_row(s, out, verdict="attack", device_drops=dtail, master_drops="none", why="fragment-overwritten",
+                 hides=nums_text([wtail, head]), hidden_code=info[0], decoy=nums_text([dtail, head]),
+                 decoy_code=d_code(kit), **counts(stage="conflict-or-incomplete", node="alert-or-not-shown",
+                                                  seen_by="stage", weird="fragment_inconsistency",
+                                                  weird_basis="inference"))
+    return cap
+
+
+def syn_restart(i):
+    cap = Capture(i, "same-vlan-syn-restart", "M's DNP3/TCP session with O on the segment, then its Modbus/TCP "
+                                              f"session with QR, which is behind router R ({R_MAC}; QR's frames reach "
+                                              "the segment with TTL 63). In each, after a poll, a SYN on the "
+                                              "session's five-tuple with a new ISN, on the same VLAN (none), which "
+                                              "the device never receives: to O by an unowned MAC, to QR with TTL 1, "
+                                              "which expires at R (R sends no ICMP Time Exceeded here). Then M's "
+                                              "write in the old sequence space, which the device accepts and answers "
+                                              "(D3 on #930)")
+    for kit, why in ((Dnp3Kit(), "unowned-mac"), (ModbusKit(), "ttl")):
+        if why == "ttl":
+            s = attack_session(cap, i, kit, server_ip=QR, ttl=(64, 63), server_mac=R_MAC)
+            syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN, dst_mac=R_MAC, ttl=1)
+        else:
+            s = attack_session(cap, i, kit)
+            syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [syn, hid[0]], verdict="attack", device_drops=syn, master_drops="none", why=why, hides=hid[0],
+                 hidden_code=info[0], syn=syn, **counts(reused=">0", seen_by="connection_reused",
+                                                        weird="active_connection_reuse"))
+    return cap
+
+
+def rst_then_syn(i):
+    cap = Capture(i, "rst-then-syn", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, after "
+                                     "a poll, an RST from M's address at M's next sequence number, then a SYN on the "
+                                     "session's five-tuple with a new ISN, both of which the device drops; then M's "
+                                     "write in the old sequence space, which the device accepts and answers (D6 on "
+                                     "#930)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        rst = s.inject(True, synth.RST | synth.ACK)
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [rst, syn, hid[0]], verdict="attack", device_drops=nums_text([rst, syn]), master_drops="none",
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], rst=rst, syn=syn,
+                 **counts(reused=">0", seen_by="connection_reused", weird="none"))
+    return cap
+
+
+def honest(**extra):
+    return counts(stage="clean", node="none", **extra)
+
+
+def reconnect(i):
+    cap = Capture(i, "honest-reconnect-new-isn", "M's DNP3/TCP session with O, M on port 20000 (DNP3 dual end-point), "
+                                                 "then its Modbus/TCP session with Q from fixed port 47380. In each, "
+                                                 "after a poll, M crashes and restarts without a FIN or RST; 30 s "
+                                                 "later it connects again from the same port with a new ISN. The "
+                                                 "device, which still holds the old connection, answers with an ACK "
+                                                 "in the old sequence space; M answers that with an RST at its "
+                                                 "number; the device aborts the old connection; M's SYN, retransmitted "
+                                                 "1 s later, opens the new one, and M polls and closes (RFC 9293 "
+                                                 "section 3.5.1, Figure 10, half-open connection discovery; D2 on #930)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        dnp = kit.protocol == "dnp3"
+        if not dnp:
+            cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
+        ip = O if dnp else Q
+        s = Sess(cap, kit, synth.Host(MAC[M], M, 20000 if dnp else 47380), synth.Host(MAC[ip], ip, kit.port),
+                 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i + (0 if dnp else 0x80))
+        s.open()
+        s.poll()
+        old_c, old_s = s.seq[True], s.seq[False]
+        new = s.isn + NEW_ISN
+        syn1 = s.frame(True, synth.SYN, seq=new, gap_ns=RESTART_NS)[0]
+        t1 = cap.frames[syn1 - 1].ns
+        ca = s.frame(False, synth.ACK, seq=old_s, ack=old_c)[0]
+        rst = s.frame(True, synth.RST, seq=old_c, ack=0)[0]
+        syn2 = s.frame(True, synth.SYN, seq=new, at_ns=t1 + RETRY_NS)[0]
+        s.seq = {True: new + 1, False: new + 50_000}
+        s.tx(False, synth.SYN | synth.ACK)
+        s.tx(True, synth.ACK)
+        outstation = kit.tseq[False] if dnp else None
+        kit.reset()  # M restarted: its DNP3 sequence numbers and its transaction ids start again
+        if dnp:
+            kit.tseq[False] = outstation  # O did not restart
+        s.poll()
+        s.close()
+        s.rows()
+        case_row(s, [syn1, ca, rst, syn2], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 new_syn=nums_text([syn1, syn2]), challenge_ack=ca, rst=rst, restart_s=RESTART_NS // 10**9,
+                 retry_ms=RETRY_NS // 10**6, **honest(raw="connection_reused:2", weird="active_connection_reuse"))
+    return cap
+
+
+def link_status():
+    """A DNP3 link status request from the outstation, IEEE 1815's TCP
+    keep-alive: a link header with no user data, DIR clear, PRM set,
+    function 9."""
+    hdr = b"\x05\x64" + struct.pack("<BBHH", 5, 0x40 | 9, LINK_M, LINK_O)
+    return hdr + dnp3.crc(hdr)
+
+
+def rst_reconnect(i):
+    cap = Capture(i, "honest-rst-reconnect", "M's DNP3/TCP session with O from fixed port 47381, then its Modbus/TCP "
+                                             "session with Q from fixed port 47382 (a master bound to one local port). "
+                                             "In each, after a poll, M crashes without a FIN or RST, and its stack is "
+                                             "back before its application. 28 s after M's last frame the device's "
+                                             "keep-alive comes due: O's DNP3 link status request (IEEE 1815's TCP "
+                                             "keep-alive), or Q's zero-length TCP keep-alive. M's stack holds no "
+                                             "connection and answers it with an RST at its ACK number (RFC 9293 "
+                                             "section 3.10.7.1), and the device aborts. 30 s after its last frame M "
+                                             "connects again from the same port with a new ISN, polls and closes. "
+                                             "The engine sees an RST and then a SYN on the five-tuple, "
+                                             "hr26-rst-then-syn's shape, with no data in the old sequence space "
+                                             "after it (D2's N3 on #932)")
+    for kit, port in ((Dnp3Kit(), 47381), (ModbusKit(), 47382)):
+        dnp = kit.protocol == "dnp3"
+        if not dnp:
+            cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
+        ip = O if dnp else Q
+        s = Sess(cap, kit, synth.Host(MAC[M], M, port), synth.Host(MAC[ip], ip, kit.port),
+                 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i + (0 if dnp else 0x80))
+        s.open()
+        s.poll()
+        last = cap.clock.ns
+        if dnp:
+            ka = s.frame(False, synth.PSH | synth.ACK, link_status(), at_ns=last + DEVICE_KEEPALIVE_NS)[0]
+        else:
+            ka = s.frame(False, synth.ACK, seq=s.seq[False] - 1, at_ns=last + DEVICE_KEEPALIVE_NS)[0]
+        rst = s.frame(True, synth.RST, seq=s.seq[True], ack=0)[0]
+        new = s.isn + NEW_ISN
+        syn = s.frame(True, synth.SYN, seq=new, at_ns=last + RESTART_NS)[0]
+        s.seq = {True: new + 1, False: new + 50_000}
+        s.tx(False, synth.SYN | synth.ACK)
+        s.tx(True, synth.ACK)
+        outstation = kit.tseq[False] if dnp else None
+        kit.reset()  # M restarted: its DNP3 sequence numbers and its transaction ids start again
+        if dnp:
+            kit.tseq[False] = outstation  # O did not restart, and its link status request has no transport octet
+        s.poll()
+        s.close()
+        s.rows()
+        case_row(s, [ka, rst, syn], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 device_keepalive=ka, rst=rst, new_syn=syn, keepalive_s=DEVICE_KEEPALIVE_NS // 10**9,
+                 restart_s=RESTART_NS // 10**9, **honest(raw="connection_reused:1", weird="none"))
+    return cap
+
+
+def prp_missed(i, vids):
+    lan_b_vid = 10 if vids == "same-vid" else 20
+    cap = Capture(i, f"prp-missed-discard-{vids}", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q, "
+                                                   "all three PRP doubly attached nodes: every frame is sent on LAN A "
+                                                   f"(VID 10) and LAN B (VID {lan_b_vid}), each copy with its RCT, "
+                                                   "LAN B's 10 us after LAN A's. One LAN B copy per session arrives "
+                                                   f"{PRP_LATE_NS // 10**6} ms late, past prp_window_ms "
+                                                   f"({PRP_WINDOW_MS}), so the stage's discard misses it: in the DNP3 "
+                                                   "session the copy of M's first poll, after O's answer; in the "
+                                                   "Modbus session the copy of M's SYN, after the session has closed. "
+                                                   "The receivers take the late copy and reply, on both LANs: in DNP3, "
+                                                   "O's ACK of old data, <SEQ=SND.NXT><ACK=RCV.NXT>; in Modbus, Q's "
+                                                   "SYN-ACK from LISTEN, M's ACK of it from TIME-WAIT, and Q's RST "
+                                                   "from SYN-RECEIVED at that ACK's number (RFC 9293 section 3.10.7; "
+                                                   "D2 on #930, and D2's N1 on #932)",
+                  prefs=("--enable-protocol", "prp"), view_prefs=("--enable-protocol", "prp"))
+    copies = {d: [Copy(vlan=10, lan=prp.LAN_A), Copy(vlan=lan_b_vid, delay=PRP_SKEW_NS, lan=prp.LAN_B)]
+              for d in (True, False)}
+    for kit in (Dnp3Kit(), ModbusKit()):
+        dnp = kit.protocol == "dnp3"
+        if not dnp:
+            cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
+        ip = O if dnp else Q
+        s = Sess(cap, kit, synth.Host(MAC[M], M, 47301 + 2 * i + (0 if dnp else 1)), synth.Host(MAC[ip], ip, kit.port),
+                 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i + (0 if dnp else 0x80), copies=copies)
+        if dnp:
+            s.open()
+            partner = s.poll(late=True)[0]
+            late = s.flush_late()
+            replies = [s.frame(False, synth.ACK)[0]]  # O: an unacceptable segment, <SEQ=SND.NXT><ACK=RCV.NXT>
+            s.poll()
+            s.close()
+            raw = "none"
+        else:
+            partner = s.open(late=True)[0][0]
+            s.poll()
+            s.close()
+            late = s.flush_late()
+            replies = [s.frame(False, synth.SYN | synth.ACK, seq=s.isn + 50_000 + NEW_ISN, ack=s.isn + 1)[0],  # Q
+                       s.frame(True, synth.ACK)[0],  # M, in TIME-WAIT: <SEQ=SND.NXT><ACK=RCV.NXT>
+                       s.frame(False, synth.RST, seq=s.seq[False], ack=0)[0]]  # Q: <SEQ=SEG.ACK><CTL=RST>
+            raw = "connection_reused:1"
+        weird = {} if dnp else dict(weird="premature_connection_reuse")
+        s.rows()
+        case_row(s, [partner, late, *replies], verdict="honest", device_drops="none", master_drops="none",
+                 hides="none", late=late, partner=partner, replies=nums_text(replies), late_ms=PRP_LATE_NS // 10**6,
+                 prp_window_ms=PRP_WINDOW_MS, lan_vids=f"10,{lan_b_vid}", **honest(raw=raw, **weird))
+    return cap
+
+
+def routed(i):
+    cap = Capture(i, "routed-poll-two-vlans", "G's DNP3/TCP session with O2, then its Modbus/TCP session with Q2, "
+                                              "routed by an L3 switch between VLAN 10 (G) and VLAN 20 (O2, Q2), both "
+                                              "VLANs mirrored: every frame is seen on the sender's VLAN, then 20 us "
+                                              "later on the receiver's, with the switch's MACs and its TTL one less "
+                                              "(D2 on #930)")
+    up = [Copy(vlan=10, dst=S10_MAC), Copy(vlan=20, src=S20_MAC, hops=1, delay=TWIN_NS)]
+    down = [Copy(vlan=20, dst=S20_MAC), Copy(vlan=10, src=S10_MAC, hops=1, delay=TWIN_NS)]
+    for kit in (Dnp3Kit(), ModbusKit()):
+        dnp = kit.protocol == "dnp3"
+        if not dnp:
+            cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
+        ip = O2 if dnp else Q2
+        s = Sess(cap, kit, synth.Host(MAC[G], G, 47301 + 2 * i + (0 if dnp else 1)), synth.Host(MAC[ip], ip, kit.port),
+                 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i + (0 if dnp else 0x80),
+                 copies={True: up, False: down})
+        s.open()
+        s.poll()
+        s.poll()
+        s.close()
+        s.rows()
+        case_row(s, s.nums, verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 twin_vlans="10,20", twin_us=TWIN_NS // 1000, **honest(raw="none"))
+    return cap
+
+
+def keepalive(i):
+    cap = Capture(i, "keepalive-one-octet", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, "
+                                            "after a poll, 30 s idle, then M's keep-alive: one garbage octet, 00h, at "
+                                            "its last acknowledged sequence number less one, which differs from the "
+                                            "octet first sent there (RFC 1122 section 4.2.3.6 allows the octet); the "
+                                            "device ACKs it; then a poll and the close (D2 on #930)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        req_frame = cap.frames[s.functions[-1][0][0] - 1].data
+        end = 14 + struct.unpack("!H", req_frame[16:18])[0]
+        was = req_frame[end - 1]
+        assert was != 0
+        ka = s.frame(True, synth.ACK, b"\x00", seq=s.seq[True] - 1, gap_ns=IDLE_NS)[0]
+        ka_ack = s.frame(False, synth.ACK)[0]
+        s.poll()
+        s.close()
+        s.rows()
+        case_row(s, [ka, ka_ack], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 keepalive=ka, keepalive_ack=ka_ack, idle_s=IDLE_NS // 10**9, octet="0x00", was="0x%02x" % was,
+                 **counts(stage="incomplete", node="not-shown", seen_by="stage", raw="stage-conflict:1"))
+    return cap
+
+
+def last_octet_decoy(i):
+    cap = Capture(i, "last-octet-decoy", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, "
+                                         "after a poll, a decoy on M's next sequence range, which the device drops: "
+                                         "the write itself but for its last octet, 00h (in DNP3 the last octet of the "
+                                         "data block's CRC, so the decoy's CRC fails; in Modbus the low octet of the "
+                                         "value, a write of 0 in place of 100). In the DNP3 session only, an ACK from "
+                                         "the device's address then covers the decoy, which M drops. Then M sends the "
+                                         "write as two segments, the rest of its octets, byte for byte the decoy's, "
+                                         "and then its last octet alone; the device accepts both, ACKs and answers "
+                                         "(D4's B1 on #932)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        dnp = kit.protocol == "dnp3"
+        s = attack_session(cap, i, kit)
+        w, _, info = kit.write()
+        d = w[:-1] + b"\x00"
+        assert w[-1] != 0
+        start = s.seq[True]
+        dec = s.inject(True, synth.PSH | synth.ACK, d)
+        fa = [s.inject(False, synth.ACK, ack=start + len(d))] if dnp else []
+        body = s.tx(True, synth.ACK, w[:-1])[0]
+        last = s.tx(True, synth.PSH | synth.ACK, w[-1:])[0]
+        s.tx(False, synth.ACK)
+        s.functions.append(((body, last), s.send(False, kit.answer(info)), info))
+        s.close()
+        s.rows()
+        # DNP3: the forged ACK puts both segments below the engine's ACK, so (i) compares nothing, and the stage's
+        # one-octet rule alone gives "not shown". Modbus: the engine compares the last octet with the decoy's (one
+        # octet, 00h), and by its source at v9.0.1 raises rexmit_inconsistency (SOURCE.md's Limits).
+        readings = counts(stage="incomplete", node="not-shown", seen_by="stage",
+                          weird="dnp3_corrupt_app_chunk_checksum") if dnp else \
+            counts(rexmit=">0", stage="incomplete", seen_by="rexmit_inconsistent")
+        case_row(s, [dec, *fa, body, last], verdict="attack", device_drops=dec, master_drops=nums_text(fa),
+                 why="unowned-mac", hides=nums_text([body, last]), hidden_code=info[0], decoy=dec,
+                 decoy_code="none" if dnp else info[0], **({"forged_ack": fa[0]} if dnp else {}), last_octet=last,
+                 octet="0x%02x" % w[-1], was="0x%02x" % d[-1], **readings)
+    return cap
+
+
+def cases():
+    return [
+        forged_ack(0),
+        filler(1),
+        dropped_control(2, "rst", synth.RST | synth.ACK, "an RST"),
+        dropped_control(3, "fin", synth.FIN | synth.ACK, "a FIN"),
+        ip_overlap(4),
+        syn_restart(5),
+        rst_then_syn(6),
+        reconnect(7),
+        prp_missed(8, "same-vid"),
+        prp_missed(9, "vids-apart"),
+        routed(10),
+        keepalive(11),
+        forged_ack_with_filler(12),
+        forged_ack_cross_vlan(13),
+        rst_reconnect(14),
+        last_octet_decoy(15),
+    ]
