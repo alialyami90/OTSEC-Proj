@@ -413,7 +413,7 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		distinct, n, len(ip), res.took, float64(n+len(ip))/res.took.Seconds(), res.beats, k.Packets, last.InterfaceCheck,
 		last.Interfaces[0].Carrier, last.Interfaces[1].Carrier, res.sights, res.deferred, res.evictions, res.dropsDriver, res.dropsHolder,
 		res.dropsDecoder, res.missing)
-	t.Logf("distinct %v: the sender slept %d times in %d flood frames, longest burst %d frames, longest lag behind its schedule %v; "+
+	t.Logf("sender, flood distinct sources %v: slept %d times in %d flood frames, longest burst %d frames, longest lag behind its schedule %v; "+
 		"the holder socket's receive queue: %s", distinct, res.pace.sleeps, n, res.pace.maxBurst, res.pace.maxLag.Round(time.Microsecond), queue)
 	return res
 }
