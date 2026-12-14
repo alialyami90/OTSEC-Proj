@@ -157,8 +157,9 @@ type z30Pace struct {
 }
 
 // z30Sample is the holder's packet socket's receive queue at one instant,
-// read from /proc/<holder pid>/net/packet (Rmem, octets of queued frames
-// by the kernel's own accounting).
+// read from /proc/<holder pid>/net/packet (Rmem is sk_rmem_alloc: octets
+// the kernel charges to the socket, in skb truesize, not octets of frame
+// data).
 type z30Sample struct {
 	at   time.Duration // since the sender started
 	rmem uint64
@@ -237,11 +238,13 @@ type z30Result struct {
 	peakRmem, rcvbuf            uint64 // the holder socket's fullest queue, and the kernel's default rcvbuf
 }
 
-func z30U(p *uint64) uint64 {
+// z30U formats a counter for the heartbeat log; a counter the agent could
+// not read (nil) is "unknown", not 0.
+func z30U(p *uint64) string {
 	if p == nil {
-		return 0
+		return "unknown"
 	}
-	return *p
+	return strconv.FormatUint(*p, 10)
 }
 
 var z30L2Read = regexp.MustCompile(`otsec-sensor-agent: ([0-9]+) layer-2 first sights read`)
@@ -396,7 +399,7 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		// SensorTickInterval (10 s) and one at the end, so a run of about
 		// five seconds has two; the queue samples below give the timing.
 		c := h.Heartbeat.Counters
-		t.Logf("heartbeat %d at %s: packets %d, drops_driver %d, drops_holder %d, drops_decoder %d",
+		t.Logf("heartbeat %d at %s: packets %d, drops_driver %s, drops_holder %s, drops_decoder %d",
 			res.beats+1, h.Heartbeat.AtUTC, c.Packets, z30U(c.DropsDriver), z30U(c.DropsHolder), c.DropsDecoder)
 	}
 	if last.InterfaceCheck != "ok" || last.Interfaces[0].Carrier != "up" || last.Interfaces[1].Carrier != "up" {
