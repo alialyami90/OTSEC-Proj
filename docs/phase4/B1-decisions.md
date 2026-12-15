@@ -5144,7 +5144,7 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
      - The harness's `hidden` reading takes the hidden frame's timestamp only.
      - `d4-hr26-measure.yml` uploads the probe for seven captures, from the patched build only, and uploads no `modbus.log`.
 
-     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2. Where the decoy and the write share a function code (`hr26-last-octet-decoy`'s Modbus session: 6 and 6), a function-code reading cannot settle `hides`. Those sessions stay `desk` until a reading compares the value or the octets.
+     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2. *(Issued before it: D4-167 item 4.)* Where the decoy and the write share a function code (`hr26-last-octet-decoy`'s Modbus session: 6 and 6), a function-code reading cannot settle `hides`. Those sessions stay `desk` until a reading compares the value or the octets.
   2. **HR-26's row in `docs/threat-model.md`** still reads #939's set (18 captures, and "no run has read those two"). D3 updates it to this run, in its next records PR.
   3. **D6's next GT-PCAP PR** carries three things:
      - item 2.5's correction;
@@ -5153,7 +5153,7 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
 - **4. Next, in order:**
   1. **Issued with this entry** (`docs/agent-handoffs.md`): P4-4-SB-S3b-23, S3b parts (2) and (3), and S4 part 2's amendment for C13 0.8. They carry D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 item 3.4. D4 builds them in that order. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   2. D4's records PR: D4-164 item 3.6, D4-162 item 3.5, and C13 0.9's draft with D4-164 items 2.1, 2.5 and 3.7; and C13 0.8's text for D4-164 items 3.1 (1) and 3.9.
-  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3. D4-164 item 3.1 parts (3) and (4) (a side with no `ref_end`; the 2^20 edge) have no case owner yet and stay open under D4-164 item 3.
+  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3. *(Order changed by D4-167 item 4.)* D4-164 item 3.1 parts (3) and (4) (a side with no `ref_end`; the 2^20 edge) have no case owner yet and stay open under D4-164 item 3.
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
 - **Done:** D4-164 items 3.2 and 4.1 (#969, #970).
 - **Next decision number:** D4-166.
@@ -5164,7 +5164,7 @@ Evidence: `desk` for every item.
 
 - **1. The owner's word:** "pause work and update handoff" (2026-12-15). D1 stopped the running agents and wrote this checkpoint. No agent is running.
 - **2. Merged: #971** (D1's records: D4-165, P4-4-SB-S3b-23 and S4 part 2 amended for C13 0.8). Merged at `f67b65b5` as `9b012ecc`. records-auditor read it twice (7743414327, 7743499821), and D6 accepted it (7743694350) after its review 7743642318.
-- **3. Paused, open:**
+- **3. Paused, open:** *(resumed, and #972 merged: D4-167)*
   1. **#972** (D3; HR-26's row in `docs/threat-model.md` after the 24-capture rerun, D4-165 item 3.2), at `6db23c8b`. records-auditor found no blocking finding (posted by D1, 7743936435). D6 accepted it (7744047236) after its review 7744021393 and D1's ruling 7744028334. **D4's review is owed** at that head, and then the merge.
   2. **S3b part (2)** (P4-4-SB-S3b-23 deliverable 1, D4), work in progress on branch `agent/telemetry-sensor-frames-s3b2` at `31a40c7a`. No PR, never compiled, and no CI run. The next D4 instance starts from that head, runs CI and fixes what fails, then opens the PR. Its choices that D3 and D1 must rule on the PR:
      - the redaction cover: non-zero octets after the IP datagram, the first frame of each midstream direction, a body of unknown length, DNP3 continuation frames;
@@ -5180,3 +5180,21 @@ Evidence: `desk` for every item.
   2. The rest of D4-165 item 4.1: S3b part (2) from `31a40c7a` (item 3.2), then part (3); then S4 part 2's PR 3, as amended for C13 0.8; then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   3. D4-165 item 4, from item 4.2 on.
 - **Next decision number:** D4-167.
+
+## D4-167: work resumed; #972 merged; S3b part (2) restarted; two HR-26 briefs (D1, 2026-12-15)
+
+Evidence: `desk` for every item.
+
+- **1. The owner's word:** "continue work" (2026-12-15). The pause of D4-166 is over.
+- **2. Merged: #972** (D3; HR-26's row in `docs/threat-model.md` after the 24-capture rerun, D4-165 item 3.2). Merged at `faa3c0aa` as `e26d14c0`, on review, as a Markdown-only PR. D4 accepted `6db23c8b` (7747187615) with two notes: D1 fixed N1 there, and N2 is item 5. Then D6 accepted the merged head (7747230385).
+- **3. In progress:**
+  1. S3b part (2) (P4-4-SB-S3b-23 deliverable 1, D4), from `31a40c7a`. D4-166 item 3.2's choices are ruled on its PR.
+  2. P4-4-GT-HR26D (D6; item 4.1).
+- **4. Briefs issued** (`docs/agent-handoffs.md`):
+  1. **P4-4-GT-HR26D** (D6), for D4-165 item 3.3. It runs beside D4's build.
+  2. **P4-4-HR26-HIDES** (D4), for D4-165 item 3.1. It waits for item 4.1's merge, so that one run reads the new cases too, for the S3b and S4 work that D4-166 item 5.2 puts first, and for D4's records PR (D4-165 item 4.2).
+  - This changes D4-165 item 4.3's order: D6's GT-PCAP PR comes before the `hides` reading, not after its brief only. The `hides` brief is issued before item 4.2's PR, not after it (D4-165 item 3.1), and its work still follows that PR.
+- **5. Open item:** C13 0.8's proposal still says that `hr26-reuse-isn-below-old-end` and `hr26-reconnect-synless-side` are not built, and that `_synless` fails no built case (D4's N2 on #972). D4 corrects it in the records PR of D4-165 item 4.2.
+- **6. Next, in order:** D4-166 item 5.2; then D4-165 item 4, from item 4.2 on, with item 4 above.
+- **Done:** D4-166 item 5.1, D4-165 item 3.2.
+- **Next decision number:** D4-168.

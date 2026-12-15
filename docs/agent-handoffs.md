@@ -4762,3 +4762,56 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - its acceptance tests: J-34, with the control "the agent writing 0 by default", and J-45's `DegradesIP` twin.
 - **Before part 2's last PR merges:** D4-150 items 3.17 and 3.21, and D4-151 item 5.6.
 - **Not in part 2:** the node's rules, including HR-27's interim rule (the node-detector brief); C13 text (D4's records PR).
+
+## Briefs issued under D4-165 item 4.3 (D1, 2026-12-15, D4-167)
+
+### P4-4-GT-HR26D (D6; D2, D3 and D4 review): the two drifting-`ref_end` forms, the moved port's `decoy` key and `weird=none`
+- Objective and rationale: D4-165 item 3.3. HR-26's closing run needs every form that D4-164 item 3.1 part (1) names. A sender chooses both of them.
+- Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
+- Required inputs and dependencies: D4-165 items 2.5 and 3.3; D4-164 item 3.1 part (1); D2's N1 on #958 (7729563745) and D1's ruling there (7729570494); D3's N3 on #966 (7734301694); C13 0.8 §6 (CH-82's `ref_end` rule) and L-6; `RESULTS-24.md`, disagreements 4 and 5; set `hr26`, its `SOURCE.md` and its tests on `main`. Nothing in D4's queue blocks it.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`. A check elsewhere that counts the set's captures is named on the PR, and D1 authorizes the line.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/verification-gt-hr26d`:
+  - `hr26-far-ahead-junk-restart`: a far-ahead junk segment before a SYN restart moves `cur_end`;
+  - `hr26-decoy-moves-ref-end`: dropped decoy data moves `ref_end`;
+  - the `decoy` key of `hr26-modbus-moved-port-write`'s Modbus session in a corrected form, stated in `SOURCE.md`;
+  - a statement in `SOURCE.md` of what the `weird` key's `none` means.
+- Acceptance tests: the self-check list; each new or changed test with a control shown failing; every key of a new label with its basis, none `measured`:
+  - (ii): C13 0.8 §6's text, not `hr26.zeek`;
+  - (i) and `tunnel_changed`: the engine's source at v9.0.1;
+  - the stage: C13 0.8 §7's text and the capture's bytes. The next `d4-hr26-measure` run does not read it;
+  - `hides`: the capture's bytes and the engine's source.
+
+  The stage label is derived first and never chosen to fit a pin (D4-159 item 2.4). If it puts a case at `not-shown` or `alert-or-not-shown`, the PR leaves the residual pin red, names the case, and does not merge before D1 rules on the list. A case joins `UNSEEN` only where its counts read 0 and its derived stage reads `clean`. `a6-gt-pcap` green, but for that pin while D1's ruling is owed; `SILENT` unchanged unless D1 rules.
+- Owed: the engine's readings of the two cases, by the next `d4-hr26-measure` run (P4-4-HR26-HIDES).
+- Explicit exclusions: D4-164 item 3.1 parts (2) to (5); relabels other than the two above; the rig's legs.
+- Uncertainty or safety risks: the engine's reading of either form is not known. A label says so, and does not guess it.
+- Scratch files: `d6-hr26d-*`
+- Waiting (D4-155): as the template.
+
+### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
+- Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on `hr26-reuse-isn-below-old-end` and on (ii-B) only after this reading (D4-166 item 4.2).
+- Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26D merges.
+- Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
+  - `hr26_read.py` reads `hides` over a window, and prints the old exact-time reading beside it. The window starts at the hidden frame's time. It ends just before the next frame in the capture in which the label's writer sends a PDU with the same function code, or at the session's end. A row at that next frame's own time is outside it;
+  - a row counts only if the label's writer sent it, matched by address and port and never by `is_orig`, and for Modbus only if it is a request from that side;
+  - where the reader cannot tell who sent a row (an inverted orientation, HR-27, or a row with no direction), it prints "not settled". Where the engine attached no analyzer to the session (port 15020, HR-22; `hr26-reconnect-synless-side`'s Modbus session), it prints "no analyzer: not settled", never "no";
+  - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
+- Acceptance tests: the self-check list; tests on made logs, each with its control:
+  - a write one frame late;
+  - a write after the window;
+  - the next write taken for the hidden one;
+  - the hidden write delivered in the same event as the next write, which reads "no", the safe direction;
+  - the device's answer echoing the function code inside the window, with the control "the sender's filter removed", which reads "yes";
+  - an inverted orientation, and a session with no analyzer;
+  - no function row at all on a session with its analyzer.
+
+  Also: where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
+- Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
+- Explicit exclusions: labels; the sensor's code; comparing a value or octets, which those "not settled" sessions still need.
+- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on `hr26-reuse-isn-below-old-end`. The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
+- Scratch files: `d4-hr26hides-*`
+- Waiting (D4-155): as the template.
