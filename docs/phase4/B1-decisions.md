@@ -4985,3 +4985,26 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49439486369 at `1fa88e
   3. D6's GT-PCAP PR: the cases for (ii)'s two limits (item 2.2), with ids from D1, and the dropped forms' labels (item 2.3).
   4. D4-158 item 5.4 (the holder's buffer) and item 7.3 (HR25-B3-F, after owner item 30).
 - **Next decision number:** D4-160.
+
+## D4-160: #942, #941 and #943 merged; C13 0.8 approved; open items (D1, 2026-12-15)
+
+Evidence: `desk` for the proposal, the rulings and the reviews; CI-Linux for #943's tests (45 `success` at `2ba65711`, the twenty `integration-long` legs included).
+
+- **1. Merged:**
+  1. #942 (D3's HR-26 row and HR-25's case under S8, D4-159 item 5.2) as `540e30f1`, with D1's ruling 7721621612: HR-26 blocks item 4's gate.
+  2. #941 (P4-4-C13-08, C13 0.8's proposal, D4) as `bab62bca` at `859f2fb0`. Acceptances at that head: D2 (7723395405), D3 (7723395557), D5 (7723396182) and D6 (7723385619). D1's approval is 7723401221. Markdown only, so no CI.
+  3. #943 (D6's GT-PCAP update to set `hr26`, D4-159 item 5.3) as `41ba9d0b` at `2ba65711`. Acceptances at that head: D2 (7723607687), D3 (7723611149) and D4 (7723610439). D1's merge check: 45 `success`, `kinds` and `replay` included.
+- **2. C13 0.8 is approved** as the proposal at `bab62bca`. D1's rulings on #941: 7722049599, 7722310712, 7722404384, 7722555697 (a `start` row is cited by R-1; no hold), 7722657133 (case id `hr26-reconnect-synless-side`), 7722799413, 7722949432 (the high-water table in its own checkpoint record, `netcheckpoint.flowhigh`; the detector record's tenth-of-cap margin is not spent), 7723137259 (a C5 minor for that record) and 7723370534 (the `-race` step is owed with the code PR). The proposal is the one source for their content.
+- **3. #943's labels:** the four dropped-RST/FIN sessions read `node=none` by measurement (#939), pinned with a control; `hr26-honest-reconnect-synack-lost` reads `not-shown`, an honest false positive, per C13 0.8 §7.1 (D1's ruling 7723460994). The pin of D1's residual list covers attack cases only.
+- **4. Open items:**
+  1. **D5:** the C5 minor for `netcheckpoint.flowhigh` (7723137259). D1 approves it, and it merges before the node's code PR that writes the record. The C8 minor for VID 4095 (ruling 7722310712): code that accepts 4095 does not merge before it is coded.
+  2. **The code PRs for C13 0.8:** a CI step running `go test -race` on the packages holding J-35's concurrent leg (7723370534); the code names the flow-high mismatch alarm, and that alarm never resets the detector (D3, 7723206466).
+  3. **D4:** before any rerun of `d4-hr26-measure`, `hr26.zeek` takes C13 0.8's `ref_end` rule for a side that sent nothing on the closed connection, `hr26_read.py` reads `write` when `hides` is `none`, and `measure.sh`'s capture count is corrected (D4, 7722680824; D3's N3 on #943).
+  4. **D3, at its next threat-model change:** D4-143 item 5.5's two other residuals (ruling 7721621612); HR-26's open forms: a write with no data answer reads (ii) 0, and D4's model reading the lost-SYN-ACK reconnect as an attack (7722704520); a heartbeat the byte budget refuses has its rises read only at `end` (7723006018).
+  5. **D6:** build `hr26-reconnect-synless-side`, the case ids of ruling 7722049599 item 13 (`hr26-reuse-isn-below-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp`, `hr26-modbus-moved-port-write`, `idx-reversed-originator`) and `hr26-reuse-isn-above-old-end` (D1 assigns it here, for D2's twin in 7722724701), before HR-26's closing run.
+- **5. Next, in order:**
+  1. C13 0.8's contract half (D4), then D5's C5 minor.
+  2. D3's threat-model change (item 4.4).
+  3. D6's cases (item 4.5).
+  4. D4-158 item 5.4 (the holder's buffer) and item 7.3 (HR25-B3-F, after owner item 30).
+- **Next decision number:** D4-161.
