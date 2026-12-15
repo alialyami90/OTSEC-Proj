@@ -38,7 +38,7 @@ const (
 )
 
 func TestC5v09Identifier(t *testing.T) {
-	if store.Identifier != "otsec.store/0.9" {
+	if store.Identifier != "otsec.store/0.10" {
 		t.Errorf("identifier %q", store.Identifier)
 	}
 }
@@ -197,22 +197,30 @@ func TestC5v09KindSeriesProduct(t *testing.T) {
 	}
 }
 
-// RemovableSeries is exactly the seven; the three network checkpoint series
-// (the learner's, the detector's and intake's hold) are removable and the
+// c5v9Removable is RemovableSeries at 0.9, in its order, frozen.
+var c5v9Removable = []string{"config.snapshot", "eventcheckpoint.learner", "eventcheckpoint.detector", "identity.read",
+	"netcheckpoint.learner", "netcheckpoint.detector", "netcheckpoint.intake"}
+
+// RemovableSeries is the seven of 0.9 in their order and, since 0.10
+// (D5-c5-0.10 sections 1 and 7, D6's N6), exactly netcheckpoint.flowhigh
+// after them; the four network checkpoint series (the learner's, the
+// detector's, intake's hold and the flow-high table) are removable and the
 // network baseline never is.
 func TestC5v09RemovableSeries(t *testing.T) {
 	got := store.RemovableSeries()
-	want := []string{"config.snapshot", "eventcheckpoint.learner", "eventcheckpoint.detector", "identity.read",
-		"netcheckpoint.learner", "netcheckpoint.detector", "netcheckpoint.intake"}
-	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
-		t.Fatalf("RemovableSeries %v, want %v", got, want)
+	n := len(c5v9Removable)
+	if len(got) < n || !slices.Equal(got[:n], c5v9Removable) {
+		t.Fatalf("RemovableSeries %v: the first %d are not 0.9's %v in order", got, n, c5v9Removable)
 	}
-	for _, s := range []string{"netcheckpoint.learner", "netcheckpoint.detector", "netcheckpoint.intake"} {
+	if !slices.Equal(got[n:], []string{"netcheckpoint.flowhigh"}) {
+		t.Errorf("RemovableSeries %v: after 0.9's seven %v, want exactly [netcheckpoint.flowhigh]", got, got[n:])
+	}
+	for _, s := range []string{"netcheckpoint.learner", "netcheckpoint.detector", "netcheckpoint.intake", "netcheckpoint.flowhigh"} {
 		if err := store.CheckRemoveConfig(c5v9Base, s, []store.Seq{1}); err != nil {
 			t.Errorf("CheckRemoveConfig(%s): %v", s, err)
 		}
 	}
-	for _, s := range []string{"baseline.network", "baseline.event", "netcheckpoint", "netcheckpoint.intakes"} {
+	for _, s := range []string{"baseline.network", "baseline.event", "netcheckpoint", "netcheckpoint.intakes", "netcheckpoint.flowhighs"} {
 		if err := store.CheckRemoveConfig(c5v9Base, s, []store.Seq{1}); err == nil {
 			t.Errorf("CheckRemoveConfig(%s) passed", s)
 		}

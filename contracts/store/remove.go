@@ -17,13 +17,14 @@ const RemoveConfigStep = 4
 // halves, for D4-32 item 2, since 0.8 identity.read, of which the node
 // keeps only the newest per asset, and since 0.9 the two network
 // checkpoints, of which the node keeps the newest per sensor, and the
-// intake hold, of which it keeps the newest per run. No
+// intake hold, of which it keeps the newest per run, and since 0.10 the
+// flow-high table, of which it keeps the newest per sensor. No
 // difference, no baseline of any kind, and no identity record, finding or
 // advisory set can be removed through it. It returns a new slice on each
 // call.
 func RemovableSeries() []string {
 	return []string{SeriesConfigSnapshot, SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
-		SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake}
+		SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake, SeriesNetCheckpointFlowHigh}
 }
 
 // Removed is what one RemoveConfig call removed.
