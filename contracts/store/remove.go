@@ -24,7 +24,7 @@ const RemoveConfigStep = 4
 // call.
 func RemovableSeries() []string {
 	return []string{SeriesConfigSnapshot, SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
-		SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake, SeriesNetCheckpointFlowHigh}
+		SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake}
 }
 
 // Removed is what one RemoveConfig call removed.

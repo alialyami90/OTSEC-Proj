@@ -193,7 +193,7 @@ func (i DocumentInfo) Validate() error {
 	switch i.Kind {
 	case DocumentEvidence:
 		series = []string{SeriesConfigSnapshot, SeriesConfigDifference, SeriesBaselineEvent,
-			SeriesIdentity, SeriesFinding, SeriesAdvisorySet, SeriesBaselineNetwork}
+			SeriesIdentity, SeriesFinding, SeriesAdvisorySet, SeriesBaselineNetwork, SeriesNetCheckpointFlowHigh}
 	case DocumentWorkingState:
 		series = []string{SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
 			SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake, SeriesNetCheckpointFlowHigh}
