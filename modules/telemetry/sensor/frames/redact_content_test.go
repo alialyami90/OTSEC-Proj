@@ -98,10 +98,43 @@ func TestContentTypedAhead(t *testing.T) {
 		t.Errorf("a pipelined login: flags %#x, want content incomplete (the password line is in the hash otherwise)", rs[len(rs)-1].Flags)
 	}
 
-	// The slot's own line sent before the prompt was read: its ACK is at the
-	// end of the previous line, below the prompt's end.
+	// The same, the lines ended by a bare CR and by CR NUL: a CR ends a line.
+	for _, end := range []string{"\r\x00", "\r"} {
+		s = newSess(t)
+		s.dev([]byte("\r\n="))
+		s.line([]byte("ID" + end))
+		s.dev([]byte("\r\nFID\r\n="))
+		s.line([]byte("SER" + end))
+		s.put(s.seg(s.k.cnx, tcpACK|0x08, []byte("EVIL"+end)))
+		s.k.cnx += uint32(4 + len(end))
+		rs = s.close()
+		if !incomplete(rs) {
+			t.Errorf("a line ended %q injected straight after the node's: flags %#x, want content incomplete", end, rs[len(rs)-1].Flags)
+		}
+	}
+
+	// A line held above a gap keeps its own ACK: the injected line is read
+	// first, with the ACK it carried, and the segment that fills the gap
+	// carries a higher one (a resend after the relay's reply).
+	s = newSess(t)
+	s.dev([]byte("\r\n="))
+	s.coll = append(s.coll, "ID\r\n"...)
+	at := s.k.cnx
+	s.put(s.seg(at, tcpACK|0x08, []byte("ID\r")))
+	s.put(s.seg(at+4, tcpACK|0x08, []byte("EVIL\r\n")))
+	s.dev([]byte("\r\n="))
+	s.put(s.seg(at+3, tcpACK|0x08, []byte("\n")))
+	s.k.cnx = at + 10
+	rs = s.close()
+	if !incomplete(rs) {
+		t.Errorf("a line injected above a gap, the gap filled with a higher ACK: flags %#x, want content incomplete", rs[len(rs)-1].Flags)
+	}
+
+	// A slot line whose ACK is above the previous line's but below the
+	// prompt's end: the node had read the banner and not the prompt.
 	s = newSess(t)
 	s.line([]byte("ACC\r\n"))
+	s.dev([]byte("\r\nBanner\r\n"))
 	read := s.k.snx
 	s.dev([]byte("\r\nPassword: ?"))
 	pw := []byte("Test#pw-3\r\n")

@@ -379,6 +379,16 @@ func redactSeeds() [][]byte {
 		newSeedB(21).hs().s("220 ready\r\n").c("USER verylongverb\r\n").c("PASS\r\n").c("PASS " + string(bytes.Repeat([]byte("p"), RedactLine)) + "\r\n").c("USER x\r\n").
 			s(string(bytes.Repeat([]byte("l"), RedactLine+8)) + "\r\n").s("230 ok\r\n").enc(),
 		newSeedB(21).s("230 mid\r\n").c("PASS x\r\n").enc(),
+		// D3's B1 to B3 and N2 on #974: a login pipelined in one segment, a
+		// line ended by a bare CR and one by CR NUL, a prompt followed by a
+		// line end, an Authorization value of one token and one of a
+		// Bearer scheme, a request with Expect, and a gap in a request.
+		newSeedB(23).hs().s("login: ").c("Test#user\r\nTest#pw-2\r\n").enc(),
+		newSeedB(23).hs().s("login: ").c("Test#user\r").s("Password:\r\n").c("Test#pw-1\r\n").enc(),
+		newSeedB(23).hs().s("login: ").c("Test#user\r\x00").s("Password: ").c("Test#pw-1\r\x00").enc(),
+		newSeedB(80).hs().c("GET / HTTP/1.1\r\nAuthorization: Test#tok\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Bearer Test#tok\r\n\r\n").enc(),
+		newSeedB(80).hs().c("POST /u HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 50\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Basic Test#tok\r\n\r\n").enc(),
+		newSeedB(80).hs().c("POST /u HTTP/1.1\r\nContent-Length: 60\r\n\r\naaaaa").at(1001+80, 7001, "bbbb").c("GET / HTTP/1.1\r\nAuthorization: Basic Test#tok\r\n\r\n").enc(),
 	}
 	doff := tcpSeg(nodePort, netip.AddrPortFrom(relayA, 23), 1, 1, tcpACK, []byte("x"))
 	doff[46] = 0xf0

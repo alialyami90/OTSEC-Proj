@@ -127,7 +127,10 @@ type RedactConfig struct {
 
 // RedactCounts are the redactor's own counts. They are not on pipe 3: its
 // stage record has no word for them, and Version 3 is unchanged (the PR
-// body says so).
+// body says so). So the node cannot see them today: a mirror that keeps the
+// FCS makes Covered rise on every frame with no signal (doc.go, "Redaction";
+// D3's N5 on #974). They go on pipe 3 in part (3), and the stage is not
+// wired before.
 type RedactCounts struct {
 	// Redactions is the credential entries written.
 	Redactions uint64

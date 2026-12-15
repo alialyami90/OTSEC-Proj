@@ -258,7 +258,11 @@ func (fl *rflow) gap(fromClient bool, seq uint32) {
 	case fl.ftp != nil:
 		fl.ftp.skipS = true
 	case fl.web != nil && fromClient:
-		fl.web.cli.skip = true
+		// The rest of the direction cannot be placed: a body length counts
+		// octets that were lost, and no later request line resumes the
+		// reading, since a sender writes the body and could forge one (D3's
+		// B2 on #974, D1's option (i)).
+		fl.web.cli.st = hRest
 	case fl.web != nil:
 		fl.web.srv.skip = true
 	}
@@ -378,8 +382,15 @@ func telDecode(st *uint8, b byte) bool {
 // data was read (a password sent before its prompt); client data on a flow
 // joined midstream until the server has sent a line end; a line sent after
 // an access command (ACC, 2AC, 3AC, CAL) and before the server answered
-// (typed ahead); a PAS line, and the server's reply to it; a slot line with
-// an octet outside 0x20 to 0x7E, a bare LF or CR NUL; and a gap.
+// (typed ahead); a line that starts with an ACK no higher than that of the
+// segment that ended the previous line, which has read no server octet since
+// (typed ahead, D3's B3 on #974: a pipelined login, the lines after the
+// second of a burst; the cost is an empty Enter twice with no reply between);
+// a PAS line, and the server's reply to it; a slot line with an octet outside
+// 0x20 to 0x7E, a bare LF or CR NUL; and a gap. A line ends at a CR, and at
+// a bare LF; the LF or NUL after a CR is that end's second octet. A client
+// that read only the server's echo, or an unknown prompt, are residuals
+// (AP-33).
 type telnetState struct {
 	sst       uint8
 	tail      []byte
@@ -402,7 +413,12 @@ type telnetState struct {
 	skip      bool
 	pasLine   bool
 	afterAcc  bool
-	line      []byte
+	// haveLine is set once a client line has ended, and lineAck is the ACK
+	// of the segment that ended it: a line that starts with an ACK no higher
+	// has read no server octet since, and is typed ahead.
+	haveLine bool
+	lineAck  uint32
+	line     []byte
 	// sec is the slot line's octets so far, to RedactLine; an echo is
 	// matched against it.
 	sec []byte
@@ -429,14 +445,19 @@ func (t *telnetState) guard(r *Redactor, fl *rflow, g tseg) {
 
 func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 	data := telDecode(&t.cst, b)
-	if data {
+	// The octet after a CR that ends a line, an LF or a NUL, is that line's
+	// end and starts no line (RFC 854 and 1123: Enter is CR LF or CR NUL).
+	tail := t.prevCR && (b == '\n' || b == 0)
+	if data && !tail {
 		t.pas = false
 	}
-	if data && t.lineStart && !t.skip && !t.slotOpen {
+	if data && t.lineStart && !t.skip && !t.slotOpen && !tail {
 		t.lineStart = false
 		switch {
 		case t.armed && int32(t.cack-t.armEnd) < 0:
 			t.skip = true // cover: a line typed before its client read the prompt is no slot, and the prompt stays armed for the line that has
+		case t.haveLine && int32(t.cack-t.lineAck) <= 0:
+			t.skip = true // cover: typed ahead, no server octet read since the last line (D3's B3 on #974)
 		case t.armed || (t.haveP && t.cack == t.lastP):
 			t.armed, t.haveP = false, false // the prompt is used: a later line at the same ACK is no slot
 			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]
@@ -464,6 +485,7 @@ func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 
 func (t *telnetState) endLine() {
 	t.skip, t.lineStart, t.afterAcc, t.line = false, true, false, t.line[:0]
+	t.haveLine, t.lineAck = true, t.cack
 	if t.pasLine {
 		t.pas, t.pasLine = true, false
 	}
@@ -504,15 +526,18 @@ func (t *telnetState) slotByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 // command and PAS are recognised from its first octets.
 func (t *telnetState) lineByte(r *Redactor, b byte) {
 	switch {
-	case b == '\n':
+	case b == '\r' || (b == '\n' && !t.prevCR):
+		// A line ends at a CR, whatever follows it (LF, NUL or nothing), and
+		// at a bare LF (D3's B1 on #974).
 		l := bytes.TrimSpace(t.line)
 		t.afterAcc = string(l) == "ACC" || string(l) == "2AC" || string(l) == "3AC" || string(l) == "CAL"
 		t.pasLine = string(l) == "PAS"
 		t.lineStart, t.line = true, t.line[:0]
+		t.haveLine, t.lineAck = true, t.cack
 		if t.pasLine {
 			t.pas, t.pasLine = true, false
 		}
-	case b == '\r' || b == 0:
+	case b == '\n' || b == 0:
 	default:
 		if len(t.line) < 8 {
 			t.line = append(t.line, upper(b))
@@ -547,10 +572,10 @@ func (t *telnetState) serverByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 		}
 	}
 	if t.tail == nil {
-		t.tail = make([]byte, 0, 128)
+		t.tail = make([]byte, 0, promptWindow)
 	}
 	was := promptEnds(t.tail, r.prompts)
-	if len(t.tail) == 128 {
+	if len(t.tail) == promptWindow {
 		t.tail = append(t.tail[:0], t.tail[1:]...)
 	}
 	t.tail = append(t.tail, b)
@@ -687,6 +712,7 @@ const (
 	kType
 	kLen
 	kTE
+	kExpect
 )
 
 // webState is a plain HTTP flow's reader, one for each direction. A
@@ -709,12 +735,15 @@ type webDir struct {
 	split bool
 	form  bool
 	chunk bool
-	nlen  int
-	ln    int
-	left  int64
-	clen  int64
-	name  []byte
-	val   []byte
+	// expect is set by an Expect header: the request may not have sent its
+	// body, so no length is trusted.
+	expect bool
+	nlen   int
+	ln     int
+	left   int64
+	clen   int64
+	name   []byte
+	val    []byte
 }
 
 func (w *webDir) endLine() {
@@ -746,6 +775,8 @@ func kindOf(name []byte) uint8 {
 		return kLen
 	case "transfer-encoding":
 		return kTE
+	case "expect":
+		return kExpect
 	}
 	return kOther
 }
@@ -823,44 +854,46 @@ func (w *webDir) nameByte(r *Redactor, b byte, client bool) {
 // endHeaders reads the blank line: a form body of known length is the slot
 // (the whole body, CR LF included, as the labels of secret-http-chunked
 // and the part 1 form captures say), a form body of unknown length cannot be
-// placed, and any other body of known length is skipped.
+// placed, and a client's other body of known length is skipped. The server's
+// body is never skipped, and nothing is skipped after a request with Expect
+// (D3's B2 on #974).
 func (w *webDir) endHeaders(client bool) {
-	form, chunk, clen := w.form, w.chunk, w.clen
-	w.form, w.chunk, w.clen = false, false, -1
+	form, chunk, clen, expect := w.form, w.chunk, w.clen, w.expect
+	w.form, w.chunk, w.clen, w.expect = false, false, -1, false
 	w.endLine()
 	w.st = hStart
 	switch {
+	case client && expect:
+		w.st = hRest // a request with Expect may not have sent its body: no length is trusted
 	case client && form && (chunk || clen < 0):
 		w.st = hRest
 	case client && form && clen > 0:
 		w.st, w.left = hForm, clen
-	case !form && !chunk && clen > 0:
-		w.st, w.left = hBody, clen
+	case client && !form && !chunk && clen > 0:
+		w.st, w.left = hBody, clen // a server's body is never skipped: a 304 or the answer to a HEAD has a length and no body
 	}
 }
 
 func (w *webDir) valByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 	if b == '\n' {
+		if w.kind == kAuth && w.vs == 1 {
+			r.fail(rsBasic) // cover: an Authorization value of one token, which has no scheme to keep
+		}
 		w.finishLine()
 		return
 	}
 	switch w.kind {
 	case kAuth:
+		// Everything after the scheme token, whatever the scheme, is the
+		// slot, and the scheme stays (D3's N2 on #974).
 		switch {
 		case b == '\r':
 		case w.vs == 0 && b == ' ':
 		case w.vs == 0:
-			w.vs = 1
-			w.val = append(w.val, lower(b))
+			w.vs = 1 // the scheme
 		case w.vs == 1 && b != ' ':
-			if len(w.val) < 8 {
-				w.val = append(w.val, lower(b))
-			}
 		case w.vs == 1:
-			w.vs = 3
-			if string(w.val) == "basic" {
-				w.vs = 2
-			}
+			w.vs = 2
 		case w.vs == 2 && b == ' ' && !w.any:
 		case w.vs == 2:
 			w.any = true
@@ -931,6 +964,8 @@ func (w *webDir) finishLine() {
 		if bytes.Contains(v, []byte("chunked")) {
 			w.chunk = true
 		}
+	case kExpect:
+		w.expect = true
 	}
 	w.endLine()
 }

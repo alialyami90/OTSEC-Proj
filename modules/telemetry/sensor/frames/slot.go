@@ -8,6 +8,13 @@ import "bytes"
 // leaves out exactly the octets the redactor covers (CH-74, "The
 // redactor's range is the slot"; D4-150 item 3.13 ruling 2).
 
+// promptWindow is how many of the server's last data octets either path
+// keeps to place the prompt in: one constant for the redactor and the
+// content path, so that both read the same prompt line (D3's B4 on #974:
+// a window of 64 in the digest and 128 in the redactor left a password
+// the redactor covered in the hash).
+const promptWindow = 128
+
 // The results of scanSlotLine.
 const (
 	slotMore     = iota // the line is not whole yet
@@ -43,21 +50,22 @@ func scanSlotLine(at func(int64) byte, lineAt, scan, ce int64) (res int, pos int
 }
 
 // promptEnds reports whether tail, the device's last data octets with NUL,
-// XON and XOFF left out, ends in a password prompt: its last line, with
-// trailing spaces ignored, contains any of "pass", "pwd" and a "pw" token
+// XON and XOFF left out, ends in a password prompt: its last non-empty
+// line, with trailing spaces, CR and LF ignored (so "Password:" and a line
+// end after it is still the prompt; D3's N1 on #974), contains any of "pass", "pwd" and a "pw" token
 // followed by optional spaces and a colon, in any case (D1's 7321228210
 // Q3), or any configured prompt in extra, which is lower-case. A line is what
 // follows the last CR, LF, STX or ETX. The last line is read, so a prompt
 // followed by other text on a later line is not one.
 func promptEnds(tail []byte, extra [][]byte) bool {
-	t := bytes.TrimRight(tail, " ")
+	t := bytes.TrimRight(tail, " \r\n")
 	line := t[bytes.LastIndexAny(t, "\r\n\x02\x03")+1:]
 	return promptIn(line, extra)
 }
 
 // promptIn is the prompt rule on one line.
 func promptIn(line []byte, extra [][]byte) bool {
-	var l [128]byte
+	var l [promptWindow]byte
 	if len(line) > len(l) {
 		line = line[len(line)-len(l):]
 	}

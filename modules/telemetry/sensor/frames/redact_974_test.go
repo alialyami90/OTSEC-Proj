@@ -22,7 +22,8 @@ func TestRedactTelnetLineEnds(t *testing.T) {
 			s := newRsess(t, RedactConfig{}, 23)
 			s.handshake()
 			s.srv([]byte("login: "))
-			s.cli([]byte("Test#user" + end))
+			_, reds := s.cli([]byte("Test#user" + end))
+			wantReds(t, what+", the username line", reds)
 			s.srv([]byte("Password: "))
 			pl := "Test#pw-1" + pwEnd
 			out, reds := s.cli([]byte(pl))
@@ -68,10 +69,20 @@ func TestRedactTelnetTypedAhead(t *testing.T) {
 	s = newRsess(t, RedactConfig{}, 23)
 	s.handshake()
 	s.srv([]byte("login: "))
-	s.cli([]byte("Test#user\r\n"))
+	_, reds = s.cli([]byte("Test#user\r\n"))
+	wantReds(t, "the first line", reds)
 	out, reds = s.cli([]byte("Test#pw-4\r\n"))
 	wantReds(t, "a line in a segment of its own", reds, np(po4, 11))
 	noneOf(t, "a line in a segment of its own", out, "Test#pw-4")
+
+	// A line sent right after a slot line, or after a line that was not
+	// placed, with no reply read between, is typed ahead too: each ends the
+	// line with the ACK it carried.
+	s = login(t, RedactConfig{}, prompt)
+	_, reds = s.cli([]byte("Test#pw-5\r\n"))
+	wantReds(t, "the password line", reds, cred(po4, 11))
+	_, reds = s.cli([]byte("ID\r\n"))
+	wantReds(t, "a line right after the slot", reds, np(po4, 4))
 
 	// The cost: an empty Enter twice with no reply between is covered; after
 	// a reply it is not.
@@ -212,4 +223,20 @@ func TestRedactHTTPSessionFaults(t *testing.T) {
 			fuzzRedactHTTP(t, ops)
 		}
 	}
+}
+
+// TestRedactTelnetAfterAcc: a line after an access command is covered while
+// the stage has read no server data since, even when its ACK is higher than
+// the command's (the command was read late, or the client read octets this
+// stage read before it): the ACK rule alone does not place it.
+func TestRedactTelnetAfterAcc(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	start := s.k.snx
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	_, reds := s.cliAt(s.k.cnx, start, []byte("ACC\r\n"))
+	wantReds(t, "the access command", reds)
+	out, reds := s.cliAt(s.k.cnx+5, s.k.snx, []byte("Test#pw-6\r\n"))
+	wantReds(t, "the line after it, with a higher ACK", reds, np(po4, 11))
+	noneOf(t, "the line after it, with a higher ACK", out, "Test#pw-6")
 }

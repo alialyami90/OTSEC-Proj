@@ -240,7 +240,7 @@ func TestContentBounds(t *testing.T) {
 	// The memory, on the content path alone, every allocation it makes:
 	// every entry's state from the handshake, its first payload toward the
 	// device (the window, the hold and the presence map), and its first data
-	// octet from the device (the 64-octet tail; D6's B1 on #917).
+	// octet from the device (the promptWindow-octet tail; D6's B1 on #917).
 	cs := make([]*content, MaxOverlapFlows)
 	var m0, m1, m2, m3 runtime.MemStats
 	runtime.ReadMemStats(&m0)
@@ -268,8 +268,8 @@ func TestContentBounds(t *testing.T) {
 	if octets > 16<<20 {
 		t.Errorf("X-14: %d octets of window and hold, above 16 MiB", octets)
 	}
-	if tails != 64*len(cs) || m3.TotalAlloc-m2.TotalAlloc < uint64(tails) {
-		t.Errorf("X-14: tails %d octets, %d allocated for them, want %d counted", tails, m3.TotalAlloc-m2.TotalAlloc, 64*len(cs))
+	if tails != promptWindow*len(cs) || m3.TotalAlloc-m2.TotalAlloc < uint64(tails) {
+		t.Errorf("X-14: tails %d octets, %d allocated for them, want %d counted", tails, m3.TotalAlloc-m2.TotalAlloc, promptWindow*len(cs))
 	}
 	if all > 20<<20 {
 		t.Errorf("X-14: the content path allocated %d octets at %d entries, above 20 MiB", all, len(cs))
@@ -780,6 +780,12 @@ func FuzzContent(f *testing.F) {
 		cat(op(1, 1, []byte("x")), prompt),
 		cat(op(1|0x40, 0, []byte("x"))),
 		cat(op(8, 0, nil), op(1|0x40, 0, []byte("x"))),
+		// A line typed ahead of the relay's reply (CH-73 section 3.4 item 8),
+		// and a slot line sent with an ACK below the prompt's end.
+		cat(op(1, 0, []byte("a\r\nb"))),
+		cat(op(1, 0, []byte("a\r"))),
+		cat(prompt, op(1|0x80, 0, []byte("pw\r\n"))),
+		cat(op(1, 0, []byte("a\r\n")), prompt, op(1|0x80, 3, []byte("pw\r\n"))),
 	} {
 		f.Add(s)
 	}
@@ -802,7 +808,7 @@ func FuzzContent(f *testing.F) {
 			}
 			if toDev {
 				s.seq = uint32(1000 + off)
-				s.ack = c.devNext + uint32(kind>>6&1)
+				s.ack = c.devNext + uint32(kind>>6&1) - uint32(kind>>7&1)*2
 			} else {
 				s.seq = c.devNext + uint32(kind>>5&1)
 				s.ack = uint32(1000 + off)

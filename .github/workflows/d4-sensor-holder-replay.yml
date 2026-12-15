@@ -12,6 +12,9 @@
 # rig with their controls; job `z30`, Z-30 with its control.
 # D4 (P4-4-C13-08): job `cite`, the measurement of which frames an engine
 # line names, over GT-PCAP (modules/telemetry/experiments/engine-cite).
+# D4 (P4-4-SB-S3b part (2)): in job `replay`, the redactor over GT-PCAP's
+# secret cases, the site build check, its mutants, and the FuzzRedact
+# campaign with its coverage condition (seeds alone, then seeds and finds).
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -82,8 +85,9 @@ jobs:
     # 45, not 30: S4 part 1 adds the content path and the first sights
     # to the frame stage's tests and fuzz targets (D4-149 item 8.1). 55, not
     # 45: S3b part (2) adds the redactor's mutants, its fuzz campaign of 3
-    # minutes and the site build check, which builds the command twice.
-    timeout-minutes: 55
+    # minutes and the site build check. 60, not 55: the fix round on #974
+    # adds 27 mutants and an HTTP fault space of 47,000 sessions.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -385,8 +389,16 @@ jobs:
           # half; G-2), which only the tag compiles, and the site build
           # check, which shows the site binary free of the switch's marker
           # and the test build holding it.
-          go test -tags otsec_redaction_off ./modules/telemetry/sensor/frames -run '^(TestRedactOff|TestRedactionConfigOff)$' -count=1 -v
-          go test ./modules/telemetry/sensor/frames -run '^TestSiteBuildCheck$' -count=1 -v
+          # Each must have run: an absent test prints "no tests to run" and
+          # exits 0 (D7's N2 on #974).
+          f=modules/telemetry/sensor/frames
+          go test -tags otsec_redaction_off ./$f -run '^(TestRedactOff|TestRedactionConfigOff)$' -count=1 -v > "$RUNNER_TEMP/off.log" 2>&1 || { cat "$RUNNER_TEMP/off.log"; exit 1; }
+          cat "$RUNNER_TEMP/off.log"
+          grep -q -- '--- PASS: TestRedactOff ' "$RUNNER_TEMP/off.log"
+          grep -q -- '--- PASS: TestRedactionConfigOff ' "$RUNNER_TEMP/off.log"
+          go test ./$f -run '^TestSiteBuildCheck$' -count=1 -v > "$RUNNER_TEMP/site.log" 2>&1 || { cat "$RUNNER_TEMP/site.log"; exit 1; }
+          cat "$RUNNER_TEMP/site.log"
+          grep -q -- '--- PASS: TestSiteBuildCheck ' "$RUNNER_TEMP/site.log"
       - name: Controls, the overlap records' mutants that their tests must kill (S3b)
         run: |
           set -eu
@@ -565,6 +577,33 @@ jobs:
           S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
           S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case false:/
           S3b-2 the gap's end bound <= for <	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case t.haveGap \&\& int32(g.ack-t.gapTo) < 0:/
+          S3b-2 B1 a CR does not end a line	redact_flow.go	s/case b == '\\r' \|\| \(b == '\\n' && !t\.prevCR\):/case b == '\\n':/
+          S3b-2 B1 the LF after a CR starts a line	redact_flow.go	s/tail := t\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
+          S3b-2 B1 the LF after a CR clears the PAS reply	redact_flow.go	s/\tif data && !tail \{\n\t\tt\.pas = false/\tif data {\n\t\tt.pas = false/
+          S3b-2 B3 the typed-ahead rule off	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case false:/
+          S3b-2 B3 the typed-ahead bound <= for <	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case t.haveLine \&\& int32(t.cack-t.lineAck) < 0:/
+          S3b-2 B3 a line end's ACK not kept (lineByte)	redact_flow.go	s/\t\tt\.haveLine, t\.lineAck = true, t\.cack\n\t\tif t\.pasLine \{/\t\tt.haveLine = true\n\t\tif t.pasLine {/
+          S3b-2 B3 a line end's ACK not kept (endLine)	redact_flow.go	s/\tt\.haveLine, t\.lineAck = true, t\.cack\n\tif t\.pasLine \{/\tt.haveLine = true\n\tif t.pasLine {/
+          S3b-2 N1 a prompt followed by a line end	slot.go	s/t := bytes\.TrimRight\(tail, " \\r\\n"\)/t := bytes.TrimRight(tail, " ")/
+          S3b-2 B4 the prompt window 64 on both paths	slot.go	s/const promptWindow = 128/const promptWindow = 64/
+          S3b-2 B4 the digest's prompt window 64	content.go	s/if len\(c\.tail\) == promptWindow \{/if len(c.tail) == 64 {/
+          S3b-2 B4 the redactor's prompt window 64	redact_flow.go	s/if len\(t\.tail\) == promptWindow \{/if len(t.tail) == 64 {/
+          S3b-2 B2 a server's body skipped	redact_flow.go	s/\tcase client && !form && !chunk && clen > 0:/\tcase !form \&\& !chunk \&\& clen > 0:/
+          S3b-2 B2 a gap in the client's stream resumes at the line end	redact_flow.go	s/\t\tfl\.web\.cli\.st = hRest\n/\t\tfl.web.cli.skip = true\n/
+          S3b-2 B2 a request with Expect trusts its length	redact_flow.go	s/\tcase client && expect:\n\t\tw\.st = hRest[^\n]*\n//
+          S3b-2 B2 Expect not read	redact_flow.go	s/\tcase kExpect:\n\t\tw\.expect = true\n//
+          S3b-2 B2 a midstream join resumes at the line end	redact_flow.go	s/(func \(fl \*rflow\) midstream\(fromClient bool, seq uint32\) \{\n)\tfl\.gap\(fromClient, seq\)/$1\tif fl.web != nil \&\& fromClient {\n\t\tfl.web.cli.skip = true\n\t\treturn\n\t}\n\tfl.gap(fromClient, seq)/
+          S3b-2 N2 only one scheme's value covered	redact_flow.go	s/\t\tcase w\.vs == 1:\n\t\t\tw\.vs = 2\n/\t\tcase w.vs == 1:\n\t\t\tw.vs = 3\n/
+          S3b-2 N2 an Authorization value of one token passes	redact_flow.go	s/\t\t\tr\.fail\(rsBasic\) \/\/ cover: an Authorization value of one token[^\n]*\n/\t\t\t_ = r\n/
+          S3b-2 B3 the digest has no typed-ahead rule	content.go	s/(func \(c \*content\) ahead\(ea uint32\) bool \{\n)\treturn c\.haveLine && int32\(ea-c\.lineAck\) <= 0/$1\treturn false/
+          S3b-2 B3 the typed-ahead line left out as a credential	content.go	s/\t\t\t\tc\.incomplete = true \/\/ cover: item 8, a client line typed ahead of the relay's reply\n/\t\t\t\tc.slot, c.lineAt, c.scan = slotLine, p, p\n\t\t\t\treturn p\n/
+          S3b-2 B3 the digest's typed-ahead bound <= for <	content.go	s/return c\.haveLine && int32\(ea-c\.lineAck\) <= 0/return c.haveLine \&\& int32(ea-c.lineAck) < 0/
+          S3b-2 B3 the digest keeps no line end's ACK	content.go	s/\t\t\tc\.lstart = true\n\t\t\tc\.haveLine, c\.lineAck = true, ea\n/\t\t\tc.lstart = true\n\t\t\tc.haveLine = true\n/
+          S3b-2 B3 a CR does not end the digest's line	content.go	s/if b == '\\r' \|\| \(b == '\\n' && !c\.prevCR\) \{/if b == '\\n' {/
+          S3b-2 B3 the LF after a CR starts a line in the digest	content.go	s/tail := c\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
+          S3b-2 B3 the slot's line not checked	content.go	s/if \(c\.lstart && c\.ahead\(ea\)\) \|\| int32\(ea-c\.armEnd\) < 0 \{/if false {/
+          S3b-2 B3 the prompt's end not kept	content.go	s/\t\tc\.armEnd = c\.devNext[^\n]*\n//
+          S3b-2 B3 a held line read with the current ACK	content.go	s/\t\tc\.holdSet = true\n/\t\tc.holdSet = false\n/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -697,6 +736,11 @@ jobs:
           # S3b part (2): the redaction path, every line redact.go and
           # redact_flow.go mark "cover:" reached by FuzzRedact's corpus, with
           # a control (a line no input can reach must be reported).
+          # The seeds alone reach every site, so that the condition does not
+          # rest on what a campaign finds (D7's N1 on #974); then the
+          # campaign's finds are added.
+          go test -count=1 -run '^FuzzRedact$' -coverprofile="$RUNNER_TEMP/redseed.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/redseed.cov" "$f/redact.go" '// cover: ' "$f/redact_flow.go" '// cover: '
           campaign $f FuzzRedact
           go test -count=1 -run '^FuzzRedact$' -coverprofile="$RUNNER_TEMP/redact.cov" "./$f"
           python3 -I "$cov" "$RUNNER_TEMP/redact.cov" "$f/redact.go" '// cover: ' "$f/redact_flow.go" '// cover: '

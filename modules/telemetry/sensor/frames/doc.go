@@ -166,6 +166,16 @@
 // sight's SHA-256 is taken over (l2.go). The redactor fails closed: where it
 // cannot place a slot it covers that side's whole payload in the frame.
 //
+// The redactor's refusal and cover counts (RedactCounts: NotPlaced, Covered,
+// FlowsRefused, LinesOverlong) are not on pipe 3 and are invisible to the
+// node today. That matters: a mirror that keeps the 4-octet Ethernet FCS
+// puts non-zero octets after every datagram, so the stage covers every
+// payload with no signal, and a flood of lines typed ahead or of segments in
+// a gap covers real logins the same way. The stage is not wired while these
+// counts are invisible (D1's open choice (f) on #974): they go on pipe 3 in
+// part (3), with their C13 key in 0.9 and a node alarm once per run on a
+// rise (P5).
+//
 // # What is not here
 //
 // The ring and its index (S3b part (3)); GRO and LRO's fail-closed rule at
