@@ -388,19 +388,16 @@ jobs:
           go test -tags otsec_redaction_off ./modules/telemetry/sensor/frames -run '^(TestRedactOff|TestRedactionConfigOff)$' -count=1 -v
           go test ./modules/telemetry/sensor/frames -run '^TestSiteBuildCheck$' -count=1 -v
       - name: Controls, the overlap records' mutants that their tests must kill (S3b)
-        continue-on-error: true # TEMPORARY, d4-s3b23: to see every survivor in one run
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
           tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*|TestRedact.*|FuzzRedact)$'
           go test ./$d -run "$tests" -count=1
-          surv=""
           while IFS='	' read -r name file expr; do
-            case "$name" in S3b-2*) ;; *) continue;; esac # TEMPORARY
             perl -0pi -e "$expr" "$d/$file"
-            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; surv="$surv|$name"; continue; fi
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
             if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
-              echo "$name: survived"; git diff -- "$d/$file"; surv="$surv|$name"; git checkout -- "$d/$file"; continue
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
             fi
             echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
             git checkout -- "$d/$file"
@@ -566,10 +563,9 @@ jobs:
           S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
           S3b-2 a line typed before the prompt was read takes its slot	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:\n\t\t\tt\.skip = true/\t\tcase false:\n\t\t\tt.skip = true/
           S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
-          S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/\t\tcase t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:\n/\t\tcase false:\n/
+          S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case false:/
           S3b-2 the gap's end bound <= for <	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case t.haveGap \&\& int32(g.ack-t.gapTo) < 0:/
           MUTANTS
-          echo "survivors: $surv"; test -z "$surv" # TEMPORARY
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
           # fail on the same GT-PCAP cases.

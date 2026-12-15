@@ -321,7 +321,7 @@ func redactSeeds() [][]byte {
 		newSeedB(23).c(pw).s("\r\nLevel 1\r\n=>").c("QUI\r\n").enc(),
 		login().at(1001+5, 7001, pw).enc(),
 		login().at(1001+5, 7001+20+13+9, pw).enc(),
-		login().c("PAS 1 Test#new-1\r\n").s("1 Test#new-1\r\n=>").c("PAS\r\n").s("1 Test#old-1\r\n=>").c("ID\r\n").enc(),
+		login().c(pw).s("\r\nLevel 1\r\n=>").c("PAS 1 Test#new-1\r\n").s("1 Test#new-1\r\n=>").c("PAS\r\n").s("1 Test#old-1\r\n=>").c("ID\r\n").enc(),
 		login().c(pw).at(1001+5, 7001+20+13, pw).at(1001+5-4, 7001+20+13, "ID\r\n").enc(),
 		newSeedB(23).hs().s("\r\nTERMINAL SERVER\r\n=").s("\r\nNew PW: ?").c("Test#pw-2\r\n").s("\r\nContrasena: ").enc(),
 		newSeedB(80).hs().c("GET / HTTP/1.1\r\nHost: x\r\nAuthorization: Basic dGVzdDp0ZXN0\r\nCookie: a=Test#c1; b=Test#c2\r\n\r\n").
