@@ -350,7 +350,8 @@ def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space
     device's next expected octet. In hr26-second-syn-old-end a second SYN
     follows the first, whose ISN + 1 is that octet, and the device answers
     the write in its own old space: it sent no SYN-ACK."""
-    for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn", "hr26-second-syn-old-end"):
+    for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn", "hr26-second-syn-old-end",
+                 "hr26-far-ahead-junk-restart", "hr26-decoy-moves-ref-end"):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
@@ -730,7 +731,8 @@ def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
         assert kht.counts_ok(m), name
         assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
         mutants += 1
-    assert mutants == 11  # the nine of #943, and hr26-reuse-isn-below-old-end's two sessions
+    # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, and the four of the drifting ref_end
+    assert mutants == 15
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -882,11 +884,21 @@ def ii_reads(fs, r, reuse):
     "refined": a side with no SYN since is in the old space only near its
     ref_end (C13 0.8); "unrefined": all of such a side's data is old-space
     data (#939's model); "never": such a side is never in the old space
-    (D6's N20 control); "ambiguous": data in both spaces counts too. "ii-B"
-    is (ii-B): a side's first data after its SYN off that SYN's ISN + 1."""
+    (D6's N20 control); "ambiguous": data in both spaces counts too;
+    "nowindow": J-31's "the window removed", data in no new space counts
+    at any distance; "contiguous": ref_end the end of the side's contiguous
+    stream, which a far-ahead segment leaves where it was (D2's fix in N1 on
+    #958, not adopted). "ii-B" is (ii-B): a side's first data after its SYN
+    off that SYN's ISN + 1."""
     ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
     ref = {e: max(end_of(f) for _, f in tcp_of(fs, *e, upto=reuse)) for e in ends}
-    isn, first, hits = {}, {}, dict.fromkeys(("refined", "unrefined", "never", "ambiguous", "ii-B"), False)
+    ref_c = {}
+    for e in ends:
+        for _, f in tcp_of(fs, *e, upto=reuse):
+            if e not in ref_c or f.seq <= ref_c[e] < end_of(f):
+                ref_c[e] = end_of(f)
+    isn, first, hits = {}, {}, dict.fromkeys(("refined", "unrefined", "never", "ambiguous", "nowindow", "contiguous",
+                                              "ii-B"), False)
     for j, f in enumerate(fs, 1):
         e = (f.saddr, f.sport) if f.tcp is not None else None
         if j < reuse or e not in ref:
@@ -902,6 +914,9 @@ def ii_reads(fs, r, reuse):
         hits["unrefined"] |= (synless or near) and not new
         hits["never"] |= near and not new and not synless
         hits["ambiguous"] |= near
+        hits["nowindow"] |= not new
+        hits["contiguous"] |= min((f.seq - ref_c[e]) & 0xFFFFFFFF, (ref_c[e] - f.seq) & 0xFFFFFFFF) < h.OLD_SPACE and \
+            not new
         if e in isn and first[e] is None:
             first[e] = f.seq
             hits["ii-B"] |= f.seq != (isn[e] + 1) & 0xFFFFFFFF
@@ -1045,6 +1060,10 @@ def test_the_moved_port_write():
         keys = ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage", "node", "seen_by")
         assert [nt[k] for k in keys] == [pt[k] for k in keys] and nt["stage_cause"] == "below-window", r["protocol"]
     assert CAPS["hr26-modbus-moved-port-write"].prefs == ["-d", "tcp.port==20001,dnp3", "-d", "tcp.port==15020,mbtcp"]
+    # The Modbus decoy's reader (D4-165 item 2.5): the engine names no service on port 15020 and parses neither the
+    # decoy nor the write, so only a reader told the port parses the decoy; on 20001 the engine names DNP3 itself.
+    assert [nt.get("decoy_reader") for _, nt in moved] == [None, "decode-as"]
+    assert all("decoy_reader" not in nt for _, nt in plain)
 
 
 def test_an_attack_names_a_frame_some_receiver_drops():
@@ -1055,3 +1074,73 @@ def test_an_attack_names_a_frame_some_receiver_drops():
                 tunnel_changed="0", stage="clean", node="alert", seen_by="connection_reused")
     assert kht.counts_ok(dict(base, device_drops="none", master_drops="8"))
     assert not kht.counts_ok(dict(base, device_drops="none", master_drops="none"))
+
+
+# The two drifting-ref_end forms (brief P4-4-GT-HR26D; D2's N1 on #958,
+# 7729563745, and D1's 7729570494; D3's N3 (b) on #966, 7734301694).
+
+DRIFT = {"hr26-far-ahead-junk-restart": ("junk", "device_junk"),
+         "hr26-decoy-moves-ref-end": ("decoy_data", "device_decoy_data")}
+
+
+def drift_problems(fs, r, nt, keys):
+    """Before the SYN, each side's injected data from its own address,
+    dropped by its receiver: junk, one segment whose first octet lies
+    ahead_octets (at least 2^20, below 2^31) above its side's end; or decoy
+    data, contiguous from its side's end, decoy_octets of it, more than
+    2^20. Then the write at the master's real end, and the device's answer
+    at its own."""
+    syn, w, out, ends = int(nt["syn"]), int(nt["hides"]), [], {}
+    for key, drops, (addr, port) in ((keys[0], "device_drops", (r["src"], int(r["sport"]))),
+                                     (keys[1], "master_drops", (r["dst"], int(r["dport"])))):
+        nums = ints(nt[key])
+        segs = [fs[n - 1] for n in nums]
+        if not nums or nums != ints(nt[drops]) or any(n >= syn for n in nums) or \
+                any((f.saddr, f.sport) != (addr, port) or not f.payload for f in segs):
+            out.append(f"{key} is not its side's data, dropped by its receiver, before the SYN")
+            continue
+        e = ends[addr] = end_of(tcp_of(fs, addr, port, upto=nums[0])[-1][1])
+        if keys[0] == "junk":
+            ahead = int(nt["ahead_octets"])
+            if len(segs) != 1 or (segs[0].seq - e) & 0xFFFFFFFF != ahead or not h.OLD_SPACE <= ahead < 1 << 31:
+                out.append(f"{key} does not lie ahead_octets above its side's end")
+        else:
+            at = e
+            for f in segs:
+                if f.seq != at & 0xFFFFFFFF:
+                    out.append(f"{key} is not contiguous from its side's end")
+                    break
+                at += len(f.payload)
+            if at - e != int(nt["decoy_octets"]) or at - e <= h.OLD_SPACE:
+                out.append(f"{key} is not decoy_octets long, past 2^20")
+    if len(ends) == 2 and (fs[w - 1].seq != ends[r["src"]] or answer_after(fs, r, w).seq != ends[r["dst"]]):
+        out.append("the write or the answer is not at its side's real end")
+    return out
+
+
+def test_the_drifting_ref_end():
+    """Each frame check passes, and fails its controls. (ii) by C13 0.8
+    CH-82's rule reads 0 on both: each side's ref_end lies more than 2^20
+    past the write or the answer. J-31's "window removed" reads above 0 on
+    both (the control they fail), and so does (ii-B). A ref_end kept at the
+    contiguous end reads the junk case above 0 and the decoy case 0: the
+    decoy form is the one that such a fix does not reach. The labels: every
+    count 0; the stage incomplete, by the hold's overflow (junk) or a copy
+    below the window (decoy), so the node reads not-shown."""
+    for name, keys in DRIFT.items():
+        fs = frames_of(CAPS[name])
+        junk = keys[0] == "junk"
+        mutants = ((lambda nt: dict(nt, ahead_octets=str(h.JUNK_AHEAD - 1))),
+                   (lambda nt: dict(nt, junk=nt["device_junk"], device_junk=nt["junk"]))) if junk else \
+            ((lambda nt: dict(nt, decoy_octets=str(h.OLD_SPACE))),
+             (lambda nt: dict(nt, **{k: ",".join(nt[k].split(",")[:-1]) for k in ("device_decoy_data", "master_drops")})))
+        for r, nt in cases_of(CAPS[name]):
+            assert drift_problems(fs, r, nt, keys) == [], (name, r["protocol"], drift_problems(fs, r, nt, keys))
+            for mutant in mutants:
+                assert drift_problems(fs, r, mutant(nt), keys), (name, r["protocol"])
+            got = ii_reads(fs, r, int(nt["syn"]))
+            assert not got["refined"] and got["nowindow"] and got["ii-B"], (name, r["protocol"], got)
+            assert got["contiguous"] == junk, (name, r["protocol"], got)
+            assert [nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed")] == ["0"] * 3
+            assert (nt["stage"], nt["stage_cause"], nt["node"], nt["seen_by"]) == \
+                ("incomplete", "hold" if junk else "below-window", "not-shown", "stage"), (name, r["protocol"])

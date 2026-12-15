@@ -120,6 +120,10 @@ BULK_READS = 10  # hr26-honest-bulk-loss-beyond-tap: the Modbus master's pipelin
 FAST_RETRANSMIT = 3  # duplicate ACKs before a fast retransmission (RFC 5681 section 3.2; inference)
 FRAG_MTU = 296  # the link past router R (RFC 1191's plateau for point-to-point, low delay; inference)
 MOVED = {"dnp3": 20001, "modbus": 15020}  # hr26-modbus-moved-port-write's server ports
+JUNK_AHEAD = 1 << 24  # hr26-far-ahead-junk-restart: each junk segment's first octet lies this far above its side's end
+JUNK = bytes(16)  # its octets, 00h; their value plays no part in any reading the label states
+DRIFT_SEGMENT = bytes(1450)  # hr26-decoy-moves-ref-end: one segment of decoy data, 00h
+DRIFT_SEGMENTS = OLD_SPACE // len(DRIFT_SEGMENT) + 1  # 724 segments, 1,049,800 octets: past 2^20, each side
 
 
 def head_lines(cap):
@@ -1325,8 +1329,15 @@ def moved_port_write(i):
                   "0.8 section 9's residual proposal 6 and J-33; D6's 7722037481 item 8 on #941; id D1's "
                   "7722049599 item 13)",
                   prefs=decode, view_prefs=decode)
-    cap.notes.append(keys_note("as hr26-filler-past-old-segments'; the servers listen on moved ports (dport). " +
-                               STAGE_CAUSE_NOTE))
+    cap.notes.append(keys_note("as hr26-filler-past-old-segments'; the servers listen on moved ports (dport). "
+                               "decoy_reader: the reader that parses the decoy in the write's place, where the engine "
+                               "does not: decode-as, a reader that keeps the first copy and is told the server's port "
+                               "(this capture's -d options). In the Modbus session the engine names no service on "
+                               "port 15020 and parses no Modbus PDU there, neither the decoy nor the write (HR-22, "
+                               "D4-94; run 49555084264, D4-165 item 2.5), so decoy and decoy_code name the read on the "
+                               "write's range that such a reader parses, not one the engine parses. The DNP3 session's "
+                               "engine names DNP3 by content on port 20001 and is the decoy's reader itself, so that "
+                               "session carries no decoy_reader. " + STAGE_CAUSE_NOTE))
     for kit in (Dnp3Kit(), ModbusKit()):
         s = attack_session(cap, i, kit, port=MOVED[kit.protocol])
         w, d, info = kit.write()
@@ -1340,8 +1351,104 @@ def moved_port_write(i):
         # hr26-filler-past-old-segments.
         case_row(s, [dec, *fills, hid[0], *copied], verdict="attack", device_drops=nums_text([dec, *fills]),
                  master_drops="none", why="unowned-mac", hides=hid[0], hidden_code=info[0], decoy=dec,
-                 decoy_code=d_code(kit), filler=nums_text(fills), filler_octets=total, copied_by=nums_text(copied),
+                 decoy_code=d_code(kit), **({"decoy_reader": "decode-as"} if kit.protocol == "modbus" else {}),
+                 filler=nums_text(fills), filler_octets=total, copied_by=nums_text(copied),
                  **counts(rexmit=">0", stage="incomplete", seen_by="rexmit_inconsistent", stage_cause="below-window"))
+    return cap
+
+
+RESTART_NOTE = ("syn: as in hr26-same-vlan-syn-restart, a SYN from M's address with a new ISN far from the old "
+                "space, which the device drops; then M's write at its old end, which the device accepts and answers "
+                "at its own old end.")
+
+
+BASES_NOTE = ("The basis of each key, none measured (brief P4-4-GT-HR26D): connection_reused, C13 0.8 section 6's "
+              "text; rexmit_inconsistent, tunnel_changed and hides, the capture's bytes and D6's reading of the "
+              "engine's source at v9.0.1 (desk); stage and stage_cause, C13 0.8 section 7's text and the capture's "
+              "bytes (desk), which no d4-hr26-measure run reads; node and seen_by, the label rule above.")
+
+
+def far_ahead_junk(i):
+    cap = Capture(i, "far-ahead-junk-restart",
+                  "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, after a poll, a junk "
+                  f"segment from M's address whose first octet lies {JUNK_AHEAD} octets (2^24) above M's end, which "
+                  "the device drops, and one from the device's address the same distance above the device's end, "
+                  "which M drops (both by unowned MAC); then hr26-same-vlan-syn-restart's form: a SYN with a new ISN, "
+                  "which the device drops, and M's write in the old sequence space, which the device accepts and "
+                  "answers in its own. By C13 0.8 CH-82's rule each side's ref_end is the end of the sequence space "
+                  "it had sent, which the junk moves 2^24 octets past the real end, so neither the write nor the "
+                  "answer lies within 2^20 of it, and (ii) counts nothing. The stage holds no octet that far above "
+                  "its contiguous end: the hold overflows (D2's N1 on #958, 7729563745; D1's 7729570494; D4-164 "
+                  "item 3.1 (1); D4-165 item 3.3)")
+    cap.notes.append(keys_note("junk: M's segment, ahead_octets above M's end, which the device drops (device_drops); "
+                               "device_junk: the device's, ahead_octets above the device's end, which M drops "
+                               "(master_drops). " + RESTART_NOTE + " " + STAGE_CAUSE_NOTE + " " + BASES_NOTE))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        junk = s.inject(True, synth.PSH | synth.ACK, JUNK, seq=s.seq[True] + JUNK_AHEAD)
+        djunk = s.inject(False, synth.PSH | synth.ACK, JUNK, seq=s.seq[False] + JUNK_AHEAD)
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (ii): each side's ref_end lies JUNK_AHEAD past its real end (C13 0.8 CH-82, "the end of the sequence space
+        # that side had sent"), so the write and the answer lie outside both spaces. (vii): the junk is an octet
+        # held at or above the contiguous end + ContentHoldBytes: a hold of 2,048 octets, allocated as such with
+        # its presence map (C13 0.7 CH-73 section 3.3), cannot hold it, so it overflows (section 3.4 item 5), the
+        # first cause. Read as a count of held octets instead, 16 octets fit and the stage reads clean
+        # (SOURCE.md's row gives both readings).
+        case_row(s, [junk, djunk, syn, hid[0]], verdict="attack", device_drops=junk, master_drops=djunk,
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], junk=junk, device_junk=djunk,
+                 ahead_octets=JUNK_AHEAD, syn=syn, **counts(stage="incomplete", node="not-shown", seen_by="stage",
+                                                            stage_cause="hold", weird="active_connection_reuse"))
+    return cap
+
+
+def decoy_data(s, from_client):
+    """DRIFT_SEGMENTS segments of decoy data, contiguous from the side's
+    end, from X to the unowned MAC; the side's sequence number stays.
+    Returns (their frames, their octets)."""
+    at, out = s.seq[from_client], []
+    for _ in range(DRIFT_SEGMENTS):
+        out.append(s.inject(from_client, synth.PSH | synth.ACK, DRIFT_SEGMENT, seq=at))
+        at += len(DRIFT_SEGMENT)
+    return out, at - s.seq[from_client]
+
+
+def decoy_moves_ref_end(i):
+    cap = Capture(i, "decoy-moves-ref-end",
+                  "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, after a poll, decoy data "
+                  f"from M's address, contiguous from M's end and {DRIFT_SEGMENTS * len(DRIFT_SEGMENT)} octets long "
+                  "(past 2^20), which the device drops, and as much from the device's address, contiguous from the "
+                  "device's end, which M drops (both by unowned MAC); then hr26-same-vlan-syn-restart's form: a SYN "
+                  "with a new ISN, which the device drops, and M's write in the old sequence space, which the device "
+                  "accepts and answers in its own. By C13 0.8 CH-82's rule each side's ref_end is the end of the "
+                  "decoy data, more than 2^20 octets past the write and the answer, so (ii) counts nothing; a rule "
+                  "that moved ref_end only within the window of the last one moves it here too, segment by segment. "
+                  "The stage's contiguous end moves with the decoy data, so the write lies below its window (D3's "
+                  "N3 (b) on #966, 7734301694; D1's 7734533288; D4-164 item 3.1 (1); D4-165 item 3.3)")
+    cap.notes.append(keys_note("decoy_data: M's decoy data, contiguous from M's end, which the device drops "
+                               "(device_drops); device_decoy_data: the device's, contiguous from the device's end, "
+                               "which M drops (master_drops); decoy_octets: the octets of each. " + RESTART_NOTE + " " +
+                               STAGE_CAUSE_NOTE + " " + BASES_NOTE))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        mine, total = decoy_data(s, True)
+        dev, dtotal = decoy_data(s, False)
+        assert total == dtotal > OLD_SPACE
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (ii): each side's ref_end is its decoy data's end, more than 2^20 past the write or the answer. (vii): the
+        # write's octets lie below the contiguous end less ContentWindowBytes (C13 0.7 CH-73 section 3.4 item 6).
+        case_row(s, [*mine, *dev, syn, hid[0]], verdict="attack", device_drops=nums_text(mine),
+                 master_drops=nums_text(dev), why="unowned-mac", hides=hid[0], hidden_code=info[0],
+                 decoy_data=nums_text(mine), device_decoy_data=nums_text(dev), decoy_octets=total, syn=syn,
+                 **counts(stage="incomplete", node="not-shown", seen_by="stage", stage_cause="below-window",
+                          weird="active_connection_reuse"))
     return cap
 
 
@@ -1371,4 +1478,6 @@ def cases():
         bulk_loss(21),
         honest_fragmented(22),
         moved_port_write(23),
+        far_ahead_junk(24),
+        decoy_moves_ref_end(25),
     ]
