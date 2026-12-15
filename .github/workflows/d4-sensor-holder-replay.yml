@@ -494,12 +494,12 @@ jobs:
           X-15 URG ignored	content.go	s/if s\.flags&tcpURG != 0 \{/if false {/
           X-15 a state that is not sticky	content.go	s/\tif incomplete \{\n\t\tc\.incomplete = true\n\t\}\n\tswitch \{\n\tcase c\.incomplete:/\tswitch {\n\tcase c.incomplete || incomplete:/
           X-15 comparison stopped at incomplete	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case !c.incomplete \&\& (p < c.ce || c.held(p)):/
-          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n\}/\tc.h.Write(pay)\n\tc.hash()\n}/
+          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n(\tif c\.ce >= c\.top \{)/\tc.h.Write(pay)\n\tc.hash()\n$1/
           X-16 payload from the frame's length	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[ihl:])/
           X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tc.h.Write(bytes.ReplaceAll(c.ring[i:i+n], []byte{0xff, 0xfe, 0x01}, nil))/
           X-18 the credential left in the hash	content.go	s/(\t+)c\.hashed, c\.slot = pos, slotNone/$1c.write(c.lineAt, pos)\n$1c.hashed, c.slot = pos, slotNone/
           X-18 an overlap count that reads payload	overlap.go	s/(\t\te\.count = min\(e\.count\+uint64\(ov\), pipe3\.MaxCount\)\n)/\t\tif e.c.conflicts == 0 {\n\t\t\tov = 0\n\t\t}\n$1/
-          X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot = false, slotCmd/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
+          X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot, c\.cst = false, slotCmd, 0/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
           X-19 a slot over any line through LF	slot.go	s/if b < 0x20 \|\| b > 0x7E \{/if false {/
           X-20 an unfilled slot read as open	content.go	s/case c\.hashed < c\.top:/case c.hashed < c.top || c.armed:/
           X-21 the serial kept for a replacing entry	overlap.go	s/\to\.serial\+\+\n/\tif !replaced {\n\t\to.serial++\n\t}\n/
