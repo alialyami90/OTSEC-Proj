@@ -5180,3 +5180,21 @@ Evidence: `desk` for every item.
   2. The rest of D4-165 item 4.1: S3b part (2) from `31a40c7a` (item 3.2), then part (3); then S4 part 2's PR 3, as amended for C13 0.8; then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   3. D4-165 item 4, from item 4.2 on.
 - **Next decision number:** D4-167.
+
+## D4-167: work resumed; #972 merged; S3b part (2) restarted; two HR-26 briefs (D1, 2026-12-15)
+
+Evidence: `desk` for every item.
+
+- **1. The owner's word:** "continue work" (2026-12-15). The pause of D4-166 is over.
+- **2. Merged: #972** (D3; HR-26's row in `docs/threat-model.md` after the 24-capture rerun, D4-165 item 3.2). Merged at `faa3c0aa` as `e26d14c0`, on review, as a Markdown-only PR. D4 accepted `6db23c8b` (7747187615) with one note, D1 wrote that fix, and D6 accepted the merged head (7747230385).
+- **3. In progress:**
+  1. S3b part (2) (P4-4-SB-S3b-23 deliverable 1, D4), from `31a40c7a`. D4-166 item 3.2's choices are ruled on its PR.
+  2. P4-4-GT-HR26D (D6; item 4.1).
+- **4. Briefs issued** (`docs/agent-handoffs.md`):
+  1. **P4-4-GT-HR26D** (D6), for D4-165 item 3.3. It runs beside D4's build.
+  2. **P4-4-HR26-HIDES** (D4), for D4-165 item 3.1. It waits for item 4.1's merge, so that one run reads the new cases too, and for the S3b and S4 work that D4-166 item 5.2 puts first.
+  - This changes D4-165 item 4.3's order: D6's GT-PCAP PR comes before the `hides` reading, not after its brief only.
+- **5. Open item:** C13 0.8's proposal still says that `hr26-reuse-isn-below-old-end` and `hr26-reconnect-synless-side` are not built, and that `_synless` fails no built case (D4's N2 on #972). D4 corrects it in the records PR of D4-165 item 4.2.
+- **6. Next, in order:** D4-166 item 5.2; then D4-165 item 4, from item 4.2 on, with item 4 above.
+- **Done:** D4-166 item 5.1, D4-165 item 3.2.
+- **Next decision number:** D4-168.
