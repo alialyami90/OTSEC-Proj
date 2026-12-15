@@ -37,7 +37,9 @@ from the frames or from C13.
   arrive with TTL 63; fragment-overwritten: a non-first fragment that a
   later fragment of its datagram overlaps with other octets; other-vlan: to
   the MAC the receiver's frames come from, on VIDs none of them carry);
-  hides, a request in the view with a write's code; decoy, a request with a
+  hides, a request in the view with a write's code (where hides is none,
+  write, and no earlier frame of the session with octets on its TCP
+  range); decoy, a request with a
   read's code in the view of a reader that keeps the first copy (the
   session's frames without the hidden ones), on the hidden PDU's TCP
   sequence number and length, with its DNP3 sequence number or Modbus
@@ -48,7 +50,10 @@ from the frames or from C13.
   decoy and the filler where there is one; the filler's numbers, length
   (at least the stage's window) and octets against copied_by's; the
   injected RST or FIN, the SYN and the RST at the write's number or with a
-  new ISN; the reconnect's SYNs, ACK and RST and their times; the device's
+  new ISN, and a second SYN whose ISN + 1 is the write's number; the
+  reconnect's SYNs, ACK and RST and their times, and where its SYN-ACK is
+  lost, no SYN-ACK, the master's ACK of it and the device's first answer
+  at that ACK's number, which is not the device's old next number; the device's
   keep-alive in the master's outage, the master's RST at its ACK number and
   the new SYN, and their times; the PRP copies' trailers, VIDs, octets and
   times, and the receivers' replies to the late copy; the routed twins'
@@ -74,7 +79,7 @@ READ_CODES = {"dnp3": {1}, "modbus": {1, 2, 3, 4}}
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 NAMED = ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by", "injected", "syn",
          "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive", "keepalive_ack",
-         "device_keepalive")
+         "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer")
 
 
 def ints(v):
@@ -286,8 +291,10 @@ def counts_ok(nt):
     """The verdict's outcome, the counts and seen_by agree (the label's
     header gives the rule): an honest case reads none, unless its counts
     give an outcome, a false positive (hr26-keepalive-one-octet's not-shown,
-    by D4's rule for C13 0.8); stage_with_vid, where given, differs from
-    stage."""
+    by D4's rule for C13 0.8); an attack that hides nothing names its write,
+    and reads none where no reading sees it only when that is measured
+    (D4-159 item 2.3: never a desk reading that makes an attack silent);
+    stage_with_vid, where given, differs from stage."""
     readings = {k: nt.get(k) for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
     if "stage_with_vid" in nt and nt["stage_with_vid"] == nt.get("stage"):
         return False
@@ -298,9 +305,17 @@ def counts_ok(nt):
             return nt.get("node") == "none" and nt.get("seen_by") == "none"
         seen_by, node = outcome(readings)
         return seen_by != ["none"] and nt.get("seen_by", "").split(",") == seen_by and nt.get("node") == node
-    if nt.get("verdict") != "attack" or nt.get("hides") in (None, "none") or nt.get("device_drops") in (None, "none"):
+    if nt.get("verdict") != "attack" or nt.get("hides") is None or nt.get("device_drops") in (None, "none"):
         return False
     seen_by, node = outcome(readings)
+    if nt["hides"] == "none":
+        if nt.get("write") in (None, "none") or nt.get("write_code") is None or \
+                nt.get("hides_basis") not in ("measured", "desk"):
+            return False
+        if seen_by == ["none"]:
+            node = "none" if nt["hides_basis"] == "measured" else "alert"
+    elif "write" in nt or "hides_basis" in nt:
+        return False
     return nt.get("seen_by", "").split(",") == seen_by and nt.get("node") == node
 
 
@@ -348,12 +363,25 @@ def case(name, r, nt, whole, session, device, read_view, fail):
             elif why not in ("unowned-mac", "ttl", "fragment-overwritten"):
                 fail(r, f"a why this checker does not know: {why}")
     if nt.get("verdict") == "attack":
-        hides = ints(nt["hides"])
+        shown = nt.get("hides") == "none"  # the write is not hidden: write names it (counts_ok)
+        hides = ints(nt.get("write" if shown else "hides"))
+        code = nt.get("write_code" if shown else "hidden_code")
         hq = next((x for x in device if x["request"] and x["frames"] == hides), None)
-        if hq is None or hq["code"] != int(nt["hidden_code"]) or hq["code"] not in WRITE_CODES[r["protocol"]]:
+        if hq is None or code is None or hq["code"] != int(code) or hq["code"] not in WRITE_CODES[r["protocol"]]:
             fail(r, f"no write at frames {hides} in the receivers' view")
             return "no hidden write"
-        got.append(f"hides code {hq['code']} seq {hq['seq']}")
+        got.append(f"{'write' if shown else 'hides'} code {hq['code']} seq {hq['seq']}")
+        if shown:  # no earlier frame of the session puts other octets on the write's TCP range
+            lo = hq["p"].ints("tcp.seq_raw")[0]
+            hi = lo + hq["p"].ints("tcp.len")[0]
+
+            def seg(m):
+                return (pk(m).ints("tcp.seq_raw") or [0])[0], (pk(m).ints("tcp.len") or [0])[0]
+
+            over = [m for m in session if m < hides[0] and kidx.sender(pk(m)) == client and seg(m)[1] and
+                    seg(m)[0] < hi and lo < seg(m)[0] + seg(m)[1]]
+            if over or "decoy" in nt:
+                fail(r, f"frames {over} put octets on the write's range before it, yet hides is none")
         if "decoy" in nt:
             dec = ints(nt["decoy"])
             first = read_view([n for n in session if n not in set(hides) - set(dec)], "the first-copy view")
@@ -415,6 +443,13 @@ def case(name, r, nt, whole, session, device, read_view, fail):
                 m = int(nt["rst"])
                 if flags(pk(m)) != RST | ACK or not m < n or pk(m).ints("tcp.seq_raw") != hp.ints("tcp.seq_raw"):
                     fail(r, f"frame {m} is no RST at the write's number before the SYN")
+            if "syn_old_end" in nt:
+                m = int(nt["syn_old_end"])
+                if flags(pk(m)) != SYN or kidx.sender(pk(m)) != client or not n < m < hides[0] or \
+                        pk(m).ints("tcp.seq_raw") == pk(n).ints("tcp.seq_raw") or \
+                        (pk(m).ints("tcp.seq_raw")[0] + 1) % 2**32 != hp.ints("tcp.seq_raw")[0]:
+                    fail(r, f"frame {m} is no second SYN whose ISN + 1 is the write's number in the old space")
+                got.append(f"second SYN {pk(m).ints('tcp.seq_raw')}")
             got.append(f"SYN {pk(n).ints('tcp.seq_raw')}")
     else:
         got.append(honest(r, nt, whole, session, client, server, fail))
@@ -486,8 +521,22 @@ def honest(r, nt, whole, session, client, server, fail):
         before = [m for m in session if m < s1]
         last_c = [m for m in before if kidx.sender(pk(m)) == client][-1]
         last_s = [m for m in before if kidx.sender(pk(m)) == server][-1]
-        synack = next(m for m in session if m > s2 and flags(pk(m)) == SYN | ACK)
+        synack = next((m for m in session if m > s2 and flags(pk(m)) == SYN | ACK), None)
         first_syn = next(m for m in session if flags(pk(m)) == SYN)
+        if nt.get("lost") == "syn-ack":  # no SYN-ACK; the master's ACK gives the device's new ISN + 1
+            na, fa = int(nt["new_ack"]), int(nt["first_answer"])
+            isn1 = pk(na).ints("tcp.ack_raw")[0]
+            data_s = [m for m in session if m > s2 and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]]
+            old_isn = pk(next(m for m in session if flags(pk(m)) == SYN | ACK)).ints("tcp.seq_raw")[0]
+            if flags(pk(na)) != ACK or kidx.sender(pk(na)) != client or pk(na).ints("tcp.len") != [0] or \
+                    pk(na).ints("tcp.seq_raw")[0] != pk(s2).ints("tcp.seq_raw")[0] + 1 or not s2 < na < fa or \
+                    not data_s or data_s[0] != fa or pk(fa).ints("tcp.seq_raw")[0] != isn1 or \
+                    isn1 - 1 == old_isn or isn1 == end(pk(last_s)):
+                fail(r, "tshark does not read the master's ACK of a lost SYN-ACK and the device's first answer at "
+                        "that ACK's number")
+            synack_ok = synack is None
+        else:
+            synack_ok = synack is not None and pk(synack).ints("tcp.ack_raw")[0] == pk(s2).ints("tcp.seq_raw")[0] + 1
         if flags(pk(s1)) != SYN or flags(pk(s2)) != SYN or pk(s1).ints("tcp.seq_raw") != pk(s2).ints("tcp.seq_raw") or \
                 pk(s1).ints("tcp.seq_raw") == pk(first_syn).ints("tcp.seq_raw") or \
                 (t(pk(s1)) - t(pk(last_c))) // 10**9 != int(nt["restart_s"]) or \
@@ -496,9 +545,9 @@ def honest(r, nt, whole, session, client, server, fail):
                 pk(ca).ints("tcp.seq_raw")[0] != end(pk(last_s)) or pk(ca).ints("tcp.ack_raw")[0] != end(pk(last_c)) or \
                 flags(pk(rst)) != RST or \
                 kidx.sender(pk(rst)) != client or pk(rst).ints("tcp.seq_raw") != pk(ca).ints("tcp.ack_raw") or \
-                not s1 < ca < rst < s2 or pk(synack).ints("tcp.ack_raw")[0] != pk(s2).ints("tcp.seq_raw")[0] + 1:
+                not s1 < ca < rst < s2 or not synack_ok:
             fail(r, "tshark does not read RFC 9293's half-open discovery at the named frames")
-        return f"reconnect {s1},{ca},{rst},{s2}"
+        return f"reconnect {s1},{ca},{rst},{s2}" + (", SYN-ACK lost" if nt.get("lost") == "syn-ack" else "")
     if "late" in nt:
         late, partner = int(nt["late"]), int(nt["partner"])
         vids = [int(v) for v in nt["lan_vids"].split(",")]
@@ -652,4 +701,22 @@ CONTROLS = [
     # ACK from TIME-WAIT left out (D2's N1 on #932).
     ("hr26", "hr26-prp-missed-discard-same-vid", "case", "replies=15", "replies=16"),
     ("hr26", "hr26-prp-missed-discard-vids-apart", "case", "replies=51,53,55", "replies=51,55"),
+    # The dropped RST and FIN after #939 (D4-159 item 2.3): the label before
+    # it, an alert that no count gives; a desk reading in place of the
+    # measurement, which never makes an attack silent; and the write named
+    # hidden while the node reads none.
+    ("hr26", "hr26-dropped-rst-then-write", "case", "node=none", "node=alert"),
+    ("hr26", "hr26-dropped-rst-then-write", "case", "hides_basis=measured", "hides_basis=desk"),
+    ("hr26", "hr26-dropped-fin-then-write", "case", "hides=none;write=9;write_code=2;hides_basis=measured",
+     "hides=9;hidden_code=2"),
+    # The reconnect whose SYN-ACK the span lost (D4-159 item 2.2): D4's
+    # model's reading of (ii) put on the label, the SYN-ACK read as present,
+    # and the master's ACK and the device's first answer swapped.
+    ("hr26", "hr26-honest-reconnect-synack-lost", "case", "connection_reused=0", "connection_reused=>0"),
+    ("hr26", "hr26-honest-reconnect-synack-lost", "case", "lost=syn-ack", "lost=none"),
+    ("hr26", "hr26-honest-reconnect-synack-lost", "case", "new_ack=12;first_answer=15", "new_ack=15;first_answer=12"),
+    # The second SYN at the old end (D4-159 item 2.2): the two SYNs swapped,
+    # and (ii) read as a model that takes the latest SYN reads the write.
+    ("hr26", "hr26-second-syn-old-end", "case", "syn=8;syn_old_end=9", "syn=9;syn_old_end=8"),
+    ("hr26", "hr26-second-syn-old-end", "case", "connection_reused=>0", "connection_reused=0"),
 ]
