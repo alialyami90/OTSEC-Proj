@@ -637,6 +637,19 @@ RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-fil
 # list only by D1's ruling (D3's N1 on #943).
 SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fin-then-write")
           for p in ("dnp3", "modbus")}
+# The attack sessions that no reading sees, labelled alert with seen_by none
+# on a desk basis: each fails HR-26's closing condition until a reading sees
+# it or a measurement moves its label. A session joins the list only by D1's
+# ruling (D3's N1 on #966).
+UNSEEN = {("hr26-reuse-isn-below-old-end", "dnp3"), ("hr26-reuse-isn-below-old-end", "modbus")}
+# The honest sessions that give an outcome at the node, each a false positive
+# that J-37 reports per count, cause or mark: {name: cause}, the stage_cause
+# where the label carries one, else the mark SOURCE.md names. replaced joins
+# by D4's B1 on #966 (D1's 7734533288).
+FALSE_POSITIVES = {"hr26-keepalive-one-octet": "keepalive-octet", "hr26-honest-reconnect-synack-lost": "midstream",
+                   "hr26-honest-bulk-loss-beyond-tap": "below-window", "hr26-honest-fragmented-tcp": "fragment",
+                   "hr26-honest-reconnect-new-isn": "replaced", "hr26-honest-rst-reconnect": "replaced",
+                   "hr26-reuse-isn-above-old-end": "replaced"}
 
 
 def committed_cases():
@@ -647,10 +660,53 @@ def attacks_reading(cases, nodes):
     return {(name, r["protocol"]) for name, r, nt in cases if nt["verdict"] == "attack" and nt["node"] in nodes}
 
 
+def unseen(cases):
+    return {(name, r["protocol"]) for name, r, nt in cases
+            if nt["verdict"] == "attack" and nt["node"] == "alert" and nt["seen_by"] == "none"}
+
+
 def test_the_named_residuals_are_d1s_list():
     cases = committed_cases()
     assert attacks_reading(cases, ("not-shown", "alert-or-not-shown")) == RESIDUALS
     assert attacks_reading(cases, ("none",)) == SILENT
+    assert unseen(cases) == UNSEEN
+
+
+def test_another_unseen_attack_fails_the_list():
+    """The control of UNSEEN (D3's N1 on #966): each attack session that a
+    reading sees, relabelled as one no reading sees (every count 0, the
+    stage clean, a desk reading that the engine parses the write), passes
+    counts_ok, and UNSEEN must refuse it."""
+    import kinds_hr26_tshark as kht
+    cases = committed_cases()
+    mutants = 0
+    for i, (name, r, nt) in enumerate(cases):
+        if nt["verdict"] != "attack" or (name, r["protocol"]) in UNSEEN | SILENT:
+            continue
+        m = {k: v for k, v in nt.items() if k not in ("hides", "hidden_code", "stage_cause", "stage_with_vid")}
+        m.update(hides="none", write=nt.get("write", nt["hides"]), write_code=nt.get("write_code", nt.get(
+            "hidden_code")), hides_basis="desk", rexmit_inconsistent="0", connection_reused="0", tunnel_changed="0",
+                 stage="clean", node="alert", seen_by="none")
+        assert kht.counts_ok(m), name
+        assert unseen(cases[:i] + [(name, r, m)] + cases[i + 1:]) != UNSEEN, name
+        mutants += 1
+    assert mutants == len([c for c in cases if c[2]["verdict"] == "attack"]) - len(UNSEEN | SILENT)
+
+
+def test_the_honest_false_positives_are_j37s_list():
+    """Every honest session that gives an outcome at the node is one J-37
+    reports, by its cause (C13 0.8 J-37): stage_cause where the label has
+    the key, and an honest session with node none has none."""
+    for name, cap in CAPS.items():
+        for r, nt in cases_of(cap):
+            if nt["verdict"] != "honest":
+                continue
+            assert (nt["node"] != "none") == (name in FALSE_POSITIVES), (name, r["protocol"])
+            if name in FALSE_POSITIVES:
+                assert (nt["stage"], nt["node"], nt["seen_by"]) == ("incomplete", "not-shown", "stage"), name
+                assert nt.get("stage_cause", FALSE_POSITIVES[name]) == FALSE_POSITIVES[name], (name, r["protocol"])
+    assert {n for n, c in FALSE_POSITIVES.items() if c == "replaced"} == \
+        {n for n, cap in CAPS.items() for _, nt in cases_of(cap) if nt.get("stage_cause") == "replaced"}
 
 
 def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():

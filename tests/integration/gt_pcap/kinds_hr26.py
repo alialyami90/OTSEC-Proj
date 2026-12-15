@@ -792,6 +792,20 @@ def honest(**extra):
     return counts(stage="clean", node="none", **extra)
 
 
+def replaced(**extra):
+    """An honest reconnect whose handshake completes on a kept entry's key:
+    the replacing entry reads incomplete, cause replaced, for its whole life
+    (C13 0.3 CH-53, "A handshake on the key"; C13 0.8 section 7.3; D4's B1
+    on #966, D1's 7734533288). A false positive that J-37 reports per cause."""
+    return counts(stage="incomplete", node="not-shown", seen_by="stage", stage_cause="replaced", **extra)
+
+
+REPLACED_NOTE = ("the stage reads the RST, or the FIN each way, as the old entry's end and keeps the entry for 2 x "
+                 "flow_idle_s (120 s at the default flow_idle_s of 60); the reconnect's handshake completes on the "
+                 "kept entry's key and replaces it, and the replacing entry reads incomplete, cause replaced (C13 0.3 "
+                 "CH-53, A handshake on the key; C13 0.8 section 7.3; D4's B1 on #966, D1's 7734533288)")
+
+
 def reconnect(i, synack_lost=False):
     if synack_lost:
         about = (f"M's DNP3/TCP session with O from fixed port {47301 + 2 * i}, then its Modbus/TCP session with Q "
@@ -812,8 +826,9 @@ def reconnect(i, synack_lost=False):
                  "old connection, answers with an ACK in the old sequence space; M answers that with an RST at its "
                  "number; the device aborts the old connection; M's SYN, retransmitted 1 s later, opens the new one, "
                  "and M polls and closes (RFC 9293 section 3.5.1, Figure 10, half-open connection discovery; D2 on "
-                 "#930)")
+                 "#930). Relabelled, its frames unchanged: " + REPLACED_NOTE)
         cap = Capture(i, "honest-reconnect-new-isn", about)
+        cap.notes.append(keys_note(STAGE_CAUSE_NOTE))
     for kit in (Dnp3Kit(), ModbusKit()):
         dnp = kit.protocol == "dnp3"
         if not dnp:
@@ -859,7 +874,7 @@ def reconnect(i, synack_lost=False):
                  new_syn=nums_text([syn1, syn2]), challenge_ack=ca, rst=rst, restart_s=RESTART_NS // 10**9,
                  retry_ms=RETRY_NS // 10**6, **lost,
                  **(counts(stage="incomplete", node="not-shown", seen_by="stage", **extra) if synack_lost else
-                    honest(**extra)))
+                    replaced(**extra)))
     return cap
 
 
@@ -883,7 +898,9 @@ def rst_reconnect(i):
                                              "connects again from the same port with a new ISN, polls and closes. "
                                              "The engine sees an RST and then a SYN on the five-tuple, "
                                              "hr26-rst-then-syn's shape, with no data in the old sequence space "
-                                             "after it (D2's N3 on #932)")
+                                             "after it (D2's N3 on #932). Relabelled, its frames unchanged: " +
+                  REPLACED_NOTE)
+    cap.notes.append(keys_note(STAGE_CAUSE_NOTE))
     for kit, port in ((Dnp3Kit(), 47381), (ModbusKit(), 47382)):
         dnp = kit.protocol == "dnp3"
         if not dnp:
@@ -913,7 +930,7 @@ def rst_reconnect(i):
         s.rows()
         case_row(s, [ka, rst, syn], verdict="honest", device_drops="none", master_drops="none", hides="none",
                  device_keepalive=ka, rst=rst, new_syn=syn, keepalive_s=DEVICE_KEEPALIVE_NS // 10**9,
-                 restart_s=RESTART_NS // 10**9, **honest(raw="connection_reused:1", weird="none"))
+                 restart_s=RESTART_NS // 10**9, **replaced(raw="connection_reused:1", weird="none"))
     return cap
 
 
@@ -1060,7 +1077,7 @@ def keys_note(text):
 
 
 STAGE_CAUSE_NOTE = ("stage_cause: the copy_cause token (C13 0.8 section 7.3) of the stage's incomplete, which "
-                    "the labels of the earlier captures name only in SOURCE.md.")
+                    "the labels of the earlier captures name only in SOURCE.md, except the two relabelled replaced.")
 
 
 def reconnect_synless_side(i):
@@ -1140,11 +1157,12 @@ def reuse_isn_above(i):
                   "4.2.2.13). Then a poll and M's close. Each side's data after the reuse lies in both its old space "
                   "and its new space, so C13 0.8 CH-82's rule counts nothing, and a rule that counted such data would "
                   "alert on an honest reconnect (C13 0.8 section 6's last unbuilt form; D2's 7722724701 N1 (b), "
-                  "inference: such a stack puts a reconnect within about 4 s inside the window)")
+                  "inference: such a stack puts a reconnect within about 4 s inside the window). For (vii), " +
+                  REPLACED_NOTE)
     cap.notes.append(keys_note("device_fin: the device's FIN, which closes the session first; reopen: M's SYN from "
                                "the same port, reopen_ms after the close's last frame; reopen_synack: the device's "
                                "SYN-ACK of it. Each new ISN is its side's first ISN advanced by isn_per_s a second "
-                               "since that side's first SYN or SYN-ACK."))
+                               "since that side's first SYN or SYN-ACK. " + STAGE_CAUSE_NOTE))
     for kit in (Dnp3Kit(), ModbusKit()):
         s = attack_session(cap, i, kit)
         first = {True: s.nums[0], False: s.nums[1]}  # M's SYN and the device's SYN-ACK
@@ -1168,7 +1186,7 @@ def reuse_isn_above(i):
         s.rows()
         case_row(s, [fin, syn, sa], verdict="honest", device_drops="none", master_drops="none", hides="none",
                  device_fin=fin, reopen=syn, reopen_synack=sa, reopen_ms=REOPEN_NS // 10**6, isn_per_s=ISN_PER_S,
-                 **honest(raw="connection_reused:1", weird="premature_connection_reuse"))
+                 **replaced(raw="connection_reused:1", weird="premature_connection_reuse"))
     return cap
 
 
@@ -1263,10 +1281,11 @@ def honest_fragmented(i):
                   f"M's DNP3/TCP session with OR, then its Modbus/TCP session with QR, both behind router R ({R_MAC}; "
                   "their frames reach the segment with TTL 63). Past R the path holds a link of MTU "
                   f"{FRAG_MTU} (RFC 1191's plateau for point-to-point, low delay), and the devices send with DF "
-                  "clear. In each, after a poll, a second poll whose answer does not fit that link: R splits it "
-                  "into two IPv4 fragments, which reach the segment in order. Honest fragmented TCP at an asset "
-                  "address: the stage marks the flow incomplete, cause fragment, and does not compare (C13 0.8 "
-                  "section 7.5 and J-37; D6's N3 on #941; id D1's 7722049599 item 13)",
+                  "clear. In each, after a poll, a second poll whose answer does not fit that link: the "
+                  "device's own IP layer, the sender onto that link, splits it into two IPv4 fragments, which R "
+                  "forwards to the segment in order (a router between the device and R would leave TTL 62). Honest "
+                  "fragmented TCP at an asset address: the stage marks the flow incomplete, cause fragment, and "
+                  "does not compare (C13 0.8 section 7.5 and J-37; D6's N3 on #941; id D1's 7722049599 item 13)",
                   prefs=("-o", "ip.defragment:FALSE"))
     cap.notes.append(keys_note("fragments: the IPv4 fragments of one of the device's segments, in order, each of at "
                                "most mtu octets; a PDU in them cites both. " + STAGE_CAUSE_NOTE))
