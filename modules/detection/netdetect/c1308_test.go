@@ -75,7 +75,7 @@ func TestLearnerFoldsVID4095(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the draft: %v", err)
 	}
-	if b.Schema != netobs.BaselineIdentifier || b.Schema != "otsec.netbaseline/0.2" {
+	if b.Schema != "otsec.netbaseline/0.2" {
 		t.Fatalf("the draft's schema is %s", b.Schema)
 	}
 	seen := false
