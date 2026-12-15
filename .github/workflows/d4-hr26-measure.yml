@@ -17,10 +17,13 @@
 # runner keeps its network, which fetches the stock image by digest and, for
 # the build, Zeek's signed tarball and the base image. Nothing captures a
 # network or contacts a device. Uploaded: the readings (counts and weird
-# names), the patched build's record, and the engine's probe, weird and conn
-# logs of the five captures S8 reads (the bad-checksum captures and the last-
-# octet decoy; synthesized, no capture bytes). A job fails when a measurement
-# is not sound or when a file a step needs is missing, never on a finding; no
+# names), the patched build's record, hr26.log of every capture of both builds
+# at both settings (lengths and sequence numbers, so (ii) can be derived again
+# from the tracker's rows), and, from the patched build, the engine's probe,
+# weird and conn logs of the seven captures S8 reads (the bad-checksum
+# captures, the last-octet decoy and the dropped RST and FIN; synthesized, no
+# capture file). A job, the table job included, fails when a measurement is
+# marked unsound or when a file a step needs is missing, never on a finding; no
 # step's status hangs on a pipe (the default shell has no pipefail). Evidence class:
 # simulated, CI-Linux. Runs on a pull request that changes this folder or this
 # file, and by hand; it is not part of D1's merge check.
@@ -53,17 +56,29 @@ jobs:
           python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/m/readings-stock.json" - > "$RUNNER_TEMP/table.md" || rc=$?
           cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
-      - name: Stage the artifact (one flat directory)
+      - name: Stage the artifacts (flat directories, the readings and each capture's hr26.log)
         if: ${{ !cancelled() }}
         run: |
           set -eu
-          mkdir -p "$RUNNER_TEMP/up"
+          mkdir -p "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs"
           cp "$RUNNER_TEMP/m/readings-stock.json" "$RUNNER_TEMP/up/"
+          for d in "$RUNNER_TEMP"/m/out/*/; do
+            n=$(basename "$d")
+            mkdir -p "$RUNNER_TEMP/logs/$n"
+            for cfg in c old; do cp "$d$cfg/hr26.log" "$RUNNER_TEMP/logs/$n/hr26-$cfg.log"; done
+          done
+          find "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs" -type f | sort
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: d4-hr26-measure-stock
           path: ${{ runner.temp }}/up
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-logs-stock
+          path: ${{ runner.temp }}/logs
           if-no-files-found: error
   patched:
     runs-on: ubuntu-24.04
@@ -89,14 +104,18 @@ jobs:
           python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table - "$RUNNER_TEMP/m/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
           cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
-      - name: Stage the artifacts (flat directories, the readings with the build record, and the logs S8 reads)
+      - name: Stage the artifacts (flat directories, the readings with the build record, each capture's hr26.log, and the logs S8 reads)
         if: ${{ !cancelled() }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs"
           cp "$RUNNER_TEMP/m/readings-patched.json" "$RUNNER_TEMP/b/build.txt" "$RUNNER_TEMP/up/"
-          for n in crc-ctl crc-req crc-resp crc-inj hr26-last-octet-decoy; do
+          for d in "$RUNNER_TEMP"/m/out/*/; do
+            n=$(basename "$d")
             mkdir -p "$RUNNER_TEMP/logs/$n"
+            for cfg in c old; do cp "$d$cfg/hr26.log" "$RUNNER_TEMP/logs/$n/hr26-$cfg.log"; done
+          done
+          for n in crc-ctl crc-req crc-resp crc-inj hr26-last-octet-decoy hr26-dropped-fin-then-write hr26-dropped-rst-then-write; do
             cp "$RUNNER_TEMP/m/out/$n/c/otsec_probe.log" "$RUNNER_TEMP/m/out/$n/c/conn.log" "$RUNNER_TEMP/logs/$n/"
             [ ! -f "$RUNNER_TEMP/m/out/$n/c/weird.log" ] || cp "$RUNNER_TEMP/m/out/$n/c/weird.log" "$RUNNER_TEMP/logs/$n/"
           done

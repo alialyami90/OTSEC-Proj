@@ -326,3 +326,39 @@ def test_table_fails_when_it_is_asked_for_nothing(capsys):
 def test_table_does_not_take_a_directory_for_a_readings_file(tmp_path, capsys):
     rc, out = run_table(capsys, str(tmp_path), "-")
     assert rc == 1 and "MISSING" in out
+
+
+def readings_file(path, unsound):
+    d = reading(0, 0, "0", "0")
+    d["unsound"] = unsound
+    path.write_text(json.dumps(d), encoding="utf-8")
+    return str(path)
+
+
+def test_control_table_fails_and_names_each_unsound_measurement_of_either_build(tmp_path, capsys):
+    # `read` writes the unsound list and uploads the file; the table job did
+    # not read it, so a measurement marked unsound (an engine exit, a session
+    # no engine line names) was tabled with a green job.
+    sound = readings_file(tmp_path / "a.json", [])
+    bad = readings_file(tmp_path / "b.json", ["hr26-forged-ack c: engine exit 2", "crc-req old: no hr26.log"])
+    rc, out = run_table(capsys, sound, bad)
+    assert rc == 1 and "Roll-up" in out
+    assert "UNSOUND: patched: hr26-forged-ack c: engine exit 2" in out and "UNSOUND: patched: crc-req old: no hr26.log" in out
+    rc, out = run_table(capsys, bad, "-")
+    assert rc == 1 and "UNSOUND: stock: hr26-forged-ack c: engine exit 2" in out
+    rc, out = run_table(capsys, sound, sound)
+    assert rc == 0 and "UNSOUND" not in out
+
+
+def test_unsound_lines_go_to_stderr_too_so_the_job_log_shows_them(tmp_path, capsys):
+    bad = readings_file(tmp_path / "b.json", ["x: engine exit 2"])
+    hr26_read.main(["hr26_read.py", "table", bad, "-"])
+    assert "UNSOUND: stock: x: engine exit 2" in capsys.readouterr().err
+
+
+def test_a_readings_file_with_no_unsound_list_is_not_read_as_sound(tmp_path, capsys):
+    d = reading(0, 0, "0", "0")
+    del d["unsound"]
+    (tmp_path / "a.json").write_text(json.dumps(d), encoding="utf-8")
+    rc, out = run_table(capsys, str(tmp_path / "a.json"), "-")
+    assert rc == 1 and "UNSOUND: stock: the readings file has no unsound list" in out

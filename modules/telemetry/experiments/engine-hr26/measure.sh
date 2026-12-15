@@ -12,9 +12,11 @@
 # with -C) and with tcp_max_old_segments=1000 (config old, informational). The
 # script is the project's (probe.zeek, zeek-patch/viol.zeek, and on the patched
 # build zeek-patch/resync.zeek), then hr26.zeek, then engine-stream/stream.zeek.
-# Then hr26_read.py writes WORK/readings-BUILD.json. Nothing is uploaded but that
-# table: no capture and no engine log leaves the runner. Evidence class:
-# simulated, CI-Linux.
+# Then hr26_read.py writes WORK/readings-BUILD.json. This script uploads
+# nothing; the workflow uploads the readings, each capture's hr26.log (lengths
+# and sequence numbers) and, from the patched build, the probe, weird and conn
+# logs of seven captures (see .github/workflows/d4-hr26-measure.yml). No capture
+# file leaves the runner. Evidence class: simulated, CI-Linux.
 set -eu
 work=$1
 image=$2

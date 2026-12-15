@@ -11,8 +11,10 @@ Exits 1 from `read` when the measurement is not sound: an engine exit other
 than 0, a capture with no hr26.log, a label row whose session no engine line
 names, or a connection_reused whose SYN reached new_packet first (the
 tracker's assumption). It never exits 1 on a finding. `table` exits 1 when a
-readings file it is given does not exist, and when it is given none: a table
-is never printed with a build's column missing without the job failing.
+readings file it is given does not exist, when it is given none, and when a
+file it is given lists an unsound measurement (each `UNSOUND:` line is printed
+above the table and on stderr): a table is never printed from a measurement
+that was not sound, or with a build's column missing, without the job failing.
 
 The label side is tests/fixtures/network/gt-pcap/hr26/*.tsv: each session's
 `case` row, whose note holds the counts D6 gave (rexmit_inconsistent,
@@ -126,10 +128,11 @@ MODBUS = {3: "READ_HOLDING_REGISTERS", 6: "WRITE_SINGLE_REGISTER"}  # Zeek's nam
 
 
 def parsed_at(frames, code, fr_us, probe, modbus):
-    """Did the engine parse the PDU with the label's code at these frames'
-    times: "yes", or "no (parsed X)" with what it parsed there instead (DNP3
-    `fc` rows from the probe, Modbus rows from modbus.log), or "n/a" when the
-    label has no such PDU."""
+    """Did the engine parse a PDU with the label's function code at these
+    frames' times: "yes", or "no (parsed X)" with what it parsed there instead
+    (DNP3 `fc` rows from the probe, Modbus rows from modbus.log), or "n/a" when
+    the label has no such PDU. The function code only: no object, value or
+    length is compared, so "yes" means the application header was read."""
     if not frames or code in (None, "", "none"):
         return "n/a"
     want = {fr_us[n] for n in frames}
@@ -333,7 +336,7 @@ def table(stock, patched):
     ok = lambda lab, n: "?" if lab in (None, "?") else ("yes" if (n > 0) == (lab == ">0") else "NO")
     out.append("### Counts per session, at the default tcp_max_old_segments (each cell: stock / patched)\n")
     out.append("| capture, session | verdict | label (i), (ii), tunnel | (i) rexmit_inconsistency | (ii) reuse with old-space data | "
-               "(ii-B) as (ii), or first data off ISN+1 (informational) | reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU | engine parsed the decoy |")
+               "(ii-B) as (ii), or first data off ISN+1 (informational) | reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU (function code only) | engine parsed the decoy (function code only) |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     builds = [("stock", stock), ("patched", patched)]
     n = {b: {(r["capture"], r["protocol"]): r for r in (d["hr26"] if d else [])} for b, d in builds}
@@ -418,8 +421,15 @@ def main(argv):
                 print("no readings asked for")
             return 1
         ld = lambda p: None if p == "-" else json.load(open(p, encoding="utf-8"))
-        sys.stdout.write(table(ld(argv[2]), ld(argv[3])))
-        return 0
+        stock, patched = ld(argv[2]), ld(argv[3])
+        # A readings file without its `unsound` list is not read as sound.
+        bad = ["%s: %s" % (b, u) for b, d in (("stock", stock), ("patched", patched)) if d
+               for u in (d["unsound"] if isinstance(d.get("unsound"), list) else ["the readings file has no unsound list"])]
+        for u in bad:
+            print("UNSOUND: " + u)
+            print("UNSOUND: " + u, file=sys.stderr)
+        sys.stdout.write(table(stock, patched))
+        return 1 if bad else 0
     print(__doc__)
     return 2
 
