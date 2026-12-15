@@ -4608,33 +4608,33 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Explicit exclusions: code outside the rig.
 - Scratch files: `d6-rigidx-*`
 
-## Briefs issued under D4-160 item 5 (D1, 2026-12-15)
+## Briefs issued under D4-160 item 5 and D4-161 (D1, 2026-12-15)
 
 ### P4-4-C13-08-CODE (D4, with D5's legs; D6, D3, D5, D2 and D7 review): C13 0.8 in code, the contract half
 - Objective and rationale: HR-26 (R6). C13 0.8 is approved (#941, `bab62bca`; D4-160 item 2). Readers before writers (C13 0.8 §1.4): the node reads 0.8 before any sensor writes it.
-- Owner, and the reviewers: D4 owns the PR, and D5 commits its own legs to the branch. The reviewers start together on one head, and a leg is reviewed by someone who did not write it: D6 (the contract tests and both roles' code), D3 (the parse surface and the relaxed forms), D5 (D4's part), D2 (the engine-line rows' protocol reading), D7 (the rollback rules, §1.5's row).
-- Required inputs and dependencies: `docs/phase4/D4-c13-0.8-proposal.md` §0, §1, §5 (CH-81), §6 (CH-82's keys), §8 (CH-84's keys), §9 (CH-85's rule head), §11 and §12; D1's rulings listed in D4-160 item 2. It builds on P4-4-C13-07-CODE as merged.
-- Files or modules each role may modify: D4, `contracts/netobs/` and `modules/detection/`; D5, `platform/sensorlink/` and `platform/node/` (the `*Citation` readers: the stored frames-length check and the l2 reader D5 named in 7722466003 N2, with a nil-safe accessor); a test that 0.8 moves is moved by its owner on this branch, named in the PR.
-- Expected interfaces: `otsec.netobs/0.8`; `otsec.netcheckpoint/0.8`. C4 and C6 do not move (§1.3).
-- Deliverable: one PR on a fresh branch `agent/telemetry-c13-08-code`, unwired. It moves `self` and the detector's checkpoint to 0.8 in one merge, with every new key refused below 0.8 by presence, the three relaxed forms of §1.2, the stored form (`*Citation` with `citation_none`), the new values refused below 0.8, and the alert rule's head.
-- Acceptance tests: the §12 rows that fall to the contract half, named in the PR, each with its control shown failing in CI; the moved tests; the self-check list, with item 11's grep over every 0.7 and 0.8 C13 literal.
-- Owed: the `go test -race` CI step for J-35's concurrent leg, with the code PR that holds that leg (D4-160 item 4.2); the 0.8 leg in the C13 old-reader workflow (§1.1); the correction of the proposal's lines that call #943 unmerged (D4-160 item 4.3), in this PR or D4's next.
-- Explicit exclusions: CH-86's widening to VID 4095 (after D5's C8 minor, D4-160 item 5.1); `netcheckpoint.flowhigh` (after D5's C5 minor); the agent's and the stage's writers (S3b part (3), S4 part 2's PR 3); the node's HR-26 rule beyond its head (the node-detector brief); wiring.
-- Uncertainty or safety risks: a relaxed form read wider than §1.2 accepts an `end` with no counts, which hides a TCP write; D6's N28 in §1.2 names the trap.
+- Owner, and the reviewers: D4 owns the PR, and D5 commits its own legs to the branch. The reviewers start together on one head, and a leg is reviewed by someone who did not write it: D6 (the contract tests and both roles' code), D3 (the parse surface and the relaxed forms), D5 (D4's part, and the reach of VID 4095 into the node), D2 (the engine-line rows' protocol reading), D7 (the rollback rules, §1.5's row).
+- Required inputs and dependencies: `docs/phase4/D4-c13-0.8-proposal.md` §0, §1, §5 (CH-81), §6 (CH-82's keys), §7 (CH-83's keys), §8 (CH-84's keys), §9 (CH-85's rule head), §10 (CH-86), §11 and §12; D1's rulings listed in D4-160 item 2; D4-161. It builds on P4-4-C13-07-CODE as merged.
+- Files or modules each role may modify: D4, `contracts/netobs/` (with `otsec.netbaseline`), `modules/detection/`, `modules/telemetry/sensor/agent/` (the citation's writer in `l2.go`) and `docs/phase4/D4-c13-0.8-proposal.md`; D5, `platform/sensorlink/` and `platform/node/` (any reader of `Observation.Citation`, with a nil-safe accessor; the node's validators that read `vlans_seen`); a test that 0.8 moves is moved by its owner on this branch, named in the PR.
+- Expected interfaces: `otsec.netobs/0.8`; `otsec.netcheckpoint/0.8`; the next minor of `otsec.netbaseline` for CH-86 (D4-161). C4 and C6 do not move (§1.3).
+- Deliverable: one PR on a fresh branch `agent/telemetry-c13-08-code`, unwired. In one merge it moves `self`, the detector's checkpoint and `otsec.netbaseline` as CH-86 needs, with every new key refused below 0.8 by presence, the three relaxed forms of §1.2, the stored form (`*Citation` with `citation_none`), the new values refused below 0.8, the alert rule's head, and CH-86 whole (VID 4095 in `l2.vlan`, `l2.inner_vlans`, `vlans_seen`, the baseline's `addresses[].vlans` and the checkpoint's `endpoints[].vlans`).
+- Acceptance tests: the §12 rows that fall to the contract half, J-27 and J-46 among them, named in the PR, each with its control shown failing in CI; the moved tests; the self-check list, with item 11's grep over every 0.7 and 0.8 C13 literal and every `otsec.netbaseline` literal.
+- Owed: the proposal's lines that call #943 unmerged (§6, §9, §13.1 L-6) are corrected in this PR (D4-160 item 4.3); §1.1's 0.8 leg once the C13 old-reader workflow exists (Q-14, D6's; D4-144 item 4.6); the `go test -race` step in `ci.yml` for J-35's concurrent leg, with the node-detector brief's PR that holds that leg, which D1 authorizes to edit `ci.yml` (D4-160 item 4.2).
+- Explicit exclusions: `netcheckpoint.flowhigh` (after D5's C5 minor); the agent's and the stage's writers beyond the citation's form (S3b part (3), S4 part 2's PR 3); the node's HR-26 rule beyond its head (the node-detector brief); wiring.
+- Uncertainty or safety risks: a relaxed form read wider than §1.2 accepts an `end` with no counts, which hides a TCP write (D6's N28, in §1.2). A VID 4095 accepted at intake before the baseline and checkpoint accept it breaks the learner's draft baseline (§1.4), so the three move in one merge.
 - Scratch files: `d4-c1308code-*`
 - Waiting (D4-155): no step waits longer than about 4 minutes; after the last push, report the head and end.
 
-### P4-4-C5-FLOWHIGH (D5; D1 approves; D6 and D3 review): the C5 minor for `netcheckpoint.flowhigh`, then the C8 minor for VID 4095
-- Objective and rationale: C13 0.8 CH-85 (5) and §13.3 (D1's ruling 7723137259); CH-86 and §1.4 (ruling 7722310712; D5's N1 on #941). The flow-high table is a store record of its own; the store's closed tables refuse it today.
-- Owner, and the reviewers: D5. records-auditor reads each proposal first; then D6 and D3 review together; D4 reads for C13's fit. D1 approves each minor.
-- Required inputs and dependencies: C13 0.8 §1.2, §1.4, CH-85 (5), CH-86 and §11; D5's 7723040505 (R4's (a) to (d)); `contracts/store` (`DocumentInfo.Validate`, `RemovableSeries`); `contracts/netobs/checkpoint.go`; C8's `addresses[].vlans` and the checkpoint's `endpoints[].vlans`.
-- Files or modules each role may modify: D5, a proposal under `docs/phase4/`, then `contracts/store/` and `platform/`; the C8 change's contract half in the files C8's last minor used, with D3 (C8's owner) reviewing.
-- Expected interfaces: C5 0.10 (the new series, `half` = `flowhigh`, its write under `Item3Ceiling`, a build below the merge never writing or removing it); then C8's next minor (VID 4095 in the ranges CH-86 states).
-- Deliverable: PRs in order: (1) the C5 0.10 proposal; (2) its code, merged before any node code that writes `netcheckpoint.flowhigh`; (3) the C8 minor's proposal and code, merged before any code that accepts VID 4095.
-- Acceptance tests: each code PR's rule with a control shown failing in CI; the self-check list, item 11's grep over every C5 and C8 literal moved.
+### P4-4-C5-FLOWHIGH (D5; D1 approves; D6 and D3 review): the C5 minor for `netcheckpoint.flowhigh`
+- Objective and rationale: C13 0.8 CH-85 (5) and §13.3 (D1's ruling 7723137259). The flow-high table is a store record of its own, and the store's closed tables refuse it today.
+- Owner, and the reviewers: D5. records-auditor reads the proposal first; then D6 and D3 review together; D4 reads for C13's fit. D1 approves the minor.
+- Required inputs and dependencies: C13 0.8 §1.2, CH-85 (5) and §11; D5's 7723040505 (R4's (a) to (d)); `contracts/store` (`DocumentInfo.Validate`, `RemovableSeries`); `contracts/netobs/checkpoint.go`.
+- Files or modules each role may modify: D5, a proposal under `docs/phase4/`, then `contracts/store/` and `platform/`.
+- Expected interfaces: C5 0.10: the new series, `half` = `flowhigh`, its write under `Item3Ceiling`, a build below the merge never writing or removing it.
+- Deliverable: PRs in order: (1) the C5 0.10 proposal, branch `agent/platform-c5-flowhigh`; (2) its code, merged before any node code that writes `netcheckpoint.flowhigh`.
+- Acceptance tests: the code PR's rules each with a control shown failing in CI; the self-check list, item 11's grep over every C5 literal moved.
 - Owed: the node's code that writes the record (the node-detector brief).
-- Explicit exclusions: C13 text; the flow-high table's logic.
-- Uncertainty or safety risks: a series the store refuses fails closed at restart (re-alert), never silent; a C8 change merged after 4095-accepting code breaks the learner's draft baseline (§1.4).
+- Explicit exclusions: C13 text; the flow-high table's logic; VID 4095 (D4-161).
+- Uncertainty or safety risks: a series the store refuses fails closed at restart (re-alert), never silent.
 - Scratch files: `d5-flowhigh-*`
 - Waiting (D4-155): as the template.
 
@@ -4651,15 +4651,27 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Scratch files: `d3-hr26row2-*`
 - Waiting (D4-155): as the template.
 
+### P4-4-HR26-SCRIPT (D4; D6 and D2 review, D7 reads any workflow change): `hr26.zeek` and its reader after C13 0.8
+- Objective and rationale: D4-160 item 4.3. A rerun of `d4-hr26-measure` must measure C13 0.8's rule, not the earlier model.
+- Owner, and the reviewers: D4. D6 and D2 review together; D7 reads any workflow change.
+- Required inputs and dependencies: C13 0.8 §6 (CH-82's spaces, the `ref_end` rule and (ii)'s refinement); D4's 7722680824 item 5; D3's N3 on #943 (7722704520); set `hr26` on `main`. It follows P4-4-C13-08-CODE (one D4 at a time).
+- Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and its workflow's measure step.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/telemetry-hr26-script`: `hr26.zeek` takes the `ref_end` rule and (ii)'s refinement; `hr26_read.py` reads `write` when `hides` is `none`; `measure.sh`'s capture count is corrected.
+- Acceptance tests: each change with a control; the self-check list. The rerun itself is D1's to dispatch after merge.
+- Explicit exclusions: the sensor's code; labels.
+- Scratch files: `d4-hr26script-*`
+- Waiting (D4-155): as the template.
+
 ### P4-4-GT-HR26C (D6; D2, D3 and D4 review): the cases C13 0.8 names
 - Objective and rationale: D4-160 item 4.5. J-8 needs `idx-reversed-originator` before S4 part 2's PR 3; HR-26's closing run needs the rest.
 - Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together.
-- Required inputs and dependencies: C13 0.8 §6, §7, §9, §12 (J-8, J-31) and §13.1 (L-6); D1's rulings 7722049599 item 13 and 7722657133; D2's 7722724701; set `hr26` and its tests on `main`.
+- Required inputs and dependencies: C13 0.8 §6, §7, §9, §12 (J-8, J-31) and §13.1 (L-6); D1's rulings 7722049599 item 13 and 7722657133; D2's 7722724701 N1(b), the basis of `hr26-reuse-isn-above-old-end` (`inference`; the proposal does not name it); set `hr26` and its tests on `main`.
 - Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`; in `d4-sensor-holder-replay.yml`, only the rebuild step's check for a new set (D4 and D7 read it).
 - Expected interfaces: none changes.
-- Deliverable: PRs off `main`, in order: (1) `idx-reversed-originator`, branch `agent/verification-gt-idx-rev`; (2) `hr26-reconnect-synless-side`, `hr26-reuse-isn-below-old-end`, `hr26-reuse-isn-above-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp` and `hr26-modbus-moved-port-write`, branch `agent/verification-gt-hr26c`, each labelled by C13 0.8's text with its basis stated.
+- Deliverable: PRs off `main`, in order: (1) `idx-reversed-originator`, branch `agent/verification-gt-idx-rev`; (2) `hr26-reconnect-synless-side`, `hr26-reuse-isn-below-old-end`, `hr26-reuse-isn-above-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp` and `hr26-modbus-moved-port-write`, branch `agent/verification-gt-hr26c`, each labelled by C13 0.8's text where it names the case, with its basis stated.
 - Acceptance tests: the self-check list; each new test with a control; `a6-gt-pcap` green; the pins of D1's residual list and the `SILENT` set unchanged unless D1 rules.
-- Owed: the measured labels, after `hr26.zeek`'s changes (D4-160 item 4.3).
+- Owed: the measured labels, after P4-4-HR26-SCRIPT merges and D1 dispatches the rerun.
 - Explicit exclusions: the rig's legs (P4-4-RIG-IDX); relabels of existing cases.
 - Scratch files: `d6-hr26c-*`
 - Waiting (D4-155): as the template.

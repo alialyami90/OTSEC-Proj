@@ -5010,3 +5010,12 @@ Evidence: `desk` for the proposal, the rulings and the reviews; CI-Linux for #94
   5. D7's pins check, due 2026-12-22 (D4-127 item 5).
   6. D4-158 item 5.4 (the holder's buffer) and item 7.3 (HR25-B3-F, after owner item 30).
 - **Next decision number:** D4-161.
+
+## D4-161: VID 4095's change is C13's, not C8's; the briefs of D4-160 item 5 (D1, 2026-12-15)
+
+Evidence: `desk` (records-auditor on #945).
+
+- **1. The label was wrong.** C8 is the audit contract (`contracts/audit`, D3's). The fields CH-86 names, `addresses[].vlans` and `endpoints[].vlans`, are in `otsec.netbaseline` (C13 §8) and `otsec.netcheckpoint`, both in `contracts/netobs`, D4's. C13 0.8 §1.4, §10 and J-46, D1's ruling 7722310712 item 2, and D4-160 items 4.1 and 5.1 call it "C8"; each such use means the `otsec.netbaseline` minor and the checkpoint's range.
+- **2. Ruling, superseding 7722310712 item 2 and D4-160 items 4.1's and 5.1's VID 4095 text:** CH-86 is coded whole by D4 in P4-4-C13-08-CODE, in the one merge that moves netobs and the checkpoint to 0.8, with the `otsec.netbaseline` minor. The content is the approved CH-86; only its owner and label change. One merge removes §1.4's ordering hazard. D5 reviews its reach into the node.
+- **3. Briefs issued** in `docs/agent-handoffs.md`: P4-4-C13-08-CODE (D4), P4-4-C5-FLOWHIGH (D5), P4-4-HR26-ROW2 (D3), P4-4-HR26-SCRIPT (D4, after the contract half; D4-160 item 4.3) and P4-4-GT-HR26C (D6).
+- **Next decision number:** D4-162.
