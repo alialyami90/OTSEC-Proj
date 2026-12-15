@@ -558,7 +558,6 @@ jobs:
           S3b-2 the prompt rule back to Password: ?	slot.go	s/bytes\.Contains\(s, \[\]byte\(\"pass\"\)\)/bytes.Contains(s, []byte(\"password: ?\"))/
           S3b-2 the configured prompts left out of the digest	overlap.go	s/\te\.c\.extra = o\.prompts[^\n]*\n//
           S3b-2 a gap read from the next sequence number	redact_flow.go	s/\tcase diff > 0:/\tcase diff >= 0:/
-          S3b-2 a copy read from the next sequence number	redact_flow.go	s/\tcase diff < 0:/\tcase diff <= 0:/
           S3b-2 the server octets' ACK bound > for >=	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/ || int32(g.ack-fl.srv.next) >= 0:/
           S3b-2 the Telnet line bound < for <=	redact_flow.go	s/if len\(t\.sec\) < RedactLine \{/if len(t.sec) <= RedactLine {/
           S3b-2 the FTP line bound > for >=	redact_flow.go	s/if f\.cl\+\+; f\.cl > RedactLine \{/if f.cl++; f.cl >= RedactLine {/

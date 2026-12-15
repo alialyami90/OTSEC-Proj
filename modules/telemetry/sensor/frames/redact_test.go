@@ -200,6 +200,15 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	wantReds(t, "after a bare LF", reds, np(po4, 6))
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "the line after that", reds)
+	// A second bare LF inside the covered rest of the line does not end it.
+	s = login(t, RedactConfig{}, prompt)
+	s.cli([]byte("Test#pw\n"))
+	_, reds = s.cli([]byte("#T\n"))
+	wantReds(t, "a bare LF in the rest of the line", reds, np(po4, 3))
+	_, reds = s.cli([]byte("ok\r\n"))
+	wantReds(t, "the rest of the line after that bare LF", reds, np(po4, 4))
+	_, reds = s.cli([]byte("ID\r\n"))
+	wantReds(t, "the line after it", reds)
 
 	// CR NUL goes on: the rest of the line is covered in the next frame too.
 	s = login(t, RedactConfig{}, prompt)

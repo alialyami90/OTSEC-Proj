@@ -41,6 +41,11 @@ func FuzzRedact(f *testing.F) {
 		if len(data) == 0 {
 			return
 		}
+		defer func() {
+			if t.Failed() {
+				t.Logf("the input: %x", data)
+			}
+		}()
 		if data[0]&1 == 0 {
 			fuzzRedactFrames(t, data[1:])
 			return
@@ -208,6 +213,38 @@ func fuzzRedactSession(t *testing.T, ops []byte) {
 	}
 	for _, f := range held {
 		deliver(f)
+	}
+}
+
+// TestRedactSessionFaults runs every combination of one fault on each of
+// the Telnet login's six segments, through the same function the fuzz
+// target's odd mode runs: dropped, sent twice, cut in two (at three
+// places), read after the segment that follows it, and one octet to a
+// frame. No part of the password may survive in any frame, whatever the
+// faults (the property of FuzzRedact, held over the whole space it can
+// reach, so that a leak is found by the unit tests with its faults named).
+func TestRedactSessionFaults(t *testing.T) {
+	var cur []byte
+	defer func() {
+		if t.Failed() {
+			t.Logf("the ops that failed, as fuzzRedactSession reads them: %v", cur)
+		}
+	}()
+	faults := [...]byte{0, 1, 2, 3, 4, 5}
+	for _, cut := range []byte{0, 1, 5} {
+		for n := 0; n < 6*6*6*6*6*6; n++ {
+			ops := []byte{0}
+			for i, x := 0, n; i < 6; i++ {
+				f := faults[x%6]
+				x /= 6
+				ops = append(ops, f)
+				if f == 3 {
+					ops = append(ops, cut)
+				}
+			}
+			cur = ops
+			fuzzRedactSession(t, ops)
+		}
 	}
 }
 
