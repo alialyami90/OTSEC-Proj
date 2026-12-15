@@ -4768,7 +4768,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-GT-HR26D (D6; D2, D3 and D4 review): the two drifting-`ref_end` forms, the moved port's `decoy` key and `weird=none`
 - Objective and rationale: D4-165 item 3.3. HR-26's closing run needs every form that D4-164 item 3.1 part (1) names. A sender chooses both of them.
 - Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
-- Required inputs and dependencies: D4-165 items 2.5 and 3.3; D4-164 item 3.1 part (1); D2's N1 on #958 (7729563745) and D1's ruling there (7729570494); D3's N3 on #966 (7734835691); C13 0.8 §6 (CH-82's `ref_end` rule) and L-6; `RESULTS-24.md`, disagreements 4 and 5; set `hr26`, its `SOURCE.md` and its tests on `main`. Nothing in D4's queue blocks it.
+- Required inputs and dependencies: D4-165 items 2.5 and 3.3; D4-164 item 3.1 part (1); D2's N1 on #958 (7729563745) and D1's ruling there (7729570494); D3's N3 on #966 (7734301694); C13 0.8 §6 (CH-82's `ref_end` rule) and L-6; `RESULTS-24.md`, disagreements 4 and 5; set `hr26`, its `SOURCE.md` and its tests on `main`. Nothing in D4's queue blocks it.
 - Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`. A check elsewhere that counts the set's captures is named on the PR, and D1 authorizes the line.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/verification-gt-hr26d`:
@@ -4786,7 +4786,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
 - Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on `hr26-reuse-isn-below-old-end` and on (ii-B) only after this reading (D4-166 item 4.2).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
-- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, unless D1 says otherwise (one D4 at a time), and after P4-4-GT-HR26D merges.
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26D merges.
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
