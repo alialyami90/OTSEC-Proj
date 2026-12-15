@@ -5135,25 +5135,25 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
   1. **The rule's counts are settled on the set.** (i), (ii) and `tunnel_changed` agree with the label on all 48 sessions on both builds, and no honest session reads a count above 0. Stock and patched read the same count on every session. The 32 sessions of #939's run read as they did then (D4-159 item 1).
   2. **The controls fail where they were built to fail.** `_unrefined` fails on `hr26-honest-reconnect-synack-lost`; `_reset` fails on `hr26-second-syn-old-end`; `_synless` fails on `hr26-reconnect-synless-side` and `hr26-second-syn-old-end`. That confirms D4-164 item 3.9, whose text correction stays D4's.
   3. **The engine re-bases on `hr26-second-syn-old-end`'s second SYN.** It parses the write on both builds and both protocols. `connection_reused` fires once on `hr26-reconnect-synless-side`, at the device's SYN. (i) reads 1 on the moved-port Modbus session (port 15020) of `hr26-modbus-moved-port-write`, on both builds, without the Modbus analyzer.
-  4. **`hides` is settled only where the engine parsed the write at its own frame.** That covers the dropped RST and FIN, `hr26-second-syn-old-end` and `hr26-reconnect-synless-side`'s DNP3 session. On every other attack session, the harness's `hidden` reading looks only at the hidden frame's timestamp. The run uploads no stock probe and no `modbus.log` of either build. So `hides` on those sessions stays `desk`. That includes the stock DNP3 and both Modbus sessions of `hr26-reuse-isn-below-old-end`. Its patched DNP3 session shows the write parsed at frame 11, after a counted gap.
-  5. **`hr26-modbus-moved-port-write`'s Modbus session: the `decoy` key does not hold.** The engine parses no Modbus on port 15020 (HR-22), so neither the decoy nor the write is parsed. The key is corrected by D6, as a label change read from this run.
+  4. **`hides` is settled only where the engine parsed the write at its own frame,** as a function-code reading at that frame's time. No object, value or length is compared (RESULTS-24, Limits). That covers the dropped RST and FIN, `hr26-second-syn-old-end` and `hr26-reconnect-synless-side`'s DNP3 session. Every other attack session's `hides` stays `desk`, all four sessions of `hr26-reuse-isn-below-old-end` included. The harness reads only at the hidden frame's time, and the run uploads no stock probe and no `modbus.log`. The patched DNP3 session's frame-11 mark is RESULTS-24's evidence for its open question 1, mapped by timestamp from a probe not uploaded. It is not a settled label.
+  5. **`hr26-modbus-moved-port-write`'s Modbus session: the `decoy` key does not hold.** The engine names no service on port 15020 and parses no Modbus there (HR-22, D4-94; the case's row in `SOURCE.md`). This run found the conflict; its exact-time reading is not the basis. D6 states the key's corrected form on its GT-PCAP PR.
   6. **The stage's labels stay `desk`.** The run reads no stage and no `flow_idle_s` (D4-164 item 3.2).
   7. **HR-26 does not close on this run.** Its closing condition (D4-159 item 2.4) needs every attack case read at the node, and D4-164 item 3.1's forms are not built.
 - **3. Open items** (none closes HR-26):
-  1. **The measure workflow reads `hides` one frame late or not at all.** It has two gaps:
+  1. **The measure workflow misses a write the engine delivers after the hidden frame's time.** It has two gaps:
      - The harness's `hidden` reading takes the hidden frame's timestamp only.
      - `d4-hr26-measure.yml` uploads the probe for seven captures, from the patched build only, and uploads no `modbus.log`.
 
-     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2.
+     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2. Where the decoy and the write share a function code (`hr26-last-octet-decoy`'s Modbus session: 6 and 6), a function-code reading cannot settle `hides`. Those sessions stay `desk` until a reading compares the value or the octets.
   2. **HR-26's row in `docs/threat-model.md`** still reads #939's set (18 captures, and "no run has read those two"). D3 updates it to this run, in its next records PR.
   3. **D6's next GT-PCAP PR** carries three things:
      - item 2.5's correction;
-     - D4-164 item 3.1 (1)'s case;
+     - D4-164 item 3.1 (1)'s two forms, as two cases: `hr26-far-ahead-junk-restart` (a far-ahead junk segment before a SYN restart) and `hr26-decoy-moves-ref-end` (a `ref_end` moved by dropped decoy data);
      - a statement of what the `weird` key's `none` means. The six sessions RESULTS-24 lists under disagreement 5 have `weird=none` and still raise engine weirds on their connection.
 - **4. Next, in order:**
   1. **Issued with this entry** (`docs/agent-handoffs.md`): P4-4-SB-S3b-23, S3b parts (2) and (3), and S4 part 2's amendment for C13 0.8. They carry D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 item 3.4. D4 builds them in that order. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   2. D4's records PR: D4-164 item 3.6, D4-162 item 3.5, and C13 0.9's draft with D4-164 items 2.1, 2.5 and 3.7; and C13 0.8's text for D4-164 items 3.1 (1) and 3.9.
-  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3.
+  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3. D4-164 item 3.1 parts (3) and (4) (a side with no `ref_end`; the 2^20 edge) have no case owner yet and stay open under D4-164 item 3.
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
 - **Done:** D4-164 items 3.2 and 4.1 (#969, #970).
 - **Next decision number:** D4-166.

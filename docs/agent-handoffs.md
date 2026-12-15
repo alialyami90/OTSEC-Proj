@@ -4674,7 +4674,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Expected interfaces: none changes.
 - Deliverable: PRs off `main`, in order: (1) `idx-reversed-originator`, branch `agent/verification-gt-idx-rev`; (2) `hr26-reconnect-synless-side`, `hr26-reuse-isn-below-old-end`, `hr26-reuse-isn-above-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp` and `hr26-modbus-moved-port-write`, branch `agent/verification-gt-hr26c`, each labelled by C13 0.8's text where it names the case, with its basis stated.
 - Acceptance tests: the self-check list; each new test with a control; `a6-gt-pcap` green; the pins of D1's residual list and the `SILENT` set unchanged unless D1 rules.
-- Delivered: the engine's measured readings, #970 (D4-165 item 2). The stage's labels stay `desk` until a run of the frame stage reads them (D4-164 item 3.2).
+- Delivered: the engine's measured readings, #970 (D4-165 item 2), with `hides` settled only as D4-165 item 2.4 rules. The stage's labels stay `desk` until a run of the frame stage reads them (D4-164 item 3.2).
 - Explicit exclusions: the rig's legs (P4-4-RIG-IDX); relabels of existing cases.
 - Scratch files: `d6-hr26c-*`
 - Waiting (D4-155): as the template.
@@ -4716,7 +4716,13 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      D4 states on the PR the ring file's format, with its per-record cost (§2.4), and what a start with the ring on does with earlier runs' files (§2.5 leaves this to this brief). D3 reads both, and D1 rules before the merge.
 - Acceptance tests:
   - from P4-4-SB-S3b: the redaction fuzz target and its property; its SL-T25 rows; G-2's site-build half; SL-T15's build check;
-  - J-1's writer controls (a hash taken before redaction; an entry skipped; index `k` paired with ring file `k+1`);
+  - J-1's writer controls (a hash taken before redaction; an entry skipped; index `k` paired with ring file `k+1`), run on a `secret-*` case, so that the redaction lists are not empty;
+  - the disk bound: the ring and its index together stay at or under `ring_bytes` (§2.4), with J-12's control "the index not counted";
+  - the write order: a crash between a frame and its entry leaves no citation to the frame (J-29's stage half);
+  - the deletion order: the index first, with the control "the ring file deleted first";
+  - `index_write_failed`: on ENOSPC or EIO the count rises, the stage keeps running and no entry is written; controls "the stage stops" and "the entry written anyway";
+  - a start at `ring_bytes` 0 removes earlier runs' files only by the ring directory's own names, through the held directory descriptor, following no link; controls "a file left behind" and "a symbolic link followed out of the directory";
+  - the header's `run_id` and `k` (§2.3);
   - J-24's stage half, run with the ring both off and on;
   - `stage_frame` strictly rising across files;
   - every test with its control shown failing in CI, and the self-check list;
@@ -4741,16 +4747,18 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 
 ### P4-4-SB-S4, part 2: amended for C13 0.8 (D4-165)
 Part 2's brief stands, with its amendments above, and with these additions. The reviewers stay D6, D2 and D3.
-- **PR 3, the mapping with frame citations**, merges after S3b part (3), on D4-151 item 4.4 and D4-152 items 3.4 and 5.2. It stays unwired: no build writes HR-26's counts before CH-84's start check is coded (C13 0.8 §1.4). It builds:
-  - CH-79 to CH-82;
-  - J-31's controls, as #969 coded them in the experiment;
+- **PR 3, the mapping with frame citations**, merges after S3b part (3), on D4-151 item 4.4 and D4-152 items 3.4 and 5.2. It stays unwired, and writes no HR-26 count (C13 0.8 §1.4). It builds:
+  - CH-79 to CH-81;
   - `L2` forms the citation from `KindL2`'s words 11 to 14, never from `ring.Frame` (D4-162 item 3.1 part 1);
   - the J-row with the control "a rule that reads `first_sight`";
   - the reserved share of lookups for layer-2 records (its unit as C13 0.9 states it, D4-164 item 2.5);
   - the three cause counters and the kept condition's own counter, in the agent's local status (D4-164 items 2.1 to 2.4);
   - Z-30 whole (D4-152 item 1.4).
+  - **No HR-26 count.** PR 3 writes no CH-82 key on any `end`, with a test that fails if one is written. CH-82's keys move to the later PR, after the count-row script's brief (D4-164 item 3.3).
+  - **PR 3's acceptance tests** (C13 0.8 §12): J-2 to J-7; J-20 to J-23; J-24's agent half; J-26; J-29's lookup legs; the `first_sight` J-row. Each control is killed in the workflow's mutant steps.
 - **A later PR** builds the rest:
-  - the agent's 0.8 heartbeat counters, with CH-84's start check; the heartbeat stays at 0.7 until then (D4-161 item 3);
+  - CH-82's count keys and the agent's 0.8 heartbeat counters, with CH-84's start check, after the count-row script's brief (D4-164 item 3.3); the heartbeat stays at 0.7 until then (D4-161 item 3);
   - the frame stage's (vii) (CH-83), with the `assets` reader and the `config_digest` line (D4-164 item 3.4). Pipe 3's layout for its records is proposed on the PR, and D3 reads it.
+  - its acceptance tests: J-34, with the control "the agent writing 0 by default", and J-45's `DegradesIP` twin.
 - **Before part 2's last PR merges:** D4-150 items 3.17 and 3.21, and D4-151 item 5.6.
 - **Not in part 2:** the node's rules, including HR-27's interim rule (the node-detector brief); C13 text (D4's records PR).
