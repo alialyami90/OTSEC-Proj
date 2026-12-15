@@ -5021,3 +5021,26 @@ Evidence: `desk` (records-auditor on #945).
 - **4. `netcheckpoint.flowhigh`'s type is coded in the contract half**, with no store write, so no later merge adds a form under `otsec.netcheckpoint/0.8` (D6's B3 on #945; §1.2's last bullet). The C5 minor still precedes the node code that writes it.
 - **5. Briefs issued** in `docs/agent-handoffs.md`: P4-4-C13-08-CODE (D4), P4-4-C5-FLOWHIGH (D5), P4-4-HR26-ROW2 (D3), P4-4-HR26-SCRIPT (D4, after the contract half; D4-160 item 4.3) and P4-4-GT-HR26C (D6).
 - **Next decision number:** D4-162.
+
+## D4-162: #946 to #949 and #952 merged; C5 0.10 approved; C13 0.8's contract half coded; HR-27 opened; open items (D1, 2026-12-15)
+
+Evidence: `desk` for the documents, the rulings and the reviews; CI-Linux and CI-Windows for #949's and #952's tests at their merged heads.
+
+- **1. Merged:**
+  1. #948 (P4-4-SL3-IDX, D3: SL-3's ring index, SL-22, SL-T12, SL-T25 (w)) as `15746490` at `e5bf3470`, on records-auditor's read and D6's (7725916669) and D4's (7726557288) acceptances. D1 confirmed D3's choice that ring and index file names carry the `run_id` (comment on #948). D3's asks 1 to 8 of D4 are written into C13 0.8 in #952; ask 9 is item 4.1 below; ask 10 is D4's next PR on the proposal.
+  2. #946 (P4-4-HR26-ROW2, D3: HR-26's and AP-35's rows) as `1c8dad5a` at `3dbda49f`, on records-auditor's read and D6's (7726739839) and D4's (7726739381) acceptances. HR-26's named-residual list is the five of C13 0.8 §9; residual (4), tunnels the stage cannot read, is the one that can read clean at the node.
+  3. #947 (P4-4-C5-FLOWHIGH deliverable 1, D5: the C5 0.10 proposal) as `d60be371` at `1d345b31`, on D3's (7727243266), D6's (7727111604) and D4's (7727136148) acceptances. **C5 0.10 is approved** (D1, comment on #947). D1's rulings on it: 7725142596 (one code PR after P4-4-C13-08-CODE; the floor term 2 × `MaxFlowHighCheckpointBytes`; the 0.9 lists kept as a pinned test) and 7725442218 (the repeat-alert mark advances only after the alert it raised is stored; a dropped alert is raised again, never a silent miss).
+  4. #949 (P4-4-GT-HR26C deliverable 1, D6: GT-PCAP `idx-reversed-originator`) as `bbbe2bfa` at `1a3dc112`, on D2's (7726645107), D3's (7726643956) and D4's (7726648260) acceptances. D1's merge check: 45 `success`, the twenty `integration-long` legs and `kinds` included. D1 authorized D6's one-line change to D4's `test_cite.py` (18 to 19 captures) and ruled no new octet-edit control mechanism (comments on #949).
+  5. #952 (P4-4-C13-08-CODE, D4 with D5's legs and a D6 instance's test moves) as `ed20f243` at `5f5224a4`, on D6's (7727889632), D3's (7727805790), D5's (7727784126), D2's (7727781337) and D7's (7727790098) acceptances. D1's merge check: 46 `success`, the twenty `integration-long` legs and the sensor-rig legs included. Moved together: `otsec.netobs/0.8`, `otsec.netcheckpoint/0.8` and `otsec.netbaseline/0.2`; the agent's heartbeat stays at 0.7 (D4-161 item 3). Controls shown failing in CI on scratch PRs #950, #951, #953 to #956, all closed. D1 authorized on #952: D4's `contracts/README.md` C13 row and the one `encodeHeartbeat` mutant line in `d4-sensor-holder-replay.yml`.
+- **2. HR-27 is a new high risk** (D2's 7725380131 on #949; D3's 7726203379): C13's §14 item 14 orients Modbus/TCP by TCP role, which on a session the device opens reads the device's answers as requests. A function-6 or 16 echo reads as an unauthorized write by the device (a false alarm), and the other end's real writes read as responses, are never emitted, and are not marked `unjudged`. A sender can choose it: (a) by holding the listening end of a device-opened session; (b) on a midstream flow, by choosing its source port. DNP3 is not affected. C13 0.8 states the limit (§3.1, §13.1 L-8, `inference`; #952). Open until the Modbus half of J-8 is measured; D3's proposed fix (orient by content; `unjudged` with a cause where direction cannot be settled) needs a C13 minor after 0.8 and D1's ruling. D3 writes the row.
+- **3. Open items:**
+  1. **D1:** D3's ask 9 on #948, what a layer-2 first sight carries when its ring read is late, ruled before the S3b/S4 brief, with D3's view: D4's proposal (7726557288) reads it as not a first sight, which could hide a new device.
+  2. **The node-detector brief:** an `incomplete` end with `counts-missing` or `engine-factory` is a hole, never a clean flow (D3's N5, 7727232171); an uncited record (ring off) loses its PRP LAN evidence (D6's N4, 7727413411); a test that the class recovers from Item3Ceiling (D3, 7725724529); the `go test -race` step (D4-160 item 4.2).
+  3. **C5 0.10's code PR (D5):** `contracts/store/commit.go`'s 0.1 comments (D7's N1 on #952); the 0.9 lists as a pinned test (7725142596).
+  4. **D7:** #952's branch commits recorded as non-release candidates in `docs/release.md` (D7's N2 on #952).
+  5. **D4:** ask 10 on #948 (an entry field `off`); `docs/phase4/D4-c13-netobs.md` §14 item 14's limit sentence; J-8 and L-6 now built (#949).
+- **4. Next, in order:**
+  1. C5 0.10's code (D5); P4-4-HR26-SCRIPT (D4); P4-4-GT-HR26C deliverable 2 (D6); HR-27's row (D3).
+  2. D1's ruling on item 3.1, then the S3b part (3) and S4 part 2 briefs.
+  3. D4-160 item 5.4 and 5.5 (the gated work, D7's pins check due 2026-12-22) and item 5.6.
+- **Next decision number:** D4-163.
