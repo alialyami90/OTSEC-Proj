@@ -120,6 +120,7 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
         i=len(kinds("rexmit_inconsistency")),
         reuse_events=len(reused),
         ii=len(old & {r["n"] for r in reused}),
+        ii_b=len((old | {r["n"] for r in kinds("first_data_off_isn")}) & {r["n"] for r in reused}),
         ambiguous=len({r["n"] for r in kinds("ambiguous_space_data")}),
         tunnel=len(kinds("tunnel_changed")),
         syns=len(kinds("syn")),
@@ -185,9 +186,12 @@ def read_extra(work):
             k = lambda r: key(r["orig_h"], r["orig_p"], r["resp_h"], r["resp_p"])
             reused = {(k(r), r["n"]) for r in rows if r["kind"] == "connection_reused"}
             old = {(k(r), r["n"]) for r in rows if r["kind"] == "old_space_data"}
+            off = {(k(r), r["n"]) for r in rows if r["kind"] == "first_data_off_isn"}
+            amb = [r for r in rows if r["kind"] == "ambiguous_space_data"]
             row["runs"][cfg] = dict(
                 i=sum(1 for r in rows if r["kind"] == "rexmit_inconsistency"), reuse_events=len(reused), ii=len(reused & old),
-                ambiguous=len({(k(r), r["n"]) for r in rows if r["kind"] == "ambiguous_space_data"}),
+                ii_b=len(reused & (old | off)), ambiguous=len({(k(r), r["n"]) for r in amb}),
+                ambiguous_detail="; ".join(sorted({r.get("detail", "") for r in amb})) or "none",
                 tunnel=sum(1 for r in rows if r["kind"] == "tunnel_changed"), connections=len(conn),
                 weirds=sorted({r["name"] for r in weird}))
         res.append(row)
@@ -235,7 +239,7 @@ def table(stock, patched):
     out.append("### Counts per session, at the default tcp_max_old_segments (each cell: stock / patched)\n")
     out.append("| capture, session | verdict | label (i), (ii), tunnel | (i) rexmit_inconsistency | (ii) reuse with old-space data | "
                "reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU | engine parsed the decoy |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     builds = [("stock", stock), ("patched", patched)]
     n = {b: {(r["capture"], r["protocol"]): r for r in (d["hr26"] if d else [])} for b, d in builds}
     anyb = stock or patched
@@ -244,9 +248,10 @@ def table(stock, patched):
         L = r["label"]
         g = lambda f: " / ".join(f(n[b][kk]["runs"]["c"]) if kk in n[b] else "not run" for b, _ in builds)
         mt = lambda s: "%s, %s, %s" % (ok(L["i"], s["i"]), ok(L["ii"], s["ii"]), ok(L["tunnel"], s["tunnel"]))
-        out.append("| %s, %s | %s | %s, %s, %s | %s | %s | %s (%s) | %s | %s | %s | %s |" % (
+        out.append("| %s, %s | %s | %s, %s, %s | %s | %s | %s | %s (%s) | %s | %s | %s | %s |" % (
             r["capture"].replace("hr26-", ""), r["protocol"], r["verdict"], L["i"], L["ii"], L["tunnel"],
             g(lambda s: str(s["i"])), g(lambda s: str(s["ii"]) + (" (+%d ambiguous)" % s["ambiguous"] if s["ambiguous"] else "")),
+            g(lambda s: str(s["ii_b"])),
             g(lambda s: str(s["reuse_events"])), L["raw_reuse"], g(lambda s: str(s["tunnel"])),
             g(mt), g(lambda s: s["hidden"]), g(lambda s: s["decoy"])))
     out.append("\n### (i) at tcp_max_old_segments=1000 (not asked; informational), stock / patched, against the default\n")
@@ -282,16 +287,17 @@ def table(stock, patched):
             both(lambda y: "%d, %d" % (y["rexmit"]["c"], y["rexmit"]["old"])), both(lambda y: ",".join(y["weirds"]) or "none"), both(lambda y: "; ".join(y["viol"]) or "none"),
             both(lambda y: "; ".join(y["analyzer_log"]) or "none"), both(lambda y: str(y["dnp3_log_rows"]))))
     out.append("\n### #928's two HR-26 forms, whole captures (the idx set's labels hold no count readings), stock / patched\n")
-    out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | tunnel_changed | connections | weirds |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | (ii-B) | tunnel_changed | connections | weirds | ambiguous rows' offsets |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     e = {b: {x["capture"]: x for x in (d.get("extra", []) if d else [])} for b, d in builds}
     for x in anyb.get("extra", []):
         nm = x["capture"]
         both = lambda f: " / ".join(f(e[b][nm]["runs"]) if nm in e[b] else "not run" for b, _ in builds)
-        out.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             nm, both(lambda r: "%d, %d" % (r["c"]["i"], r["old"]["i"])), both(lambda r: str(r["c"]["reuse_events"])),
-            both(lambda r: "%d (%d)" % (r["c"]["ii"], r["c"]["ambiguous"])), both(lambda r: str(r["c"]["tunnel"])),
-            both(lambda r: str(r["c"]["connections"])), both(lambda r: ",".join(r["c"]["weirds"]) or "none")))
+            both(lambda r: "%d (%d)" % (r["c"]["ii"], r["c"]["ambiguous"])), both(lambda r: str(r["c"]["ii_b"])),
+            both(lambda r: str(r["c"]["tunnel"])), both(lambda r: str(r["c"]["connections"])),
+            both(lambda r: ",".join(r["c"]["weirds"]) or "none"), both(lambda r: r["c"]["ambiguous_detail"])))
     return "\n".join(out) + "\n"
 
 

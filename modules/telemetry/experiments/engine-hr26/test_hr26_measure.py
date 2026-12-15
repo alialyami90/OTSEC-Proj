@@ -127,7 +127,14 @@ def test_old_space_data_of_another_reuse_is_not_counted():
 
 def test_ambiguous_space_data_is_reported_and_not_counted():
     s = read([row("syn"), row("connection_reused", n=1), row("ambiguous_space_data", n=1)])
-    assert (s["ii"], s["ambiguous"]) == (0, 1)
+    assert (s["ii"], s["ii_b"], s["ambiguous"]) == (0, 0, 1)
+
+
+def test_first_data_off_the_isn_counts_for_ii_b_and_not_for_ii():
+    s = read([row("syn"), row("connection_reused", n=1), row("first_data_off_isn", n=1)])
+    assert (s["ii"], s["ii_b"]) == (0, 1)
+    s = read([row("syn"), row("first_data_off_isn", n=1)])  # no reuse event: nothing to count
+    assert (s["ii"], s["ii_b"]) == (0, 0)
 
 
 def test_rexmit_inconsistency_and_tunnel_changed_are_counted_per_session():
@@ -176,7 +183,7 @@ def test_weirds_of_the_sessions_connections_are_listed_by_name_and_those_of_no_c
 
 
 def reading(i, ii, label_i, label_ii):
-    run = dict(i=i, reuse_events=1, ii=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
+    run = dict(i=i, reuse_events=1, ii=ii, ii_b=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
                decoy="n/a", order_ok=True)
     r = dict(capture="hr26-x", protocol="dnp3", verdict="attack",
              label=dict(i=label_i, ii=label_ii, tunnel="0", raw_reuse=0, weird="none", hides="none", seen_by="none"),
@@ -208,8 +215,9 @@ def test_the_table_holds_the_bad_checksum_and_whole_capture_rows_of_both_builds(
     d["crc"] = [dict(capture="crc-req", bad_frame=12, valid_requests=[4, 8, 14], parsed_requests=[4, 8], valid_responses=[6, 10, 16],
                      parsed_responses=[6, 10], fc_rows=4, fc_rows_after_bad=0, rexmit={"c": 0, "old": 0},
                      weirds=["dnp3_corrupt_app_chunk_checksum"], viol=[], analyzer_log=[], dnp3_log_rows=2)]
-    one = dict(i=0, reuse_events=1, ii=1, ambiguous=0, tunnel=1, connections=2, weirds=["active_connection_reuse"])
+    one = dict(i=0, reuse_events=1, ii=1, ii_b=1, ambiguous=0, ambiguous_detail="none", tunnel=1, connections=2,
+               weirds=["active_connection_reuse"])
     d["extra"] = [dict(capture="idx-x", runs={"c": one, "old": dict(one)})]
     t = hr26_read.table(d, dict(d, build="patched"))
     assert "| crc-req | 12 | 4,8,14 | 4,8 / 4,8 |" in t
-    assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse |" in t
+    assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse | none / none |" in t

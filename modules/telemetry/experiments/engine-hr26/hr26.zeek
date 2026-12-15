@@ -17,6 +17,11 @@
 ##! - "ambiguous_space_data": a data segment that lies in both spaces (the new
 ##!   SYN's ISN is within the window of the old space's end, or equals it). It
 ##!   is not counted as old-space data: the engine parses it in the new space.
+##! - "first_data_off_isn": the first data segment a side sends after a SYN that
+##!   followed a reuse, when it does not start at that SYN's ISN + 1. A second
+##!   reading of (ii), (ii-B): it needs no window, so a new ISN chosen just
+##!   below the old space's end does not hide the segment (informational; the
+##!   ruling's discriminator is the old-space reading above).
 ##! - "tunnel_changed": the event, count (ii)'s other part.
 ##! - "syn": every SYN, with its sequence number and the side's generation, so
 ##!   that the order of the events can be checked (does connection_reused
@@ -63,6 +68,7 @@ type Side: record {
 	reused: bool &default=F;
 	ref_end: count &default=0;
 	syn_since: bool &default=F;
+	data_since: bool &default=F;
 };
 
 global sides: table[string] of Side;
@@ -144,6 +150,7 @@ event connection_reused(c: connection)
 		s$reused = T;
 		s$ref_end = s$maxend;
 		s$syn_since = F;
+		s$data_since = F;
 		}
 	put(c, "connection_reused", reuses[k], "");
 	}
@@ -163,13 +170,22 @@ event tcp_packet(c: connection, is_orig: bool, flags: string, seq: count, ack: c
 		local n = reuses[k];
 		local new_sp = F;
 		local old_sp = T;
+		local off_new = 0.0;
+		local off_old = 0.0;
 		if ( s$syn_since )
 			{
-			local dn = sdist(seq, (s$isn + 1) % 4294967296);
-			new_sp = dn >= 0.0 && dn < window;
-			old_sp = dabs(sdist(seq, s$ref_end)) < window;
+			off_new = sdist(seq, (s$isn + 1) % 4294967296);
+			off_old = sdist(seq, s$ref_end);
+			new_sp = off_new >= 0.0 && off_new < window;
+			old_sp = dabs(off_old) < window;
+			if ( ! s$data_since )
+				{
+				s$data_since = T;
+				if ( off_new != 0.0 )
+					put(c, "first_data_off_isn", n, fmt("seq=%d len=%d off_new=%.0f off_old=%.0f", seq, len, off_new, off_old));
+				}
 			}
-		local what = fmt("seq=%d len=%d from_orig=%s", seq, len, is_orig);
+		local what = fmt("seq=%d len=%d from_orig=%s off_new=%.0f off_old=%.0f syn_since=%s", seq, len, is_orig, off_new, off_old, s$syn_since);
 		if ( old_sp && ! new_sp )
 			put(c, "old_space_data", n, what);
 		else if ( old_sp && new_sp )
@@ -192,7 +208,10 @@ event tcp_packet(c: connection, is_orig: bool, flags: string, seq: count, ack: c
 			s$have_end = T;
 			}
 		if ( s$reused )
+			{
 			s$syn_since = T;
+			s$data_since = F;
+			}
 		put(c, "syn", (k in reuses) ? reuses[k] : 0, fmt("seq=%d gen=%d from_orig=%s", seq, s$gen, is_orig));
 		}
 	else if ( ! s$have_end || sdist(end, s$maxend) > 0.0 )
