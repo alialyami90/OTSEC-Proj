@@ -131,7 +131,8 @@ func TestRedactTelnetPlaced(t *testing.T) {
 	wantReds(t, "a window-size subnegotiation before the line", reds, cred(po4+len(naws), 11))
 
 	// The prompt forms.
-	for _, p := range []string{"\r\nPasscode: ", "\r\nNew PW: ?", "\r\nOld Password:   ?", "\r\nENTER PWD>", "\r\nContrasena:"} {
+	for _, p := range []string{"\r\nPasscode: ", "\r\nNew PW: ?", "\r\nOld Password:   ?", "\r\nENTER PWD>", "\r\nContrasena:",
+		"\r\nEnter the password for the administrator account on this relay, then press enter: "} {
 		cfg := RedactConfig{Prompts: []string{"contrasena"}}
 		s = login(t, cfg, p)
 		_, reds = s.cli([]byte("Test#pw-3\r\n"))
@@ -198,6 +199,7 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	s.cli([]byte("Test#pw\n"))
 	_, reds := s.cli([]byte("#Tok\r\n"))
 	wantReds(t, "after a bare LF", reds, np(po4, 6))
+	s.srv([]byte("\r\n=>"))
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "the line after that", reds)
 	// A second bare LF inside the covered rest of the line does not end it.
@@ -207,6 +209,7 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	wantReds(t, "a bare LF in the rest of the line", reds, np(po4, 3))
 	_, reds = s.cli([]byte("ok\r\n"))
 	wantReds(t, "the rest of the line after that bare LF", reds, np(po4, 4))
+	s.srv([]byte("\r\n=>"))
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "the line after it", reds)
 
@@ -215,6 +218,7 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	s.cli([]byte("Test#pw\r\x00"))
 	_, reds = s.cli([]byte("more\r\n"))
 	wantReds(t, "the rest of a line that was not placed", reds, np(po4, 6))
+	s.srv([]byte("\r\n=>"))
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "the next line", reds)
 

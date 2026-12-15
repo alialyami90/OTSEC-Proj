@@ -31,6 +31,10 @@ import (
 // line sent before the password, are not applied: they are AP-33's
 // residuals, which no property of the redactor can hold.
 //
+// With 3 as the first octet the same faults are applied to a plain HTTP
+// session (fuzzRedactHTTP) with a request body in front and one
+// Authorization and one Set-Cookie holding the token.
+//
 // Its coverage condition (d4-sensor-holder-replay.yml) is that every line
 // redact.go and redact_flow.go mark "cover:" is reached.
 func FuzzRedact(f *testing.F) {
@@ -46,11 +50,14 @@ func FuzzRedact(f *testing.F) {
 				t.Logf("the input: %x", data)
 			}
 		}()
-		if data[0]&1 == 0 {
+		switch {
+		case data[0]&1 == 0:
 			fuzzRedactFrames(t, data[1:])
-			return
+		case data[0]&2 == 0:
+			fuzzRedactSession(t, data[1:])
+		default:
+			fuzzRedactHTTP(t, data[1:])
 		}
-		fuzzRedactSession(t, data[1:])
 	})
 }
 
@@ -123,6 +130,53 @@ func fuzzRedactFrames(t *testing.T, b []byte) {
 // fuzzRedactSession builds a Telnet login and applies the faults the
 // operations choose.
 func fuzzRedactSession(t *testing.T, ops []byte) {
+	const token = "S3cr3t#Tok"
+	line := []byte(token + "\r\n")
+	if len(ops) > 0 {
+		m := ops[0]
+		ops = ops[1:]
+		if m&0x80 != 0 {
+			line[int(m&0x7f)%len(line)] = []byte{0, 1, '\n', '\r', 0xff, 0x7f, 'x', ' '}[int(m>>3)%8]
+		}
+	}
+	faultRun(t, 23, token, ops, []faultSeg{
+		{false, []byte("\r\nTERMINAL SERVER\r\n=")},
+		{true, []byte("ACC\r\n")},
+		{false, []byte("\r\nPassword: ?")},
+		{true, line},
+		{false, []byte("\r\nLevel 1\r\n=>")},
+		{true, []byte("QUI\r\n")},
+	})
+}
+
+// fuzzRedactHTTP is the same for plain HTTP (D3's B2 on #974): a request
+// with a body of known length that a fault can cut, a response with a
+// length and no body, then one Authorization and one Set-Cookie, each
+// holding the token.
+func fuzzRedactHTTP(t *testing.T, ops []byte) {
+	const token = "S3cr3t#Tok"
+	head := "POST /up HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: 60\r\n\r\n"
+	faultRun(t, 80, token, ops, []faultSeg{
+		{true, []byte(head + "aaaaa")},
+		{true, bytes.Repeat([]byte("b"), 40)},
+		{true, bytes.Repeat([]byte("c"), 15)},
+		{false, []byte("HTTP/1.1 304 Not Modified\r\nContent-Length: 4096\r\n\r\n")},
+		{true, []byte("GET /y HTTP/1.1\r\nAuthorization: Basic " + token + "\r\n\r\n")},
+		{false, []byte("HTTP/1.1 200 OK\r\nSet-Cookie: session=" + token + "; Path=/\r\nContent-Length: 0\r\n\r\n")},
+	})
+}
+
+// faultSeg is one segment of a session's script, from the client or the
+// server.
+type faultSeg struct {
+	client bool
+	pl     []byte
+}
+
+// faultRun plays a script through one redactor, each segment with the
+// fault the next operation chooses, and holds every frame to the leak
+// property: no four octets of the token survive.
+func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faultSeg) {
 	next := func() byte {
 		if len(ops) == 0 {
 			return 0
@@ -131,8 +185,7 @@ func fuzzRedactSession(t *testing.T, ops []byte) {
 		ops = ops[1:]
 		return b
 	}
-	const token = "S3cr3t#Tok"
-	k := newConn(nodePort, netip.AddrPortFrom(relayA, 23), 1000, 7000)
+	k := newConn(nodePort, netip.AddrPortFrom(relayA, port), 1000, 7000)
 	r := NewRedactor(RedactConfig{})
 	ns := int64(0)
 	deliver := func(f []byte) {
@@ -141,27 +194,12 @@ func fuzzRedactSession(t *testing.T, ops []byte) {
 		checkRedacted(t, f, len(f), out, reds)
 		for i := 0; i+4 <= len(token); i++ {
 			if bytes.Contains(out, []byte(token[i:i+4])) {
-				t.Fatalf("%q of the password survives in %q", token[i:i+4], out)
+				t.Fatalf("%q of the token survives in %q", token[i:i+4], out)
 			}
 		}
 	}
 	for _, f := range [][]byte{k.syn(), k.synAck(), k.ack()} {
 		deliver(f)
-	}
-	line := []byte(token + "\r\n")
-	if m := next(); m&0x80 != 0 {
-		line[int(m&0x7f)%len(line)] = []byte{0, 1, '\n', '\r', 0xff, 0x7f, 'x', ' '}[int(m>>3)%8]
-	}
-	script := []struct {
-		client bool
-		pl     []byte
-	}{
-		{false, []byte("\r\nTERMINAL SERVER\r\n=")},
-		{true, []byte("ACC\r\n")},
-		{false, []byte("\r\nPassword: ?")},
-		{true, line},
-		{false, []byte("\r\nLevel 1\r\n=>")},
-		{true, []byte("QUI\r\n")},
 	}
 	// mk builds the frame of the next octets of a stream, in its true
 	// order: a fault changes only what this stage reads.
@@ -397,6 +435,9 @@ func redactSeeds() [][]byte {
 		{1, 0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 3, 5, 0, 0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 3, 3, 0, 4, 0, 0, 0, 0, 0, 0, 0},
 		{1, 0x80 | 4<<3 | 2, 0, 0, 0, 5, 0, 0}, {1, 0x80 | 1<<3 | 6, 0, 0, 0, 4, 0, 0, 0}, {1, 0x80 | 2<<3 | 3, 0, 4, 0, 0, 0, 0, 0},
 		{1, 0, 0, 0, 4, 0, 0, 0}, {1, 0, 0, 4, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 4, 0, 0}, {1, 0, 0, 0, 0, 0, 4, 0}, {1, 0, 4, 4, 4, 4, 4, 4},
+		// The HTTP session (mode 3): no fault, a lost segment inside the
+		// body, one read late, the request cut inside its token.
+		{3, 0, 0, 0, 0, 0, 0}, {3, 0, 1, 0, 0, 0, 0}, {3, 0, 4, 0, 0, 0, 0}, {3, 0, 0, 0, 0, 3, 41, 0}, {3, 1, 0, 0, 0, 0, 0}, {3, 0, 0, 0, 0, 2, 0},
 	} {
 		seeds = append(seeds, op)
 	}

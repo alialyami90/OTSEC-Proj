@@ -68,11 +68,14 @@ func (s *tsess) dev(b []byte) {
 
 func (s *tsess) prompt() { s.dev([]byte("\r\nPassword: ?")) }
 
-// login is the collector's: ACC, the relay's prompt, and the secret.
+// login is the collector's: ACC, the relay's prompt, the secret, and the
+// relay's reply, which the collector reads before it sends another line
+// (a line sent before it is typed ahead: D3's B3 on #974).
 func (s *tsess) login() {
 	s.line([]byte("ACC\r\n"))
 	s.prompt()
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 }
 
 // close is the honest close (the node's FIN, the relay's ACK of it with its
@@ -611,6 +614,7 @@ func TestContentSBCommand(t *testing.T) {
 	s.dev([]byte("\xff\xfa\x18\xff\xfb\x01\r\nPassword: ?"))
 	s.line([]byte{0xff, 0xfe, 0x01})
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("an IAC WILL inside SB, then the prompt: %s, want match", v)
@@ -655,6 +659,7 @@ func TestContentOfferAtPrompt(t *testing.T) {
 	s.dev([]byte("\r\nPassword: ?\xff\xfb\x01"))
 	s.line([]byte{0xff, 0xfe, 0x01})
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("X-19, an offer at the prompt: %s, want match", v)
