@@ -2,8 +2,11 @@ package netobs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"slices"
 
 	"otsec.local/otsec/contracts/internal/strictjson"
 )
@@ -159,7 +162,10 @@ func (k *FlowHighCheckpoint) Encode() ([]byte, error) {
 }
 
 // DecodeFlowHighCheckpoint decodes a flow-high record strictly and
-// validates it.
+// validates it. A key through, next_order or entries that the record
+// leaves out is refused as missing, and any null as form: an absent through
+// would read as 0, the side on which the node uses the table, and an
+// absent or null entries as an empty table (D5's N1, D3's N3 on #952).
 func DecodeFlowHighCheckpoint(b []byte) (*FlowHighCheckpoint, error) {
 	if len(b) > MaxFlowHighCheckpointBytes {
 		return nil, &Error{Code: CodeRange, Field: "checkpoint", Detail: fmt.Sprintf("%d bytes, above %d", len(b), MaxFlowHighCheckpointBytes)}
@@ -168,5 +174,18 @@ func DecodeFlowHighCheckpoint(b []byte) (*FlowHighCheckpoint, error) {
 	if err := strictjson.Decode(b, &k); err != nil {
 		return nil, &Error{Code: CodeDecode, Field: "checkpoint", Detail: err.Error()}
 	}
-	return &k, k.Validate()
+	keys, nulls := docPaths(b)
+	var errs []error
+	for _, name := range []string{"through", "next_order", "entries"} {
+		if !keys[name] {
+			errs = append(errs, &Error{Code: CodeMissing, Field: name, Detail: "required"})
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(nulls)) {
+		errs = append(errs, &Error{Code: CodeForm, Field: path, Detail: "null is not a value"})
+	}
+	if err := k.Validate(); err != nil {
+		errs = append(errs, err)
+	}
+	return &k, errors.Join(errs...)
 }

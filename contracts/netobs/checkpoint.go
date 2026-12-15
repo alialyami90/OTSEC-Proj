@@ -427,10 +427,14 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// the first minor with it (C13 0.7 §1.2).
 	// An alert of the rule tcp-session-conflict, one whose coverage carries
 	// engine-counts, and one with a flow that is uncited, is 0.8, the first
-	// minor with each (C13 0.8 §1.2).
+	// minor with each (C13 0.8 §1.2). So is one whose coverage lists the
+	// VID 4095, which an alert refuses as range below 0.8 (CH-86): the
+	// observation that saw it is 0.8, and its alert must be too, or every
+	// later alert of the run would be refused (D7's B1, D3's B1 on #952).
 	schema := Identifier
 	switch {
-	case w.Rule == RuleTCPSessionConflict || contains(w.Coverage.Degraded, DegradedEngineCounts) || windowUncited(w.Cites):
+	case w.Rule == RuleTCPSessionConflict || contains(w.Coverage.Degraded, DegradedEngineCounts) || windowUncited(w.Cites) ||
+		slices.ContainsFunc(w.Coverage.VLANsSeen, func(v int) bool { return v > vidMax(7) }):
 		schema = Identifier08
 	case w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
 		schema = Identifier07
@@ -536,6 +540,18 @@ func (k *DetectorCheckpoint) validate(keys, nulls map[string]bool) error {
 		}
 		if ms := cv.Settings.PRPWindowMS; c.new02(f+".coverage.settings.prp_window_ms", ms != 0) && (ms < MinPRPWindowMS || ms > MaxPRPWindowMS) {
 			c.fail(CodeRange, f+".coverage.settings.prp_window_ms", "%d not in [%d, %d]", ms, MinPRPWindowMS, MaxPRPWindowMS)
+		}
+		// A cite's uncited is present by its key, as an alert's detail is:
+		// refused as decode below 0.8, and as form when empty or null at
+		// 0.8 (D3's N2, D6's N1 on #952).
+		for j := range w.Cites {
+			if p := fmt.Sprintf("%s.cites[%d].uncited", f, j); keys[p] && w.Cites[j].Uncited == "" {
+				if c.minor < 8 {
+					c.fail(CodeDecode, p, "new in otsec.netobs/0.8; not in a 0.%d checkpoint", c.minor)
+				} else {
+					c.fail(CodeForm, p, "empty or null is not one of %v", CitationNoneCauses)
+				}
+			}
 		}
 		var params []Param
 		for _, name := range ruleParams[w.Rule] {
@@ -693,7 +709,7 @@ func (k *DetectorCheckpoint) validateOwn(c *checker, new04 func(string, bool) bo
 		}
 		for j, v := range e.VLANs {
 			if v < 0 || v > vidMax(c.minor) || (j > 0 && e.VLANs[j-1] >= v) {
-				c.fail(CodeOrder, f+".vlans", "0 to 4094, ascending")
+				c.fail(CodeOrder, f+".vlans", "0 to %d, ascending", vidMax(c.minor))
 				break
 			}
 		}

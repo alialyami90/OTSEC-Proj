@@ -539,6 +539,16 @@ func AlertFromHealth(h event.Health) (*Alert, error) {
 			break
 		}
 		if uok {
+			// The detail is present by its key: "" is a value, refused
+			// here as decode below 0.8 and as form from it, and never read
+			// as a flow with no cause (D3's N2, D6's N1 on #952).
+			if uv == "" {
+				if perr == nil && got.Minor < 8 {
+					c.fail(CodeDecode, uk, "new in otsec.netobs/0.8; not in a 0.%d alert", got.Minor)
+				} else {
+					c.fail(CodeForm, uk, "empty is not one of %v", CitationNoneCauses)
+				}
+			}
 			a.Cites = append(a.Cites, Cite{Uncited: uv})
 			continue
 		}

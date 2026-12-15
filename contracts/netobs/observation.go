@@ -621,6 +621,10 @@ func (o *Observation) checkCitation(c *checker) {
 		none = false
 	}
 	has := o.Citation != nil || c.keys["citation"]
+	// A key sent as null is never read as absent: it is neither a
+	// citation nor a citation_none, at any minor (D3's B2, D6's B2 on #952).
+	// It is judged first, so that a record carrying one is counted as form.
+	c.null("citation", o.Citation == nil)
 	switch {
 	case !has && !none && c.minor < 8:
 		c.fail(CodeMissing, "citation", "an observation carries a citation")

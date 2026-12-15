@@ -176,15 +176,19 @@ func (e *FlowCount) check(c *checker, f string) string {
 			c.fail(CodeRange, f+"."+x.name, "%d not in [0, 2^63 - 1]", x.v)
 		}
 	}
-	if e.CopyContent != "" && !contains(CopyContents, e.CopyContent) {
+	// Each of the two is present by its key, not by its value: "" is a
+	// value, refused as form, never read as absent (D3's N1 on #952).
+	hasContent := e.CopyContent != "" || c.keys[f+".copy_content"]
+	hasCause := e.CopyCause != "" || c.keys[f+".copy_cause"]
+	if hasContent && !contains(CopyContents, e.CopyContent) {
 		c.fail(CodeForm, f+".copy_content", "%q is not compared or incomplete", e.CopyContent)
 	}
 	switch incomplete := e.CopyContent == CopyContentIncomplete; {
-	case e.CopyCause != "" && !incomplete:
+	case hasCause && !incomplete:
 		c.fail(CodeConflict, f+".copy_cause", "present only beside copy_content incomplete (CH-83)")
-	case e.CopyCause == "" && incomplete:
+	case !hasCause && incomplete:
 		c.fail(CodeMissing, f+".copy_cause", "required beside copy_content incomplete (CH-83)")
-	case e.CopyCause != "" && !contains(CopyCauses, e.CopyCause):
+	case hasCause && !contains(CopyCauses, e.CopyCause):
 		c.fail(CodeForm, f+".copy_cause", "%q is not one of the twelve causes %v", e.CopyCause, CopyCauses)
 	}
 	if !ok1 || !ok2 || !ok3 {

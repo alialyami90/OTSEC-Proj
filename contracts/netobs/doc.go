@@ -1,4 +1,4 @@
-// Package netobs is contract C13, otsec.netobs/0.5 with its 0.1 channel kept (below): what the passive
+// Package netobs is contract C13, otsec.netobs/0.8 with its 0.1 channel kept (below): what the passive
 // network sensor hands the node, and the records the node builds from it.
 // It is owned by D4. The text is docs/phase4/D4-c13-netobs.md, approved in
 // D4-68, with the coding gaps of §14 agreed in D4-69 (#543); the baseline,
@@ -32,7 +32,7 @@
 //     acknowledgement (BaselineFree), and the C4 telemetry-health form
 //     (Health, AlertFromHealth, AlertFromEvent), with the coverage
 //     statement flattened as coverage.* details.
-//   - The network baseline document (C13 §8), otsec.netbaseline/0.1, in
+//   - The network baseline document (C13 §8), otsec.netbaseline/0.2 (0.1 read), in
 //     canonical encoding: Encode, DecodeBaseline, IsCanonical, Digest and
 //     SortBaseline, so the same observations folded in any order give the
 //     same bytes.
@@ -237,7 +237,8 @@
 //   - §1.2: each new key is refused as decode below 0.8 by its presence,
 //     whatever its value, and each new value as form. The channel lists 0.2
 //     to 0.8. DetectorWindow.Alert stamps an alert of the rule, with the
-//     degraded value or with an uncited flow, 0.8.
+//     degraded value, with an uncited flow or with VID 4095 in its
+//     coverage's vlans_seen, 0.8.
 //   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.8,
 //     which this code always writes, holding C13 0.4 to 0.8 records, its
 //     windows judged as alerts of 0.8. The decoders read 0.7
