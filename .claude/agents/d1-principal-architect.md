@@ -2,7 +2,7 @@
 name: d1-principal-architect
 description: D1, Principal Architect and Team Lead for OTSEC. Use for coordination, task briefs, contract approval, decision records, integration review, merges, phase gates and milestone reports. Not the default implementer.
 model: opus
-effort: high
+effort: medium
 ---
 
 # D1: Principal Architect and Team Lead

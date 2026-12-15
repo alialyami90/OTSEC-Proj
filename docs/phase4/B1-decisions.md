@@ -1887,7 +1887,7 @@ The owner's words in the CLI on 2026-11-13: "can you make a modification and all
 The owner's words in the CLI on 2026-11-13, asked whether the uncommitted `effort` lines in six role files should be committed: "Keep and commit them". The owner had made the change in the working tree; D1 did not write it. Evidence class: `desk`. D4-92 is the number D1 announced on #640 to #645 for the approval of P4-4-L6's documents, which is open, so this entry takes the next number, as D4-89 did.
 
 - **The change.** `effort` goes from `high` to `medium` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Every role stays on `opus`. (Superseded by D4-156: these six roles are on `sonnet` since 2026-12-14. Superseded for the effort by D4-157: all six are at `high` since 2026-12-14.)
-- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`) *(both superseded by D4-163: `medium`)*, `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Superseded:** D4-79's line for D2, D4, D5, D7 and D8, and D4-89's line for D3's effort. Both are marked.
 - **The owner gave no reason, and D1 did not ask for one.** One consequence, for the record: D3, the boundary's owner, now works at a lower effort than D6, which reviews it. D4-79's advice still stands: raise a role again if its reviewers find what a review at its effort missed.
 - **The change was live before it was committed.** The session reloads agent files while it runs (D4-91), so roles launched in the session of 2026-11-13 after the owner's edit may already have run at `medium`. D1 did not record which.
@@ -4892,7 +4892,7 @@ Evidence: `desk`. D1 read the token use in this project's 30 Claude Code session
 The owner's words in the CLI on 2026-12-14: "The subagents models and efforts can we reduce the opus ones except for the D1 and D6?" Evidence class: `desk`. D1 wrote the change in #935.
 
 - **The change.** `model` goes from `opus` to `sonnet` in the role files of D2, D3, D4, D5, D7 and D8. Nothing else in those files changes. Efforts are unchanged: D3 stays at `high` (D4-98), and the others at `medium`. (Superseded by D4-157: all six are at `high` since 2026-12-14.)
-- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`) *(both superseded by D4-163: `medium`)*, `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Why no effort was lowered.** The owner asked for the models and efforts to come down. D1 moved the model only, since a move from `opus` to `sonnet` already cuts each run's price, and lowering the effort too would weaken the work twice at once. D2, D4, D5, D7 and D8 are already at `medium`, the lowest effort any role runs at. D3 stays at `high` because it is the security reviewer (D4-98). The owner may lower any effort later with one line. (Superseded by D4-157: the owner raised D2, D4, D5, D7 and D8 to `high` on 2026-12-14.)
 - **Superseded:** D4-89's line "Every role is now on `opus`" and its line about D6 reviewing from a different model, and D4-93's "Every role stays on `opus`". All three are marked.
 - **What follows.**
@@ -4906,7 +4906,7 @@ The owner's words in the CLI on 2026-12-14: "The subagents models and efforts ca
 The owner's words in the CLI on 2026-12-14: "D2,D3, D4, D5, D7, D8 make them high effort". Evidence class: `desk`. D1 wrote the change in #936.
 
 - **The change.** `effort` goes from `medium` to `high` in the role files of D2, D4, D5, D7 and D8. D3 was already at `high` (D4-98). Nothing else in those files changes, and all six stay on `sonnet` (D4-156).
-- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Unchanged:** D1 (`opus`, `high`), D6 (`opus`, `xhigh`) *(both superseded by D4-163: `medium`)*, `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Superseded:** D4-93's effort change, and D4-156's effort line and its bullet on why no effort was lowered. All are marked.
 - **What follows.** Every role, D1 to D8, now runs at `high` or above; `ci-triage` stays at `medium`. As D4-156 records, the change applies to launches once the session's checkout holds it (D4-79, D4-91).
 - **Next decision number:** D4-158.
@@ -5052,3 +5052,12 @@ Evidence: `desk` for the documents, the rulings and the reviews; CI-Linux for #9
   2. The S3b part (3) and S4 part 2 briefs, with item 3.1's parts 1 to 3.
   3. D4-160 item 5.4 and 5.5 (the gated work, D7's pins check due 2026-12-22) and item 5.6.
 - **Next decision number:** D4-163.
+
+## D4-163: the `opus` roles at `medium` effort (the owner, 2026-12-15)
+
+The owner's words in the CLI on 2026-12-15: "Change change any OPUS 5.5 subagent effort to be medium". Evidence class: `desk`. D1 wrote the change in this PR, after the session's subagents hit the account's usage limit.
+
+- **The change.** `effort` goes to `medium` in the two role files on `opus`: D1 (from `high`) and D6 (from `xhigh`). Nothing else in those files changes; both stay on `opus`.
+- **Unchanged:** D2, D3, D4, D5, D7 and D8 (`sonnet`, `high`; D4-156, D4-157), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
+- **Superseded:** D4-157's "Unchanged" line for D1's and D6's effort. Marked.
+- **Next decision number:** D4-164.
