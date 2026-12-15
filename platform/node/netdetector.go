@@ -260,7 +260,7 @@ func (x *frameIndex) note(o *netobs.Observation) {
 	if o == nil || o.Node == nil || o.Node.StoredCapture == "" {
 		return
 	}
-	for _, f := range o.CitedFrames() {
+	for _, f := range o.Citation.Frames {
 		x.add(f.SHA256, "sha256:"+o.Node.StoredCapture)
 	}
 }
