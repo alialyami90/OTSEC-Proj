@@ -4823,9 +4823,9 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ## Brief issued under D4-168 item 3 (D1, 2026-12-16)
 
 ### P4-4-GT-HR26E (D6; D2, D3 and D4 review): the three open forms that switch off (ii)
-- Objective and rationale: D4-168 item 3. By `desk`, two of these forms read `clean` everywhere while a write is hidden. HR-26's closing run cannot be pinned without them.
+- Objective and rationale: D4-168 item 3. By `desk`, two of these forms hide a write while every count reads 0 and the stage's record reads `clean`; only the engine connection that the record does not join reads `midstream`. HR-26's closing run cannot be pinned without them.
 - Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
-- Required inputs and dependencies: D4-168 items 2 to 4; D6's 7752346898 and 7752409208 (the far-SYN table), D3's 7752375867 and D4's 7752086518 N4, all on #977; D1's 7752358420; C13 0.8 §6 and §7; `hr26.zeek`; set `hr26` on `main`. It starts after #976 merges.
+- Required inputs and dependencies: D4-168 items 2 to 4; D6's 7752346898 and 7752409208 (the far-SYN table), D3's 7752375867 and D4's 7752086518 N4, all on #977; D1's 7752358420; C13 0.8 §6 and §7; `hr26.zeek`; set `hr26` on `main`, with #976.
 - Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/verification-gt-hr26e`, DNP3 and Modbus for each:
