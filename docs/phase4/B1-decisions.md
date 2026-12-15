@@ -5198,3 +5198,39 @@ Evidence: `desk` for every item.
 - **6. Next, in order:** D4-166 item 5.2; then D4-165 item 4, from item 4.2 on, with item 4 above.
 - **Done:** D4-166 item 5.1, D4-165 item 3.2.
 - **Next decision number:** D4-168.
+
+## D4-168: #975, #976 and #977; two new residuals of HR-26 and three open forms; the redactor's rulings on #974 (D1, 2026-12-16)
+
+Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for the runs.
+
+- **1. Merged:**
+  1. **#975** (D1's records, D4-167) as `67a58fa8` at `64e8db02`. D6 accepted it (7747406818).
+  2. **#976** (P4-4-GT-HR26D, D6: `hr26-far-ahead-junk-restart`, `hr26-decoy-moves-ref-end`, the moved port's `decoy_reader`, `weird=none`) as `@@M976@@` at `8cfddac5`. Accepted by D4 at that head (7752136768), and by D2 (7750713170) and D3 (7750716202) at `e70283be`; the diff between is text in `SOURCE.md` only.
+  3. **#977** (D3, HR-26's row) as `@@M977@@` at `0fe4e449`. Accepted by D6 at that head (7752409208), and by D4 at `9277bd65` (7752086518).
+- **2. Rulings on #976** (7749707441, as corrected by 7749997461):
+  1. **The hold is read by position,** never as a count: from the hashed end in CH-73's to-device path, and from the contiguous end in (vii). D4 writes it into C13's text.
+  2. **The four sessions of the two new cases are named residuals of HR-26,** seven residuals in all. Fix or residual is ruled after P4-4-HR26-HIDES' run, and before the closing run's pass conditions are pinned.
+  3. **(ii) alone sees 8 of the 28 measured attack sessions,** and a sender can switch it off. The gate report names every known way to switch off each adopted count, and says the list is not complete.
+- **3. Three open forms of HR-26.** None is a residual, none is built, and each is owed as a case before the closing run is pinned (P4-4-GT-HR26E):
+  1. **`hr26-far-ahead-no-payload`** (D6's B1 on #977, 7752346898): a far-ahead segment with no payload moves `ref_end`. Every count reads 0 and the stage's record reads `clean`.
+  2. **`hr26-far-syn-restart`** (D3's 7752375867, D6's 7752409208): a dropped SYN with a far ISN from each address, then the restart SYN. The same readings. HR-26's row does not name it yet: D3's next change adds it.
+  3. **`hr26-idle-expired-restart`** (D4's N4 on #977, `inference`): the engine has dropped the idle connection, so the SYN raises no `connection_reused`. The stage reads `midstream`, so `not-shown`.
+- **4. The `ref_end` rule, not adopted.** Three readings run side by side in P4-4-HR26-HIDES: today's rule; D1's proposal (only payload and a SYN move an end, 7752358420); and D6's (only payload moves an end, a SYN sets one only for a side that holds none, and a side that sent no payload on the closed connection keeps its `ref_end`). D6's is the only one that closes both forms 3.1 and 3.2 (`desk`). It leaves a forged SYN before the real handshake (`inference`). D1 rules on the run. D1's note that a far FIN reads `clean` is wrong where both addresses send one: that reads `late-frame`.
+- **5. Rulings on #974, S3b part (2)** (7752240493, after D3's 7752214814 and D7's 7751955906). #974 is open, in its fix round. The choices of D4-166 item 3.2 are settled there:
+  1. **The four fail-closed cover rules stay.**
+  2. **A Telnet line typed ahead is covered:** a client line that starts with the client's ACK no higher than at the end of its previous line. It is `slot-not-placed` and sets `to_device_content: incomplete`. It is never left out of the digest, or an injected command could hide there (HR-24, M7′).
+  3. **No HTTP body length is trusted where it can be wrong:** the server direction never skips a body, and after a gap, a midstream join or `Expect` the rest of the client direction is covered.
+  4. **The prompt rule is containment,** with one window of 128 octets on both paths.
+  5. **`password_lines` is its own PR,** after #974 and before part (3), and before HR-24's counted run needs M5.
+  6. **The refusal and cover counts go into part (3)'s pipe 3 change,** with a C13 0.9 key and a node alarm once per run on a rise. **The frame stage is not wired before that.**
+  7. When part (3) adds a campaign, the fuzz step moves to its own job.
+- **6. Open items:**
+  1. **D3:** #978 (AP-33's residuals) is held until #974's fix round settles, with the two additions of 7752317396; SL-3's half of 7664033283's H-13 case; item 3.2 in HR-26's row.
+  2. **D4's records PR** (D4-165 item 4.2) also carries: item 2.1's text; `ref_end`'s words in §6, as the highest end sent until D1 rules on item 4; §7.1's join sentence; the counts for 26 captures and 52 sessions; and `RESULTS-24.md`'s `weird=none` line.
+  3. **D7:** `docs/release.md`'s five rows for #974 (7751955906). No release build exists, and nothing yet checks a shipped frame stage for the tag `otsec_redaction_off`.
+- **7. Next, in order:**
+  1. #974: D4's fixes, D3's re-review, then D6 and D2 together; then #978.
+  2. P4-4-GT-HR26E (D6), beside item 7.1.
+  3. D4: the `password_lines` PR, S3b part (3), S4 part 2's PR 3, then D4's records PR and P4-4-HR26-HIDES. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
+  4. The rest of D4-165 item 4.
+- **Next decision number:** D4-169.
