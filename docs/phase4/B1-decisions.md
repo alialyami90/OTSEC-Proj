@@ -5144,7 +5144,7 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
      - The harness's `hidden` reading takes the hidden frame's timestamp only.
      - `d4-hr26-measure.yml` uploads the probe for seven captures, from the patched build only, and uploads no `modbus.log`.
 
-     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2. Where the decoy and the write share a function code (`hr26-last-octet-decoy`'s Modbus session: 6 and 6), a function-code reading cannot settle `hides`. Those sessions stay `desk` until a reading compares the value or the octets.
+     Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2. *(Issued before it: D4-167 item 4.)* Where the decoy and the write share a function code (`hr26-last-octet-decoy`'s Modbus session: 6 and 6), a function-code reading cannot settle `hides`. Those sessions stay `desk` until a reading compares the value or the octets.
   2. **HR-26's row in `docs/threat-model.md`** still reads #939's set (18 captures, and "no run has read those two"). D3 updates it to this run, in its next records PR.
   3. **D6's next GT-PCAP PR** carries three things:
      - item 2.5's correction;
@@ -5153,7 +5153,7 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
 - **4. Next, in order:**
   1. **Issued with this entry** (`docs/agent-handoffs.md`): P4-4-SB-S3b-23, S3b parts (2) and (3), and S4 part 2's amendment for C13 0.8. They carry D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 item 3.4. D4 builds them in that order. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   2. D4's records PR: D4-164 item 3.6, D4-162 item 3.5, and C13 0.9's draft with D4-164 items 2.1, 2.5 and 3.7; and C13 0.8's text for D4-164 items 3.1 (1) and 3.9.
-  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3. D4-164 item 3.1 parts (3) and (4) (a side with no `ref_end`; the 2^20 edge) have no case owner yet and stay open under D4-164 item 3.
+  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3. *(Order changed by D4-167 item 4.)* D4-164 item 3.1 parts (3) and (4) (a side with no `ref_end`; the 2^20 edge) have no case owner yet and stay open under D4-164 item 3.
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
 - **Done:** D4-164 items 3.2 and 4.1 (#969, #970).
 - **Next decision number:** D4-166.

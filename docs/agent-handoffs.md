@@ -4776,7 +4776,13 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - `hr26-decoy-moves-ref-end`: dropped decoy data moves `ref_end`;
   - the `decoy` key of `hr26-modbus-moved-port-write`'s Modbus session in a corrected form, stated in `SOURCE.md`;
   - a statement in `SOURCE.md` of what the `weird` key's `none` means.
-- Acceptance tests: the self-check list; each new or changed test with a control shown failing; each new label with its basis (`desk` until a run reads it), and (ii)'s expected reading derived from §6's text, not from `hr26.zeek`; if the write goes unseen by every count, the case joins the `UNSEEN` set, never the residual list, which only D1's ruling extends (D4-159 item 2.4); `a6-gt-pcap` green; `SILENT` and the residual pin unchanged unless D1 rules.
+- Acceptance tests: the self-check list; each new or changed test with a control shown failing; every key of a new label with its basis, none `measured`:
+  - (ii): C13 0.8 §6's text, not `hr26.zeek`;
+  - (i) and `tunnel_changed`: the engine's source at v9.0.1;
+  - the stage: C13 0.8 §7's text and the capture's bytes. The next `d4-hr26-measure` run does not read it;
+  - `hides`: the capture's bytes and the engine's source.
+
+  The stage label is derived first and never chosen to fit a pin (D4-159 item 2.4). If it puts a case at `not-shown` or `alert-or-not-shown`, the PR leaves the residual pin red, names the case, and does not merge before D1 rules on the list. A case joins `UNSEEN` only where its counts read 0 and its derived stage reads `clean`. `a6-gt-pcap` green, but for that pin while D1's ruling is owed; `SILENT` unchanged unless D1 rules.
 - Owed: the engine's readings of the two cases, by the next `d4-hr26-measure` run (P4-4-HR26-HIDES).
 - Explicit exclusions: D4-164 item 3.1 parts (2) to (5); relabels other than the two above; the rig's legs.
 - Uncertainty or safety risks: the engine's reading of either form is not known. A label says so, and does not guess it.
@@ -4790,11 +4796,22 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
-  - `hr26_read.py` reads `hides` from the hidden frame's time to the session's next write or its end, and prints the old exact-time reading beside it;
+  - `hr26_read.py` reads `hides` over a window, and prints the old exact-time reading beside it. The window starts at the hidden frame's time. It ends just before the next frame in the capture in which the label's writer sends a PDU with the same function code, or at the session's end. A row at that next frame's own time is outside it;
+  - a row counts only if the label's writer sent it, matched by address and port and never by `is_orig`, and for Modbus only if it is a request from that side;
+  - where the reader cannot tell who sent a row (an inverted orientation, HR-27, or a row with no direction), it prints "not settled". Where the engine attached no analyzer to the session (port 15020, HR-22; `hr26-reconnect-synless-side`'s Modbus session), it prints "no analyzer: not settled", never "no";
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
-- Acceptance tests: the self-check list; tests on made logs for a write one frame late, a write after the window, the next write taken for the hidden one, and no function row at all, each with its control; where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
+- Acceptance tests: the self-check list; tests on made logs, each with its control:
+  - a write one frame late;
+  - a write after the window;
+  - the next write taken for the hidden one;
+  - the hidden write delivered in the same event as the next write, which reads "no", the safe direction;
+  - the device's answer echoing the function code inside the window, with the control "the sender's filter removed", which reads "yes";
+  - an inverted orientation, and a session with no analyzer;
+  - no function row at all on a session with its analyzer.
+
+  Also: where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
 - Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
 - Explicit exclusions: labels; the sensor's code; comparing a value or octets, which those "not settled" sessions still need.
-- Uncertainty or safety risks: a wider window can take a later honest frame for the hidden write. The window ends at the next write for that reason, and the tests show it.
+- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on `hr26-reuse-isn-below-old-end`. The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
 - Scratch files: `d4-hr26hides-*`
 - Waiting (D4-155): as the template.
