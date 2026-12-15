@@ -130,7 +130,7 @@ func bcFlow(seq int, first string) *netobs.Observation {
 		L2:        netobs.L2{SrcMAC: "02:00:00:00:00:01", DstMAC: "02:00:00:00:00:02", VLAN: p(10), EtherType: "0x0800"},
 		IP:        &netobs.IP{Src: "198.51.100.1", Dst: "127.0.0.1", L4: "tcp", Sport: p(51234), Dport: p(20000)},
 		Direction: netobs.DirectionClientServer, Protocol: "dnp3",
-		Citation: netobs.Citation{CaptureID: "ring:" + unrRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{
+		Citation: &netobs.Citation{CaptureID: "ring:" + unrRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{
 			{N: int64(seq), CapturedLen: 74, WireLen: 74, SHA256: "5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"}}},
 		Coverage: netobs.Coverage{
 			SensorVersion: "0.1.0", Engine: netobs.Engine{Name: "test-engine", Version: "1"},
