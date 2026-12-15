@@ -627,12 +627,46 @@ def test_the_counts_follow_the_verdict():
 RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-filler", "modbus"),
              ("hr26-last-octet-decoy", "dnp3"), ("hr26-ipv4-overlap-fragments", "dnp3"),
              ("hr26-ipv4-overlap-fragments", "modbus")}
+# The attack sessions labelled none: the dropped RST and FIN, whose write
+# #939 measured the engine parsing (D4-159 item 2.3). A session joins the
+# list only by D1's ruling (D3's N1 on #943).
+SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fin-then-write")
+          for p in ("dnp3", "modbus")}
+
+
+def committed_cases():
+    return [(name, r, nt) for name, cap in CAPS.items() for r, nt in cases_of(cap)]
+
+
+def attacks_reading(cases, nodes):
+    return {(name, r["protocol"]) for name, r, nt in cases if nt["verdict"] == "attack" and nt["node"] in nodes}
 
 
 def test_the_named_residuals_are_d1s_list():
-    got = {(name, r["protocol"]) for name, cap in CAPS.items() for r, nt in cases_of(cap)
-           if nt["verdict"] == "attack" and nt["node"] in ("not-shown", "alert-or-not-shown")}
-    assert got == RESIDUALS
+    cases = committed_cases()
+    assert attacks_reading(cases, ("not-shown", "alert-or-not-shown")) == RESIDUALS
+    assert attacks_reading(cases, ("none",)) == SILENT
+
+
+def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
+    """The control of SILENT (D3's N1 on #943): each other attack session
+    whose three counts read 0, relabelled as a write the engine parsed by
+    measurement, with the stage `?` and node none. counts_ok accepts each
+    such row, and SILENT must refuse it."""
+    import kinds_hr26_tshark as kht
+    cases = committed_cases()
+    mutants = 0
+    for i, (name, r, nt) in enumerate(cases):
+        zero = all(nt[k] == "0" for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed"))
+        if nt["verdict"] != "attack" or (name, r["protocol"]) in SILENT or not zero:
+            continue
+        m = {k: v for k, v in nt.items() if k not in ("hides", "hidden_code")}
+        m.update(hides="none", write=nt["hides"], write_code=nt["hidden_code"], hides_basis="measured", stage="?",
+                 node="none", seen_by="none")
+        assert kht.counts_ok(m), name
+        assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
+        mutants += 1
+    assert mutants == 9
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
