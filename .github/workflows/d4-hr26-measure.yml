@@ -1,0 +1,54 @@
+# D4 (P4-4-L8; D4-154 item 8.3): the measurement of HR-26's counts on GT-PCAP's
+# hr26 set, on the stock engine and on the patched build the project ships.
+# For each session: count (i), rexmit_inconsistency at the default
+# tcp_max_old_segments; count (ii), connection_reused and tunnel_changed, with
+# a reuse told apart by whether the old sequence space carries data after it;
+# each against the case's label. And the DNP3 bad-checksum captures
+# (hr26_crc.py): does one frame whose CRC fails stop the engine's DNP3 parsing
+# for the rest of the flow.
+#
+# - `stock`: the pinned stock image (engine-linux/pins.env).
+# - `patched`: zeek-patch's C2A (HR-23's patch, then HR-25's), built by
+#   engine-hr26/build_patched.sh from build.sh's own verified inputs, with the
+#   project's script (probe.zeek, viol.zeek, resync.zeek).
+# - `table`: both builds' readings side by side, in the job's summary.
+#
+# Offline files only: each engine runs in a container with --network none; the
+# runner keeps its network, which fetches the stock image by digest and, for
+# the build, Zeek's signed tarball and the base image. Nothing captures a
+# network or contacts a device. Only the readings (counts and weird names, no
+# capture bytes and no engine log) are uploaded and printed. A job fails only
+# when a measurement is not sound, never on a finding. Evidence class:
+# simulated, CI-Linux. Runs on a pull request that changes this folder or this
+# file, and by hand; it is not part of D1's merge check.
+name: d4-hr26-measure
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/d4-hr26-measure.yml'
+      - 'modules/telemetry/experiments/engine-hr26/**'
+permissions:
+  contents: read
+jobs:
+  stock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The stock image over hr26 and the bad-checksum captures (engine-hr26/measure.sh)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          sh modules/telemetry/experiments/engine-hr26/measure.sh "$RUNNER_TEMP/m" "$ZEEK_IMAGE" "$ZEEK_VERSION" stock
+      - name: The stock build's table
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/m/readings-stock.json" /nonexistent | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-measure-stock
+          path: ${{ runner.temp }}/m/readings-stock.json
+          if-no-files-found: warn
