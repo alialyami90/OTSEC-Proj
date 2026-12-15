@@ -281,7 +281,7 @@ func TestConfigHeartbeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
+	if _, err := netobs.DecodeFromSensorIn(b, HeartbeatSchema); err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
 	if h.Coverage.ConfigDigest != Digest(m) || h.Coverage.Settings.FlowIdleS != 60 || h.Coverage.Interfaces[1].LAN != "b" {

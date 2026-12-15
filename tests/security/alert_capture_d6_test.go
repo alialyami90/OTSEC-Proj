@@ -52,7 +52,7 @@ func acFlow(seq int, first string, hashes []string, data ...[]byte) *netobs.Obse
 		L2:        netobs.L2{SrcMAC: "02:00:00:00:00:01", DstMAC: "02:00:00:00:00:02", VLAN: p(10), EtherType: "0x0800"},
 		IP:        &netobs.IP{Src: "192.0.2.5", Dst: "127.0.0.1", L4: "tcp", Sport: p(40000 + seq), Dport: p(2323)},
 		Direction: netobs.DirectionClientServer, Protocol: "unknown",
-		Citation: netobs.Citation{CaptureID: "ring:" + unrRun + ":3", FramesTotal: int64(len(hashes))},
+		Citation: &netobs.Citation{CaptureID: "ring:" + unrRun + ":3", FramesTotal: int64(len(hashes))},
 		Coverage: netobs.Coverage{
 			SensorVersion: "0.1.0", Engine: netobs.Engine{Name: "test-engine", Version: "1"},
 			Interfaces: []netobs.Interface{{Name: "eth1", Attachment: "span", LAN: "single"}},

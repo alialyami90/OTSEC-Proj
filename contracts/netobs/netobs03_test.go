@@ -594,20 +594,26 @@ func TestMismatchHead(t *testing.T) {
 	}
 }
 
-// C13 0.3 §1.2, with G4's minor, C13 0.4's, 0.6's and 0.7's: 0.7 code writes
-// otsec.netcheckpoint/0.7, reads 0.6 to 0.1 strictly, and a
+// C13 0.3 §1.2, with G4's minor, C13 0.4's, 0.6's, 0.7's and 0.8's: 0.8 code
+// writes otsec.netcheckpoint/0.8, reads 0.7 to 0.1 strictly, and a
 // window is judged as an alert of the C13 minor its checkpoint holds, so a
 // 0.2 checkpoint holds no own-session-mismatch window.
 func TestCheckpoint02Read(t *testing.T) {
-	if CheckpointIdentifier != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" || CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
-		t.Fatalf("identifiers %s %s %s %s %s %s", CheckpointIdentifier, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02)
+	if CheckpointIdentifier != "otsec.netcheckpoint/0.8" || CheckpointIdentifier07 != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" || CheckpointIdentifier05 != "otsec.netcheckpoint/0.5" || CheckpointIdentifier04 != "otsec.netcheckpoint/0.4" || CheckpointIdentifier03 != "otsec.netcheckpoint/0.3" || CheckpointIdentifier02 != "otsec.netcheckpoint/0.2" {
+		t.Fatalf("identifiers %s %s %s %s %s %s %s", CheckpointIdentifier, CheckpointIdentifier07, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02)
 	}
 	k := fxDetectorCheckpoint()
 	b, err := k.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.7" {
+	if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.8" {
+		t.Fatalf("a 0.8 checkpoint: %v", err)
+	}
+	k.Schema = CheckpointIdentifier07
+	if b, err := k.Encode(); err != nil {
+		t.Fatal(err)
+	} else if got, err := DecodeDetectorCheckpoint(b); err != nil || got.Schema != "otsec.netcheckpoint/0.7" {
 		t.Fatalf("a 0.7 checkpoint: %v", err)
 	}
 	k.Schema = CheckpointIdentifier06
@@ -662,7 +668,7 @@ func TestCheckpoint02Read(t *testing.T) {
 	for _, tc := range []struct {
 		schema string
 		ok     bool
-	}{{CheckpointIdentifier, true}, {CheckpointIdentifier06, true}, {CheckpointIdentifier05, true}, {CheckpointIdentifier04, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
+	}{{CheckpointIdentifier, true}, {CheckpointIdentifier07, true}, {CheckpointIdentifier06, true}, {CheckpointIdentifier05, true}, {CheckpointIdentifier04, true}, {CheckpointIdentifier03, true}, {CheckpointIdentifier02, false}} {
 		k := fxDetectorCheckpoint()
 		k.Schema, k.Coverage, k.Windows[0].Coverage = tc.schema, &cv, cv
 		k.Windows = append([]DetectorWindow{w}, k.Windows...) // sorted by rule

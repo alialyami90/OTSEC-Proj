@@ -112,6 +112,8 @@ func nullUndecoded(schema string) *Observation {
 
 func nullHeartbeat(schema string) *Heartbeat {
 	switch schema {
+	case Identifier08:
+		return fxHeartbeat08()
 	case Identifier07:
 		return fxHeartbeat07()
 	case Identifier06:
@@ -323,6 +325,9 @@ func TestChannelNullRefusedEverywhere(t *testing.T) {
 			}
 			if minorOf(o.Schema) >= 7 {
 				fxEnd07(o) // a joined tcp end carries C13 0.7's content fields
+			}
+			if minorOf(o.Schema) >= 8 {
+				fxEnd08(o) // and C13 0.8's counts
 			}
 			return o
 		}

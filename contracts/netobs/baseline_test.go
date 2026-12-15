@@ -106,7 +106,7 @@ func TestAcceptedDiffersOnlyInWriters(t *testing.T) {
 	other.AuthorizedWriters = acc.AuthorizedWriters
 	other.Params.TieGraceS++
 	changed, _ := other.Encode()
-	reminor := bytes.Replace(accepted, []byte(BaselineIdentifier), []byte("otsec.netbaseline/0.2"), 1)
+	reminor := bytes.Replace(accepted, []byte(BaselineIdentifier), []byte("otsec.netbaseline/0.3"), 1)
 	for name, b := range map[string][]byte{
 		"another change":    changed,
 		"another minor":     reminor,

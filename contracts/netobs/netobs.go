@@ -70,10 +70,22 @@ const Identifier06 = "otsec.netobs/0.6"
 // or value takes 0.8 (§1.2).
 const Identifier07 = "otsec.netobs/0.7"
 
-// channelIdentifiers are the channel minors this code knows (CH-36).
-var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06, Identifier07}
+// Identifier08 is C13 0.8's identifier (docs/phase4/D4-c13-0.8-proposal.md,
+// approved in D4-160 item 2). A 0.8 node lists 0.2 to 0.8 on the channel and
+// stores a run's records at the minor of its hello (C13 0.8 §1.2, CH-36).
+// 0.8 adds the citation's citation_none and continues and an alert's
+// uncited.<i> (CH-81), a TCP end's reuse_old_space, tunnel_changed,
+// copy_conflicts, copy_content, copy_cause and agent_cause (CH-82 to
+// CH-84), the heartbeat's flow_counts and seventeen agent counters (CH-80,
+// CH-81, CH-84, CH-86), the degraded value engine-counts (CH-84), the rule
+// tcp-session-conflict (CH-85) and VID 4095 (CH-86); a later key or value
+// takes 0.9 (§1.2).
+const Identifier08 = "otsec.netobs/0.8"
 
-var self = version.ID{Name: "netobs", Major: 0, Minor: 7}
+// channelIdentifiers are the channel minors this code knows (CH-36).
+var channelIdentifiers = []string{Identifier02, Identifier03, Identifier04, Identifier05, Identifier06, Identifier07, Identifier08}
+
+var self = version.ID{Name: "netobs", Major: 0, Minor: 8}
 
 // SelfIdentifier returns this code's own C13 identifier, the minor its
 // stored readers read strictly (self). It is the netobs detail of a C4
@@ -362,7 +374,7 @@ func (c *checker) channelSchema(s string) {
 		c.strictSchema(s, s)
 		return
 	}
-	c.strictSchema(Identifier07, Identifier07)
+	c.strictSchema(Identifier08, Identifier08)
 	c.fail(CodeSchema, "schema", "%q is not a channel minor this code knows, %v", s, channelIdentifiers)
 }
 
@@ -419,6 +431,14 @@ func (c *checker) new06(field string, set bool) bool {
 // present key.
 func (c *checker) new07(field string, set bool) bool {
 	return c.newAt(7, field, set)
+}
+
+// new08 checks a key that C13 0.8 adds (C13 0.8 §1.2): refused as decode
+// below 0.8 by its presence, whatever its value. Each of 0.8's keys is
+// required only where its rule places it, so callers pass true for a
+// present key.
+func (c *checker) new08(field string, set bool) bool {
+	return c.newAt(8, field, set)
 }
 
 // newAt checks a field new in the given minor. The field is present when

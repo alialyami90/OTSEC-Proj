@@ -147,6 +147,9 @@ func TestAlertRules(t *testing.T) {
 		if r == RuleDNP3DecodeStopped {
 			a.Schema = Identifier06
 		}
+		if r == RuleTCPSessionConflict {
+			a.Schema = Identifier08
+		}
 		if err := a.Validate(); err != nil {
 			t.Errorf("%s with no baseline: %v", r, err)
 		}

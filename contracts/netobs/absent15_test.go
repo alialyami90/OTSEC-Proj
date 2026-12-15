@@ -30,6 +30,11 @@ var optional15 = []string{
 	// open, not as missing: its presence follows the content's value (C13
 	// 0.7 CH-72 §2.2).
 	"flow.to_device_digest",
+	// C13 0.8 (CH-81, CH-84): continues is left out of a citation that
+	// does not go on; a flow_counts entry's copy_content is left out of one
+	// the frame stage's record did not join; flow_counts itself is left out
+	// of a heartbeat that has none.
+	"citation.continues", "flow_counts", "flow_counts[].copy_content",
 }
 
 // new15 are the keys §15 adds to a record. A stored record written before
@@ -66,8 +71,39 @@ func sweepEnd(l4 string) func(string) *Observation {
 		if minorOf(schema) >= 7 {
 			fxEnd07(o)
 		}
+		if minorOf(schema) >= 8 {
+			fxEnd08(o)
+		}
 		return o
 	}
+}
+
+// sweepCitationNone is a flow start of an engine line with no citable frame
+// (C13 0.8 CH-81): citation_none in place of citation.
+func sweepCitationNone(schema string) *Observation {
+	o := sweepFlow(schema)
+	o.Citation, o.CitationNone = nil, "late"
+	return o
+}
+
+// sweepContinues is a function observation whose flow goes on in the next
+// ring file (C13 0.8 CH-81): two frames listed, five counted.
+func sweepContinues(schema string) *Observation {
+	o := nullRepeat(schema)
+	o.Citation.FramesTotal, o.Citation.Continues = 5, ptr(true)
+	return o
+}
+
+// hbFlows is the heartbeat of the schema, and from 0.8 with one flow_counts
+// entry (CH-84), so that the sweep reads its keys.
+func hbFlows(schema string) any {
+	h := nullHeartbeat(schema)
+	if minorOf(schema) >= 8 {
+		e := FlowCount{Src: "192.0.2.10", Dst: "192.0.2.20", Sport: 51234, Dport: 20000, FirstUTC: "2026-11-07T10:00:00.000001Z"}
+		e.RexmitInconsistent, e.CopyContent = 1, CopyContentCompared
+		h.FlowCounts = []FlowCount{e}
+	}
+	return h
 }
 
 // sweepResync is a resync record, new in 0.4 (CH-62); sweepSince names it
@@ -78,7 +114,7 @@ func sweepResync(schema string) *Observation {
 	return o
 }
 
-var sweepSince = map[string]string{"resync": Identifier04}
+var sweepSince = map[string]string{"resync": Identifier04, "citation-none": Identifier08, "continues": Identifier08, "heartbeat-flows": Identifier08}
 
 // sweepRecords are the full records of the sweep, by name: one of each
 // kind and form §15 names.
@@ -88,7 +124,7 @@ func sweepRecords() map[string]func(string) *Observation {
 		"end-tcp": sweepEnd("tcp"), "end-udp": sweepEnd("udp"), "service": nullService,
 		"telnet-placed": nullTelnet, "telnet-not-placed": nullTelnetNotPlaced, "http": nullHTTP,
 		"snmpv3": nullSNMPv3, "tls": nullTLS, "identity": nullIdentity, "undecoded": nullUndecoded,
-		"resync": sweepResync,
+		"resync": sweepResync, "citation-none": sweepCitationNone, "continues": sweepContinues,
 	}
 }
 
@@ -145,7 +181,7 @@ func docOf(t *testing.T, v any) map[string]any {
 // one required check (c.required("l2.vlan") in L2.check, or requireKeys'
 // call in validateChannel); the sweep fails at that key.
 func TestKeySweep15(t *testing.T) {
-	recs := map[string]func(string) any{"heartbeat": hbRec}
+	recs := map[string]func(string) any{"heartbeat": hbRec, "heartbeat-flows": hbFlows}
 	for name, f := range sweepRecords() {
 		recs[name] = obs(f)
 	}
@@ -162,8 +198,8 @@ func TestKeySweep15(t *testing.T) {
 			for _, p := range keyPathsOf(docOf(t, rec(schema))) {
 				f := field(p)
 				kind := "observation"
-				if name == "heartbeat" {
-					kind = name
+				if strings.HasPrefix(name, "heartbeat") {
+					kind = "heartbeat"
 				}
 				swept[kind][listIndex.ReplaceAllString(f, "[]")] = true
 				if f == "schema" || f == "type" {
@@ -196,7 +232,7 @@ func TestKeySweep15(t *testing.T) {
 // sweptExempt are the channel key paths no sweep record carries:
 // flow.incomplete is optional by design (CH-53) and in no record of the
 // sweep.
-var sweptExempt = []string{"flow.incomplete"}
+var sweptExempt = []string{"flow.incomplete", "flow.copy_cause", "flow.agent_cause", "flow_counts[].copy_cause"}
 
 // jsonPaths lists every JSON key path of t as field gives it, a list of
 // structs walked with [].
@@ -381,6 +417,10 @@ func TestVLAN15(t *testing.T) {
 			{"inner VID 4095", set(func(l *L2) { l.InnerVLANs = []int{4095} }), CodeRange},
 			{"inner VID -1", set(func(l *L2) { l.InnerVLANs = []int{-1} }), CodeRange},
 		} {
+			// VID 4095 is accepted from 0.8 (CH-86); TestJ27VID4095 holds it.
+			if minorOf(schema) >= 8 && strings.Contains(c.name, "4095") {
+				continue
+			}
 			if _, err := DecodeFromSensorIn(mustJSON(t, c.o), schema); !hasCode(err, c.code) {
 				t.Errorf("%s, %s: %v, want %s", schema, c.name, err, c.code)
 			}

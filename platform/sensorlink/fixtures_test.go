@@ -83,7 +83,7 @@ func firstSight(seq int, src, dst, sa string) *netobs.Observation {
 		L2:        netobs.L2{SrcMAC: "02:00:00:00:00:01", DstMAC: "02:00:00:00:00:02", VLAN: ptr(10), EtherType: "0x0800"},
 		IP:        &netobs.IP{Src: src, Dst: dst, L4: "tcp", Sport: ptr(51234), Dport: ptr(20000)},
 		Direction: netobs.DirectionClientServer, Protocol: "dnp3",
-		Citation: netobs.Citation{CaptureID: "ring:" + testRun + ":3", FramesTotal: 2, Frames: []netobs.CitedFrame{
+		Citation: &netobs.Citation{CaptureID: "ring:" + testRun + ":3", FramesTotal: 2, Frames: []netobs.CitedFrame{
 			{N: 17, CapturedLen: len(f1), WireLen: len(f1), SHA256: hashOf(f1)},
 			{N: 19, CapturedLen: len(f2), WireLen: len(f2), SHA256: hashOf(f2),
 				Redactions: []netobs.Redaction{{Offset: 60, Length: 8, Reason: netobs.ReasonCredential}}},

@@ -100,7 +100,7 @@ func TestHeartbeatAccepted(t *testing.T) {
 	r := newRun(t)
 	takeAll(t, r, batchOf(0, true)...)
 	h, b := heartbeat(t, r, 1, CheckOK)
-	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
+	if _, err := netobs.DecodeFromSensorIn(b, HeartbeatSchema); err != nil {
 		t.Fatalf("the node refuses the heartbeat: %v\n%s", err, b)
 	}
 	k := h.Counters
@@ -151,7 +151,7 @@ func TestHeartbeatWholeBatch(t *testing.T) {
 		t.Fatalf("a part batch's first-sight counts were read: deferred %d, evictions %d; want 41 and 40",
 			*h.Counters.FirstSightsDeferred, *h.Agent.FirstSightEvictions)
 	}
-	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
+	if _, err := netobs.DecodeFromSensorIn(b, HeartbeatSchema); err != nil {
 		t.Fatal(err)
 	}
 	r = newRun(t)
@@ -314,7 +314,7 @@ func TestLoop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier())
+		m, err := netobs.DecodeFromSensorIn(b, HeartbeatSchema)
 		if err != nil || m.Heartbeat == nil || m.Heartbeat.Seq != strconv.Itoa(i) {
 			t.Fatalf("frame %d: %v %+v", i, err, m)
 		}

@@ -112,7 +112,7 @@ func L2(r pipe3.Record, run string, ring Ring) *netobs.Observation {
 			o.Frames = []netobs.Frame{{N: cf.N, TS: t, Data: base64.StdEncoding.EncodeToString(rf.Data)}}
 		}
 	}
-	o.Citation = netobs.Citation{
+	o.Citation = &netobs.Citation{
 		CaptureID:   "ring:" + run + ":" + strconv.FormatUint(rf.File, 10),
 		Frames:      []netobs.CitedFrame{cf},
 		FramesTotal: 1,

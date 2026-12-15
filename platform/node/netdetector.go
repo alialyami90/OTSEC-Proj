@@ -260,7 +260,7 @@ func (x *frameIndex) note(o *netobs.Observation) {
 	if o == nil || o.Node == nil || o.Node.StoredCapture == "" {
 		return
 	}
-	for _, f := range o.Citation.Frames {
+	for _, f := range o.CitedFrames() {
 		x.add(f.SHA256, "sha256:"+o.Node.StoredCapture)
 	}
 }
@@ -539,7 +539,7 @@ func (r *Runtime) rebuildFrameIndex(ctx context.Context, nd *netDetector) error 
 		for i := len(got) - 1; i >= 0 && n < FrameIndexEntries; i-- {
 			if o, err := observationOf(got[i]); err == nil && o.Node != nil && o.Node.StoredCapture != "" {
 				sights = append(sights, o)
-				n += len(o.Citation.Frames)
+				n += len(o.CitedFrames())
 			}
 		}
 		if lo < first {
@@ -1068,10 +1068,11 @@ func (r *Runtime) alertsStored(nd *netDetector, n int) {
 }
 
 // alertRecord is a's record, with its capture unless it is
-// own-session-unseen, which has none (C13 section 7.1).
+// own-session-unseen, which has none (C13 section 7.1), or every one of its
+// flows is uncited, which has none either (C13 0.8 CH-81).
 func (r *Runtime) alertRecord(ctx context.Context, nd *netDetector, stream c5.StreamID, a *netobs.Alert) (c5.Record, error) {
 	var capture *c5.Capture
-	if a.Rule != netobs.RuleOwnSessionUnseen {
+	if a.Rule != netobs.RuleOwnSessionUnseen && !allCitesUncited(a.Cites) {
 		c, n, err := r.alertCapture(ctx, nd, a)
 		if err != nil {
 			return c5.Record{}, err
@@ -1085,6 +1086,13 @@ func (r *Runtime) alertRecord(ctx context.Context, nd *netDetector, stream c5.St
 	rec, err := r.healthEventRecord(stream, h)
 	rec.Capture = capture
 	return rec, err
+}
+
+// allCitesUncited reports whether a non-empty list of an alert's flows has
+// no cited one: the alert has no capture and no frames_missing (CH-81), and
+// the contract refuses one that has either.
+func allCitesUncited(cites []netobs.Cite) bool {
+	return len(cites) > 0 && !slices.ContainsFunc(cites, func(ct netobs.Cite) bool { return ct.Uncited == "" })
 }
 
 // alertCapture is a's capture: its cited frames the node still holds, in

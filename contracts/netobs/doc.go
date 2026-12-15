@@ -1,4 +1,4 @@
-// Package netobs is contract C13, otsec.netobs/0.5 with its 0.1 channel kept (below): what the passive
+// Package netobs is contract C13, otsec.netobs/0.8 with its 0.1 channel kept (below): what the passive
 // network sensor hands the node, and the records the node builds from it.
 // It is owned by D4. The text is docs/phase4/D4-c13-netobs.md, approved in
 // D4-68, with the coding gaps of §14 agreed in D4-69 (#543); the baseline,
@@ -32,7 +32,7 @@
 //     acknowledgement (BaselineFree), and the C4 telemetry-health form
 //     (Health, AlertFromHealth, AlertFromEvent), with the coverage
 //     statement flattened as coverage.* details.
-//   - The network baseline document (C13 §8), otsec.netbaseline/0.1, in
+//   - The network baseline document (C13 §8), otsec.netbaseline/0.2 (0.1 read), in
 //     canonical encoding: Encode, DecodeBaseline, IsCanonical, Digest and
 //     SortBaseline, so the same observations folded in any order give the
 //     same bytes.
@@ -201,6 +201,48 @@
 //     which this code always writes, holding C13 0.4 to 0.7 records, its
 //     windows judged as alerts of 0.7. The decoders read 0.6
 //     (CheckpointIdentifier06) and the earlier ones strictly.
+//
+// # C13 0.8
+//
+// otsec.netobs/0.8 (docs/phase4/D4-c13-0.8-proposal.md, approved in
+// D4-160 item 2; coded under P4-4-C13-08-CODE, the contract half, in one
+// merge with otsec.netbaseline/0.2 and otsec.netcheckpoint/0.8, D4-161
+// item 2). No later merge adds a key or a value under 0.8; one that does
+// takes 0.9 (§1.2):
+//
+//   - CH-81: an observation carries exactly one of citation and
+//     citation_none (one of CitationNoneCauses) from 0.8, and citation
+//     below it; Observation.Citation is a *Citation, read through
+//     CitedFrames and CitedCaptureID. A citation may carry continues, true
+//     only, beside a list shorter than MaxCitedFrames and a frames_total
+//     above it. An alert's flow carries cite.<i> or uncited.<i> (Cite.Uncited);
+//     with every flow uncited it has no capture and no frames_missing.
+//   - CH-82 to CH-84: a TCP end's reuse_old_space, tunnel_changed,
+//     copy_conflicts, copy_content, copy_cause and agent_cause. A 0.8
+//     channel TCP end carries the three engine counts, or is incomplete
+//     with an agent_cause of counts-missing or engine-factory (Flow.check08).
+//   - CH-80, CH-81, CH-84, CH-86: the heartbeat agent's seventeen counters,
+//     required at 0.8, and flow_counts, at most MaxFlowCounts entries
+//     (FlowCount), one for each connection.
+//   - CH-84, CH-85: the degraded value engine-counts, which DegradesIP
+//     exempts as it does first-sights-deferred, and the rule
+//     tcp-session-conflict (RuleTCPSessionConflict), baseline-free with no
+//     params; its head grammar is the node-detector brief's.
+//   - CH-85 (5): the node's flow-high table's record type
+//     (FlowHighCheckpoint, half flowhigh), with its bounds. The C5 series
+//     that stores it is a later minor of C5's; this package writes nothing.
+//   - CH-86: VID 4095 in l2.vlan, l2.inner_vlans and coverage.vlans_seen at
+//     0.8, in addresses[].vlans of an otsec.netbaseline/0.2 document
+//     (BaselineIdentifier), and in the checkpoint's endpoints[].vlans.
+//   - §1.2: each new key is refused as decode below 0.8 by its presence,
+//     whatever its value, and each new value as form. The channel lists 0.2
+//     to 0.8. DetectorWindow.Alert stamps an alert of the rule, with the
+//     degraded value, with an uncited flow or with VID 4095 in its
+//     coverage's vlans_seen, 0.8.
+//   - The checkpoints: CheckpointIdentifier is otsec.netcheckpoint/0.8,
+//     which this code always writes, holding C13 0.4 to 0.8 records, its
+//     windows judged as alerts of 0.8. The decoders read 0.7
+//     (CheckpointIdentifier07) and the earlier ones strictly.
 //
 // # Bounds
 //

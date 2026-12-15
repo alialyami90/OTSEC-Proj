@@ -42,10 +42,10 @@ func worstCoverage(t testing.TB) Coverage {
 	}
 	cv.VLANsOverflow = true
 	// Every value a record of any minor may carry: first-sights-deferred
-	// is 0.6's only, and the worst records here are of earlier minors; the
+	// is 0.6's only and engine-counts 0.8's, and the worst records here are of earlier minors; the
 	// coverage fills to MaxCoverageBytes with decodes either way (C13 0.6
 	// §8; Z-5 holds the 0.6 worst).
-	cv.Degraded = slices.DeleteFunc(slices.Clone(Degraded), func(d string) bool { return d == DegradedFirstSightsDeferred })
+	cv.Degraded = slices.DeleteFunc(slices.Clone(Degraded), func(d string) bool { return d == DegradedFirstSightsDeferred || d == DegradedEngineCounts })
 	cv.Settings = Settings{SAReplyTimeoutMS: MaxSAReplyTimeoutMS, MaxPendingDNP3: MaxMaxPendingDNP3, FlowIdleS: MaxFlowIdleS}
 	cv.SinceUTC = "2026-11-07T08:00:00.123456789Z"
 	cv.Decodes = nil
@@ -80,7 +80,7 @@ func worstObservations(t testing.TB) []*Observation {
 		o.L2.EtherType = "0x86dd"
 		o.Protocol = worstToken("p")
 		o.Coverage = cv
-		o.Citation = Citation{CaptureID: "ring:" + fxRun + ":999999999999999999", FramesTotal: 1 << 62}
+		o.Citation = &Citation{CaptureID: "ring:" + fxRun + ":999999999999999999", FramesTotal: 1 << 62}
 		o.Frames = nil
 		for i := range MaxCitedFrames {
 			var rs []Redaction

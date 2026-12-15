@@ -332,7 +332,8 @@ func z5Coverage() Coverage {
 	}
 	cv.VLANsOverflow, cv.UntaggedSeen = true, true
 	cv.Decodes = []string{"dnp3", "modbus", "telnet", "ftp", "http", "snmp", "tls"}
-	cv.Degraded = slices.Clone(Degraded)
+	// Every value a 0.6 record may carry: engine-counts is 0.8's (CH-84).
+	cv.Degraded = slices.DeleteFunc(slices.Clone(Degraded), func(d string) bool { return d == DegradedEngineCounts })
 	cv.Settings = Settings{SAReplyTimeoutMS: MaxSAReplyTimeoutMS, MaxPendingDNP3: MaxMaxPendingDNP3, FlowIdleS: MaxFlowIdleS, PRPWindowMS: MaxPRPWindowMS}
 	cv.SinceUTC = "2026-11-07T08:00:00.123456789Z"
 	cv.ConfigDigest = "sha256:" + strings.Repeat("f", 64)

@@ -122,11 +122,23 @@ func TestE6x7CheckHelper(t *testing.T) {
 	}
 }
 
-// TestE6x7GuardMinorsApart is E6-7's guard: while C4's minor equals C13's,
-// E6-6 cannot kill the mutant that compares the event against C13's self.
+// TestE6x7GuardMinorsApart is E6-7's guard. C4's minor and C13's self are
+// both 0.8 from C13 0.8, so E6-6's fixtures alone no longer tell a check of
+// the event against C4's minor from one against C13's self. The guard
+// holds them apart for its own run: self is set below C4's minor, and an
+// event at event.Identifier must still be accepted, which a check against
+// C13's self would refuse as a later minor.
 func TestE6x7GuardMinorsApart(t *testing.T) {
-	if eventSelf.Minor == self.Minor {
-		t.Errorf("C4's minor %d equals C13's %d: E6-6 no longer kills the mutant that compares an event's minor against C13's self; set E6-6's control apart", eventSelf.Minor, self.Minor)
+	at := self
+	defer func() { self = at }()
+	self = version.ID{Name: at.Name, Major: at.Major, Minor: eventSelf.Minor - 1}
+	e := fxObsEvent(t)
+	if o, err := ObservationFromEvent(e); err != nil || o == nil {
+		t.Errorf("the event at %s, read with C13's self at %s: %v, %v; the check reads C13's minor, not C4's", event.Identifier, self, o, err)
+	}
+	e.Schema = c4Later()
+	if o, err := ObservationFromEvent(e); !laterRefusal(err, "schema") || o != nil {
+		t.Errorf("the event at %s, read with C13's self at %s: %v, %v; want ErrLaterMinor", e.Schema, self, o, err)
 	}
 }
 

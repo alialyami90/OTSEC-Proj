@@ -180,7 +180,7 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 		}
 	}
 	z := func() *uint64 { return new(uint64) }
-	h := &netobs.Heartbeat{Schema: netobs.SelfIdentifier(), Type: netobs.TypeHeartbeat, SensorID: r.SensorID, RunID: r.RunID}
+	h := &netobs.Heartbeat{Schema: HeartbeatSchema, Type: netobs.TypeHeartbeat, SensorID: r.SensorID, RunID: r.RunID}
 	h.Seq, h.AtUTC = strconv.FormatUint(seq, 10), at.UTC().Format("2006-01-02T15:04:05.000000000Z")
 	h.Coverage, h.Counters, h.InterfaceCheck, h.Interfaces = cov, k, check, ifs
 	a := &netobs.Agent{TakenAhead: z(), SyncLate: z(), EntriesUnreadable: z()}
@@ -196,15 +196,24 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 	return h, nil
 }
 
+// HeartbeatSchema is the minor the agent stamps and checks its heartbeats
+// at: C13 0.7, pinned (D4-161 item 3). C13 0.8 requires its heartbeat's
+// counters and CH-84's start check, which the agent does not write yet, so
+// the agent writes 0.7 heartbeats, which a 0.8 node reads, until the agent
+// PR that writes 0.8's counters and the start check moves this to
+// netobs.SelfIdentifier(). Until then no build writes 0.8 without that
+// check (C13 0.8 §1.4).
+const HeartbeatSchema = netobs.Identifier07
+
 // encodeHeartbeat is h as the agent writes it: its JSON, checked by the
-// node's own decoder on the agent's own minor, so the agent never writes
-// a record the node would refuse.
+// node's own decoder on the agent's own minor (HeartbeatSchema), so the
+// agent never writes a record the node would refuse.
 func encodeHeartbeat(h *netobs.Heartbeat) ([]byte, error) {
 	b, err := json.Marshal(h)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := netobs.DecodeFromSensorIn(b, netobs.SelfIdentifier()); err != nil {
+	if _, err := netobs.DecodeFromSensorIn(b, HeartbeatSchema); err != nil {
 		return nil, fmt.Errorf("agent: a heartbeat the node would refuse: %w", err)
 	}
 	return b, nil

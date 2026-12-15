@@ -378,19 +378,20 @@ func TestX3MismatchGrammar07(t *testing.T) {
 	}
 }
 
-// X-4, the contract half (§1.2): this code writes otsec.netcheckpoint/0.7
-// for both halves, and reads 0.6 strictly. A 0.7 detector checkpoint
+// X-4, the contract half (§1.2): this code wrote otsec.netcheckpoint/0.7
+// for both halves, and read 0.6 strictly; C13 0.8's code writes 0.8 and
+// reads 0.7 and 0.6 (TestX4Checkpoint07 keeps its 0.7 legs). A 0.7 detector checkpoint
 // holds a window whose head lists M7; a 0.6 one refuses it, which is why
 // the checkpoint moves. Control: a checkpoint kept at 0.6 with an M7
 // window, which fails to validate. The node's half (no alarm on a 0.6
 // checkpoint, CH-35's bridge on a 0.7 one read by a 0.6 node) is D5's.
 func TestX4Checkpoint07(t *testing.T) {
-	if CheckpointIdentifier != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" {
-		t.Errorf("CheckpointIdentifier %s, CheckpointIdentifier06 %s", CheckpointIdentifier, CheckpointIdentifier06)
+	if CheckpointIdentifier != "otsec.netcheckpoint/0.8" || CheckpointIdentifier07 != "otsec.netcheckpoint/0.7" || CheckpointIdentifier06 != "otsec.netcheckpoint/0.6" {
+		t.Errorf("CheckpointIdentifier %s, CheckpointIdentifier07 %s, CheckpointIdentifier06 %s", CheckpointIdentifier, CheckpointIdentifier07, CheckpointIdentifier06)
 	}
 	l := fxLearnerCheckpoint(t)
 	b, err := l.Encode()
-	if err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.7"`)) {
+	if err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.8"`)) {
 		t.Errorf("the learner checkpoint: %.60s, %v", b, err)
 	}
 	l.Schema = CheckpointIdentifier06
@@ -401,7 +402,7 @@ func TestX4Checkpoint07(t *testing.T) {
 		t.Errorf("a 0.6 learner checkpoint: %v", err)
 	}
 	k := fxDetectorCheckpoint()
-	if b, err = k.Encode(); err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.7"`)) {
+	if b, err = k.Encode(); err != nil || !bytes.HasPrefix(b, []byte(`{"schema":"otsec.netcheckpoint/0.8"`)) {
 		t.Errorf("the detector checkpoint: %.60s, %v", b, err)
 	}
 	k.Schema = CheckpointIdentifier06
@@ -414,7 +415,7 @@ func TestX4Checkpoint07(t *testing.T) {
 	for _, tc := range []struct {
 		schema string
 		ok     bool
-	}{{CheckpointIdentifier, true}, {CheckpointIdentifier06, false}, {CheckpointIdentifier05, false}} {
+	}{{CheckpointIdentifier, true}, {CheckpointIdentifier07, true}, {CheckpointIdentifier06, false}, {CheckpointIdentifier05, false}} {
 		k := fxDetectorCheckpoint()
 		k.Schema = tc.schema
 		k.Windows = append([]DetectorWindow{x3Window(k, "comparison M3 M7: content sent to the relay differs")}, k.Windows...)
@@ -444,7 +445,8 @@ func worstCoverage07(t testing.TB) Coverage {
 	for i := range cv.Interfaces {
 		cv.Interfaces[i].Name = fmt.Sprintf("%015d", i)
 	}
-	cv.Degraded = slices.Clone(Degraded)
+	// Every value a 0.7 record may carry: engine-counts is 0.8's (CH-84).
+	cv.Degraded = slices.DeleteFunc(slices.Clone(Degraded), func(d string) bool { return d == DegradedEngineCounts })
 	cv.ConfigDigest, cv.Settings.PRPWindowMS = fxDigest, MaxPRPWindowMS
 	for {
 		if b, _ := json.Marshal(cv); len(b) <= MaxCoverageBytes {

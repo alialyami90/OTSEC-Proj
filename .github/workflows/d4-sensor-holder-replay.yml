@@ -750,7 +750,7 @@ jobs:
           CH-27 an empty value read as 0	iface.go	s/(\ts := strings\.TrimSuffix\(string\(b\), "\\n"\)\n)/$1\tif s == "" {\n\t\treturn 0, nil\n\t}\n/	TestCheck
           CH-31 no operstate fallback	iface.go	s/err == nil && string\(b\) == "down\\n"/false \&\& err == nil \&\& string(b) == "down\\n"/	TestCarrier
           D6 N1 the first-sight counts read live, not from the batch	run.go	s/r\.batch\.lastIn, r\.batch\.lastCounts/r.batch.lastIn, r.Pipe.Counts/	TestHeartbeatWholeBatch
-          D6 N2 a heartbeat the node refuses written	run.go	s/(netobs\.DecodeFromSensorIn\(b, netobs\.SelfIdentifier\(\)\); err != nil)/$1 \&\& false/	TestLoop
+          D6 N2 a heartbeat the node refuses written	run.go	s/(netobs\.DecodeFromSensorIn\(b, HeartbeatSchema\); err != nil)/$1 \&\& false/	TestLoop
           D6 N2 the start's coverage not checked	run.go	s/\t_, err = encodeHeartbeat\(h\)\n\treturn err/\t_, _ = encodeHeartbeat(h)\n\treturn nil/	TestCheckStart
           CH-31 a part batch taken as whole	run.go	s/if len\(b\.in\) == len\(b\.slots\) \{/if len(b.in) >= 1 {/	TestHeartbeatWholeBatch
           CH-26 a holder's counts not required	run.go	s/\t\tif x\.Flags&pipe3\.FlagHolder == 0 \{\n\t\t\treturn nil, ErrNoBatch\n\t\t\}\n//	TestHeartbeatWholeBatch

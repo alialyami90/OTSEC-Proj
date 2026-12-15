@@ -15,10 +15,12 @@ import (
 )
 
 // BaselineIdentifier is the network baseline document's schema, its first
-// field (C13 §8).
-const BaselineIdentifier = "otsec.netbaseline/0.1"
+// field (C13 §8). Minor 0.2 (C13 0.8 CH-86) accepts VID 4095 in
+// addresses[].vlans, which a 0.1 document refuses as range; the learner's
+// draft and every document this code encodes carry it.
+const BaselineIdentifier = "otsec.netbaseline/0.2"
 
-var baselineSelf = version.ID{Name: "netbaseline", Major: 0, Minor: 1}
+var baselineSelf = version.ID{Name: "netbaseline", Major: 0, Minor: 2}
 
 // MaxBaselineBytes bounds a network baseline document, the learner's draft
 // included. It is C10's MaxBytes, set at or below the configuration class's
@@ -237,8 +239,13 @@ func ascending[T any](c *checker, field string, list []T, f func(a, b T) int) {
 // on one document, including the canonical order of every list.
 func (b *Baseline) Validate() error {
 	c := &checker{}
+	// vlanMax is the highest VID a document of this minor holds in
+	// addresses[].vlans: 4094 in a 0.1 document, 4095 from 0.2 (CH-86).
+	vlanMax := 4094
 	if got, err := version.Parse(b.Schema); err != nil || !baselineSelf.Accepts(got) {
 		c.fail(CodeSchema, "schema", "%q is not %s or another 0.x minor of it", b.Schema, BaselineIdentifier)
+	} else if got.Minor >= 2 {
+		vlanMax = 4095
 	}
 	c.uuid("sensor_id", b.SensorID)
 	if b.Version < 1 {
@@ -314,8 +321,8 @@ func (b *Baseline) Validate() error {
 			c.fail(CodeConflict, f+".endpoint", "an unresolved endpoint is its own address")
 		}
 		for _, v := range a.VLANs {
-			if v < 0 || v > 4094 {
-				c.fail(CodeRange, f+".vlans", "%d not in [0, 4094]; 0 is untagged", v)
+			if v < 0 || v > vlanMax {
+				c.fail(CodeRange, f+".vlans", "%d not in [0, %d]; 0 is untagged", v, vlanMax)
 			}
 		}
 		ascending(c, f+".vlans", a.VLANs, cmp.Compare[int])
