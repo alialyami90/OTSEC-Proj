@@ -401,6 +401,7 @@ type telnetState struct {
 	pas       bool
 	haveP     bool
 	lastP     uint32
+	lastE     uint32
 	haveGap   bool
 	gapTo     uint32
 	cack      uint32
@@ -458,7 +459,7 @@ func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 			t.skip = true // cover: a line typed before its client read the prompt is no slot, and the prompt stays armed for the line that has
 		case t.haveLine && int32(t.cack-t.lineAck) <= 0:
 			t.skip = true // cover: typed ahead, no server octet read since the last line (D3's B3 on #974)
-		case t.armed || (t.haveP && t.cack == t.lastP):
+		case t.armed || (t.haveP && int32(t.cack-t.lastP) >= 0 && int32(t.lastE-t.cack) >= 0):
 			t.armed, t.haveP = false, false // the prompt is used: a later line at the same ACK is no slot
 			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]
 		case t.afterAcc:
@@ -581,8 +582,14 @@ func (t *telnetState) serverByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 	t.tail = append(t.tail, b)
 	switch now := promptEnds(t.tail, r.prompts); {
 	case now && t.lineKnown && (!was || t.armed):
-		t.armed, t.armEnd = true, sq+1
-		t.haveP, t.lastP = true, sq+1
+		// The prompt's end is its text and the spaces after it; a CR or LF
+		// after it moves lastE only, since it may begin the reply (a client
+		// that read no further than the text has read the prompt).
+		t.armed, t.lastE = true, sq+1
+		if !was || (b != '\r' && b != '\n') {
+			t.armEnd = sq + 1
+			t.haveP, t.lastP = true, sq+1
+		}
 	case !now && b != ' ':
 		t.armed = false
 	}

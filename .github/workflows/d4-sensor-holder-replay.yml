@@ -531,11 +531,11 @@ jobs:
           Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
           Y-34 FlagFirst kept across a replacement	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: replaced, firstDone: replaced,/
           D2 N1 a command inside SB kept in SB	content.go	s/\t\t\tc\.tst = 1\n\t\t\tc\.device\(b\)\n/\t\t\tc.tst = 3\n/
-          S3b-2 the slot never opens	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && t\.cack == t\.lastP\):/case false:/
+          S3b-2 the slot never opens	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case false:/
           S3b-2 the slot left without its CR LF	redact_flow.go	s/\tr\.cred\(rsTelnet, d, p, sq\)\n\tswitch \{\n\tcase t\.crSeen:/\tif b != 13 \&\& b != 10 {\n\t\tr.cred(rsTelnet, d, p, sq)\n\t}\n\tswitch {\n\tcase t.crSeen:/
           S3b-2 an ACK above the octets read not seen	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/:/
           S3b-2 client data before any server data placed	redact_flow.go	s/case !t\.srvSeen \|\| !t\.lineKnown:/case false:/
-          S3b-2 the prompt's end taken from the arming only	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && t\.cack == t\.lastP\):/case t.armed:/
+          S3b-2 the prompt's end taken from the arming only	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case t.armed:/
           S3b-2 an access command not remembered	redact_flow.go	s/t\.afterAcc = string\(l\) == \"ACC\" \|\| /t.afterAcc = false \&\& string(l) == \"ACC\" || /
           S3b-2 no echo after the line end	redact_flow.go	s/\tif t\.echo && !t\.slotOpen \{/\tif false \&\& t.echo \&\& !t.slotOpen {/
           S3b-2 no echo while the slot is open	redact_flow.go	s/\t\tr\.cred\(rsTelnet, d, p, sq\) \/\/ cover: a server's octets while the slot is open[^\n]*\n/\t\t_ = d\n/
@@ -604,6 +604,8 @@ jobs:
           S3b-2 B3 the slot's line not checked	content.go	s/if \(c\.lstart && c\.ahead\(ea\)\) \|\| int32\(ea-c\.armEnd\) < 0 \{/if false {/
           S3b-2 B3 the prompt's end not kept	content.go	s/\t\tc\.armEnd = c\.devNext[^\n]*\n//
           S3b-2 B3 a held line read with the current ACK	content.go	s/\t\tc\.holdSet = true\n/\t\tc.holdSet = false\n/
+          S3b-2 N1 the prompt's end moved by a line end	redact_flow.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tt\.armEnd = sq \+ 1/if true {\n\t\t\tt.armEnd = sq + 1/
+          S3b-2 N1 the digest's prompt end moved by a line end	content.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tc\.armEnd = c\.devNext/if true {\n\t\t\tc.armEnd = c.devNext/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must

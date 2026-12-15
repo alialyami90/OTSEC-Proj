@@ -144,4 +144,21 @@ func TestContentTypedAhead(t *testing.T) {
 	if !incomplete(rs) {
 		t.Errorf("a password line sent before the prompt was read: flags %#x, want content incomplete", rs[len(rs)-1].Flags)
 	}
+
+	// A node that read the prompt's text and not the line end after it,
+	// which a capture reads first: the line end may begin the reply, so the
+	// prompt's end is its text, and the run still reads match.
+	s = newSess(t)
+	s.line([]byte("ACC\r\n"))
+	s.dev([]byte("\r\nPassword: ?"))
+	text := s.k.snx
+	s.dev([]byte("\r\n"))
+	pw = []byte("Test#pw-4\r\n")
+	s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, text, tcpACK|0x08, pw))
+	s.k.cnx += uint32(len(pw))
+	s.dev([]byte("Level 1\r\n=>"))
+	s.line([]byte("ID\r\n"))
+	if v := s.verdict(s.close()); v != "match" {
+		t.Errorf("a node that read the prompt's text and not its line end: %s, want match", v)
+	}
 }

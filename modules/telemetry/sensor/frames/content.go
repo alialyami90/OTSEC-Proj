@@ -51,7 +51,14 @@ type content struct {
 	conflicts  uint64
 	incomplete bool
 	finSet     bool
-	fin        int64 // the end of the node's FIN segment: its sequence number
+	// The small fields of the next block sit here, where the padding is, so
+	// that the entry's state stays in one size class (X-14).
+	cst      uint8 // the client stream's Telnet state
+	lstart   bool  // the next data octet starts a line
+	prevCR   bool
+	haveLine bool
+	holdSet  bool
+	fin      int64 // the end of the node's FIN segment: its sequence number
 
 	// The client's lines outside a slot (CH-73 section 3.4 item 8; D3's B3
 	// on #974): a line that starts with an ACK no higher than that of the
@@ -60,15 +67,10 @@ type content struct {
 	// segment being read, holdAck the lowest ACK of the segments whose octets
 	// are held above a gap, and armEnd where the prompt ended in the
 	// device's stream.
-	cst      uint8 // the client stream's Telnet state
-	lstart   bool  // the next data octet starts a line
-	prevCR   bool
-	haveLine bool
-	holdSet  bool
-	lineAck  uint32
-	cur      uint32
-	holdAck  uint32
-	armEnd   uint32
+	lineAck uint32
+	cur     uint32
+	holdAck uint32
+	armEnd  uint32
 
 	// The slot (CH-74). armed: a password prompt was read and no line has
 	// filled the slot since; the slot's line starts at or above armAt.
@@ -453,7 +455,9 @@ func (c *content) devData(b byte) {
 	}
 	c.tail = append(c.tail, b)
 	if promptEnds(c.tail, c.extra) {
-		c.armEnd = c.devNext // where the client's ACK must reach for it to have read the prompt
+		if !was || (b != '\r' && b != '\n') {
+			c.armEnd = c.devNext // where the client's ACK must reach for it to have read the prompt: its text, and spaces after it, not a line end (which may begin the reply)
+		}
 		// The prompt arms the slot where it first ends the device's text;
 		// octets that follow it on its line, an echo among them, do not
 		// arm another.
