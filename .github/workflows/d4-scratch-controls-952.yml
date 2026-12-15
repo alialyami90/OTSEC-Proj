@@ -25,6 +25,7 @@ jobs:
           set -u
           p=contracts/netobs
           bad=0
+          while IFS='	' read -r name file expr want; do
             perl -0pi -e "$expr" "$p/$file"
             if git diff --quiet -- "$p/$file"; then echo "$name: THE MUTATION DID NOT APPLY"; bad=1; continue; fi
             if go test ./$p -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
