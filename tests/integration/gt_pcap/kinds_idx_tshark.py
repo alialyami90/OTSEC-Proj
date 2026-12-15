@@ -589,8 +589,10 @@ CONTROLS = [
     # lists); the requests out of order (the request list alone); the case's
     # frames without the SYN (the frames alone). No label control reaches
     # the lines that read the frames only: the SYN's place (one SYN per
-    # flow, at its start) and View's DIR, 129 and identifier rules
-    # (test_kinds_idx.py's twins of these have controls that edit octets).
+    # flow, at its start), View's DIR, 129 and identifier rules, and
+    # answer_of's match of a 129's sequence number to its request's
+    # (test_kinds_idx.py's twins of these have controls that edit octets;
+    # the last's is "an answer no request awaits").
     # The SYN's flags follow from its place and the flow row's check; a
     # request from the listener and an answer from the opener each follow
     # from the other, with no unanswered request, as View pairs a request
