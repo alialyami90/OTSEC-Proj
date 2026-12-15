@@ -5177,6 +5177,6 @@ Evidence: `desk` for every item.
   2. **`hr26-reuse-isn-below-old-end` is not a named residual of HR-26.** It stays pinned `UNSEEN` and red until a reading sees it or a measured label change settles it. D1's ruling decides only whether it joins the residual list (D4-159 item 2.4). D1 does not rule on that, or on adopting (ii-B), before D4-165 item 3.1's owed `hides` reading (7743936435, as corrected by 7744028334).
 - **5. Next, when the owner resumes:**
   1. D4's review of #972, then its merge.
-  2. S3b part (2) from `31a40c7a` (item 3.2), then part (3).
+  2. The rest of D4-165 item 4.1: S3b part (2) from `31a40c7a` (item 3.2), then part (3); then S4 part 2's PR 3, as amended for C13 0.8; then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   3. D4-165 item 4, from item 4.2 on.
 - **Next decision number:** D4-167.
