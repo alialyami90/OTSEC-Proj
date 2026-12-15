@@ -138,6 +138,22 @@ def test_first_data_off_the_isn_counts_for_ii_b_and_not_for_ii():
     assert (s["ii"], s["ii_b"]) == (0, 0)
 
 
+def test_each_control_reads_its_own_rows_for_ii_by_reuse_number():
+    rows = [row("syn"), row("connection_reused", n=1), row("connection_reused", n=2),
+            row("old_space_data", n=1),
+            row("old_space_data_unrefined", n=1), row("old_space_data_unrefined", n=2),
+            row("ambiguous_space_data_unrefined", n=2),
+            row("old_space_data_reset", n=3), row("ambiguous_space_data_reset", n=1)]
+    s = read(rows)
+    assert (s["ii"], s["ii_unrefined"], s["ii_reset"]) == (1, 2, 0)  # reset's n=3 has no reuse event
+    assert (s["amb_unrefined"], s["amb_reset"], s["ambiguous"]) == (1, 1, 0)
+
+
+def test_a_control_never_adds_to_the_rules_count():
+    s = read([row("syn"), row("connection_reused", n=1), row("old_space_data_unrefined", n=1), row("old_space_data_reset", n=1)])
+    assert (s["ii"], s["ii_unrefined"], s["ii_reset"]) == (0, 1, 1)
+
+
 def test_rexmit_inconsistency_and_tunnel_changed_are_counted_per_session():
     other = row("rexmit_inconsistency", orig_p=47399)
     s = read([row("syn"), row("rexmit_inconsistency"), row("rexmit_inconsistency", ts=3.0), other, row("tunnel_changed")])
@@ -169,6 +185,27 @@ def test_modbus_rows_are_read_by_the_function_name_of_the_label_code():
         "no (parsed modbus:READ_HOLDING_REGISTERS)"
 
 
+WRITE_ROW = {"ts": 1.0, "uid": "C1", "kind": "fc", "fc": 2}
+
+
+def test_a_label_that_hides_nothing_asks_about_its_write(monkeypatch):
+    # D3's N3 on #943: the dropped-RST/FIN forms and the second-SYN case read
+    # `hides=none` and name a `write`; the engine parsed it or did not, and the
+    # table must say which, not `n/a`.
+    sel = dict(SEL, note={"verdict": "attack", "hides": "none", "write": "1", "write_code": "2"})
+    assert read([row("syn")], probe=[WRITE_ROW], sel=sel)["hidden"] == "yes"
+    assert read([row("syn")], probe=[dict(WRITE_ROW, fc=1)], sel=sel)["hidden"] == "no (parsed fc1)"
+    assert read([row("syn")], probe=[], sel=sel)["hidden"] == "no (parsed nothing)"
+    # `hides` set: the hidden PDU is asked about, not the write.
+    both = dict(SEL, note={"verdict": "attack", "hides": "1", "hidden_code": "2", "write": "5", "write_code": "9"})
+    assert read([row("syn")], probe=[WRITE_ROW], sel=both)["hidden"] == "yes"
+    # no write named: nothing to ask.
+    assert read([row("syn")], probe=[WRITE_ROW], sel=dict(SEL, note={"verdict": "attack", "hides": "none"}))["hidden"] == "n/a"
+    # Control: the reader of #943's day, which asked `hides` and `hidden_code` only.
+    monkeypatch.setattr(hr26_read, "hidden_of", lambda note: (hr26_read.nums(note.get("hides")), note.get("hidden_code")))
+    assert read([row("syn")], probe=[WRITE_ROW], sel=sel)["hidden"] == "n/a"
+
+
 def test_a_label_with_no_decoy_or_no_hidden_pdu_reads_not_applicable():
     s = read([row("syn")], probe=[{"ts": 1.0, "uid": "C1", "kind": "fc", "fc": 2}])
     assert (s["hidden"], s["decoy"]) == ("n/a", "n/a")
@@ -184,7 +221,8 @@ def test_weirds_of_the_sessions_connections_are_listed_by_name_and_those_of_no_c
 
 
 def reading(i, ii, label_i, label_ii):
-    run = dict(i=i, reuse_events=1, ii=ii, ii_b=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
+    run = dict(i=i, reuse_events=1, ii=ii, ii_unrefined=ii, ii_reset=ii, amb_unrefined=0, amb_reset=0, ii_b=ii, ambiguous=0,
+               tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
                decoy="n/a", order_ok=True, resync=[], resync_marks=[], resync_overflow=0)
     r = dict(capture="hr26-x", protocol="dnp3", verdict="attack",
              label=dict(i=label_i, ii=label_ii, tunnel="0", raw_reuse=0, weird="none", hides="none", seen_by="none"),
@@ -204,6 +242,45 @@ def test_control_the_table_says_no_when_a_reading_disagrees_with_its_label():
     assert "| NO, yes, yes / not run |" in t
     t = hr26_read.table(reading(2, 0, "0", ">0"), None)
     assert "| NO, NO, yes / not run |" in t
+
+
+def with_ii(label, rule, unrefined, reset, capture="hr26-x", amb=0):
+    d = reading(0, rule, "0", label)
+    d["hr26"][0]["capture"] = capture
+    d["hr26"][0]["runs"]["c"].update(ii=rule, ii_unrefined=unrefined, ii_reset=reset, amb_unrefined=amb)
+    return d
+
+
+def test_the_table_sets_each_control_against_the_label_and_names_the_sessions_it_disagrees_on():
+    # hr26-honest-reconnect-synack-lost: label 0; the unrefined reading reads 1.
+    d = with_ii("0", 0, 1, 0, capture="hr26-honest-reconnect-synack-lost")
+    t = hr26_read.table(d, None)
+    assert "| honest-reconnect-synack-lost, dnp3 | attack | 0 | 0 | yes | 1 | NO | 0 | yes |" in t.replace(" / not run", "")
+    assert "control: without the refinement: disagrees with the label on honest-reconnect-synack-lost (dnp3)" in t
+    assert "the rule (ref_end kept, refined): disagrees with the label on no session" in t
+    assert "control: without the ref_end rule (reset): disagrees with the label on no session" in t
+    # hr26-second-syn-old-end: label >0; the reset reading reads 0.
+    d = with_ii(">0", 1, 1, 0, capture="hr26-second-syn-old-end")
+    t = hr26_read.table(d, None)
+    assert "| second-syn-old-end, dnp3 | attack | >0 | 1 | yes | 1 | yes | 0 | NO |" in t.replace(" / not run", "")
+    assert "without the ref_end rule (reset): disagrees with the label on second-syn-old-end (dnp3)" in t
+    # the rule itself against its label.
+    t = hr26_read.table(with_ii(">0", 0, 1, 1), None)
+    assert "the rule (ref_end kept, refined): disagrees with the label on x (dnp3)" in t
+
+
+def test_control_a_table_that_forgot_the_control_columns_is_caught(monkeypatch):
+    # The same reading with the control's field pointed at the rule's: the
+    # control would read as the rule and the table would show no disagreement.
+    d = with_ii("0", 0, 1, 0)
+    monkeypatch.setattr(hr26_read, "VARIANTS", tuple((n, "ii", a) for n, _, a in hr26_read.VARIANTS))
+    assert "disagrees with the label on x (dnp3)" not in hr26_read.table(d, None)
+
+
+def test_the_table_shows_ambiguous_segments_of_a_control_and_both_builds():
+    d = with_ii("0", 0, 0, 0, amb=2)
+    t = hr26_read.table(d, dict(d, build="patched"))
+    assert "| 0 (+2 ambiguous) / 0 (+2 ambiguous) | yes / yes |" in t
 
 
 def test_the_table_marks_a_build_that_did_not_run():
@@ -362,3 +439,20 @@ def test_a_readings_file_with_no_unsound_list_is_not_read_as_sound(tmp_path, cap
     (tmp_path / "a.json").write_text(json.dumps(d), encoding="utf-8")
     rc, out = run_table(capsys, str(tmp_path / "a.json"), "-")
     assert rc == 1 and "UNSOUND: stock: the readings file has no unsound list" in out
+
+
+# --- hr26.zeek and measure.sh agree with the reader ---
+
+
+def test_the_script_writes_each_reading_the_reader_reads():
+    z = open(os.path.join(HERE, "hr26.zeek"), encoding="utf-8").read()
+    for suffix in ("", "_unrefined", "_reset"):
+        assert 'classify(c, n, "%s",' % suffix in z
+    assert 'put(c, "old_space_data" + suffix' in z and 'put(c, "ambiguous_space_data" + suffix' in z
+    # the rule keeps ref_end for a side that sent nothing; only the control clears it
+    assert z.count("s$have_ref_r = F;") == 1 and "s$have_ref = F" not in z
+
+
+def test_the_capture_count_is_the_sets_own_and_not_a_number_in_the_script():
+    m = open(os.path.join(HERE, "measure.sh"), encoding="utf-8").read()
+    assert "16 captures" not in m and "hr26 rebuilt: $n_pcap captures" in m
