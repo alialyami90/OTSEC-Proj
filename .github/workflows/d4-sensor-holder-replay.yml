@@ -564,6 +564,8 @@ jobs:
           S3b-2 the HTTP line bound > for >=	redact_flow.go	s/if w\.ln\+\+; w\.ln > RedactLine \{/if w.ln++; w.ln >= RedactLine {/
           S3b-2 the idle bound > for >=	redact_flow.go	s/if r\.maxNS-fl\.last > redactIdleNS \{/if r.maxNS-fl.last >= redactIdleNS {/
           S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
+          S3b-2 a line typed before the prompt was read takes its slot	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:\n\t\t\tt\.skip = true/\t\tcase false:\n\t\t\tt.skip = true/
+          S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must

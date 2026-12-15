@@ -430,6 +430,8 @@ func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 	if data && t.lineStart && !t.skip && !t.slotOpen {
 		t.lineStart = false
 		switch {
+		case t.armed && int32(t.cack-t.armEnd) < 0:
+			t.skip = true // cover: a line typed before its client read the prompt is no slot, and the prompt stays armed for the line that has
 		case t.armed || (t.haveP && t.cack == t.lastP):
 			t.armed, t.haveP = false, false // the prompt is used: a later line at the same ACK is no slot
 			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]

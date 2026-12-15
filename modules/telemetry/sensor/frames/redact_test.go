@@ -273,6 +273,24 @@ func TestRedactTelnetReadOrder(t *testing.T) {
 	noneOf(t, "the password line read after the reply", out, "Test#pw-e")
 }
 
+// TestRedactTelnetLateCommand: an access command read after the prompt that
+// follows it (the two directions read in either order) is typed ahead, so
+// it is covered, and it does not take the prompt's slot: the password line
+// that has read the prompt is still the slot (the fuzz seeds that found
+// this, FuzzRedact seed#46 and seed#48).
+func TestRedactTelnetLateCommand(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	seq, ack := s.k.cnx, s.k.snx
+	s.srv([]byte(prompt))
+	_, reds := s.cliAt(seq, ack, []byte("ACC\r\n"))
+	wantReds(t, "the command read after the prompt", reds, np(po4, 5))
+	out, reds := s.cliAt(seq+5, s.k.snx, []byte("Test#pw-f\r\n"))
+	wantReds(t, "the password line after it", reds, cred(po4, 11))
+	noneOf(t, "the password line after it", out, "Test#pw-f")
+}
+
 // TestRedactTelnetCopy: a segment sent again that lies in a recorded slot
 // is covered as the slot, at the same offset (secret-telnet-retransmit).
 func TestRedactTelnetCopy(t *testing.T) {
