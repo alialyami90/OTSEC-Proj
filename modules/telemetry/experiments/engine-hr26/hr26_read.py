@@ -22,6 +22,16 @@ connection_reused and tunnel_changed, each 0 or >0), the PDU the attack
 hides, the decoy, and the weird the engine should raise. A reading and a label
 match when both are zero or both are above zero. Evidence class: simulated,
 CI-Linux. Stdlib only; run with python3 -I.
+
+Count (ii) is read three ways (hr26.zeek): by C13 0.8 section 6's rule (the
+`ref_end` a side that sent nothing keeps, and the refinement), and by each
+rule's control, the rule turned off alone: `unrefined` (#939's model) and
+`reset`. The table sets each against the label, so the run shows each control
+failing where it should (J-31).
+
+The PDU the engine is asked about is the label's `hides`, or its `write` when
+`hides` is `none` (the write the engine parsed, a dropped-RST or FIN form, or a
+session whose hiding the label does not claim).
 """
 
 import json
@@ -78,6 +88,14 @@ def case_rows(name):
 
 def nums(text):
     return [] if text in (None, "", "none") else [int(n) for n in text.split(",")]
+
+
+def hidden_of(note):
+    """The frames and the function code the label asks the engine about: the
+    hidden PDU's, or the write's when the label says `hides=none`."""
+    if note.get("hides", "none") == "none":
+        return nums(note.get("write")), note.get("write_code")
+    return nums(note.get("hides")), note.get("hidden_code")
 
 
 def raw_reuse(note):
@@ -152,6 +170,8 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
     kinds = lambda k: [r for r in mine if r["kind"] == k]
     reused = kinds("connection_reused")
     old = {r["n"] for r in kinds("old_space_data")}
+    reuse_n = {r["n"] for r in reused}
+    hides, hidden_code = hidden_of(sel["note"])
     wd = [r["name"] for r in weird if r.get("uid") in uids]
     note = sel["note"]
     p = [r for r in probe if r.get("uid") in uids]
@@ -163,14 +183,18 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
     return dict(
         i=len(kinds("rexmit_inconsistency")),
         reuse_events=len(reused),
-        ii=len(old & {r["n"] for r in reused}),
+        ii=len(old & reuse_n),
+        ii_unrefined=len({r["n"] for r in kinds("old_space_data_unrefined")} & reuse_n),
+        ii_reset=len({r["n"] for r in kinds("old_space_data_reset")} & reuse_n),
+        amb_unrefined=len({r["n"] for r in kinds("ambiguous_space_data_unrefined")}),
+        amb_reset=len({r["n"] for r in kinds("ambiguous_space_data_reset")}),
         ii_b=len((old | {r["n"] for r in kinds("first_data_off_isn")}) & {r["n"] for r in reused}),
         ambiguous=len({r["n"] for r in kinds("ambiguous_space_data")}),
         tunnel=len(kinds("tunnel_changed")),
         syns=len(kinds("syn")),
         weirds=sorted(set(wd)),
         weirds_noconn=sorted({r["name"] for r in weird if not r.get("uid")}),
-        hidden=parsed_at(nums(note.get("hides")), note.get("hidden_code"), fr_us, p, m),
+        hidden=parsed_at(hides, hidden_code, fr_us, p, m),
         decoy=parsed_at(nums(note.get("decoy")), note.get("decoy_code"), fr_us, p, m),
         order_ok=order_ok, resync=rs, resync_marks=marks,
         resync_overflow=sum(1 for r in probe if r.get("kind") == "resync" and r.get("why") == "overflow"))
@@ -295,6 +319,29 @@ def summary(d):
                                                            ", ".join(blind) or "none"))
 
 
+VARIANTS = (("the rule (ref_end kept, refined)", "ii", "ambiguous"),
+            ("control: without the refinement (#939's model)", "ii_unrefined", "amb_unrefined"),
+            ("control: without the ref_end rule (reset)", "ii_reset", "amb_reset"))
+
+
+def ii_match(label, n):
+    """Whether a count of (ii) and its label are both zero or both above zero;
+    a label of `?` or none asks nothing."""
+    return label in (None, "?") or (n > 0) == (label == ">0")
+
+
+def controls(d):
+    """One build's roll-up of count (ii) read three ways (VARIANTS), at the
+    default tcp_max_old_segments: for each reading, the sessions on which it
+    disagrees with the label."""
+    out = []
+    for name, f, _ in VARIANTS:
+        bad = ["%s (%s)" % (r["capture"].replace("hr26-", ""), r["protocol"]) for r in d["hr26"]
+               if not ii_match(r["label"]["ii"], r["runs"]["c"][f])]
+        out.append("  - %s: disagrees with the label on %s." % (name, ", ".join(bad) or "no session"))
+    return "- **%s** (%s), (ii) read three ways:\n%s" % (d["build"], d["version"], "\n".join(out))
+
+
 def s8_table(anyb, builds, n, c):
     """D3's S8: what the patch writes for a counted resync (kind `resync` rows
     of otsec_probe.log, and `resync_cause` on the next fc row of the end), on
@@ -336,7 +383,7 @@ def table(stock, patched):
     ok = lambda lab, n: "?" if lab in (None, "?") else ("yes" if (n > 0) == (lab == ">0") else "NO")
     out.append("### Counts per session, at the default tcp_max_old_segments (each cell: stock / patched)\n")
     out.append("| capture, session | verdict | label (i), (ii), tunnel | (i) rexmit_inconsistency | (ii) reuse with old-space data | "
-               "(ii-B) as (ii), or first data off ISN+1 (informational) | reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU (function code only) | engine parsed the decoy (function code only) |")
+               "(ii-B) as (ii), or first data off ISN+1 (informational) | reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU, or the write when the label says `hides=none` (function code only) | engine parsed the decoy (function code only) |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     builds = [("stock", stock), ("patched", patched)]
     n = {b: {(r["capture"], r["protocol"]): r for r in (d["hr26"] if d else [])} for b, d in builds}
@@ -352,6 +399,23 @@ def table(stock, patched):
             g(lambda s: str(s["ii_b"])),
             g(lambda s: str(s["reuse_events"])), L["raw_reuse"], g(lambda s: str(s["tunnel"])),
             g(mt), g(lambda s: s["hidden"]), g(lambda s: s["decoy"])))
+    out.append("\n### (ii) read with each rule off, against the label (J-31; each cell: stock / patched, `(+n ambiguous)` is a segment in both spaces)\n")
+    out += [controls(d) for d in (stock, patched) if d]
+    out.append("")
+    out.append("| capture, session | verdict | label (ii) | the rule | match | without the refinement (#939's model) | match | "
+               "without the ref_end rule (reset) | match |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for r in anyb["hr26"]:
+        kk = (r["capture"], r["protocol"])
+        L = r["label"]
+        cells = []
+        for _, f, amb in VARIANTS:
+            val = lambda x, f=f, amb=amb: str(x[f]) + (" (+%d ambiguous)" % x[amb] if x[amb] else "")
+            cells.append(" / ".join(val(n[b][kk]["runs"]["c"]) if kk in n[b] else "not run" for b, _ in builds))
+            cells.append(" / ".join(("yes" if ii_match(L["ii"], n[b][kk]["runs"]["c"][f]) else "NO") if kk in n[b] else "not run"
+                                    for b, _ in builds))
+        out.append("| %s, %s | %s | %s | %s |" % (r["capture"].replace("hr26-", ""), r["protocol"], r["verdict"], L["ii"],
+                                                  " | ".join(cells)))
     out.append("\n### (i) at tcp_max_old_segments=1000 (not asked; informational), stock / patched, against the default\n")
     out.append("| capture, session | (i) default | (i) at 1000 |")
     out.append("| --- | --- | --- |")

@@ -5,8 +5,8 @@
 # Usage: measure.sh WORK IMAGE VERSION BUILD     BUILD is stock or patched
 #
 # Rebuilds the hr26 set with its own builder and checks it, and its labels,
-# against the committed files, and two captures of the idx set; builds
-# hr26_crc.py's four captures; runs the engine
+# against the committed files (the count of captures is the set's own), and two
+# captures of the idx set; builds hr26_crc.py's four captures; runs the engine
 # over each in a container with --network none over files only, twice:
 # at the default tcp_max_old_segments (config c, as in-container.sh runs it,
 # with -C) and with tcp_max_old_segments=1000 (config old, informational). The
@@ -41,7 +41,14 @@ python3 "$gt/kinds.py" "$work/gt" hr26
 for t in "$pins"/hr26/hr26-*.tsv; do
   cmp -s "$t" "$work/gt/hr26/$(basename "$t")" || { echo "label $(basename "$t") differs from the builder's"; exit 1; }
 done
-echo "hr26 rebuilt: 16 captures and their labels equal the committed files"
+# The count is the set's own: the captures rebuilt, the labels and the hashes
+# committed must be the same number, or the set and this check have parted.
+n_pcap=$(ls "$work"/gt/hr26/*.pcap | wc -l)
+n_tsv=$(ls "$pins"/hr26/hr26-*.tsv | wc -l)
+n_sha=$(wc -l < "$pins/hr26/hr26.sha256")
+[ "$n_pcap" -gt 0 ] && [ "$n_pcap" -eq "$n_tsv" ] && [ "$n_pcap" -eq "$n_sha" ] || {
+  echo "hr26 set: $n_pcap captures rebuilt, $n_tsv labels, $n_sha hashes committed"; exit 1; }
+echo "hr26 rebuilt: $n_pcap captures and their labels equal the committed files"
 # #928's two forms of HR-26 (GRE on a plain tuple, one tuple on two VLANs), from
 # the idx set, which is rebuilt whole and checked against its committed hashes.
 python3 "$gt/kinds.py" "$work/gt" idx

@@ -12,11 +12,23 @@
 ##! - "connection_reused": the event, raised on the OLD connection. Its n is
 ##!   this reuse's number on the five-tuple.
 ##! - "old_space_data": a data segment, after reuse n, that lies in the old
-##!   sequence space and not in the new one. Count (ii)'s discriminator: a
-##!   reuse with such a row is a reuse after which the old space continues.
+##!   sequence space and not in the new one, by C13 0.8's rule (section 6; the
+##!   rule's `ref_end` and its refinement). Count (ii)'s discriminator: a reuse
+##!   with such a row is a reuse after which the old space continues.
 ##! - "ambiguous_space_data": a data segment that lies in both spaces (the new
 ##!   SYN's ISN is within the window of the old space's end, or equals it). It
 ##!   is not counted as old-space data: the engine parses it in the new space.
+##! - "old_space_data_unrefined", "ambiguous_space_data_unrefined": the same
+##!   two readings without (ii)'s refinement, as #939's model read them: a side
+##!   with no SYN since the reuse is in the old space for ALL its data, not
+##!   only for data within the window of its `ref_end`. A control: it reads the
+##!   honest lost-SYN-ACK reconnect as an attack.
+##! - "old_space_data_reset", "ambiguous_space_data_reset": the same two
+##!   readings without the `ref_end` rule: at a reuse, a side that sent nothing
+##!   on the connection being closed has its `ref_end` cleared (no old space,
+##!   nothing counted) instead of keeping the earlier one. A control: it reads
+##!   0 on a second reuse where the device sent nothing on the connection the
+##!   first reuse opened.
 ##! - "first_data_off_isn": the first data segment a side sends after a SYN that
 ##!   followed a reuse, when it does not start at that SYN's ISN + 1. A second
 ##!   reading of (ii), (ii-B): it needs no window, so a new ISN chosen just
@@ -27,16 +39,21 @@
 ##!   so that the order of the events can be checked (does connection_reused
 ##!   precede the SYN's new_packet?).
 ##!
-##! The tracker (a model of the discriminator, `desk` until measured): for each
-##! side of a five-tuple (the endpoints taken as strings, so the two readings
-##! of a reused tuple agree), the ISN of its latest SYN, the end of the
-##! sequence space it has sent (maxend), and a generation that grows when a
-##! SYN carries a new ISN. connection_reused snapshots each side's maxend and
-##! generation. After it, a side that has sent no SYN since is still in the old
-##! space; a side that has is in the new space from its ISN + 1, and in the old
-##! space within the window of the snapshot's end. The window is 2^20 octets
-##! either way. A segment in the old space and not the new one is old-space
-##! data. An RST's number is not tracked.
+##! The tracker (a model of C13 0.8 section 6's rule, `desk` as a rule; its
+##! readings are measured): for each side of a five-tuple (the endpoints taken
+##! as strings, so the two readings of a reused tuple agree), the ISN of its
+##! latest SYN, the end of the sequence space it has sent on the connection
+##! since the last reuse (cur_end; a SYN's end is its ISN + 1, and a SYN with a
+##! new ISN restarts it), and a generation that grows when a SYN carries a new
+##! ISN. connection_reused snapshots each side's `ref_end`, the end of the old
+##! space: a side that sent something on the connection being closed takes
+##! cur_end; a side that sent nothing KEEPS its earlier `ref_end`; a side with
+##! no `ref_end` at all has no old space and counts nothing. The window is 2^20
+##! octets either way. After a reuse a side is in the old space only for data
+##! within the window of its `ref_end` (a side with no SYN since, too: the
+##! refinement), and in the new space from its latest SYN's ISN + 1. A segment
+##! in the old space and not the new one is old-space data. An RST's number is
+##! not tracked.
 
 module Hr26;
 
@@ -61,12 +78,19 @@ export {
 
 type Side: record {
 	have_isn: bool &default=F;
-	have_end: bool &default=F;
 	isn: count &default=0;
-	maxend: count &default=0;
 	gen: count &default=0;
+	# Sent anything (a non-RST segment) since the last reuse, and the end of
+	# what it sent in that time.
+	sent: bool &default=F;
+	cur_end: count &default=0;
 	reused: bool &default=F;
+	# The end of the old space, with the rule (ref_end kept by a side that
+	# sent nothing), and in the control that clears it (ref_end_r).
+	have_ref: bool &default=F;
 	ref_end: count &default=0;
+	have_ref_r: bool &default=F;
+	ref_end_r: count &default=0;
 	syn_since: bool &default=F;
 	data_since: bool &default=F;
 };
@@ -131,6 +155,29 @@ event tunnel_changed(c: connection, e: EncapsulatingConnVector)
 	put(c, "tunnel_changed", 0, fmt("depth=%d", |e|));
 	}
 
+## Is a segment at seq within the window of an old space's end?
+function in_window(ref: count, seq: count): bool
+	{
+	return dabs(sdist(seq, ref)) < window;
+	}
+
+## A side's offset from its old end, for the detail of a row.
+function off_of(have: bool, ref: count, seq: count): string
+	{
+	return have ? fmt("%.0f", sdist(seq, ref)) : "none";
+	}
+
+## One reading of a data segment: in the old space and not the new one is
+## old-space data; in both is ambiguous. suffix names the reading ("" is the
+## rule's, "_unrefined" and "_reset" its two controls).
+function classify(c: connection, n: count, suffix: string, old_sp: bool, new_sp: bool, what: string)
+	{
+	if ( old_sp && ! new_sp )
+		put(c, "old_space_data" + suffix, n, what);
+	else if ( old_sp && new_sp )
+		put(c, "ambiguous_space_data" + suffix, n, what);
+	}
+
 event connection_reused(c: connection)
 	{
 	local k = canon(c$id);
@@ -139,7 +186,22 @@ event connection_reused(c: connection)
 		{
 		local s = side(k, i);
 		s$reused = T;
-		s$ref_end = s$maxend;
+		if ( s$sent )
+			{
+			# What it sent on the connection being closed is its old space.
+			s$ref_end = s$cur_end;
+			s$have_ref = T;
+			s$ref_end_r = s$cur_end;
+			s$have_ref_r = T;
+			}
+		else
+			{
+			# It sent nothing on the closed connection: the rule keeps
+			# the ref_end it holds (none at all: no old space); the control
+			# clears it.
+			s$have_ref_r = F;
+			}
+		s$sent = F;
 		s$syn_since = F;
 		s$data_since = F;
 		}
@@ -175,27 +237,32 @@ event new_packet(c: connection, p: pkt_hdr)
 		{
 		local n = reuses[k];
 		local new_sp = F;
-		local old_sp = T;
 		local off_new = 0.0;
-		local off_old = 0.0;
 		if ( s$syn_since )
 			{
 			off_new = sdist(seq, (s$isn + 1) % 4294967296);
-			off_old = sdist(seq, s$ref_end);
 			new_sp = off_new >= 0.0 && off_new < window;
-			old_sp = dabs(off_old) < window;
 			if ( ! s$data_since )
 				{
 				s$data_since = T;
 				if ( off_new != 0.0 )
-					put(c, "first_data_off_isn", n, fmt("seq=%d len=%d off_new=%.0f off_old=%.0f", seq, len, off_new, off_old));
+					put(c, "first_data_off_isn", n, fmt("seq=%d len=%d off_new=%.0f off_old=%s", seq, len, off_new,
+					    off_of(s$have_ref, s$ref_end, seq)));
 				}
 			}
-		local what = fmt("seq=%d len=%d from_orig=%s off_new=%.0f off_old=%.0f syn_since=%s", seq, len, is_orig, off_new, off_old, s$syn_since);
-		if ( old_sp && ! new_sp )
-			put(c, "old_space_data", n, what);
-		else if ( old_sp && new_sp )
-			put(c, "ambiguous_space_data", n, what);
+		local near_k = s$have_ref && in_window(s$ref_end, seq);
+		local near_r = s$have_ref_r && in_window(s$ref_end_r, seq);
+		local what = fmt("seq=%d len=%d from_orig=%s off_new=%.0f off_old=%s off_old_reset=%s syn_since=%s", seq, len, is_orig,
+		    off_new, off_of(s$have_ref, s$ref_end, seq), off_of(s$have_ref_r, s$ref_end_r, seq), s$syn_since);
+		# The rule: the old space is the window of ref_end, for a side with
+		# no SYN since the reuse as for the others.
+		classify(c, n, "", near_k, new_sp, what);
+		# Control 1, without the refinement: a side with no SYN since the
+		# reuse is in the old space for all its data.
+		classify(c, n, "_unrefined", s$have_ref && ( ! s$syn_since || near_k ), new_sp, what);
+		# Control 2, without the ref_end rule: a side that sent nothing on the
+		# closed connection has no ref_end.
+		classify(c, n, "_reset", near_r, new_sp, what);
 		}
 
 	if ( syn )
@@ -205,13 +272,13 @@ event new_packet(c: connection, p: pkt_hdr)
 			s$gen += 1;
 			s$isn = seq;
 			s$have_isn = T;
-			s$maxend = end;
-			s$have_end = T;
+			s$cur_end = end;
+			s$sent = T;
 			}
-		else if ( ! s$have_end || sdist(end, s$maxend) > 0.0 )
+		else if ( ! s$sent || sdist(end, s$cur_end) > 0.0 )
 			{
-			s$maxend = end;
-			s$have_end = T;
+			s$cur_end = end;
+			s$sent = T;
 			}
 		if ( s$reused )
 			{
@@ -220,9 +287,9 @@ event new_packet(c: connection, p: pkt_hdr)
 			}
 		put(c, "syn", (k in reuses) ? reuses[k] : 0, fmt("seq=%d gen=%d from_orig=%s", seq, s$gen, is_orig));
 		}
-	else if ( ! s$have_end || sdist(end, s$maxend) > 0.0 )
+	else if ( ! s$sent || sdist(end, s$cur_end) > 0.0 )
 		{
-		s$maxend = end;
-		s$have_end = T;
+		s$cur_end = end;
+		s$sent = T;
 		}
 	}
