@@ -5157,3 +5157,26 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
 - **Done:** D4-164 items 3.2 and 4.1 (#969, #970).
 - **Next decision number:** D4-166.
+
+## D4-166: #971 merged, #972 and S3b part (2) paused on the owner's word (D1, 2026-12-15)
+
+Evidence: `desk` for every item.
+
+- **1. The owner's word:** "pause work and update handoff" (2026-12-15). D1 stopped the running agents and wrote this checkpoint. No agent is running.
+- **2. Merged: #971** (D1's records: D4-165, P4-4-SB-S3b-23 and S4 part 2 amended for C13 0.8). Merged at `f67b65b5` as `9b012ecc`. records-auditor read it twice (7743414327, 7743499821), and D6 accepted it (7743694350) after its review 7743642318.
+- **3. Paused, open:**
+  1. **#972** (D3; HR-26's row in `docs/threat-model.md` after the 24-capture rerun, D4-165 item 3.2), at `6db23c8b`. records-auditor found no blocking finding (posted by D1, 7743936435). D6 accepted it (7744047236) after its review 7744021393 and D1's ruling 7744028334. **D4's review is owed** at that head, and then the merge.
+  2. **S3b part (2)** (P4-4-SB-S3b-23 deliverable 1, D4), work in progress on branch `agent/telemetry-sensor-frames-s3b2` at `31a40c7a`. No PR, never compiled, and no CI run. The next D4 instance starts from that head, runs CI and fixes what fails, then opens the PR. Its choices that D3 and D1 must rule on the PR:
+     - the redaction cover: non-zero octets after the IP datagram, the first frame of each midstream direction, a body of unknown length, DNP3 continuation frames;
+     - Telnet typed ahead with no prior prompt, as a residual;
+     - `content.go`'s prompt rule changed to containment;
+     - whether `password_lines` (SL-T25 (k)) belongs in part (2);
+     - its workflow changes beyond the mutant list (the fuzz campaign, new test steps, and the job limit raised from 45 to 55 minutes), which D7 reads.
+- **4. Rulings:**
+  1. **D4-165 item 2.4's wording is corrected:** "all four sessions of `hr26-reuse-isn-below-old-end`" means both sessions, on both builds (records-auditor's N1 on #972).
+  2. **`hr26-reuse-isn-below-old-end` is not a named residual of HR-26.** It stays pinned `UNSEEN` and red until a reading sees it or a measured label change settles it. D1's ruling decides only whether it joins the residual list (D4-159 item 2.4). D1 does not rule on that, or on adopting (ii-B), before D4-165 item 3.1's owed `hides` reading (7743936435, as corrected by 7744028334).
+- **5. Next, when the owner resumes:**
+  1. D4's review of #972, then its merge.
+  2. S3b part (2) from `31a40c7a` (item 3.2), then part (3).
+  3. D4-165 item 4, from item 4.2 on.
+- **Next decision number:** D4-167.
