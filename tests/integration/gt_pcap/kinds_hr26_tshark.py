@@ -451,7 +451,8 @@ def case(name, r, nt, whole, session, device, read_view, fail):
         if "syn" in nt:
             n = int(nt["syn"])
             first_syn = next(m for m in session if flags(pk(m)) == SYN)
-            acks = [pk(m).ints("tcp.ack_raw")[0] for m in session if m < n and kidx.sender(pk(m)) == server]
+            acks = [pk(m).ints("tcp.ack_raw")[0] for m in session if m < n and kidx.sender(pk(m)) == server and
+                    flags(pk(m)) & ACK]
             if flags(pk(n)) != SYN or kidx.sender(pk(n)) != client or n == first_syn or \
                     pk(n).ints("tcp.seq_raw") == pk(first_syn).ints("tcp.seq_raw") or not n < hides[0] or \
                     hp.ints("tcp.seq_raw")[0] != acks[-1]:
