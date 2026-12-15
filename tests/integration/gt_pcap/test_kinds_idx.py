@@ -309,3 +309,91 @@ def test_no_frame_ends_in_a_prp_suffix():
     none of these may end in PRP's suffix 88FBh by chance."""
     for name, cap in CAPS.items():
         assert not any(fr.data[-2:] == b"\x88\xfb" for fr in cap.frames), name
+
+
+def end(r, side):
+    """(address octets, port) of a row's src or dst."""
+    return synth.ip4(r[side]), int(r["sport" if side == "src" else "dport"])
+
+
+def reversed_faults(cap, rows):
+    """What contradicts a reversed-originator case row, read from the
+    octets, one PDU per segment: its syn is its flow's first frame, a SYN
+    without ACK from the row's src, the device; every request (DNP3: DIR set
+    and a request's function code; Modbus/TCP: a transaction identifier the
+    other end does not await) is sent by the end the SYN went to, the
+    master, and every other PDU is the device's answer to one (DNP3: a 129
+    with its sequence number; Modbus/TCP: its identifier back); the
+    protocol's function rows run from the master to the device, and its
+    service row names the device's end."""
+    bad = []
+    for c in [r for r in rows if r["kind"] == "case" and note(r)["form"] == "reversed-originator"]:
+        nt, proto, syn = note(c), c["protocol"], int(note(c)["syn"])
+        ip = decap(cap.frames[syn - 1].data)[4]
+        t = ip[(ip[0] & 0x0F) * 4:]
+        opener, listener = (ip[12:16], u16(t, 0)), (ip[16:20], u16(t, 2))
+        flow = [n for n in range(1, len(cap.frames) + 1) if five(cap, n) == five(cap, syn)]
+        if flow[0] != syn or t[13] & (synth.SYN | synth.ACK) != synth.SYN or opener != end(c, "src"):
+            bad.append(f"{proto}: frame {syn} is not the flow's first frame, a SYN without ACK from src")
+        reqs, answers, awaited = [], [], {}
+        for n in flow:
+            src, _, p = tcp(cap, n)
+            if not p:
+                continue
+            snd = opener if src == opener[0] else listener
+            if proto == "dnp3":
+                (_, user), = link_frames(p)
+                code, pair = user[2], user[1] & 0x0F
+                is_req = bool(p[3] & 0x80) and code not in (0, 129, 130, 131)
+            else:
+                code, pair = p[7], u16(p, 0)
+                is_req = awaited.get(pair) in (None, snd)
+            if is_req:
+                awaited[pair] = snd
+                reqs.append((n, snd))
+            else:
+                asker = awaited.pop(pair, None)
+                answers.append((n, snd, asker not in (None, snd) and (proto != "dnp3" or code == 129)))
+        want_req, want_ans = ([int(x) for x in nt[k].split(",")] for k in ("requests", "responses"))
+        if [n for n, _ in reqs] != want_req or any(s != listener for _, s in reqs):
+            bad.append(f"{proto}: the requests are {reqs}")
+        if [n for n, _, _ in answers] != want_ans or not all(s == opener and ok for _, s, ok in answers):
+            bad.append(f"{proto}: the answers are {answers}")
+        if [int(x) for x in c["frames"].split(",")] != sorted([syn, *want_req, *want_ans]):
+            bad.append(f"{proto}: the case row's frames")
+        for f in (r for r in rows if r["kind"] == "function" and r["protocol"] == proto):
+            if (end(f, "src"), end(f, "dst")) != (listener, opener) or int(f["frames"].split(",")[0]) not in want_req:
+                bad.append(f"{proto}: function {f['code']} runs {f['src']}:{f['sport']} to {f['dst']}:{f['dport']}")
+        services = [end(r, "dst") for r in rows if r["kind"] == "service" and r["protocol"] == proto]
+        if services != [opener]:
+            bad.append(f"{proto}: the service rows name {services}")
+    return bad
+
+
+def test_the_device_opens_each_reversed_session_and_the_master_sends_every_request():
+    """reversed-originator: one DNP3 session and one Modbus/TCP session,
+    each opened by the device, and the labels give the protocol's roles."""
+    rows = rows_of(CAPS["idx-reversed-originator"])
+    assert sorted(r["protocol"] for r in rows if r["kind"] == "case") == ["dnp3", "modbus"]
+    assert reversed_faults(CAPS["idx-reversed-originator"], rows) == []
+
+
+def test_the_reversed_check_fails_on_the_tcp_roles():
+    """Controls: the check above fails when a row reads the TCP roles as
+    the protocol's: a function row from the device to the master's
+    listening port, a service row at that port, and the device's answers
+    named as the requests."""
+    cap = CAPS["idx-reversed-originator"]
+    rows = rows_of(cap)
+    for proto in ("dnp3", "modbus"):
+        at = {k: next(i for i, r in enumerate(rows) if r["kind"] == k and r["protocol"] == proto)
+              for k in ("flow", "service", "function", "case")}
+        flow, func, case = rows[at["flow"]], rows[at["function"]], rows[at["case"]]
+        nt = note(case)
+        swapped = ";".join(f"{k}={ {'requests': nt['responses'], 'responses': nt['requests']}.get(k, v)}"
+                           for k, v in nt.items())
+        for kind, new in (("function", dict(func, src=func["dst"], dst=func["src"], sport=func["dport"],
+                                            dport=func["sport"])),
+                          ("service", dict(rows[at["service"]], dst=flow["dst"], dport=flow["dport"])),
+                          ("case", dict(case, note=swapped))):
+            assert reversed_faults(cap, rows[:at[kind]] + [new] + rows[at[kind] + 1:]), (proto, kind)

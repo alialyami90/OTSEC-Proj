@@ -30,16 +30,23 @@ reads differently:
 - `service`: each cited frame is in a flow whose server is the row's, and
   tshark decodes the row's protocol in it, or reads a PDU of that protocol
   from its octets (a segment held for a reassembly that tshark delivers at
-  a later frame); every flow's server has one row;
+  a later frame); every flow's server has one row. A flow's server is the
+  protocol's: the end its requests go to (DNP3's outstation, the Modbus/TCP
+  end that answers), whichever end opened it, and its TCP server only when
+  it carries no request;
 - `function`: tshark's PDUs, each with the frames tshark built it from (its
   TCP segments, its IPv4 fragments or its DNP3 transport segments, else its
   own frame; for Modbus/TCP, of the octets each PDU spans by its MBAP
   length, since one reassembly can deliver two PDUs). A row's frames are a
   request's, with the row's code, objects and sender (DNP3: dnp3.ctl.dir
-  set; Modbus: sent to the flow's server, with mbtcp.unit_id the row's
-  unit), then, for DNP3, the first 129 with its sequence number within
-  sa_reply_timeout_ms, when sa is none, and nothing, when sa is empty.
-  Every request tshark reads is in one row;
+  set; Modbus: a PDU whose mbtcp.trans_id no request from the other end
+  awaits, with mbtcp.unit_id the row's unit; the PDU from the other end
+  that carries it back is the answer. The client sets the identifier and
+  the server copies it, so this holds whichever end opened the connection
+  and whatever its ports, where tshark's own query or response reading goes
+  by port 502), then, for DNP3, the first 129 with its sequence number
+  within sa_reply_timeout_ms, when sa is none, and nothing, when sa is
+  empty. Every request tshark reads is in one row;
 - `insecure`: the protocol is decoded in the flow, and the frames are the
   flow's frames that carry TCP payload;
 - `case`: the form, from tshark's fields: the segments tshark reassembles
@@ -56,9 +63,11 @@ reads differently:
   addresses (gre); the GRE frame's key, outer addresses, and TCP sequence
   and acknowledgement numbers against the plain segment's
   (gre-on-plain-tuple); frame.time_epoch, each frame's lag behind the
-  latest time before it (time-back); and dnp3.len against tcp.len for each
+  latest time before it (time-back); dnp3.len against tcp.len for each
   segment, with the DNP3 transport segments' ranges and the code's octet
-  (dnp3-fragment-segments).
+  (dnp3-fragment-segments); and the flow's first frame, a SYN without ACK
+  from src, every request on the flow sent by the end the SYN went to, and
+  each one's answer by src (reversed-originator).
 """
 
 import collections
@@ -153,8 +162,9 @@ class View:
     """One flow, or its frames in one tunnel, read alone: its global frame
     numbers and tshark's PDUs in it."""
 
-    def __init__(self, k, nums, pkts, servers):
+    def __init__(self, k, nums, pkts):
         self.key, self.nums, self.pkts, self.pdus = k, nums, pkts, []
+        awaited = {}  # a Modbus/TCP transaction identifier awaiting its answer: its request's sender
         for j, p in enumerate(pkts, 1):
             parts = pdu(p, j, nums)
             base = dict(n=nums[j - 1], key=k, frames=sorted({f for f, _, _ in parts}), ranges=parts,
@@ -168,16 +178,25 @@ class View:
                                       answer=not master and code == 129))
             elif p.shows("modbus.func_code"):
                 # Each Modbus/TCP PDU in the packet, with the frames holding the
-                # octets its MBAP length gives it in the reassembled data.
-                to_server, start = base["dst"] in servers, 0
-                fields = [p.ints(name) for name in ("modbus.func_code", "mbtcp.unit_id", "mbtcp.len")]
+                # octets its MBAP length gives it in the reassembled data. It is
+                # a request unless the other end awaits its transaction
+                # identifier, and then it is that request's answer.
+                start = 0
+                fields = [p.ints(name) for name in ("modbus.func_code", "mbtcp.unit_id", "mbtcp.len",
+                                                    "mbtcp.trans_id")]
                 if len({len(x) for x in fields}) != 1:
-                    raise SystemExit(f"frame {base['n']}: tshark reads {fields} as Modbus codes, units and lengths")
-                for code, unit, length in zip(*fields):
+                    raise SystemExit(f"frame {base['n']}: tshark reads {fields} as Modbus codes, units, lengths and "
+                                     "transaction identifiers")
+                for code, unit, length, tid in zip(*fields):
                     end = start + 6 + length - 1
                     held = sorted({f for f, lo, hi in parts if lo < 0 or (lo <= end and hi >= start)})
-                    self.pdus.append(dict(base, frames=held, proto="modbus", request=to_server, code=code,
-                                          unit=[unit], answer=False))
+                    answers = awaited.get(tid) not in (None, base["src"])
+                    if answers:
+                        del awaited[tid]
+                    else:
+                        awaited[tid] = base["src"]
+                    self.pdus.append(dict(base, frames=held, proto="modbus", request=not answers, code=code,
+                                          unit=[unit], tid=tid, answer=False))
                     start = end + 1
 
 
@@ -212,7 +231,7 @@ def check(cap, d, log):
     for i, k in keys.items():
         groups.setdefault(k, []).append(i)
 
-    flow_rows, servers = {}, set()
+    flow_rows = {}
     for r in rows:
         if r["kind"] != "flow":
             continue
@@ -224,7 +243,6 @@ def check(cap, d, log):
             fail(r, f"tshark reads the keys {found} for it")
             continue
         flow_rows[found[0]] = r
-        servers.add((r["dst"], int(r["dport"])))
     for k in groups:
         if k not in flow_rows:
             bad.append(f"{cap.name}: tshark reads a flow {k} that no flow row holds")
@@ -238,7 +256,7 @@ def check(cap, d, log):
         for i, ((k, e), nums) in enumerate(alone.items()):
             one = os.path.join(t, f"{i}.pcap")
             pcapfile.write(one, [frames[n - 1] for n in nums])
-            v = views[(k, e)] = View(k, nums, read(one, cap.prefs), servers)
+            v = views[(k, e)] = View(k, nums, read(one, cap.prefs))
             view_of.update(dict.fromkeys(nums, v))
             for j, p in enumerate(v.pkts, 1):
                 if "_ws.malformed" in p.protos:
@@ -246,6 +264,14 @@ def check(cap, d, log):
     pdus = sorted((x for v in views.values() for x in v.pdus), key=lambda x: x["n"])
     requests = [x for x in pdus if x["request"]]
     cited = set()
+    # Each flow's server by the protocol: the end its requests go to, else
+    # its TCP server.
+    server = {}
+    for k, fr in flow_rows.items():
+        to = sorted({x["dst"] for x in requests if x["key"] == k})
+        if len(to) > 1:
+            bad.append(f"{cap.name}: tshark reads requests to {to} on one flow")
+        server[k] = to[0] if to else (fr["dst"], int(fr["dport"]))
 
     def ns(n):
         return kt.epoch_ns(whole[n - 1])
@@ -285,8 +311,7 @@ def check(cap, d, log):
                 fr = flow_rows.get(v.key) if v else None
                 shown = v and (proto in v.pkts[v.nums.index(n)].protos or
                                any(n in x["frames"] and x["proto"] == r["protocol"] for x in v.pdus))
-                if not fr or (fr["dst"], int(fr["dport"]), fr["l4"]) != (r["dst"], int(r["dport"]), r["l4"]) or \
-                        not shown:
+                if not fr or (*server[v.key], fr["l4"]) != (r["dst"], int(r["dport"]), r["l4"]) or not shown:
                     fail(r, f"frame {n}: no {proto} from a flow whose server is {r['dst']}:{r['dport']}")
             got = f"{proto} in frames {fs}"
         elif r["kind"] == "function":
@@ -322,7 +347,7 @@ def check(cap, d, log):
         else:
             fail(r, "a row kind this checker does not know")
         log.append([cap.name, r["kind"], r["frames"][:60], got])
-    want = {(x["dst"], x["dport"], x["l4"], x["protocol"]) for x in flow_rows.values()}
+    want = {(server[k][0], str(server[k][1]), x["l4"], x["protocol"]) for k, x in flow_rows.items()}
     have = sorted((x["dst"], x["dport"], x["l4"], x["protocol"]) for x in rows if x["kind"] == "service")
     if have != sorted(want):
         bad.append(f"{cap.name}: the service rows are {have}; the flows' servers are {sorted(want)}")
@@ -429,6 +454,24 @@ def case(r, nt, fs, whole, keys, groups, requests, pdus, answer_of, ns, fail):
                 holder != [int(nt["code_in"])] or fs[-1] != q["n"]:
             fail(r, f"tshark reads {got}")
         return got
+    if form == "reversed-originator":
+        syn = int(nt["syn"])
+        want_req, want_ans = ([int(x) for x in nt[f].split(",")] for f in ("requests", "responses"))
+        first, k = whole[syn - 1], keys.get(syn)
+        opener, listener = sender(first), receiver(first)
+        reqs = [x for x in requests if x["key"] == k]
+        others = [x for x in pdus if x["key"] == k and not x["request"]]
+        answers = [answer_of(q) if q["proto"] == "dnp3" else
+                   next((x for x in others if x["tid"] == q["tid"] and x["n"] > q["n"]), None) for q in reqs]
+        got = (f"SYN {syn} from {opener}; requests {[(x['n'], x['src']) for x in reqs]}; answers "
+               f"{[(a['n'], a['src']) if a else None for a in answers]}; other PDUs {[x['n'] for x in others]}")
+        if groups.get(k, [])[:1] != [syn] or not truth(first, "tcp.flags.syn") or truth(first, "tcp.flags.ack") or \
+                opener != (r["src"], int(r["sport"])) or [x["n"] for x in reqs] != want_req or \
+                any(x["src"] != listener for x in reqs) or None in answers or \
+                [a["n"] for a in answers] != want_ans or [x["n"] for x in others] != want_ans or \
+                any(a["src"] != opener for a in answers) or fs != sorted([syn, *want_req, *want_ans]):
+            fail(r, f"tshark reads {got}")
+        return got
     if form == "ipv4-fragments":
         a, b = whole[int(nt["first"]) - 1], whole[int(nt["non_first"]) - 1]
         got = (f"mf {a.shows('ip.flags.mf')} {b.shows('ip.flags.mf')}, offsets {a.shows('ip.frag_offset')} "
@@ -530,4 +573,14 @@ CONTROLS = [
     ("idx", "idx-dnp3-fragment-three-segments", "case", "code_in=8", "code_in=10"),
     # The first frame past the timeout named as the other flow's second frame.
     ("idx", "idx-dnp3-timeout-interleaved", "case", "between=6", "between=7"),
+    # The sessions the device opens read by TCP role: a function row from the
+    # device to the master's listening port, a service row there, and the
+    # device's answers named as the requests.
+    ("idx", "idx-reversed-originator", "function", "\t192.0.2.110\t192.0.2.120\t20000\t47119\t",
+     "\t192.0.2.120\t192.0.2.110\t47119\t20000\t"),
+    ("idx", "idx-reversed-originator", "function", "\t192.0.2.110\t192.0.2.121\t502\t47219\t",
+     "\t192.0.2.121\t192.0.2.110\t47219\t502\t"),
+    ("idx", "idx-reversed-originator", "service", "\t192.0.2.120\t\t47119\t", "\t192.0.2.110\t\t20000\t"),
+    ("idx", "idx-reversed-originator", "service", "\t192.0.2.121\t\t47219\t", "\t192.0.2.110\t\t502\t"),
+    ("idx", "idx-reversed-originator", "case", "requests=18,22;responses=20,24", "requests=20,24;responses=18,22"),
 ]

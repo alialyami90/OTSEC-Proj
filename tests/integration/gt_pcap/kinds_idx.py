@@ -18,7 +18,9 @@ Each capture holds one form:
 - a GRE frame on a plain session's five-tuple;
 - two interfaces' frames written in the order they are read, so times go
   back;
-- one DNP3 application fragment in three link frames, one per TCP segment.
+- one DNP3 application fragment in three link frames, one per TCP segment;
+- a DNP3 and a Modbus/TCP session that the device opens to the master, so
+  the master's requests come from the TCP server (brief P4-4-GT-HR26C).
 
 The captures ask what the engine and the ring index make of each form. None
 of them says what the answer should be: C13 0.8 states that.
@@ -76,13 +78,13 @@ PASS_NS = 8_000_000  # a stage's pass over two interfaces: A's frames of the pas
 # transport and application sequence numbers that no frame of the plain
 # session carries, so the session's frames are as they would be without it.
 INJECTED_IP_ID, INJECTED_SEQ = 0x5A00, 9
+SOURCE = "brief P4-4-RIG-IDX, first PR; D4-151 item 4; rows J-8 and J-14 of D6's 7665982476 on #921"
 
 
 def head_lines(cap):
     hosts = "; ".join(f"{ip} {n}" for ip, n in cap.names.items())
     return [
-        f"# GT-PCAP labels for {cap.name}.pcap (D6, brief P4-4-RIG-IDX, first PR; D4-151 item 4; rows J-8 and J-14 "
-        "of D6's 7665982476 on #921). desk until D4 accepts it and D2 reviews it.",
+        f"# GT-PCAP labels for {cap.name}.pcap (D6, {cap.source}). desk until D4 accepts it and D2 reviews it.",
         f"# what it is: {cap.about}.",
         "# written by kinds_idx.py from its construction, not by tshark; the pinned tshark reads every row in "
         "a6-gt-pcap's kinds job (kinds_idx_tshark.py), which fails on any row it reads differently.",
@@ -137,14 +139,14 @@ def head_lines(cap):
 class Capture(kinds.Capture):
     """An idx capture: kinds.Capture with its own clock and header, no asset
     table, `wrap` (a frame's encapsulation, applied to each untagged frame
-    as it is added) and `prefs` (the tshark preferences its check reads it
-    with)."""
+    as it is added), `prefs` (the tshark preferences its check reads it
+    with) and `source` (the brief and rows its header names)."""
 
-    def __init__(self, i, case, about, wrap=None, prefs=()):
+    def __init__(self, i, case, about, wrap=None, prefs=(), source=SOURCE):
         super().__init__("idx", case, about)
         self.assets, self.names = {}, NAMES
         self.clock = synth.Clock(start_ns=T0 + i * 60_000_000_000)
-        self.wrap, self.prefs = wrap, list(prefs)
+        self.wrap, self.prefs, self.source = wrap, list(prefs), source
 
     def add(self, frames):
         if self.wrap:
@@ -202,6 +204,24 @@ class Dnp3(kinds.Flow):
 
     def function_row(self, req, resp, code, objects):
         self.cap.row("function", self, req + resp, **self.ends(), code=code, objects=objects,
+                     sa="none" if resp else "")
+
+
+class OutstationClient(Dnp3):
+    """A DNP3/TCP session that O opens from sport to M's port 20000: O is
+    the TCP client and M the TCP server, and M still sends the requests,
+    with DIR set. A function row runs from M to O, the request's way."""
+
+    def __init__(self, cap, sport, isn):
+        kinds.Flow.__init__(self, cap, kinds.host(O, sport), kinds.host(M, 20000), "dnp3", isn=(isn, isn + 50_000),
+                            ident=isn)
+        self.tseq, self.app = {True: 0, False: 0}, 0
+
+    def put(self, from_master, octets, gap_ns=None):
+        return super().put(not from_master, octets, gap_ns)
+
+    def function_row(self, req, resp, code, objects):
+        self.cap.row("function", self, req + resp, **self.ends(from_client=False), code=code, objects=objects,
                      sa="none" if resp else "")
 
 
@@ -670,6 +690,58 @@ def dnp3_timeout_interleaved(i):
     return cap
 
 
+def reversed_originator(i):
+    cap = Capture(i, "reversed-originator", f"two sessions that the device opens to the master, M: O's DNP3/TCP "
+                                            f"session from port {47101 + i} to M's port 20000 (DNP3's dual end "
+                                            "point), in which M sends an integrity poll and a direct operate, each "
+                                            f"answered; then Q's Modbus/TCP session from port {47201 + i} to M's port "
+                                            "502, in which M sends a read (function 3) and a write of one register "
+                                            "(function 6), each answered",
+                  source="brief P4-4-GT-HR26C; C13 0.8 section 3.1 and row J-8; D1's ruling 7722049599 item 13 on "
+                         "#941, from D2's B2 there")
+    cap.notes += [
+        "# case reversed-originator: syn is the device's SYN, so the flow row's src and the case row's src are the "
+        "device, the TCP client. requests are the master's PDUs, each sent from the end the SYN went to, the TCP "
+        "server (DNP3: DIR set and a request's function code; Modbus/TCP: a transaction identifier that the other end "
+        "does not await), and responses are the device's answers (DNP3: the 129 with the request's sequence number; "
+        "Modbus/TCP: the PDU that carries the request's transaction identifier back).",
+        "# roles: the function and service rows give the protocol's roles, read from the octets, not the TCP roles. "
+        "A function row's src is the master, the TCP server, and its dst the device. A service row's server is the "
+        "device's end, at its ephemeral port: for DNP3 the outstation, which C13 section 14 item 14 also names by "
+        "content (a DIR-clear frame names its sender, a DIR-set frame the other end); for Modbus/TCP the end that "
+        "answers. C13 section 14 item 14 orients Modbus by TCP role, by which M:502 would be the server and Q's "
+        "answers the requests. Which reading a sensor and the engine give is C13 0.8's open question (section 3.1, "
+        "J-8), and no label states it.",
+    ]
+    s = OutstationClient(cap, 47101 + i, isn=0x1300)
+    s.open()
+    poll = s.exchange(dnp3.READ, INTEGRITY)
+    op = s.exchange(dnp3.DIRECT_OPERATE, dnp3.crob(3), dnp3.crob(3))
+    s.close()
+    m = kinds.Flow(cap, kinds.host(Q, 47201 + i), kinds.host(M, 502), "modbus")
+    m.open()
+    read = m.send(False, kinds.mbap(1, 1, struct.pack("!BHH", 3, 100, 4)))
+    read_resp = m.send(True, kinds.mbap(1, 1, struct.pack("!BB", 3, 8) + struct.pack("!4H", 10, 11, 12, 13)))
+    write = m.send(False, kinds.mbap(2, 1, struct.pack("!BHH", 6, 100, 1234)))
+    write_resp = m.send(True, kinds.mbap(2, 1, struct.pack("!BHH", 6, 100, 1234)))  # function 6's answer echoes it
+    m.close()
+    s.flow_row()
+    cap.row("service", s, poll[0], dst=O, dport=s.client.port, version="", direction="")
+    s.function_row(*poll, dnp3.READ, INTEGRITY_OBJECTS)
+    s.function_row(*op, dnp3.DIRECT_OPERATE, "g12v1")
+    m.flow_row()
+    cap.row("service", m, [read], dst=Q, dport=m.client.port, version="", direction="")
+    cap.row("function", m, [read], **m.ends(from_client=False), code=3, note="unit=1")
+    cap.row("function", m, [write], **m.ends(from_client=False), code=6, note="unit=1")
+    m.insecure_row("modbus-tcp")
+    for f, requests, responses in ((s, [poll[0][0], op[0][0]], [poll[1][0], op[1][0]]),
+                                   (m, [read, write], [read_resp, write_resp])):
+        syn = f.nums[0]
+        case_row(cap, f, sorted([syn, *requests, *responses]), form="reversed-originator", syn=syn,
+                 requests=",".join(map(str, requests)), responses=",".join(map(str, responses)))
+    return cap
+
+
 def cases():
     labels = (1001, 2001), (1002, 2002)
     return [
@@ -706,4 +778,5 @@ def cases():
         two_if_time_back(15),
         dnp3_fragment_three_segments(16),
         dnp3_timeout_interleaved(17),
+        reversed_originator(18),
     ]
