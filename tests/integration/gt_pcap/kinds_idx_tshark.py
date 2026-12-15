@@ -583,4 +583,24 @@ CONTROLS = [
     ("idx", "idx-reversed-originator", "service", "\t192.0.2.120\t\t47119\t", "\t192.0.2.110\t\t20000\t"),
     ("idx", "idx-reversed-originator", "service", "\t192.0.2.121\t\t47219\t", "\t192.0.2.110\t\t502\t"),
     ("idx", "idx-reversed-originator", "case", "requests=18,22;responses=20,24", "requests=20,24;responses=18,22"),
+    # D3's N1 on #949. Each case row with the master named as the SYN's
+    # sender (fails only opener != src); the function-6 echo named as the
+    # write and the write as its answer (the request, answer and other-PDU
+    # lists); the requests out of order (the request list alone); the case's
+    # frames without the SYN (the frames alone). No label control reaches
+    # the lines that read the frames only: the SYN's place (one SYN per
+    # flow, at its start) and View's DIR, 129 and identifier rules
+    # (test_kinds_idx.py's twins of these have controls that edit octets).
+    # The SYN's flags follow from its place and the flow row's check; a
+    # request from the listener and an answer from the opener each follow
+    # from the other, with no unanswered request, as View pairs a request
+    # only with a PDU from the other end; and the answer and other-PDU lists
+    # are one list here.
+    ("idx", "idx-reversed-originator", "case", "\t192.0.2.120\t192.0.2.110\t47119\t20000\t",
+     "\t192.0.2.110\t192.0.2.120\t20000\t47119\t"),
+    ("idx", "idx-reversed-originator", "case", "\t192.0.2.121\t192.0.2.110\t47219\t502\t",
+     "\t192.0.2.110\t192.0.2.121\t502\t47219\t"),
+    ("idx", "idx-reversed-originator", "case", "requests=18,22;responses=20,24", "requests=18,24;responses=20,22"),
+    ("idx", "idx-reversed-originator", "case", "requests=4,8;", "requests=8,4;"),
+    ("idx", "idx-reversed-originator", "case", "\t15,18,20,22,24\t", "\t18,20,22,24\t"),
 ]

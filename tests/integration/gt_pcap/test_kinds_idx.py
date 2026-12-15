@@ -10,6 +10,7 @@ session, IPv4, GRE and the IPv4 inside it."""
 import collections
 import ipaddress
 import struct
+import types
 
 import kinds
 import kinds_idx
@@ -397,3 +398,86 @@ def test_the_reversed_check_fails_on_the_tcp_roles():
                           ("service", dict(rows[at["service"]], dst=flow["dst"], dport=flow["dport"])),
                           ("case", dict(case, note=swapped))):
             assert reversed_faults(cap, rows[:at[kind]] + [new] + rows[at[kind] + 1:]), (proto, kind)
+
+
+def flip(cap, n, at, bits):
+    """cap with octet `at` of frame n's TCP segment (its 20-octet header,
+    then its payload) XORed with bits and, in a DNP3 link frame, that
+    frame's CRCs written again, so link_frames still reads it. No IPv4 or
+    TCP checksum is written: reversed_faults reads none."""
+    d, ip = bytearray(cap.frames[n - 1].data), decap(cap.frames[n - 1].data)[4]
+    seg = 14 + (ip[0] & 0x0F) * 4
+    assert bytes(d[14:14 + len(ip)]) == ip and d[seg + 12] >> 4 == 5
+    d[seg + at] ^= bits
+    p = seg + 20
+    if d[p:p + 2] == b"\x05\x64":
+        d[p + 8:p + 10] = dnp3_crc(d[p:p + 8])
+        i, left = p + 10, d[p + 2] - 5
+        while left:
+            k = min(16, left)
+            d[i + k:i + k + 2] = dnp3_crc(d[i:i + k])
+            i, left = i + k + 2, left - k
+    frames = list(cap.frames)
+    frames[n - 1] = types.SimpleNamespace(data=bytes(d))
+    return types.SimpleNamespace(frames=frames)
+
+
+def test_each_line_of_the_reversed_check_has_a_control():
+    """Controls for D3's N1 on #949 and the lines found with it. Each
+    comment names the line of reversed_faults that alone fails the control,
+    so that without the line the control passes; three lines fail the echo
+    named as the write. Frame numbers are the label's; a TCP payload's
+    octet k is the segment's 20 + k."""
+    cap = CAPS["idx-reversed-originator"]
+    rows = rows_of(cap)
+    cases = {r["protocol"]: r for r in rows if r["kind"] == "case"}
+    write = next(r for r in rows if r["kind"] == "function" and r["protocol"] == "modbus" and r["code"] == "6")
+
+    def edit(row, **kv):
+        i = next(i for i, r in enumerate(rows) if r is row)
+        return rows[:i] + [dict(row, **kv)] + rows[i + 1:]
+
+    def noted(proto, **kv):
+        return ";".join(f"{k}={v}" for k, v in dict(note(cases[proto]), **kv).items())
+
+    controls = [
+        # The master named as the SYN's sender: opener != end(c, "src").
+        *((f"{p}: src and dst swapped", cap, edit(c, src=c["dst"], dst=c["src"], sport=c["dport"], dport=c["sport"]))
+          for p, c in cases.items()),
+        # The SYN with its ACK bit set: t[13] & (SYN | ACK) != SYN.
+        ("dnp3: the SYN with ACK", flip(cap, 1, 13, 0x10), rows),
+        # The device's handshake ACK made a second SYN and named as the
+        # case's: flow[0] != syn.
+        ("dnp3: a second SYN named", flip(cap, 3, 13, 0x12),
+         edit(cases["dnp3"], frames="3,4,6,8,10", note=noted("dnp3", syn=3))),
+        # The requests, then the answers, out of order: the request list's
+        # comparison, then the answer list's.
+        ("dnp3: requests out of order", cap, edit(cases["dnp3"], note=noted("dnp3", requests="8,4"))),
+        ("dnp3: answers out of order", cap, edit(cases["dnp3"], note=noted("dnp3", responses="10,6"))),
+        # The case row's frames without the SYN: the case frames' comparison.
+        ("modbus: the case's frames without the SYN", cap, edit(cases["modbus"], frames="18,20,22,24")),
+        # The write's function row citing its echo: a function row's first
+        # frame among the requests.
+        ("modbus: the write cited by its echo", cap, edit(write, frames="24")),
+        # The function-6 echo (24) named as the write and the write (22) as
+        # its answer. The octets are the same, and the identifiers' order
+        # alone tells them apart; the request list, the answer list and the
+        # function row's first frame each fail it.
+        ("modbus: the echo named as the write", cap,
+         edit(cases["modbus"], note=noted("modbus", requests="18,24", responses="20,22"))),
+        # The echo's identifier made 3, which no request carries, so it is a
+        # request from the device, and named as one: every request from the
+        # listener.
+        ("modbus: a request from the device", flip(cap, 24, 20 + 1, 0x01),
+         edit(cases["modbus"], note=noted("modbus", requests="18,22,24", responses="20"))),
+        # The poll's DIR bit cleared, as an outstation's frame has it: the
+        # DIR-set test.
+        ("dnp3: the poll with DIR clear", flip(cap, 4, 20 + 3, 0x80), rows),
+        # The poll's answer given function 130 for 129: code == 129.
+        ("dnp3: the poll answered by a 130", flip(cap, 6, 20 + 12, 0x03), rows),
+        # The poll's answer given sequence number 2, which no request
+        # awaits: an answer's request awaited by the other end.
+        ("dnp3: an answer no request awaits", flip(cap, 6, 20 + 11, 0x02), rows),
+    ]
+    for what, c, rs in controls:
+        assert reversed_faults(c, rs), what
