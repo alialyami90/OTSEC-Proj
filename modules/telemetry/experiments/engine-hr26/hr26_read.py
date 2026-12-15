@@ -188,10 +188,12 @@ def read_extra(work):
             old = {(k(r), r["n"]) for r in rows if r["kind"] == "old_space_data"}
             off = {(k(r), r["n"]) for r in rows if r["kind"] == "first_data_off_isn"}
             amb = [r for r in rows if r["kind"] == "ambiguous_space_data"]
+            offd = [r for r in rows if r["kind"] == "first_data_off_isn"]
             row["runs"][cfg] = dict(
                 i=sum(1 for r in rows if r["kind"] == "rexmit_inconsistency"), reuse_events=len(reused), ii=len(reused & old),
                 ii_b=len(reused & (old | off)), ambiguous=len({(k(r), r["n"]) for r in amb}),
                 ambiguous_detail="; ".join(sorted({r.get("detail", "") for r in amb})) or "none",
+                off_detail="; ".join(sorted({r.get("detail", "") for r in offd})) or "none",
                 tunnel=sum(1 for r in rows if r["kind"] == "tunnel_changed"), connections=len(conn),
                 weirds=sorted({r["name"] for r in weird}))
         res.append(row)
@@ -306,17 +308,17 @@ def table(stock, patched):
             both(lambda y: "%d, %d" % (y["rexmit"]["c"], y["rexmit"]["old"])), both(lambda y: ",".join(y["weirds"]) or "none"), both(lambda y: "; ".join(y["viol"]) or "none"),
             both(lambda y: "; ".join(y["analyzer_log"]) or "none"), both(lambda y: str(y["dnp3_log_rows"]))))
     out.append("\n### #928's two HR-26 forms, whole captures (the idx set's labels hold no count readings), stock / patched\n")
-    out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | (ii-B) | tunnel_changed | connections | weirds | ambiguous rows' offsets |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | (ii-B) | tunnel_changed | connections | weirds | ambiguous rows | first data off ISN+1 |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     e = {b: {x["capture"]: x for x in (d.get("extra", []) if d else [])} for b, d in builds}
     for x in anyb.get("extra", []):
         nm = x["capture"]
         both = lambda f: " / ".join(f(e[b][nm]["runs"]) if nm in e[b] else "not run" for b, _ in builds)
-        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             nm, both(lambda r: "%d, %d" % (r["c"]["i"], r["old"]["i"])), both(lambda r: str(r["c"]["reuse_events"])),
             both(lambda r: "%d (%d)" % (r["c"]["ii"], r["c"]["ambiguous"])), both(lambda r: str(r["c"]["ii_b"])),
             both(lambda r: str(r["c"]["tunnel"])), both(lambda r: str(r["c"]["connections"])),
-            both(lambda r: ",".join(r["c"]["weirds"]) or "none"), both(lambda r: r["c"]["ambiguous_detail"])))
+            both(lambda r: ",".join(r["c"]["weirds"]) or "none"), both(lambda r: r["c"]["ambiguous_detail"]), both(lambda r: r["c"]["off_detail"])))
     return "\n".join(out) + "\n"
 
 

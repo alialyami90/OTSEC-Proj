@@ -215,12 +215,12 @@ def test_the_table_holds_the_bad_checksum_and_whole_capture_rows_of_both_builds(
     d["crc"] = [dict(capture="crc-req", bad_frame=12, valid_requests=[4, 8, 14], parsed_requests=[4, 8], valid_responses=[6, 10, 16],
                      parsed_responses=[6, 10], fc_rows=4, fc_rows_after_bad=0, rexmit={"c": 0, "old": 0},
                      weirds=["dnp3_corrupt_app_chunk_checksum"], viol=[], analyzer_log=[], dnp3_log_rows=2)]
-    one = dict(i=0, reuse_events=1, ii=1, ii_b=1, ambiguous=0, ambiguous_detail="none", tunnel=1, connections=2,
+    one = dict(i=0, reuse_events=1, ii=1, ii_b=1, ambiguous=0, ambiguous_detail="none", off_detail="none", tunnel=1, connections=2,
                weirds=["active_connection_reuse"])
     d["extra"] = [dict(capture="idx-x", runs={"c": one, "old": dict(one)})]
     t = hr26_read.table(d, dict(d, build="patched"))
     assert "| crc-req | 12 | 4,8,14 | 4,8 / 4,8 |" in t
-    assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse | none / none |" in t
+    assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse | none / none | none / none |" in t
 
 
 def test_the_roll_up_names_a_mismatch_a_false_positive_and_a_blind_attack():
