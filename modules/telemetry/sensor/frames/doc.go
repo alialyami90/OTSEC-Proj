@@ -2,8 +2,9 @@
 // docs/phase4/D3-sensor-link.md; brief P4-4-SB-S3a). It holds no socket.
 // It reads each socket holder's pipe 1, and writes the engine's pcap
 // stream on pipe 2 and its counters on pipe 3
-// (modules/telemetry/sensor/internal/pipe3). Redaction, the ring and the
-// overlap records are S3b's. It is not wired: no unit starts it yet.
+// (modules/telemetry/sensor/internal/pipe3). Redaction and the overlap
+// records are S3b parts (2) and (1); the ring is part (3). It is not wired:
+// no unit starts it yet.
 //
 // # What happens to a frame, in order
 //
@@ -155,13 +156,22 @@
 // the socket holder's last counts from pipe 1 (CH-26). It waits on pipe 3
 // and never drops a record of it (SL-3).
 //
+// # Redaction
+//
+// Each frame the PRP discard passes goes through the redactor
+// (redact.go and redact_flow.go), whether or not the engine's pipe takes
+// it. The engine is given the frame as it was read, since it decodes the
+// unredacted bytes (SL-22); the octets the redactor returns, with every slot
+// replaced by 0x2A, are what the ring will hold, and what a layer-2 first
+// sight's SHA-256 is taken over (l2.go). The redactor fails closed: where it
+// cannot place a slot it covers that side's whole payload in the frame.
+//
 // # What is not here
 //
-// Redaction, the ring and the overlap records (S3b); GRO and LRO's
-// fail-closed rule at bring-up (S4); the units, the accounts and the empty
-// network namespace (S6). The stage assumes, and SL-T2's rig leg checks,
-// that it holds no socket and runs in a namespace with no interface but
-// loopback.
+// The ring and its index (S3b part (3)); GRO and LRO's fail-closed rule at
+// bring-up (S4); the units, the accounts and the empty network namespace
+// (S6). The stage assumes, and SL-T2's rig leg checks, that it holds no
+// socket and runs in a namespace with no interface but loopback.
 //
 // A requirement recorded here for the agent and the node (brief
 // P4-4-SB-S3b; D4-142 item 4.5, D3's 7296580858): an overlong engine line

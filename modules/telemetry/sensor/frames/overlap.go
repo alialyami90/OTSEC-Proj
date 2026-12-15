@@ -206,6 +206,7 @@ type overlap struct {
 	next      int64 // no timer is due before this
 	TableFull uint64
 	emit      func(overlapRecord) error
+	prompts   [][]byte
 	serial    uint64 // the last entry's serial (stage_entry), from 1 at the stage's start
 }
 
@@ -674,6 +675,7 @@ func (o *overlap) complete(k okey, e *oentry, seq uint32) error {
 		open: true, start: e.synT, ref: int64(seq), hi: int64(seq)}
 	o.serial++
 	e.serial, e.c = o.serial, newContent(int64(seq), dev)
+	e.c.extra = o.prompts // the configured password prompts (slot.go)
 	o.due(e)
 	return nil
 }

@@ -51,8 +51,20 @@ func main() {
 	fs.IntVar(&cfg.PRPEntries, "prp-table-entries", frames.DefaultPRPEntries, "prp_table_entries")
 	fs.IntVar(&cfg.EnginePipeSize, "engine-pipe-size", frames.DefaultEnginePipeSize, "pipe 2's size in octets")
 	overlap := fs.String("overlap", "", "CH-53's lists: lines \"node <address>\" and \"endpoint <address> <port>\"; none tracks no flow")
+	redaction := fs.String("redaction", "", "the redaction file: \"redaction <slot> on\" for each slot, \"port\" and \"prompt\" lines; none is the site default")
+	form := fs.Bool("build-form", false, "print the build's form, site or a test build's, and exit")
 	fs.IntVar(&cfg.Overlap.FlowIdleS, "flow-idle-s", frames.DefaultFlowIdleS, "flow_idle_s, the engine's tcp_inactivity_timeout")
 	fs.Parse(os.Args[1:])
+	if *form {
+		fmt.Println(frames.BuildForm)
+		os.Exit(0)
+	}
+	if *redaction != "" {
+		if err := readRedaction(*redaction, &cfg.Redaction); err != nil {
+			fmt.Fprintln(os.Stderr, "otsec-sensor-frames:", err)
+			os.Exit(1)
+		}
+	}
 	if *overlap != "" {
 		if err := readOverlap(*overlap, &cfg.Overlap); err != nil {
 			fmt.Fprintln(os.Stderr, "otsec-sensor-frames:", err)
@@ -72,6 +84,18 @@ func main() {
 	// returns EPIPE, and the stage ends by its exit code.
 	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(frames.Run(cfg))
+}
+
+// readRedaction reads the redaction file, once, at the start. The site
+// build refuses a file that turns a slot off.
+func readRedaction(path string, c *frames.RedactConfig) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	*c, err = frames.ReadRedactionConfig(f)
+	return err
 }
 
 // readOverlap reads CH-53's lists, once, at the start.

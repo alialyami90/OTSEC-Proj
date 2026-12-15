@@ -1,7 +1,6 @@
 package frames
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"time"
@@ -103,8 +102,11 @@ func decoded(et uint16) bool { return et == 0x0800 || et == 0x86dd }
 
 // firstSight takes one frame read on pipe 1 and passed by the PRP discard
 // (CH-70 section 3.1): a key not on the decoded list and not in the table
-// is a first sight, written within the budget and counted beyond it.
-func (s *Stage) firstSight(slot uint8, ns uint64, f []byte, wl uint64) error {
+// is a first sight, written within the budget and counted beyond it. red is
+// the frame's first captured_len octets as the redactor left them
+// (redact.go), the octets the ring will hold, and its SHA-256 is the
+// record's hash (D4-150 item 3.13 ruling 2).
+func (s *Stage) firstSight(slot uint8, ns uint64, f, red []byte, wl uint64) error {
 	et, tags, vids, ok := l2Key(f)
 	if !ok || decoded(et) || ns == 0 || ns > pipe3.MaxCount {
 		return nil
@@ -136,17 +138,6 @@ func (s *Stage) firstSight(slot uint8, ns uint64, f []byte, wl uint64) error {
 		if rc.lan == lanB {
 			r.W[pipe3.LLAN] = 2
 		}
-	}
-	// The frame as redaction leaves it: an unlisted ethertype is covered
-	// from the first octet after its last parsed header (C13 0.5 section
-	// 3.1, slot-not-placed). No ethertype is listed until S3b part (2)
-	// adds the closed list, so every first sight is covered so. This
-	// 0x2A stand-in is interim and fails closed: a hash that does not
-	// match the ring's frame reads as missing (D4-150 item 3.13, ruling
-	// 2). Owed: the redactor's shared function, once it is on main.
-	red := bytes.Clone(f[:capt])
-	for i := min(14+4*tags, capt); i < capt; i++ {
-		red[i] = 0x2A
 	}
 	h := sha256.Sum256(red)
 	for i := range 4 {
