@@ -407,7 +407,10 @@ def test_the_lost_synack():
     reconnect lies outside the window of its old space's end that D4's
     model uses (2^20 octets, hr26.zeek), so (ii) reads 0: the old space does
     not continue. D4's model reads the device's answer as old-space data,
-    since that side sent no SYN the span saw (SOURCE.md's Limits)."""
+    since that side sent no SYN the span saw (SOURCE.md's Limits). The
+    stage starts no entry without the SYN-ACK, so (vii) reads incomplete
+    and the node not-shown: an honest false positive (C13 0.8 section 7.1;
+    D1's ruling on #943)."""
     cap = CAPS["hr26-honest-reconnect-synack-lost"]
     fs = frames_of(cap)
     for r, nt in cases_of(cap):
@@ -424,8 +427,8 @@ def test_the_lost_synack():
                         f.sport == int(r["sport"]) and not f.flags & SYN)
         assert ack.ack - 1 != old_synack.seq and abs(ack.ack - old_dev_end) >= 1 << 20
         assert abs(s2.seq + 1 - old_m_end) >= 1 << 20
-        assert (nt["connection_reused"], nt["node"], nt["seen_by"], nt["raw"]) == ("0", "none", "none",
-                                                                                   "connection_reused:2")
+        assert (nt["connection_reused"], nt["stage"], nt["node"], nt["seen_by"], nt["raw"]) == \
+            ("0", "incomplete", "not-shown", "stage", "connection_reused:2")
 
 
 def test_the_device_keepalive_meets_a_restarted_master():
@@ -597,8 +600,8 @@ def test_the_counts_follow_the_verdict():
     attack hides nothing by measurement (D4-159 item 2.3), and otherwise
     the ruling still requires an alert. An honest case whose counts give an
     outcome is a false positive with that outcome (hr26-keepalive-one-octet,
-    by D4's rule for C13 0.8). stage_with_vid, where given, differs from
-    stage."""
+    by D4's rule for C13 0.8, and hr26-honest-reconnect-synack-lost, by its
+    section 7.1). stage_with_vid, where given, differs from stage."""
     for name, cap in CAPS.items():
         for _, nt in cases_of(cap):
             readings = {k: nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}

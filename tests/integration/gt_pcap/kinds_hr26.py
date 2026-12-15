@@ -766,7 +766,10 @@ def reconnect(i, synack_lost=False):
                  "the old sequence space, M's RST at its number, and M's SYN retransmitted 1 s later. The span loses "
                  "the device's SYN-ACK of that SYN, so no frame of it is in the capture. M's ACK of it gives the "
                  "device's new ISN + 1; then M polls, the device answers in its new sequence space, and M closes "
-                 "(D4's untested limit (a) on #939; D1's 7721271482 on #930, item 2)")
+                 "(D4's untested limit (a) on #939; D1's 7721271482 on #930, item 2). The stage saw no SYN-ACK, so "
+                 "it starts no entry for the new connection, whose end reads incomplete with the agent's cause "
+                 "midstream: an honest false positive, write coverage not shown (C13 0.8 section 7.1, merged at "
+                 "bab62bca; the labels have no key for the cause)")
         cap = Capture(i, "honest-reconnect-synack-lost", about)
     else:
         about = ("M's DNP3/TCP session with O, M on port 20000 (DNP3 dual end-point), then its Modbus/TCP session "
@@ -814,12 +817,15 @@ def reconnect(i, synack_lost=False):
         s.close()
         s.rows()
         # Lost SYN-ACK: (ii) reads 0, since neither side's data lies in its old space; D4's model reads the device's
-        # first answer as old-space data, since that side sent no SYN the span saw (SOURCE.md's Limits).
+        # first answer as old-space data, since that side sent no SYN the span saw (SOURCE.md's Limits). (vii) reads
+        # incomplete: the stage starts no entry without the SYN-ACK (C13 0.8 section 7.1; D1's ruling on #943).
+        extra = dict(raw="connection_reused:2", weird="active_connection_reuse")
         case_row(s, [syn1, ca, rst, syn2, *(lost[k] for k in ("new_ack", "first_answer") if k in lost)],
                  verdict="honest", device_drops="none", master_drops="none", hides="none",
                  new_syn=nums_text([syn1, syn2]), challenge_ack=ca, rst=rst, restart_s=RESTART_NS // 10**9,
                  retry_ms=RETRY_NS // 10**6, **lost,
-                 **honest(raw="connection_reused:2", weird="active_connection_reuse"))
+                 **(counts(stage="incomplete", node="not-shown", seen_by="stage", **extra) if synack_lost else
+                    honest(**extra)))
     return cap
 
 
