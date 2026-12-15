@@ -1,10 +1,6 @@
 package sensorlink
 
-import (
-	"testing"
-
-	"otsec.local/otsec/contracts/netobs"
-)
+import "testing"
 
 // TestFirstSightCaptureUncited (C13 0.8 CH-81): a first sight's capture is
 // built through the nil-safe accessor. An observation with no citation but
