@@ -25,7 +25,7 @@ CI-Linux. Stdlib only; run with python3 -I.
 
 Count (ii) is read three ways (hr26.zeek): by C13 0.8 section 6's rule (the
 `ref_end` a side that sent nothing keeps, and the refinement), and by each
-rule's control, the rule turned off alone: `unrefined` (#939's model) and
+rule's control, the rule turned off alone: `unrefined` (the rule without the refinement) and
 `reset`. The table sets each against the label, so the run shows each control
 failing where it should (J-31).
 
@@ -320,7 +320,7 @@ def summary(d):
 
 
 VARIANTS = (("the rule (ref_end kept, refined)", "ii", "ambiguous"),
-            ("control: without the refinement (#939's model)", "ii_unrefined", "amb_unrefined"),
+            ("control: without the refinement", "ii_unrefined", "amb_unrefined"),
             ("control: without the ref_end rule (reset)", "ii_reset", "amb_reset"))
 
 
@@ -402,7 +402,7 @@ def table(stock, patched):
     out.append("\n### (ii) read with each rule off, against the label (J-31; each cell: stock / patched, `(+n ambiguous)` is a segment in both spaces)\n")
     out += [controls(d) for d in (stock, patched) if d]
     out.append("")
-    out.append("| capture, session | verdict | label (ii) | the rule | match | without the refinement (#939's model) | match | "
+    out.append("| capture, session | verdict | label (ii) | the rule | match | without the refinement | match | "
                "without the ref_end rule (reset) | match |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in anyb["hr26"]:

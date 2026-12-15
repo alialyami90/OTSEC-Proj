@@ -256,7 +256,7 @@ def test_the_table_sets_each_control_against_the_label_and_names_the_sessions_it
     d = with_ii("0", 0, 1, 0, capture="hr26-honest-reconnect-synack-lost")
     t = hr26_read.table(d, None)
     assert "| honest-reconnect-synack-lost, dnp3 | attack | 0 | 0 | yes | 1 | NO | 0 | yes |" in t.replace(" / not run", "")
-    assert "control: without the refinement (#939's model): disagrees with the label on honest-reconnect-synack-lost (dnp3)" in t
+    assert "control: without the refinement: disagrees with the label on honest-reconnect-synack-lost (dnp3)" in t
     assert "the rule (ref_end kept, refined): disagrees with the label on no session" in t
     assert "control: without the ref_end rule (reset): disagrees with the label on no session" in t
     # hr26-second-syn-old-end: label >0; the reset reading reads 0.

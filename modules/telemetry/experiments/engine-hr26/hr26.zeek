@@ -19,7 +19,8 @@
 ##!   SYN's ISN is within the window of the old space's end, or equals it). It
 ##!   is not counted as old-space data: the engine parses it in the new space.
 ##! - "old_space_data_unrefined", "ambiguous_space_data_unrefined": the same
-##!   two readings without (ii)'s refinement, as #939's model read them: a side
+##!   two readings without (ii)'s refinement (this script's rule with the
+##!   refinement removed, not a run of any earlier model): a side
 ##!   with no SYN since the reuse is in the old space for ALL its data, not
 ##!   only for data within the window of its `ref_end`. A control: it reads the
 ##!   honest lost-SYN-ACK reconnect as an attack.
