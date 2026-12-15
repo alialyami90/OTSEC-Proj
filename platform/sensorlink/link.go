@@ -975,10 +975,6 @@ func (l *Link) resolve(s string) (string, bool) {
 // firstSightCapture builds a first sight's stored capture from its frames,
 // which C13 has checked against their hashes.
 func firstSightCapture(o *netobs.Observation) (*c5.Capture, error) {
-	cited := o.CitedFrames() // nil-safe: an observation may carry citation_none (CH-81)
-	if len(cited) != len(o.Frames) {
-		return nil, fmt.Errorf("%d frames beside %d cited frames", len(o.Frames), len(cited))
-	}
 	frames := make([]pcapFrame, len(o.Frames))
 	for i, f := range o.Frames {
 		data, err := base64.StdEncoding.Strict().DecodeString(f.Data)
@@ -989,7 +985,7 @@ func firstSightCapture(o *netobs.Observation) (*c5.Capture, error) {
 		if err != nil {
 			return nil, err
 		}
-		frames[i] = pcapFrame{TS: ts, Data: data, WireLen: cited[i].WireLen}
+		frames[i] = pcapFrame{TS: ts, Data: data, WireLen: o.Citation.Frames[i].WireLen}
 	}
 	b, err := buildPcap(frames)
 	if err != nil {

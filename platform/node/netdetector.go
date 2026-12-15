@@ -539,7 +539,7 @@ func (r *Runtime) rebuildFrameIndex(ctx context.Context, nd *netDetector) error 
 		for i := len(got) - 1; i >= 0 && n < FrameIndexEntries; i-- {
 			if o, err := observationOf(got[i]); err == nil && o.Node != nil && o.Node.StoredCapture != "" {
 				sights = append(sights, o)
-				n += len(o.CitedFrames())
+				n += len(o.Citation.Frames)
 			}
 		}
 		if lo < first {
@@ -1072,7 +1072,7 @@ func (r *Runtime) alertsStored(nd *netDetector, n int) {
 // flows is uncited, which has none either (C13 0.8 CH-81).
 func (r *Runtime) alertRecord(ctx context.Context, nd *netDetector, stream c5.StreamID, a *netobs.Alert) (c5.Record, error) {
 	var capture *c5.Capture
-	if a.Rule != netobs.RuleOwnSessionUnseen && !allCitesUncited(a.Cites) {
+	if a.Rule != netobs.RuleOwnSessionUnseen {
 		c, n, err := r.alertCapture(ctx, nd, a)
 		if err != nil {
 			return c5.Record{}, err
