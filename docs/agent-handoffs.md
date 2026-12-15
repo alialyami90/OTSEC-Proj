@@ -4711,7 +4711,8 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - deletion order: the index file first, then the ring file;
      - the `index_write_failed` count;
      - at `ring_bytes` 0: no ring and no index, and a start removes earlier runs' files;
-     - pipe 3's `KindL2` words 11 to 14, carrying `k`, `n` and the ring offset.
+     - pipe 3's `KindL2` words 11 to 14, carrying `k`, `n` and the ring offset;
+     - in the same pipe 3 change, the redactor's refusal and cover counts (D4-168 item 5.6), with a test that a refusal and a cover each raise theirs.
 
      D4 states on the PR the ring file's format, with its per-record cost (§2.4), and what a start with the ring on does with earlier runs' files (§2.5 leaves this to this brief). D3 reads both, and D1 rules before the merge.
 - Acceptance tests:
@@ -4799,7 +4800,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - `hr26_read.py` reads `hides` over a window, and prints the old exact-time reading beside it. The window starts at the hidden frame's time. It ends just before the next frame in the capture in which the label's writer sends a PDU with the same function code, or at the session's end. A row at that next frame's own time is outside it;
   - a row counts only if the label's writer sent it, matched by address and port and never by `is_orig`, and for Modbus only if it is a request from that side;
   - where the reader cannot tell who sent a row (an inverted orientation, HR-27, or a row with no direction), it prints "not settled". Where the engine attached no analyzer to the session (port 15020, HR-22; `hr26-reconnect-synless-side`'s Modbus session), it prints "no analyzer: not settled", never "no";
-  - the reader reads `decoy_reader=decode-as`, and prints a label with no `weird` key apart from `weird=none`;
+  - on `decoy_reader=decode-as` the reader prints "not the engine's reader (decode-as)", never "no"; it prints a label with no `weird` key apart from `weird=none`;
   - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
   - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
@@ -4811,7 +4812,9 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - the device's answer echoing the function code inside the window, with the control "the sender's filter removed", which reads "yes";
   - an inverted orientation, and a session with no analyzer;
   - no function row at all on a session with its analyzer;
-  - each `ref_end` reading, on a made log that the other two read differently.
+  - the reader's columns for the three `ref_end` readings.
+
+  The readings themselves are computed in `hr26.zeek`, so a made log does not test them. They are tested on captures, through both builds, against the values that `SOURCE.md` states before the run. `hr26-far-ahead-no-payload`, `hr26-far-syn-restart` and `hr26-forged-syn-before-handshake` tell the three apart. The record gives each reading over the whole set: every honest session above 0, and every attack session that loses a count today's rule gives.
 
   Also: the S8 table and the overflow totals are read again, not copied from `RESULTS-24.md` (the decoy case adds rows on the patched build); where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
 - Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
@@ -4832,8 +4835,9 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - `hr26-far-ahead-no-payload`;
   - `hr26-far-syn-restart`;
   - `hr26-idle-expired-restart`, with the engine's timeout read from its source and cited;
+  - `hr26-forged-syn-before-handshake` (D4-168 item 4.3). If the PR gets too large with it, D6 says so and D1 briefs it apart;
   - if the bytes allow, the far FIN from one address with a bare ACK from the other, as a variant named on the PR. D1 gives its id.
-- Acceptance tests: as P4-4-GT-HR26D's (each key's basis, the stage label derived first, the pins); for each case, the expected (ii) under each of D4-168 item 4's three readings, stated in `SOURCE.md` as `desk`; the self-check list; `a6-gt-pcap` green.
+- Acceptance tests: as P4-4-GT-HR26D's (each key's basis, the stage label derived first, the pins); the (ii) key follows today's rule (D4-168 item 4), not another reading of §6's words; the expected (ii) under the other two readings is stated in `SOURCE.md` as `desk`, and sets no key; the self-check list; `a6-gt-pcap` green.
   - A case that reads `clean` at the stage with every count at 0 joins `UNSEEN`, and keeps HR-26's closing condition red.
   - A case that reads `not-shown` leaves the residual pin red until D1 rules.
 - Owed: the engine's readings, by P4-4-HR26-HIDES' run.
