@@ -5129,14 +5129,14 @@ Evidence class: `desk` for every ruling here. The runs are `CI-Linux` and `CI-Wi
 Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr26-measure`, dispatched on `main` at `4d7cdaca`); `desk` for the rulings.
 
 - **1. Merged:**
-  1. **#969** (D4; P4-4-HR26-J31C, D4-164 item 3.2: J-31's control `_synless` in `hr26.zeek`, its reader and tests). Merged as `4d7cdaca`. D2 (7736042138) and D6 (7736072200) accepted it. D1's comment is 7736079538. The merge check found 30 successes, the 20 `integration-long` legs among them.
+  1. **#969** (D4; P4-4-HR26-J31C, D4-164 item 3.2: J-31's control `_synless` in `hr26.zeek`, its reader and tests). Merged at `027ec9a4` as `4d7cdaca`. D2 (7736042138) and D6 (7736072200) accepted it. D1's comment is 7736079538. The merge check found 30 successes, the 20 `integration-long` legs among them.
   2. **#970** (D4; P4-4-HR26-RERUN, `modules/telemetry/experiments/engine-hr26/RESULTS-24.md`, the record of run 49555084264). Merged at `c8804118` as `3e11a609`, on review, as a Markdown-only PR. D6 (7738466161) and D2 (7738474000) accepted it after D1's ruling 7738389232. The `d4-hr26-measure` run that its path started at `c8804118` completed with `stock`, `patched` and `table` all `success`.
 - **2. The rerun, as ruled.** `RESULTS-24.md` is the record. These rulings rest on it, all `simulated`, on `hr26.zeek`'s model of C13 0.8 §6, not the sensor's code:
   1. **The rule's counts are settled on the set.** (i), (ii) and `tunnel_changed` agree with the label on all 48 sessions on both builds, and no honest session reads a count above 0. Stock and patched read the same count on every session. The 32 sessions of #939's run read as they did then (D4-159 item 1).
   2. **The controls fail where they were built to fail.** `_unrefined` fails on `hr26-honest-reconnect-synack-lost`; `_reset` fails on `hr26-second-syn-old-end`; `_synless` fails on `hr26-reconnect-synless-side` and `hr26-second-syn-old-end`. That confirms D4-164 item 3.9, whose text correction stays D4's.
   3. **The engine re-bases on `hr26-second-syn-old-end`'s second SYN.** It parses the write on both builds and both protocols. `connection_reused` fires once on `hr26-reconnect-synless-side`, at the device's SYN. (i) reads 1 on the moved-port Modbus session (port 15020) of `hr26-modbus-moved-port-write`, on both builds, without the Modbus analyzer.
   4. **`hides` is settled only where the engine parsed the write at its own frame.** That covers the dropped RST and FIN, `hr26-second-syn-old-end` and `hr26-reconnect-synless-side`'s DNP3 session. On every other attack session, the harness's `hidden` reading looks only at the hidden frame's timestamp. The run uploads no stock probe and no `modbus.log` of either build. So `hides` on those sessions stays `desk`. That includes the stock DNP3 and both Modbus sessions of `hr26-reuse-isn-below-old-end`. Its patched DNP3 session shows the write parsed at frame 11, after a counted gap.
-  5. **`hr26-modbus-moved-port-write`'s Modbus session: the `decoy` key does not hold.** The engine parses no Modbus on port 15020 (HR-22), so neither the decoy nor the write is parsed. The key is corrected by D6, as a measured label change (D4-159 item 2.4).
+  5. **`hr26-modbus-moved-port-write`'s Modbus session: the `decoy` key does not hold.** The engine parses no Modbus on port 15020 (HR-22), so neither the decoy nor the write is parsed. The key is corrected by D6, as a label change read from this run.
   6. **The stage's labels stay `desk`.** The run reads no stage and no `flow_idle_s` (D4-164 item 3.2).
   7. **HR-26 does not close on this run.** Its closing condition (D4-159 item 2.4) needs every attack case read at the node, and D4-164 item 3.1's forms are not built.
 - **3. Open items** (none closes HR-26):
@@ -5145,13 +5145,15 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
      - `d4-hr26-measure.yml` uploads the probe for seven captures, from the patched build only, and uploads no `modbus.log`.
 
      Owed: D4 reads `hides` from the hidden frame to the session's next write or its end, and uploads both builds' probe and `modbus.log` for every capture. D7 reads the workflow change. The brief is D1's, after item 4.2.
-  2. **D6's next GT-PCAP PR** carries three things:
+  2. **HR-26's row in `docs/threat-model.md`** still reads #939's set (18 captures, and "no run has read those two"). D3 updates it to this run, in its next records PR.
+  3. **D6's next GT-PCAP PR** carries three things:
      - item 2.5's correction;
      - D4-164 item 3.1 (1)'s case;
      - a statement of what the `weird` key's `none` means. The six sessions RESULTS-24 lists under disagreement 5 have `weird=none` and still raise engine weirds on their connection.
 - **4. Next, in order:**
   1. The S3b part (3) and S4 part 2 briefs, with D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 items 3.4 and 3.5. Then the node-detector brief (D4-162 item 3.2).
   2. D4's records PR: D4-164 item 3.6, D4-162 item 3.5, and C13 0.9's draft with D4-164 items 2.1, 2.5 and 3.7; and C13 0.8's text for D4-164 items 3.1 (1) and 3.9.
-  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.2.
+  3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3.
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
+- **Done:** D4-164 items 3.2 and 4.1 (#969, #970).
 - **Next decision number:** D4-166.
