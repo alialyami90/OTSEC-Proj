@@ -89,7 +89,7 @@ jobs:
           python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table - "$RUNNER_TEMP/m/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
           cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
-      - name: Stage the artifacts (flat directories: readings and the build's record; the logs S8 reads)
+      - name: Stage the artifacts (flat directories, the readings with the build record, and the logs S8 reads)
         if: ${{ !cancelled() }}
         run: |
           set -eu
