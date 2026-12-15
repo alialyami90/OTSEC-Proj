@@ -126,10 +126,10 @@ func TestRedactHTTPBodies(t *testing.T) {
 	s := newRsess(t, RedactConfig{}, 80)
 	s.handshake()
 	s.srv([]byte("HTTP/1.1 304 Not Modified\r\nContent-Length: 4096\r\n\r\n"))
-	rsp := "HTTP/1.1 200 OK\r\nSet-Cookie: session=Test#sess1\r\n\r\n"
+	rsp := "HTTP/1.1 200 OK\r\nSet-Cookie: session=Z7#kx-w419\r\n\r\n"
 	out, reds := s.srv([]byte(rsp))
-	wantReds(t, "a response after one with a length and no body", reds, cred(po4+strings.Index(rsp, "Test#sess1"), 10))
-	noneOf(t, "a response after one with a length and no body", out, "Test#sess1")
+	wantReds(t, "a response after one with a length and no body", reds, cred(po4+strings.Index(rsp, "Z7#kx-w419"), 10))
+	noneOf(t, "a response after one with a length and no body", out, "Z7#kx-w419")
 
 	// Octets lost inside a client's body: the frames after are covered, and
 	// the request that follows is not read as body.
