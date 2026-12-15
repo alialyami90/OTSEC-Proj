@@ -142,21 +142,42 @@ def test_a_syn_that_reached_tcp_packet_before_its_reuse_is_flagged():
     assert ok["order_ok"] and not bad["order_ok"]
 
 
-def test_what_the_engine_parsed_at_a_frame_is_read_by_the_frame_time():
-    sel = dict(SEL, note={"verdict": "attack", "hides": "1", "decoy": "1"})
-    probe = [{"ts": 1.0, "uid": "C1", "kind": "fc", "fc": 2}]
-    assert read([row("syn")], probe=probe, sel=sel)["hidden"] == "fc2"
-    assert read([row("syn")], probe=[dict(probe[0], ts=1.5)], sel=sel)["hidden"] == "-"
-    assert read([row("syn")], probe=[dict(probe[0], uid="C2")], sel=sel)["hidden"] == "-"
+def test_what_the_engine_parsed_at_a_frame_is_read_by_the_frame_time_and_the_code():
+    sel = dict(SEL, note={"verdict": "attack", "hides": "1", "hidden_code": "2", "decoy": "1", "decoy_code": "1"})
+    write = {"ts": 1.0, "uid": "C1", "kind": "fc", "fc": 2}
+    assert read([row("syn")], probe=[write], sel=sel)["hidden"] == "yes"
+    assert read([row("syn")], probe=[write], sel=sel)["decoy"] == "no (parsed fc2)"
+    assert read([row("syn")], probe=[dict(write, ts=1.5)], sel=sel)["hidden"] == "no (parsed nothing)"
+    assert read([row("syn")], probe=[dict(write, uid="C2")], sel=sel)["hidden"] == "no (parsed nothing)"
+    assert read([row("syn")], probe=[dict(write, fc=1)], sel=sel)["hidden"] == "no (parsed fc1)"
 
 
-def test_weirds_of_the_sessions_connections_are_listed_by_name():
-    s = read([row("syn")], weird=[{"uid": "C1", "name": "active_connection_reuse"}, {"uid": "C9", "name": "other"}])
+def test_modbus_rows_are_read_by_the_function_name_of_the_label_code():
+    sel = dict(SEL, protocol="modbus", note={"verdict": "attack", "hides": "1", "hidden_code": "6", "decoy": "1", "decoy_code": "3"})
+    mb = {"ts": 1.0, "uid": "C1", "func": "WRITE_SINGLE_REGISTER"}
+    assert read([row("syn")], modbus=[mb], sel=sel)["hidden"] == "yes"
+    assert read([row("syn")], modbus=[dict(mb, func="READ_HOLDING_REGISTERS")], sel=sel)["decoy"] == "yes"
+    assert read([row("syn")], modbus=[dict(mb, func="READ_HOLDING_REGISTERS")], sel=sel)["hidden"] == \
+        "no (parsed modbus:READ_HOLDING_REGISTERS)"
+
+
+def test_a_label_with_no_decoy_or_no_hidden_pdu_reads_not_applicable():
+    s = read([row("syn")], probe=[{"ts": 1.0, "uid": "C1", "kind": "fc", "fc": 2}])
+    assert (s["hidden"], s["decoy"]) == ("n/a", "n/a")
+    sel = dict(SEL, note={"verdict": "attack", "hides": "1", "hidden_code": "2", "decoy": "1", "decoy_code": "none"})
+    assert read([row("syn")], sel=sel)["decoy"] == "n/a"
+
+
+def test_weirds_of_the_sessions_connections_are_listed_by_name_and_those_of_no_connection_apart():
+    s = read([row("syn")], weird=[{"uid": "C1", "name": "active_connection_reuse"}, {"uid": "C9", "name": "other"},
+                                   {"name": "fragment_inconsistency"}])
     assert s["weirds"] == ["active_connection_reuse"]
+    assert s["weirds_noconn"] == ["fragment_inconsistency"]
 
 
 def reading(i, ii, label_i, label_ii):
-    run = dict(i=i, reuse_events=1, ii=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], hidden="-", decoy="-", order_ok=True)
+    run = dict(i=i, reuse_events=1, ii=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
+               decoy="n/a", order_ok=True)
     r = dict(capture="hr26-x", protocol="dnp3", verdict="attack",
              label=dict(i=label_i, ii=label_ii, tunnel="0", raw_reuse=0, weird="none", hides="none", seen_by="none"),
              runs={"c": run, "old": dict(run)})
@@ -180,3 +201,15 @@ def test_control_the_table_says_no_when_a_reading_disagrees_with_its_label():
 def test_the_table_marks_a_build_that_did_not_run():
     t = hr26_read.table(reading(0, 0, "0", "0"), None)
     assert "0 / not run" in t
+
+
+def test_the_table_holds_the_bad_checksum_and_whole_capture_rows_of_both_builds():
+    d = reading(0, 0, "0", "0")
+    d["crc"] = [dict(capture="crc-req", bad_frame=12, valid_requests=[4, 8, 14], parsed_requests=[4, 8], valid_responses=[6, 10, 16],
+                     parsed_responses=[6, 10], fc_rows=4, fc_rows_after_bad=0, rexmit={"c": 0, "old": 0},
+                     weirds=["dnp3_corrupt_app_chunk_checksum"], viol=[], analyzer_log=[], dnp3_log_rows=2)]
+    one = dict(i=0, reuse_events=1, ii=1, ambiguous=0, tunnel=1, connections=2, weirds=["active_connection_reuse"])
+    d["extra"] = [dict(capture="idx-x", runs={"c": one, "old": dict(one)})]
+    t = hr26_read.table(d, dict(d, build="patched"))
+    assert "| crc-req | 12 | 4,8,14 | 4,8 / 4,8 |" in t
+    assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse |" in t

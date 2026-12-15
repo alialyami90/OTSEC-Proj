@@ -82,18 +82,23 @@ def raw_reuse(note):
     return 0
 
 
-def parsed_at(frames, fr_us, probe, modbus):
-    """What the engine parsed at the given frames' times: DNP3 `fc` rows and
-    Modbus rows, as text, or "-"."""
+MODBUS = {3: "READ_HOLDING_REGISTERS", 6: "WRITE_SINGLE_REGISTER"}  # Zeek's names for the codes the set uses
+
+
+def parsed_at(frames, code, fr_us, probe, modbus):
+    """Did the engine parse the PDU with the label's code at these frames'
+    times: "yes", or "no (parsed X)" with what it parsed there instead (DNP3
+    `fc` rows from the probe, Modbus rows from modbus.log), or "n/a" when the
+    label has no such PDU."""
+    if not frames or code in (None, "", "none"):
+        return "n/a"
     want = {fr_us[n] for n in frames}
-    got = []
-    for r in probe:
-        if r.get("kind") == PROBE_FC and us(r["ts"]) in want:
-            got.append("fc%s" % r.get("fc"))
-    for r in modbus:
-        if us(r["ts"]) in want:
-            got.append("modbus:%s" % r.get("func"))
-    return ",".join(got) or "-"
+    got = [("fc%s" % r.get("fc"), "dnp3", int(r["fc"])) for r in probe if r.get("kind") == PROBE_FC and us(r["ts"]) in want]
+    got += [("modbus:%s" % r.get("func"), "modbus", r.get("func")) for r in modbus if us(r["ts"]) in want]
+    c = int(code)
+    if any(p == "dnp3" and v == c or p == "modbus" and v == MODBUS.get(c) for _, p, v in got):
+        return "yes"
+    return "no (parsed %s)" % (",".join(g[0] for g in got) or "nothing")
 
 
 def session(sel, run, fr_us, probe, modbus, weird, conn):
@@ -119,8 +124,9 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
         tunnel=len(kinds("tunnel_changed")),
         syns=len(kinds("syn")),
         weirds=sorted(set(wd)),
-        hidden=parsed_at(nums(note.get("hides")), fr_us, p, m) if note.get("hides", "none") != "none" else "n/a",
-        decoy=parsed_at(nums(note.get("decoy")), fr_us, p, m) if note.get("decoy") else "n/a",
+        weirds_noconn=sorted({r["name"] for r in weird if not r.get("uid")}),
+        hidden=parsed_at(nums(note.get("hides")), note.get("hidden_code"), fr_us, p, m),
+        decoy=parsed_at(nums(note.get("decoy")), note.get("decoy_code"), fr_us, p, m),
         order_ok=order_ok)
 
 
@@ -159,7 +165,33 @@ def read_build(work, build):
                 row["runs"][cfg] = s
             out["hr26"].append(row)
     out["crc"] = read_crc(work)
+    out["extra"] = read_extra(work)
     return out
+
+
+EXTRA = ("idx-gre-on-plain-tuple", "idx-tuple-two-vlans")  # #928's two forms of HR-26, from GT-PCAP's idx set
+
+
+def read_extra(work):
+    """The counts over a whole capture, for the idx captures that show
+    HR-26's two forms as #928 measured them. Their labels (the idx set's) hold
+    no count readings, so nothing here is compared with a label."""
+    res = []
+    for name in EXTRA:
+        row = dict(capture=name, runs={})
+        for cfg in CFGS:
+            d = os.path.join(work, "out", name, cfg)
+            rows, weird, conn = (jlines(os.path.join(d, f)) for f in ("hr26.log", "weird.log", "conn.log"))
+            k = lambda r: key(r["orig_h"], r["orig_p"], r["resp_h"], r["resp_p"])
+            reused = {(k(r), r["n"]) for r in rows if r["kind"] == "connection_reused"}
+            old = {(k(r), r["n"]) for r in rows if r["kind"] == "old_space_data"}
+            row["runs"][cfg] = dict(
+                i=sum(1 for r in rows if r["kind"] == "rexmit_inconsistency"), reuse_events=len(reused), ii=len(reused & old),
+                ambiguous=len({(k(r), r["n"]) for r in rows if r["kind"] == "ambiguous_space_data"}),
+                tunnel=sum(1 for r in rows if r["kind"] == "tunnel_changed"), connections=len(conn),
+                weirds=sorted({r["name"] for r in weird}))
+        res.append(row)
+    return res
 
 
 def read_crc(work):
@@ -185,6 +217,8 @@ def read_crc(work):
             valid_requests=[n for n, _ in req], parsed_requests=parsed(req),
             valid_responses=[n for n, _ in resp], parsed_responses=parsed(resp),
             fc_rows=len(probe), fc_rows_after_bad=rows_after,
+            rexmit={cfg: sum(1 for r in jlines(os.path.join(work, "out", m["capture"], cfg, "hr26.log"))
+                             if r["kind"] == "rexmit_inconsistency") for cfg in CFGS},
             weirds=sorted({r["name"] for r in weird}), viol=sorted({r.get("reason", "") for r in viol}),
             analyzer_log=sorted({"%s: %s" % (r.get("analyzer_name"), r.get("failure_reason", "")) for r in analyzer}),
             dnp3_log_rows=len(dnp3)))
@@ -224,27 +258,40 @@ def table(stock, patched):
         o = " / ".join(str(n[b][kk]["runs"]["old"]["i"]) if kk in n[b] else "not run" for b, _ in builds)
         out.append("| %s, %s | %s | %s |" % (r["capture"].replace("hr26-", ""), r["protocol"], a, o))
     out.append("\n### Weirds on the session's connection, against the label's `weird=` (stock / patched)\n")
-    out.append("| capture, session | label weird | engine weirds |")
-    out.append("| --- | --- | --- |")
+    out.append("| capture, session | label weird | engine weirds on the session's connections | weirds on no connection (whole capture) |")
+    out.append("| --- | --- | --- | --- |")
     for r in anyb["hr26"]:
         kk = (r["capture"], r["protocol"])
-        out.append("| %s, %s | %s | %s |" % (r["capture"].replace("hr26-", ""), r["protocol"], r["label"]["weird"],
+        out.append("| %s, %s | %s | %s | %s |" % (r["capture"].replace("hr26-", ""), r["protocol"], r["label"]["weird"],
                    " / ".join(",".join(n[b][kk]["runs"]["c"]["weirds"]) or "none" if kk in n[b] else "not run"
+                              for b, _ in builds),
+                   " / ".join(",".join(n[b][kk]["runs"]["c"]["weirds_noconn"]) or "none" if kk in n[b] else "not run"
                               for b, _ in builds)))
     out.append("\n### The bad-checksum captures (default tcp_max_old_segments), stock / patched\n")
     out.append("| capture | bad frame | valid requests | parsed (stock / patched) | valid responses | parsed (stock / patched) | "
-               "fc rows after the bad frame | weirds | otsec_viol reasons | analyzer.log | dnp3.log rows |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+               "fc rows after the bad frame | (i) at the default, at 1000 | weirds | otsec_viol reasons | analyzer.log | dnp3.log rows |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     c = {b: {x["capture"]: x for x in (d["crc"] if d else [])} for b, d in builds}
     for x in anyb["crc"]:
         nm = x["capture"]
         both = lambda f: " / ".join(f(c[b][nm]) if nm in c[b] else "not run" for b, _ in builds)
-        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+        out.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
             nm, x["bad_frame"] or "none", ",".join(map(str, x["valid_requests"])),
             both(lambda y: ",".join(map(str, y["parsed_requests"])) or "none"), ",".join(map(str, x["valid_responses"])),
             both(lambda y: ",".join(map(str, y["parsed_responses"])) or "none"), both(lambda y: str(y["fc_rows_after_bad"])),
-            both(lambda y: ",".join(y["weirds"]) or "none"), both(lambda y: "; ".join(y["viol"]) or "none"),
+            both(lambda y: "%d, %d" % (y["rexmit"]["c"], y["rexmit"]["old"])), both(lambda y: ",".join(y["weirds"]) or "none"), both(lambda y: "; ".join(y["viol"]) or "none"),
             both(lambda y: "; ".join(y["analyzer_log"]) or "none"), both(lambda y: str(y["dnp3_log_rows"]))))
+    out.append("\n### #928's two HR-26 forms, whole captures (the idx set's labels hold no count readings), stock / patched\n")
+    out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | tunnel_changed | connections | weirds |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- |")
+    e = {b: {x["capture"]: x for x in (d.get("extra", []) if d else [])} for b, d in builds}
+    for x in anyb.get("extra", []):
+        nm = x["capture"]
+        both = lambda f: " / ".join(f(e[b][nm]["runs"]) if nm in e[b] else "not run" for b, _ in builds)
+        out.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            nm, both(lambda r: "%d, %d" % (r["c"]["i"], r["old"]["i"])), both(lambda r: str(r["c"]["reuse_events"])),
+            both(lambda r: "%d (%d)" % (r["c"]["ii"], r["c"]["ambiguous"])), both(lambda r: str(r["c"]["tunnel"])),
+            both(lambda r: str(r["c"]["connections"])), both(lambda r: ",".join(r["c"]["weirds"]) or "none")))
     return "\n".join(out) + "\n"
 
 

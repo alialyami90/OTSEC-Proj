@@ -5,7 +5,8 @@
 # Usage: measure.sh WORK IMAGE VERSION BUILD     BUILD is stock or patched
 #
 # Rebuilds the hr26 set with its own builder and checks it, and its labels,
-# against the committed files; builds hr26_crc.py's four captures; runs the engine
+# against the committed files, and two captures of the idx set; builds
+# hr26_crc.py's four captures; runs the engine
 # over each in a container with --network none over files only, twice:
 # at the default tcp_max_old_segments (config c, as in-container.sh runs it,
 # with -C) and with tcp_max_old_segments=1000 (config old, informational). The
@@ -39,8 +40,12 @@ for t in "$pins"/hr26/hr26-*.tsv; do
   cmp -s "$t" "$work/gt/hr26/$(basename "$t")" || { echo "label $(basename "$t") differs from the builder's"; exit 1; }
 done
 echo "hr26 rebuilt: 16 captures and their labels equal the committed files"
+# #928's two forms of HR-26 (GRE on a plain tuple, one tuple on two VLANs), from
+# the idx set, which is rebuilt whole and checked against its committed hashes.
+python3 "$gt/kinds.py" "$work/gt" idx
+(cd "$work/gt/idx" && sha256sum -c --quiet "$pins/idx/idx.sha256")
 python3 -I "$here/hr26_crc.py" "$work/crc"
-cp "$work"/gt/hr26/*.pcap "$work/crc"/*.pcap "$work/pcaps/"
+cp "$work"/gt/hr26/*.pcap "$work/crc"/*.pcap "$work/gt/idx/idx-gre-on-plain-tuple.pcap" "$work/gt/idx/idx-tuple-two-vlans.pcap" "$work/pcaps/"
 echo "captures: $(ls "$work/pcaps" | wc -l)"
 
 v=$(docker run --rm --network none "$image" zeek --version)

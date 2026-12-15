@@ -52,3 +52,48 @@ jobs:
           name: d4-hr26-measure-stock
           path: ${{ runner.temp }}/m/readings-stock.json
           if-no-files-found: warn
+  patched:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk for the Zeek build (the runner's preinstalled SDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build C2A, the patched build (engine-hr26/build_patched.sh)
+        run: sh modules/telemetry/experiments/engine-hr26/build_patched.sh "$RUNNER_TEMP/b"
+      - name: The patched build over hr26 and the bad-checksum captures (engine-hr26/measure.sh)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          sh modules/telemetry/experiments/engine-hr26/measure.sh "$RUNNER_TEMP/m" "$(cat "$RUNNER_TEMP/b/image.txt")" "$ZEEK_VERSION" patched
+      - name: The patched build's table
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table /nonexistent "$RUNNER_TEMP/m/readings-patched.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-measure-patched
+          path: |
+            ${{ runner.temp }}/m/readings-patched.json
+            ${{ runner.temp }}/b/build.txt
+          if-no-files-found: warn
+  table:
+    needs: [stock, patched]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: d4-hr26-measure-*
+          path: ${{ runner.temp }}/r
+          merge-multiple: true
+      - name: Both builds side by side
+        run: |
+          ls -l "$RUNNER_TEMP/r"
+          [ ! -f "$RUNNER_TEMP/r/build.txt" ] || { echo '#### The patched build'; echo '```'; cat "$RUNNER_TEMP/r/build.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/r/readings-stock.json" "$RUNNER_TEMP/r/readings-patched.json" | tee -a "$GITHUB_STEP_SUMMARY"
