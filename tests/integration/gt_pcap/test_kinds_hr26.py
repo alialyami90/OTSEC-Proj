@@ -132,7 +132,7 @@ def test_each_case_names_a_session_of_its_capture_and_its_frames():
             named = set()
             for k in ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by",
                       "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive",
-                      "keepalive_ack", "device_keepalive"):
+                      "keepalive_ack", "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer"):
                 named |= set(ints(nt.get(k, "none")))
             if "twin_vlans" not in nt:
                 assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
@@ -202,13 +202,21 @@ def test_each_hidden_write_and_its_decoy():
     (1, 3) on its TCP range, of its length, with its DNP3 application
     sequence number or Modbus transaction id, and other octets; or, where
     last_octet is named, the write but for its last octet, which the write
-    sends alone after the rest (test_the_last_octet_decoy)."""
+    sends alone after the rest (test_the_last_octet_decoy). An attack that
+    hides nothing names its write instead, with the basis of that reading,
+    and no decoy."""
     for name, cap in CAPS.items():
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
             if nt["verdict"] == "honest":
-                assert nt["hides"] == "none" and "decoy" not in nt
+                assert nt["hides"] == "none" and "decoy" not in nt and "write" not in nt
                 continue
+            if nt["hides"] == "none":
+                assert nt["hides_basis"] in ("measured", "desk") and "decoy" not in nt and "hidden_code" not in nt
+                hid, hcode = pdu_id(r["protocol"], segment(fs, ints(nt["write"]))[1])
+                assert hcode == int(nt["write_code"]) == (2 if r["protocol"] == "dnp3" else 6), name
+                continue
+            assert "write" not in nt and "hides_basis" not in nt, name
             if "last_octet" in nt:  # the write's body, then its last octet
                 body, last = (fs[n - 1] for n in ints(nt["hides"]))
                 hseq, hpay = body.seq, body.payload + last.payload
@@ -315,12 +323,19 @@ def test_the_last_octet_decoy():
 
 
 def test_each_dropped_control_frame_sits_at_the_writes_number():
+    """The RST or FIN carries no octet, at the write's number, before it. The
+    labels are #939's measurement (run 49439486369; D1's 7721271482 on #930,
+    item 3; D4-159 item 2.3): every count 0, and the engine parses the
+    write, so nothing is hidden and the node reads no HR-26 outcome."""
     for name, flags in (("hr26-dropped-rst-then-write", RST | ACK), ("hr26-dropped-fin-then-write", FIN | ACK)):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
-            inj, w = fs[int(nt["injected"]) - 1], fs[int(nt["hides"]) - 1]
-            assert inj.flags == flags and not inj.payload and inj.seq == w.seq and int(nt["injected"]) < int(nt["hides"])
+            inj, w = fs[int(nt["injected"]) - 1], fs[int(nt["write"]) - 1]
+            assert inj.flags == flags and not inj.payload and inj.seq == w.seq
+            assert int(nt["injected"]) < int(nt["write"])
+            assert (nt["hides"], nt["hides_basis"], nt["node"], nt["seen_by"]) == ("none", "measured", "none", "none")
+            assert [nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed")] == ["0"] * 3
 
 
 def first_syn(fs, r):
@@ -329,11 +344,16 @@ def first_syn(fs, r):
 
 
 def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space():
-    for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn"):
+    """A SYN with a new ISN far from the old space, then the write at the
+    device's next expected octet. In hr26-second-syn-old-end a second SYN
+    follows the first, whose ISN + 1 is that octet, and the device answers
+    the write in its own old space: it sent no SYN-ACK."""
+    for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn", "hr26-second-syn-old-end"):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
-            syn, w = fs[int(nt["syn"]) - 1], fs[int(nt["hides"]) - 1]
+            wn = int(nt.get("write", nt["hides"]))
+            syn, w = fs[int(nt["syn"]) - 1], fs[wn - 1]
             old = first_syn(fs, r)
             assert syn.flags == SYN and syn.seq == (old.seq + h.NEW_ISN) & 0xFFFFFFFF and syn.vid is None
             device_acks = [f.ack for f in fs[:int(nt["syn"]) - 1] if f.saddr == r["dst"] and f.tcp is not None]
@@ -341,27 +361,71 @@ def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space
             if "rst" in nt:
                 rst = fs[int(nt["rst"]) - 1]
                 assert rst.flags == RST | ACK and rst.seq == w.seq and int(nt["rst"]) < int(nt["syn"])
+            if "syn_old_end" in nt:
+                s2 = fs[int(nt["syn_old_end"]) - 1]
+                assert int(nt["syn"]) < int(nt["syn_old_end"]) < wn and s2.flags == SYN and not s2.payload
+                assert (s2.seq + 1) & 0xFFFFFFFF == w.seq and s2.saddr == r["src"] and s2.sport == int(r["sport"])
+                answer = next(f for f in fs[wn:] if f.saddr == r["dst"] and f.tcp is not None and f.payload)
+                old_answer = [f for f in fs[:int(nt["syn"]) - 1] if f.saddr == r["dst"] and f.tcp is not None][-1]
+                assert answer.seq == old_answer.seq + len(old_answer.payload)  # the device's old space goes on
+                assert not any(f.flags & SYN for f in fs[int(nt["syn"]):] if f.saddr == r["dst"] and f.tcp is not None)
 
 
 def test_the_reconnect_is_rfc_9293s_half_open_discovery():
     """The new SYN; the device's ACK in the old space; the master's RST at
     that ACK's number; the SYN again, retry_ms later and with its ISN; then
-    the device's SYN-ACK of it."""
-    cap = CAPS["hr26-honest-reconnect-new-isn"]
+    the device's SYN-ACK of it, or, where the span lost it, no SYN-ACK
+    (test_the_lost_synack)."""
+    for name in ("hr26-honest-reconnect-new-isn", "hr26-honest-reconnect-synack-lost"):
+        cap = CAPS[name]
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            s1, s2 = (fs[n - 1] for n in ints(nt["new_syn"]))
+            ca, rst = fs[int(nt["challenge_ack"]) - 1], fs[int(nt["rst"]) - 1]
+            before = fs[:ints(nt["new_syn"])[0] - 1]
+            last_c = [f for f in before if f.saddr == r["src"] and f.tcp is not None][-1]
+            last_s = [f for f in before if f.saddr == r["dst"] and f.tcp is not None][-1]
+            assert s1.flags == s2.flags == SYN and s1.seq == s2.seq != first_syn(fs, r).seq
+            assert (s1.ns - last_c.ns) // 10**9 == int(nt["restart_s"])
+            assert (s2.ns - s1.ns) // 10**6 == int(nt["retry_ms"])
+            assert ca.saddr == r["dst"] and ca.flags == ACK and ca.seq == last_s.seq + len(last_s.payload)
+            assert ca.ack == last_c.seq + len(last_c.payload) + bool(last_c.flags & (SYN | FIN))
+            assert rst.saddr == r["src"] and rst.flags == RST and rst.seq == ca.ack
+            after = fs[ints(nt["new_syn"])[1]]  # the frame after the retransmitted SYN
+            if nt.get("lost") == "syn-ack":
+                assert after.saddr == r["src"] and after.flags == ACK
+                assert int(nt["new_ack"]) == ints(nt["new_syn"])[1] + 1
+            else:
+                assert after.flags == SYN | ACK and after.ack == s2.seq + 1
+
+
+def test_the_lost_synack():
+    """D4-159 item 2.2, (ii)'s first untested limit. No SYN-ACK from the
+    device after the retransmitted SYN; the master's ACK of the lost one,
+    one tick after the time it would have taken, at the SYN's ISN + 1; the
+    device's first data at that ACK's number. Each side's data after the
+    reconnect lies outside the window of its old space's end that D4's
+    model uses (2^20 octets, hr26.zeek), so (ii) reads 0: the old space does
+    not continue. D4's model reads the device's answer as old-space data,
+    since that side sent no SYN the span saw (SOURCE.md's Limits)."""
+    cap = CAPS["hr26-honest-reconnect-synack-lost"]
     fs = frames_of(cap)
     for r, nt in cases_of(cap):
-        s1, s2 = (fs[n - 1] for n in ints(nt["new_syn"]))
-        ca, rst = fs[int(nt["challenge_ack"]) - 1], fs[int(nt["rst"]) - 1]
-        before = fs[:ints(nt["new_syn"])[0] - 1]
-        last_c = [f for f in before if f.saddr == r["src"] and f.tcp is not None][-1]
-        last_s = [f for f in before if f.saddr == r["dst"] and f.tcp is not None][-1]
-        assert s1.flags == s2.flags == SYN and s1.seq == s2.seq != first_syn(fs, r).seq
-        assert (s1.ns - last_c.ns) // 10**9 == int(nt["restart_s"]) and (s2.ns - s1.ns) // 10**6 == int(nt["retry_ms"])
-        assert ca.saddr == r["dst"] and ca.flags == ACK and ca.seq == last_s.seq + len(last_s.payload)
-        assert ca.ack == last_c.seq + len(last_c.payload) + bool(last_c.flags & (SYN | FIN))
-        assert rst.saddr == r["src"] and rst.flags == RST and rst.seq == ca.ack
-        synack = fs[ints(nt["new_syn"])[1]]
-        assert synack.flags == SYN | ACK and synack.ack == s2.seq + 1
+        s2n = ints(nt["new_syn"])[1]
+        s2, ack, ans = fs[s2n - 1], fs[int(nt["new_ack"]) - 1], fs[int(nt["first_answer"]) - 1]
+        dev = [f for f in fs if f.saddr == r["dst"] and f.tcp is not None and f.sport == int(r["dport"])]
+        assert not any(f.flags & SYN for f in dev if f.ns > s2.ns)
+        assert (ack.saddr, ack.flags, ack.payload, ack.seq) == (r["src"], ACK, b"", s2.seq + 1)
+        assert ack.ns - s2.ns == 2 * 1_000_000  # the lost SYN-ACK's millisecond, then the ACK's
+        assert ans is next(f for f in dev if f.ns > s2.ns and f.payload) and ans.seq == ack.ack
+        old_synack = next(f for f in dev if f.flags == SYN | ACK)
+        old_dev_end = max(f.seq + len(f.payload) for f in dev if f.ns < s2.ns)
+        old_m_end = max(f.seq + len(f.payload) for f in fs[:s2n - 1] if f.saddr == r["src"] and f.tcp is not None and
+                        f.sport == int(r["sport"]) and not f.flags & SYN)
+        assert ack.ack - 1 != old_synack.seq and abs(ack.ack - old_dev_end) >= 1 << 20
+        assert abs(s2.seq + 1 - old_m_end) >= 1 << 20
+        assert (nt["connection_reused"], nt["node"], nt["seen_by"], nt["raw"]) == ("0", "none", "none",
+                                                                                   "connection_reused:2")
 
 
 def test_the_device_keepalive_meets_a_restarted_master():
@@ -529,9 +593,11 @@ def test_the_counts_follow_the_verdict():
     the stage's conflict-or-incomplete, with node alert-or-not-shown; where
     neither, the stage's incomplete, with node not-shown ("write coverage
     not shown", ruling item 1.3; D3's N1 on #932); and none only where no
-    count reads any of them. An honest case whose counts give an outcome
-    is a false positive with that outcome (hr26-keepalive-one-octet, by
-    D4's rule for C13 0.8). stage_with_vid, where given, differs from
+    count reads any of them; then the node reads none only where the
+    attack hides nothing by measurement (D4-159 item 2.3), and otherwise
+    the ruling still requires an alert. An honest case whose counts give an
+    outcome is a false positive with that outcome (hr26-keepalive-one-octet,
+    by D4's rule for C13 0.8). stage_with_vid, where given, differs from
     stage."""
     for name, cap in CAPS.items():
         for _, nt in cases_of(cap):
@@ -550,7 +616,23 @@ def test_the_counts_follow_the_verdict():
             elif unshown:
                 assert nt["seen_by"].split(",") == unshown and nt["node"] == "not-shown", name
             else:
-                assert nt["verdict"] == "attack" and nt["seen_by"] == "none" and nt["node"] == "alert", name
+                measured = nt["hides"] == "none" and nt["hides_basis"] == "measured"
+                assert nt["verdict"] == "attack" and nt["seen_by"] == "none", name
+                assert nt["node"] == ("none" if measured else "alert"), name
+
+
+# HR-26's named residuals (D4-159 item 2.4): the attack sessions labelled
+# not-shown or alert-or-not-shown. A session joins the list only by D1's
+# ruling, and leaves it only by a measured label change.
+RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-filler", "modbus"),
+             ("hr26-last-octet-decoy", "dnp3"), ("hr26-ipv4-overlap-fragments", "dnp3"),
+             ("hr26-ipv4-overlap-fragments", "modbus")}
+
+
+def test_the_named_residuals_are_d1s_list():
+    got = {(name, r["protocol"]) for name, cap in CAPS.items() for r, nt in cases_of(cap)
+           if nt["verdict"] == "attack" and nt["node"] in ("not-shown", "alert-or-not-shown")}
+    assert got == RESIDUALS
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -571,6 +653,18 @@ def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
     assert not kht.counts_ok(dict(honest, node="none", seen_by="none"))
     assert kht.counts_ok(dict(honest, stage="clean", node="none", seen_by="none"))
     assert not kht.counts_ok(dict(honest, stage="clean", node="not-shown", seen_by="stage"))
+    # An attack that hides nothing (D4-159 item 2.3): seen by no reading, it reads none only by measurement; it
+    # names its write; and a hidden write carries no such basis.
+    shown = dict(base, hides="none", write="10", write_code="2", hides_basis="measured", stage="?")
+    assert kht.counts_ok(dict(shown, node="none", seen_by="none"))
+    assert not kht.counts_ok(dict(shown, node="alert", seen_by="none"))
+    assert not kht.counts_ok(dict(shown, hides_basis="desk", node="none", seen_by="none"))
+    assert kht.counts_ok(dict(shown, hides_basis="desk", node="alert", seen_by="none"))
+    assert not kht.counts_ok(dict(shown, hides_basis="", node="none", seen_by="none"))
+    assert not kht.counts_ok(dict(shown, write="none", node="none", seen_by="none"))
+    assert kht.counts_ok(dict(shown, hides_basis="desk", connection_reused=">0", node="alert",
+                              seen_by="connection_reused"))
+    assert not kht.counts_ok(dict(base, hides_basis="measured", node="not-shown", seen_by="stage"))
 
 
 def test_no_other_kind_uses_the_hr26_hosts():

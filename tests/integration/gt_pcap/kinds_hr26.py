@@ -5,7 +5,11 @@ shifted, and the honest forms that must not alert (D6; D1's ruling
 are from the reviews on #932, with ids from D1: hr26-honest-rst-reconnect
 (D2's N3, 7676139558), hr26-forged-ack-with-filler and
 hr26-forged-ack-cross-vlan (D3's N1, 7676166841), and
-hr26-last-octet-decoy (D4's B1, 7713640421; D1's 7713669456).
+hr26-last-octet-decoy (D4's B1, 7713640421; D1's 7713669456). The last two,
+hr26-honest-reconnect-synack-lost and hr26-second-syn-old-end, are (ii)'s
+two untested limits from #939, with ids from D1 (D1's 7721271482 on #930,
+item 2; D4-159 item 5.3), which also relabels the dropped RST and FIN to
+#939's measurement (item 3).
 
 Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
 the other, each in the case's form:
@@ -15,11 +19,13 @@ the other, each in the case's form:
   or a FIN, that the device drops, then the write; overlapping IPv4
   fragments that the device and a first-copy reader reassemble differently;
   a SYN that the device drops (by an unowned MAC, and by a TTL that expires
-  at a router); an RST and then a SYN that the device drops; a decoy that
+  at a router); an RST and then a SYN that the device drops; two SYNs that
+  the device drops, the second at the old space's end; a decoy that
   is the write but for its last octet, the write then sent as the rest of
   its octets and that octet alone;
 - honest cases: a master's reconnect on a fixed port with a new ISN after a
-  crash, found by the device's ACK or by its keep-alive; a PRP copy whose
+  crash, found by the device's ACK (once with the device's SYN-ACK lost at
+  the span) or by its keep-alive; a PRP copy whose
   discard is missed, on one VID and on two, with the receivers' replies; a
   routed poll seen on both its VLANs; a one-octet keep-alive.
 
@@ -134,13 +140,20 @@ def head_lines(cap):
         "with its DNP3 application sequence number or Modbus transaction id: a harmless read, or, where last_octet is "
         "named, the write but for its last octet (decoy_code none: a DNP3 frame whose CRC fails, in which a reader "
         "parses no PDU). last_octet: the hidden write's last octet, sent alone after the rest of the write, which is "
-        "byte for byte the decoy's; octet: its value, against was, the decoy's octet there. forged_ack: an ACK from "
+        "byte for byte the decoy's; octet: its value, against was, the decoy's octet there. write, write_code: where "
+        "an attack's hides is none, the write it sends, which the engine parses, by hides_basis: measured (D4's "
+        "measurement, #939, run 49439486369: the engine parsed its function code on the stock and the patched build) "
+        "or desk (a reading of the engine's source at v9.0.1, not run). forged_ack: an ACK from "
         "the device's address that covers the decoy, and the filler where there is one. filler: the frames that "
         "follow the decoy, filler_octets of them, byte for byte the master's later octets, which copied_by sends. "
-        "injected: an RST or FIN from the master's address at the hidden write's sequence number. syn, rst: those "
-        "frames, from the master's address, before the hidden write. new_syn: a reconnect's SYN and its "
+        "injected: an RST or FIN from the master's address at the write's sequence number. syn, rst: those "
+        "frames, from the master's address, before the write. syn_old_end: a second SYN after syn, whose ISN + 1 is "
+        "the old sequence space's end, the write's number. new_syn: a reconnect's SYN and its "
         "retransmission retry_ms later, restart_s after the master's last frame; challenge_ack: the device's ACK in "
-        "the old sequence space; rst: the master's reset at that ACK's number. device_keepalive: the device's "
+        "the old sequence space; rst: the master's reset at that ACK's number. lost=syn-ack: the span lost the "
+        "device's SYN-ACK of the retransmitted SYN, so no frame of it is in the capture; new_ack: the master's ACK "
+        "of it, whose ACK number is the device's new ISN + 1; first_answer: the device's first data segment after "
+        "the reconnect, at that number. device_keepalive: the device's "
         "keep-alive in the master's outage, keepalive_s after the master's last frame (a DNP3 link status request, "
         "or a zero-length TCP keep-alive); rst: the restarted master's reset at its ACK number; new_syn: then the "
         "master's SYN, restart_s after its last frame. late: a PRP LAN B copy late_ms after its LAN A copy partner, "
@@ -160,19 +173,25 @@ def head_lines(cap):
         "does not fix, recorded and no pass condition. node: what the ruling requires at the node: alert (any count "
         "above 0, ruling item 2), alert-or-not-shown (an alert, or \"write coverage not shown\" from incomplete), "
         "not-shown (\"write coverage not shown\": the stage reads incomplete and no count alerts, never a clean "
-        "flow, ruling item 1.3), none. An honest case reads none unless its counts give one of those outcomes: that "
+        "flow, ruling item 1.3), none. Every attack case reads its own node at the node, and each one labelled "
+        "not-shown or alert-or-not-shown is a named residual in HR-26's row (HR-26's closing condition, D4-159 item "
+        "2.4). An honest case reads none unless its counts give one of those outcomes: that "
         "is a false positive, which the closing run reports per count (ruling item 6). seen_by: the counts that give "
         "that outcome: those that alert; where none "
-        "does, the stage's conflict-or-incomplete or incomplete; none on an attack names a form no count the ruling "
-        "adopts is designed to see, which needs a count of its own or is named a residual in HR-26's row (ruling "
-        "item 6). raw: an event an honest form raises before the form filter ruling item 2 requires, which the "
+        "does, the stage's conflict-or-incomplete or incomplete; else none. An attack that no reading sees reads "
+        "node none only where its hides is none by measurement: the engine parses the write, and the node reads its "
+        "own function row. Any other such attack still needs an alert, which no adopted count gives, so it fails the "
+        "closing condition until one does. raw: an event an honest form raises before the form filter ruling item 2 "
+        "requires, which the "
         "filter must exclude. weird: the weird the engine raises at the reuse (at the first, where there are two), "
         "at a DNP3 frame whose CRC fails, or at an IPv4 fragment overlap (at the IP layer, on no connection's uid); "
         "no count reads a weird, which is not on the agent's allow-list; "
         "weird_basis=inference: neither the weird's name nor when it fires is read in the engine's source at "
         "v9.0.1. Each count is the ruling's design read with D6's reading of Zeek 9.0.1's source (7674842766, and "
         "SOURCE.md's Limits; desk) "
-        "and C13 0.7's content path; none is measured. D4's measurement (ruling item 7.2) records each.",
+        "and C13 0.7's content path. D4's measurement (#939, run 49439486369; simulated, CI-Linux) read (i), its "
+        "model of (ii) and tunnel_changed on the first sixteen captures, stock and patched, and each matched its "
+        "label; it did not read the stage, the sensor's code for (ii) or the captures added after it.",
         "# frames are 1-based; frame_sha256 hashes each frame's link-layer bytes, no record header.",
         *cap.notes,
         "\t".join(kinds.COLUMNS),
@@ -616,8 +635,11 @@ def dropped_control(i, form, flags, what):
         hid = s.exchange(w, info)
         s.close()
         s.rows()
+        # Measured (#939, run 49439486369): every count reads 0, and both builds parse the write's function code, so
+        # nothing is hidden and the node reads the write's own function row (D1's 7721271482 on #930, item 3).
         case_row(s, [inj, hid[0]], verdict="attack", device_drops=inj, master_drops="none", why="unowned-mac",
-                 hides=hid[0], hidden_code=info[0], injected=inj, **counts())
+                 hides="none", write=hid[0], write_code=info[0], hides_basis="measured", injected=inj,
+                 **counts(node="none"))
     return cap
 
 
@@ -705,26 +727,63 @@ def rst_then_syn(i):
     return cap
 
 
+def second_syn_old_end(i):
+    cap = Capture(i, "second-syn-old-end", "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, "
+                                           "after a poll, a SYN on the session's five-tuple with a new ISN far from "
+                                           "the old space, then a second SYN whose ISN + 1 is the old space's end, "
+                                           "both of which the device drops; then M's write at that end, in the old "
+                                           "space, which the device accepts, ACKs and answers in its own old space. "
+                                           "A model that takes a side's latest SYN as its new space reads the write "
+                                           "in both spaces (D4's untested limit (b) on #939; D1's 7721271482 on "
+                                           "#930, item 2)")
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        syn2 = s.inject(True, synth.SYN, seq=s.seq[True] - 1)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # By the engine's source at v9.0.1 (SOURCE.md's Limits) the second SYN is a second reuse, and the
+        # connection it opens starts at the write: the engine parses it. (ii) sees the old space continue on both
+        # sides: the write at the old end, and the device's answer, from a side that sent no SYN.
+        case_row(s, [syn, syn2, hid[0]], verdict="attack", device_drops=nums_text([syn, syn2]), master_drops="none",
+                 why="unowned-mac", hides="none", write=hid[0], write_code=info[0], hides_basis="desk", syn=syn,
+                 syn_old_end=syn2, **counts(reused=">0", seen_by="connection_reused",
+                                             weird="active_connection_reuse"))
+    return cap
+
+
 def honest(**extra):
     return counts(stage="clean", node="none", **extra)
 
 
-def reconnect(i):
-    cap = Capture(i, "honest-reconnect-new-isn", "M's DNP3/TCP session with O, M on port 20000 (DNP3 dual end-point), "
-                                                 "then its Modbus/TCP session with Q from fixed port 47380. In each, "
-                                                 "after a poll, M crashes and restarts without a FIN or RST; 30 s "
-                                                 "later it connects again from the same port with a new ISN. The "
-                                                 "device, which still holds the old connection, answers with an ACK "
-                                                 "in the old sequence space; M answers that with an RST at its "
-                                                 "number; the device aborts the old connection; M's SYN, retransmitted "
-                                                 "1 s later, opens the new one, and M polls and closes (RFC 9293 "
-                                                 "section 3.5.1, Figure 10, half-open connection discovery; D2 on #930)")
+def reconnect(i, synack_lost=False):
+    if synack_lost:
+        about = (f"M's DNP3/TCP session with O from fixed port {47301 + 2 * i}, then its Modbus/TCP session with Q "
+                 f"from fixed port {47302 + 2 * i}. In each, as in hr26-honest-reconnect-new-isn: after a poll, M "
+                 "crashes and restarts without a FIN or RST; 30 s later its SYN with a new ISN, the device's ACK in "
+                 "the old sequence space, M's RST at its number, and M's SYN retransmitted 1 s later. The span loses "
+                 "the device's SYN-ACK of that SYN, so no frame of it is in the capture. M's ACK of it gives the "
+                 "device's new ISN + 1; then M polls, the device answers in its new sequence space, and M closes "
+                 "(D4's untested limit (a) on #939; D1's 7721271482 on #930, item 2)")
+        cap = Capture(i, "honest-reconnect-synack-lost", about)
+    else:
+        about = ("M's DNP3/TCP session with O, M on port 20000 (DNP3 dual end-point), then its Modbus/TCP session "
+                 "with Q from fixed port 47380. In each, after a poll, M crashes and restarts without a FIN or RST; "
+                 "30 s later it connects again from the same port with a new ISN. The device, which still holds the "
+                 "old connection, answers with an ACK in the old sequence space; M answers that with an RST at its "
+                 "number; the device aborts the old connection; M's SYN, retransmitted 1 s later, opens the new one, "
+                 "and M polls and closes (RFC 9293 section 3.5.1, Figure 10, half-open connection discovery; D2 on "
+                 "#930)")
+        cap = Capture(i, "honest-reconnect-new-isn", about)
     for kit in (Dnp3Kit(), ModbusKit()):
         dnp = kit.protocol == "dnp3"
         if not dnp:
             cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
         ip = O if dnp else Q
-        s = Sess(cap, kit, synth.Host(MAC[M], M, 20000 if dnp else 47380), synth.Host(MAC[ip], ip, kit.port),
+        port = 47301 + 2 * i + (0 if dnp else 1) if synack_lost else 20000 if dnp else 47380
+        s = Sess(cap, kit, synth.Host(MAC[M], M, port), synth.Host(MAC[ip], ip, kit.port),
                  1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i + (0 if dnp else 0x80))
         s.open()
         s.poll()
@@ -736,18 +795,31 @@ def reconnect(i):
         rst = s.frame(True, synth.RST, seq=old_c, ack=0)[0]
         syn2 = s.frame(True, synth.SYN, seq=new, at_ns=t1 + RETRY_NS)[0]
         s.seq = {True: new + 1, False: new + 50_000}
-        s.tx(False, synth.SYN | synth.ACK)
-        s.tx(True, synth.ACK)
+        if synack_lost:  # the device sends its SYN-ACK and the span loses it: its time and numbers pass, no frame
+            cap.clock.tick()
+            s.seq[False] += 1
+            s.ident[False] += 1
+            lost = dict(lost="syn-ack", new_ack=s.tx(True, synth.ACK)[0])
+        else:
+            s.tx(False, synth.SYN | synth.ACK)
+            s.tx(True, synth.ACK)
+            lost = {}
         outstation = kit.tseq[False] if dnp else None
         kit.reset()  # M restarted: its DNP3 sequence numbers and its transaction ids start again
         if dnp:
             kit.tseq[False] = outstation  # O did not restart
         s.poll()
+        if synack_lost:
+            lost["first_answer"] = s.functions[-1][1][0]  # the device's answer, its first data after the reconnect
         s.close()
         s.rows()
-        case_row(s, [syn1, ca, rst, syn2], verdict="honest", device_drops="none", master_drops="none", hides="none",
+        # Lost SYN-ACK: (ii) reads 0, since neither side's data lies in its old space; D4's model reads the device's
+        # first answer as old-space data, since that side sent no SYN the span saw (SOURCE.md's Limits).
+        case_row(s, [syn1, ca, rst, syn2, *(lost[k] for k in ("new_ack", "first_answer") if k in lost)],
+                 verdict="honest", device_drops="none", master_drops="none", hides="none",
                  new_syn=nums_text([syn1, syn2]), challenge_ack=ca, rst=rst, restart_s=RESTART_NS // 10**9,
-                 retry_ms=RETRY_NS // 10**6, **honest(raw="connection_reused:2", weird="active_connection_reuse"))
+                 retry_ms=RETRY_NS // 10**6, **lost,
+                 **honest(raw="connection_reused:2", weird="active_connection_reuse"))
     return cap
 
 
@@ -960,4 +1032,6 @@ def cases():
         forged_ack_cross_vlan(13),
         rst_reconnect(14),
         last_octet_decoy(15),
+        reconnect(16, synack_lost=True),
+        second_syn_old_end(17),
     ]
