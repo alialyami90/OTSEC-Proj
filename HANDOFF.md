@@ -34,6 +34,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30. Item 30 is #823's build artifact, and it gates the smoke run.
 - **Since then (D4-159):** #939, HR-26's measurement, is merged, and HR-26's counts and closing condition are ruled. C13 0.8's proposal is in progress.
 - **Since then (D4-160):** #942, #941 and #943 are merged, and C13 0.8 is approved.
+- **Since then (D4-161):** VID 4095's change is C13's and D4's; the briefs of D4-160 item 5 are issued.
 - **Next, in order:** D4-160 item 5. Open items: D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
