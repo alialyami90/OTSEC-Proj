@@ -508,8 +508,9 @@ def case(name, r, nt, whole, session, device, read_view, fail):
 
 def drift(r, nt, pk, session, client, server, hides, got, fail):
     """The two drifting-ref_end forms (brief P4-4-GT-HR26D): before the SYN,
-    the master's injected data toward the device (device_drops) and the
-    device's toward the master (master_drops), each from its side's address;
+    the master's injected data toward the device (device_drops, with the
+    SYN, which the device drops too) and the device's toward the master
+    (master_drops), each from its side's address;
     junk, one segment whose first octet lies ahead_octets above its side's
     end, at least 2^20 and below 2^31; decoy_data, segments contiguous from
     its side's end, decoy_octets of them, more than 2^20. Then the write at
@@ -519,7 +520,7 @@ def drift(r, nt, pk, session, client, server, hides, got, fail):
     for key, drops, side in ((keys[0], "device_drops", client), (keys[1], "master_drops", server)):
         nums = ints(nt.get(key))
         own = [m for m in session if nums and m < nums[0] and kidx.sender(pk(m)) == side]
-        if not nums or not own or nums != ints(nt.get(drops)) or \
+        if not nums or not own or nums + ([syn] if drops == "device_drops" else []) != ints(nt.get(drops)) or \
                 not all(n < syn and kidx.sender(pk(n)) == side and pk(n).ints("tcp.len")[0] for n in nums):
             fail(r, f"{key} {nums} is not its side's data, dropped by its receiver, before the SYN")
             return
@@ -910,6 +911,9 @@ CONTROLS = [
     ("hr26", "hr26-far-ahead-junk-restart", "case", "ahead_octets=16777216", "ahead_octets=1048575"),
     ("hr26", "hr26-far-ahead-junk-restart", "case", "junk=8;device_junk=9", "junk=9;device_junk=8"),
     ("hr26", "hr26-far-ahead-junk-restart", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
+    # The SYN left out of device_drops: the device's view then holds it,
+    # tshark reads the write as off the new connection, and no write is read.
+    ("hr26", "hr26-far-ahead-junk-restart", "case", "device_drops=8,10;", "device_drops=8;"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "decoy_octets=1049800", "decoy_octets=1048576"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
 ]

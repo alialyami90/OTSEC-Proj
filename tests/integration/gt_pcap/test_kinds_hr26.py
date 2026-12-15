@@ -1095,7 +1095,8 @@ def drift_problems(fs, r, nt, keys):
                                      (keys[1], "master_drops", (r["dst"], int(r["dport"])))):
         nums = ints(nt[key])
         segs = [fs[n - 1] for n in nums]
-        if not nums or nums != ints(nt[drops]) or any(n >= syn for n in nums) or \
+        if not nums or nums + ([syn] if drops == "device_drops" else []) != ints(nt[drops]) or \
+                any(n >= syn for n in nums) or \
                 any((f.saddr, f.sport) != (addr, port) or not f.payload for f in segs):
             out.append(f"{key} is not its side's data, dropped by its receiver, before the SYN")
             continue

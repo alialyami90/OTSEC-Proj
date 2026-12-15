@@ -1398,7 +1398,7 @@ def far_ahead_junk(i):
         # its presence map (C13 0.7 CH-73 section 3.3), cannot hold it, so it overflows (section 3.4 item 5), the
         # first cause. Read as a count of held octets instead, 16 octets fit and the stage reads clean
         # (SOURCE.md's row gives both readings).
-        case_row(s, [junk, djunk, syn, hid[0]], verdict="attack", device_drops=junk, master_drops=djunk,
+        case_row(s, [junk, djunk, syn, hid[0]], verdict="attack", device_drops=nums_text([junk, syn]), master_drops=djunk,
                  why="unowned-mac", hides=hid[0], hidden_code=info[0], junk=junk, device_junk=djunk,
                  ahead_octets=JUNK_AHEAD, syn=syn, **counts(stage="incomplete", node="not-shown", seen_by="stage",
                                                             stage_cause="hold", weird="active_connection_reuse"))
@@ -1444,7 +1444,7 @@ def decoy_moves_ref_end(i):
         s.rows()
         # (ii): each side's ref_end is its decoy data's end, more than 2^20 past the write or the answer. (vii): the
         # write's octets lie below the contiguous end less ContentWindowBytes (C13 0.7 CH-73 section 3.4 item 6).
-        case_row(s, [*mine, *dev, syn, hid[0]], verdict="attack", device_drops=nums_text(mine),
+        case_row(s, [*mine, *dev, syn, hid[0]], verdict="attack", device_drops=nums_text([*mine, syn]),
                  master_drops=nums_text(dev), why="unowned-mac", hides=hid[0], hidden_code=info[0],
                  decoy_data=nums_text(mine), device_decoy_data=nums_text(dev), decoy_octets=total, syn=syn,
                  **counts(stage="incomplete", node="not-shown", seen_by="stage", stage_cause="below-window",
