@@ -5205,8 +5205,8 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
 
 - **1. Merged:**
   1. **#975** (D1's records, D4-167) as `67a58fa8` at `64e8db02`. D6 accepted it (7747406818).
-  2. **#976** (P4-4-GT-HR26D, D6: `hr26-far-ahead-junk-restart`, `hr26-decoy-moves-ref-end`, the moved port's `decoy_reader`, `weird=none`) as `@@M976@@` at `8cfddac5`. Accepted by D4 at that head (7752136768), and by D2 (7750713170) and D3 (7750716202) at `e70283be`; the diff between is text in `SOURCE.md` only.
-  3. **#977** (D3, HR-26's row) as `@@M977@@` at `0fe4e449`. Accepted by D6 at that head (7752409208), and by D4 at `9277bd65` (7752086518).
+  2. **#976** (P4-4-GT-HR26D, D6: `hr26-far-ahead-junk-restart`, `hr26-decoy-moves-ref-end`, the moved port's `decoy_reader`, `weird=none`) as `62d8346c` at `8cfddac5`. D1's merge check: 45 `success`, the twenty `integration-long` legs and `kinds` included. Accepted by D4 at that head (7752136768), and by D2 (7750713170) and D3 (7750716202) at `e70283be`; the diff between is text in `SOURCE.md` only.
+  3. **#977** (D3, HR-26's row) as `3f8dd4ad` at `0fe4e449`. Accepted by D6 at that head (7752409208), and by D4 at `9277bd65` (7752086518).
 - **2. Rulings on #976** (7749707441, as corrected by 7749997461):
   1. **The hold is read by position,** never as a count: from the hashed end in CH-73's to-device path, and from the contiguous end in (vii). D4 writes it into C13's text.
   2. **The four sessions of the two new cases are named residuals of HR-26,** seven residuals in all. Fix or residual is ruled after P4-4-HR26-HIDES' run, and before the closing run's pass conditions are pinned.
