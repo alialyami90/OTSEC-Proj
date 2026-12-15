@@ -26,7 +26,7 @@ var eventSelf = func() version.ID {
 // unparseable, another name or another major), which fails closed.
 // event.Decode is unchanged and still reads a later minor forward.
 func CheckEventMinor(e *event.Event) error {
-	return checkEventMinor(e.Schema, eventSelf.Minor)
+	return checkEventMinor(e.Schema, self.Minor) // SCRATCH MUTANT: C13's minor where C4's belongs
 }
 
 // checkEventMinorSignature pins checkEventMinor's signature: tests/contract's
