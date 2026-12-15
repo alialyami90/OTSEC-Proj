@@ -8,11 +8,8 @@ import (
 // C5 0.9 (D4-68; docs/phase4/D5-c5-0.9.md sections 1, 6 and 8). Evidence
 // class: desk.
 
-func TestIdentifierV09(t *testing.T) {
-	if Identifier != "otsec.store/0.9" {
-		t.Errorf("identifier %q", Identifier)
-	}
-}
+// The identifier moved to 0.10 (TestIdentifierV10, v10_test.go); this file
+// keeps what 0.9 added, as 0.9 stated it.
 
 func TestNetworkClassesV09(t *testing.T) {
 	if len(Classes) != 9 {
@@ -135,7 +132,11 @@ func TestCheckRemoveConfigV09(t *testing.T) {
 	if err := CheckRemoveConfig(s, SeriesBaselineNetwork, []Seq{3}); !isCode(err, CodeInvalid) {
 		t.Errorf("baseline.network: %v, want CodeInvalid", err)
 	}
-	if got := RemovableSeries(); len(got) != 7 {
-		t.Errorf("RemovableSeries %v, want seven", got)
+	// 0.9's seven are still the first seven, in their order; 0.10 appends
+	// one (TestRemovableSeriesV10).
+	want := []string{SeriesConfigSnapshot, SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
+		SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake}
+	if got := RemovableSeries(); len(got) < 7 || !slices.Equal(got[:7], want) {
+		t.Errorf("RemovableSeries %v, want %v first", got, want)
 	}
 }

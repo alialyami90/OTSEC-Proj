@@ -109,8 +109,8 @@ const (
 	DocumentWorkingState DocumentKind = "working-state"
 )
 
-// The series of configuration-class records (0.7, four added in 0.8, three
-// in 0.9). A series is per stream, and so per asset, per node for
+// The series of configuration-class records (0.7, four added in 0.8, four
+// in 0.9, one in 0.10). A series is per stream, and so per asset, per node for
 // advisory.set, or per sensor for the network series.
 // DocumentInfo.Validate pairs each with its one kind. A
 // configuration baseline is an acknowledged C9 snapshot in
@@ -141,14 +141,18 @@ const (
 	// state; a finding copies the value it relies on.
 	SeriesIdentityRead = "identity.read"
 	// SeriesBaselineNetwork (0.9) is a network baseline
-	// (otsec.netbaseline/0.1, C13 section 8): the learner's frozen draft,
-	// and the document a person accepted. Evidence, never removed.
+	// (otsec.netbaseline, C13 section 8; 0.2 since C13 0.8, and a stored
+	// 0.1 record is a historic one the node still reads): the learner's
+	// frozen draft, and the document a person accepted. Evidence, never
+	// removed.
 	SeriesBaselineNetwork = "baseline.network"
 	// SeriesNetCheckpointLearner (0.9) is the network learner's draft
-	// (otsec.netcheckpoint/0.1). Working state.
+	// (otsec.netcheckpoint, half learner; 0.8 since C13 0.8). Working
+	// state.
 	SeriesNetCheckpointLearner = "netcheckpoint.learner"
 	// SeriesNetCheckpointDetector (0.9) is the network detector's folded
-	// state (otsec.netcheckpoint/0.1). Working state.
+	// state (otsec.netcheckpoint, half detector; 0.8 since C13 0.8, and
+	// the node reads the older minors of CH-35's bridge). Working state.
 	SeriesNetCheckpointDetector = "netcheckpoint.detector"
 	// SeriesNetCheckpointIntake (0.9, D4-72) is the node's intake hold:
 	// the flows from the node's own address to a dispatched run's
@@ -156,6 +160,16 @@ const (
 	// written before each hold and release takes effect. Working state;
 	// the detector never reads it.
 	SeriesNetCheckpointIntake = "netcheckpoint.intake"
+	// SeriesNetCheckpointFlowHigh (0.10) is the node's flow-high table, the
+	// high-water marks of C13 0.8's tcp-session-conflict rule
+	// (otsec.netcheckpoint/0.8, half flowhigh; CH-85 (5)). Working state,
+	// never evidence, and not in the audit chain. Removable, of which the
+	// node keeps the newest per sensor. It takes no hold code. The store
+	// cannot see the record's half: the document validator tells it from
+	// the detector's by decoding it with its own half's decoder, and
+	// returns this series only when that decoder accepted it (D5-c5-0.10
+	// section 2).
+	SeriesNetCheckpointFlowHigh = "netcheckpoint.flowhigh"
 )
 
 // DocumentInfo is what DocumentValidator says a configuration record is
@@ -169,8 +183,9 @@ type DocumentInfo struct {
 // config.snapshot, config.difference, baseline.event, since 0.8 identity,
 // finding or advisory.set, and since 0.9 baseline.network; working-state
 // with eventcheckpoint.learner, eventcheckpoint.detector, since 0.8
-// identity.read, and since 0.9 netcheckpoint.learner,
-// netcheckpoint.detector and netcheckpoint.intake. Any other pair is refused, so a working-state record can
+// identity.read, since 0.9 netcheckpoint.learner, netcheckpoint.detector
+// and netcheckpoint.intake, and since 0.10 netcheckpoint.flowhigh. Any
+// other pair is refused, so a working-state record can
 // never name an evidence series and make the real newest record of that
 // series look superseded.
 func (i DocumentInfo) Validate() error {
@@ -181,7 +196,7 @@ func (i DocumentInfo) Validate() error {
 			SeriesIdentity, SeriesFinding, SeriesAdvisorySet, SeriesBaselineNetwork}
 	case DocumentWorkingState:
 		series = []string{SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
-			SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake}
+			SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake, SeriesNetCheckpointFlowHigh}
 	default:
 		return errf(CodeInvalid, nil, "unknown document kind %q", i.Kind)
 	}

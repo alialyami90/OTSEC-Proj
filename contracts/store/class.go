@@ -37,7 +37,10 @@ const (
 	// identity records, findings and advisory sets as evidence, and the
 	// latest identity read as working state (docs/phase4/C5-c5-0.8.md); the
 	// node keeps their writes below a ceiling inside the quota, so they
-	// never take the room configuration reads need. At its quota configuration reads stop
+	// never take the room configuration reads need. Since 0.9 it holds the
+	// network baseline (evidence) and the network checkpoints and the
+	// intake hold (working state), and since 0.10 the flow-high table
+	// (netcheckpoint.flowhigh, working state, removable). At its quota configuration reads stop
 	// (StopCollecting). Its records may be held (Holder), removed in
 	// bounded steps (ConfigRemover), and its quota requires a
 	// MaxRecordBytes.

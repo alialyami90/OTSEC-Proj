@@ -49,7 +49,13 @@ import (
 //     (netintake.go);
 //   - since C5 0.9, the detector's network checkpoint (otsec.netcheckpoint,
 //     half detector, working state, series netcheckpoint.detector), with no
-//     capture, that C13's DecodeDetectorCheckpoint accepts (netdetector.go).
+//     capture, that C13's DecodeDetectorCheckpoint accepts (netdetector.go);
+//   - since C5 0.10, the node's flow-high table (otsec.netcheckpoint, half
+//     flowhigh, working state, series netcheckpoint.flowhigh), with no
+//     capture, that C13's DecodeFlowHighCheckpoint accepts. The two halves
+//     are told apart by checkNetCheckpointRecord, which returns a series
+//     only after the half's own decoder accepted the document
+//     (netcheckpointdoc.go).
 //
 // It returns each document's C5 0.7 DocumentInfo. The first three are
 // evidence, in the series config.snapshot or config.difference (C9's own
@@ -128,7 +134,7 @@ func ConfigDocuments(document []byte, capture *c5.Capture) (c5.DocumentInfo, err
 	case head.Schema == IntakeSchema:
 		return checkIntakeRecord(document, capture)
 	case head.Schema == netobs.CheckpointIdentifier:
-		return checkDetectorRecord(document, capture)
+		return checkNetCheckpointRecord(document, capture)
 	}
 	return c5.DocumentInfo{}, fmt.Errorf("configuration document: schema %q kind %q is not a C9 snapshot or difference, a C10 baseline, an event checkpoint, a C11 set, an identity record, a C12 finding, an intake hold record or a detector checkpoint", head.Schema, head.Kind)
 }
