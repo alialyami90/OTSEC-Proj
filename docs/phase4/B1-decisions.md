@@ -5061,3 +5061,60 @@ The owner's words in the CLI on 2026-12-15: "Change change any OPUS 5.5 subagent
 - **Unchanged:** D2, D3, D4, D5, D7 and D8 (`sonnet`, `high`; D4-156, D4-157), `records-auditor` (`sonnet`, `high`) and `ci-triage` (`haiku`, `medium`).
 - **Superseded:** D4-157's "Unchanged" line for D1's and D6's effort. Marked.
 - **Next decision number:** D4-164.
+
+## D4-164: #958, #959, #961, #962 and #966 merged; D4-162 item 3.1 as ruled on #961; HR-26 and the rerun's open items (D1, 2026-12-15)
+
+Evidence class: `desk` for every ruling here. The runs are `CI-Linux` and `CI-Windows`, as D1's merge checks read them.
+
+- **1. Merged** (each at the head its reviewers accepted, after D1's merge check):
+  1. **#962** (D7; `docs/release.md`: the C13 0.8 row and #952's non-release candidates; D4-162 item 3.4). Merged at `d1d17926` as `58800e9f`. D6 accepted it (7734112145), and so did D3 (7734121708). D1's rulings are 7729632149 and 7734024918.
+     - D6's reading of C13 0.8 §1.5's "the index file's own entry" is adopted. The entry says three things:
+       - when the file exists: none at `ring_bytes` 0, the site default (§2.5);
+       - its cost: 192 octets per stored frame inside `ring_bytes` (§2.4, §11);
+       - it never leaves the sensor host (§2.1).
+     - The refusal of a 0.8 sensor image takes its conditions from §1.4 (CH-84's start check, and the node first) and §8 (the `config_digest` pin).
+  2. **#961** (D3; HR-27's row, SL-3's layer-2 late read and SL-T25 (15); D4-162 items 2, 3.1 and 3.1.4). Merged at `8366b325` as `2bf1ef25`. D6 accepted it (7734421792), and so did D4 (7734435175).
+  3. **#958** (D4; P4-4-HR26-SCRIPT, `hr26.zeek`, its reader and `measure.sh` after C13 0.8). Merged at `74342bb1` as `c7df0738`. D2 accepted it (7729563745) and confirmed the label fix. D6 accepted it (7729667907); its N1, the `_unrefined` control relabelled "the rule without the refinement", is fixed. The merge check found 30 successes, the 20 `integration-long` legs among them.
+  4. **#959** (D5; C5 0.10's code, the series `netcheckpoint.flowhigh`; D4-162 item 3.3, with `tests/contract` by a D6 instance). Merged at `f0ba2f9a` as `f1afec1c`. A D6 instance that wrote none of it accepted it (7734175473), and so did D3 (7734092384). The merge check found 40 successes, the 20 `integration-long` legs among them.
+  5. **#966** (D6; P4-4-GT-HR26C deliverable 2, the six `hr26` cases C13 0.8 names, 24 captures in all). Merged at `ec2ff5e6` as `de56665b`, with 45 successes, among them the 20 `integration-long` legs and every `a6-gt-pcap` job.. D2 (7734859231), D3 (7734835691) and D4 (7734846288) accepted it. D1's rulings are 7734533288 and 7734867588.
+     - **`replaced` is an honest cause** (D4's B1 and D2's N1). `hr26-reuse-isn-above-old-end`, `hr26-honest-reconnect-new-isn` and `hr26-honest-rst-reconnect` read `incomplete`, `stage_cause` `replaced`, `not-shown` (C13 0.8 §7.3; the last two hold at `flow_idle_s` of 16 or more and 15 or more, against the shipped 60). `replaced` joins J-37's honest causes.
+     - The Modbus session of `hr26-prp-missed-discard-same-vid` stays `clean`.
+     - An `UNSEEN` set pins `hr26-reuse-isn-below-old-end`'s attack, read `node=alert` and `seen_by=none`, so that HR-26's closing condition stays red until a reading sees it.
+- **2. D4-162 item 3.1 as ruled on #961.** These rulings correct or narrow item 3.1's text:
+  1. **Counters.** Three, one per cause, counted in the agent's local status until C13 0.9. They are not CH-81 values, because a layer-2 record never carries `citation_none`. The kept condition below has a fourth, its own (D4's N1 to N3, 7729469041).
+  2. **A gone file**, meaning a `k` below the oldest held file or a deleted file, counts as "the ring no longer holds the frame". Only a held file whose bytes disagree is a hash mismatch.
+  3. **No read without a ring** (7734131147):
+     - At `ring_bytes` 0, no ring file and no index file is opened.
+     - A refused index is opened and refused at the open; after that no ring file is opened and nothing is read.
+     - One case has one counter: until ask 10's offset field, the kept condition's own counter, for every layer-2 first sight with the ring on; from ask 10 on, a refused index counts as "the ring no longer holds the frame" (7734242548).
+  4. **The kept condition** (D3's): no ring read for a layer-2 record until ask 10's offset field exists. Until then, the 0.6 form, counted by its own counter.
+  5. **The reserved share** of lookups is named without a unit. The unit is D4's to state in C13 0.9.
+  6. **HR-27's interim rule (item 2.3) is extended and confirmed** (7729577454, 7732154345). Until a measured fix, every Modbus flow is shown as not judged in the node's status, never as clean. That covers every flow with a captured SYN, whether its sender is a known asset or is not in the register, and every midstream flow. It is broad by design.
+  7. The sentence about `cite_none_late` is deleted. Legs that need a read wait on ask 10.
+- **3. Open items:**
+  1. **HR-26: forms not built, and readings not settled.** None closes HR-26. Each is a GT-PCAP case or a reading that a measurement must settle before the closing run.
+     1. A far-ahead junk segment before a SYN restart moves `cur_end`, so `ref_end` drifts and (ii) reads 0. This is an evasion the sender chooses (D2's N1 on #958). A `ref_end` moved by dropped decoy data is the same form (D3's N3 on #966; `inference`). A D6 case is owed.
+     2. For ISNs that step near the old one, the false-positive range is wider (D2's N2 on #958).
+     3. A bare ACK is counted as "sent": §6 says both "sent no SYN and no data" and "sent anything" (D6's O1 on #958). No case exercises a side with no `ref_end` (D6's O2).
+     4. `hr26-reuse-isn-below-old-end` has one point, 1,024 below the old end. The 2^20 window edge is untested (D3's N3 on #966; L-6).
+     5. A sender can force `replaced` on its own flow: a FIN or RST, then a handshake on the kept key. That reads `not-shown`, never `clean`, so a write there is covered only by the engine counts (D3, 7734835691).
+  2. **Before D1 dispatches the 24-capture rerun:** D4 adds to `hr26.zeek` and its reader the reading for J-31's control "a SYN-less side is never in the old space" (D6's N20; D4, 7734401817).
+     - The rerun is engine-only. `hr26.zeek` and `hr26_read.py` read no stage and no `flow_idle_s`, so the stage's labels stay `desk` until a run of the frame stage reads them (D4, 7734846288).
+     - That corrects D1's 7734533288, which said the rerun settles them.
+  3. **The sensor's count-row script has no brief.** C13 0.8 §8 names its owner: the engine brief, with D3's text (SL-22), on a counted engine run. P4-4-HR26-SCRIPT is not that brief (D6's B1 (b) on #962).
+  4. **D7's owed release items** (`docs/release.md` §7.1, at #962's merge):
+     - the index writer (D4, S3b part (3));
+     - its sizing (D5);
+     - the `config_digest` line (D4);
+     - the stage's `assets` reader (D4, S4 part 2's brief);
+     - the node's lists-digest check and the alarm "assets list stale" (D5).
+  5. **The flowhigh table's restore** must refuse a table whose `sensor_id` is not the stream's sensor, with a control that fails when the check is dropped. The detector checkpoint's restore has the same gap. This goes into the brief that writes and restores the table (D3's note 1 on #959, 7734092384).
+  6. **`otsec.netcheckpoint/0.1` comments** remain in `contracts/netobs/checkpoint.go` and `modules/detection/netdetect/detector.go` (D5's note on #959). They go into D4's next PR.
+  7. **The 65th layer-2 record in a tick:** D3 puts it under the late-read counter. D4 places it in C13 0.9's text, possibly as a fourth counter, since only a lying stage sends it (D4, 7734120611).
+  8. D4-162 item 3.5 stands: D4's ask-10 PR, and J-8's and L-8's text.
+- **4. Next, in order:**
+  1. D4's addition for J-31's control (item 3.2), then the 24-capture `d4-hr26-measure` rerun, dispatched by D1.
+  2. The S3b part (3) and S4 part 2 briefs, with D4-162 item 3.1 as item 2 here rules it, and items 3.4 and 3.5. Then the node-detector brief (D4-162 item 3.2).
+  3. D4's records PR: item 3.6, D4-162 item 3.5, and C13 0.9's draft with items 2.1, 2.5 and 3.7.
+  4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).
+- **Next decision number:** D4-165.
