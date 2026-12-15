@@ -1,0 +1,159 @@
+# D4 (P4-4-L8; D4-154 item 8.3): the measurement of HR-26's counts on GT-PCAP's
+# hr26 set, on the stock engine and on the patched build the project ships.
+# For each session: count (i), rexmit_inconsistency at the default
+# tcp_max_old_segments; count (ii), connection_reused and tunnel_changed, with
+# a reuse told apart by whether the old sequence space carries data after it;
+# each against the case's label. And the DNP3 bad-checksum captures
+# (hr26_crc.py): does one frame whose CRC fails stop the engine's DNP3 parsing
+# for the rest of the flow.
+#
+# - `stock`: the pinned stock image (engine-linux/pins.env).
+# - `patched`: zeek-patch's C2A (HR-23's patch, then HR-25's), built by
+#   engine-hr26/build_patched.sh from build.sh's own verified inputs, with the
+#   project's script (probe.zeek, viol.zeek, resync.zeek).
+# - `table`: both builds' readings side by side, in the job's summary.
+#
+# Offline files only: each engine runs in a container with --network none; the
+# runner keeps its network, which fetches the stock image by digest and, for
+# the build, Zeek's signed tarball and the base image. Nothing captures a
+# network or contacts a device. Uploaded: the readings (counts and weird
+# names), the patched build's record, hr26.log of every capture of both builds
+# at both settings (lengths and sequence numbers, so (ii) can be derived again
+# from the tracker's rows), and, from the patched build, the engine's probe,
+# weird and conn logs of the seven captures S8 reads (the bad-checksum
+# captures, the last-octet decoy and the dropped RST and FIN; synthesized, no
+# capture file). A job, the table job included, fails when a measurement is
+# marked unsound or when a file a step needs is missing, never on a finding; no
+# step's status hangs on a pipe (the default shell has no pipefail). Evidence class:
+# simulated, CI-Linux. Runs on a pull request that changes this folder or this
+# file, and by hand; it is not part of D1's merge check.
+name: d4-hr26-measure
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/d4-hr26-measure.yml'
+      - 'modules/telemetry/experiments/engine-hr26/**'
+permissions:
+  contents: read
+jobs:
+  stock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The stock image over hr26 and the bad-checksum captures (engine-hr26/measure.sh)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          docker pull -q "$ZEEK_IMAGE"
+          sh modules/telemetry/experiments/engine-hr26/measure.sh "$RUNNER_TEMP/m" "$ZEEK_IMAGE" "$ZEEK_VERSION" stock
+      - name: The stock build's table
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          rc=0
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/m/readings-stock.json" - > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Stage the artifacts (flat directories, the readings and each capture's hr26.log)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs"
+          cp "$RUNNER_TEMP/m/readings-stock.json" "$RUNNER_TEMP/up/"
+          for d in "$RUNNER_TEMP"/m/out/*/; do
+            n=$(basename "$d")
+            mkdir -p "$RUNNER_TEMP/logs/$n"
+            for cfg in c old; do cp "$d$cfg/hr26.log" "$RUNNER_TEMP/logs/$n/hr26-$cfg.log"; done
+          done
+          find "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs" -type f | sort
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-measure-stock
+          path: ${{ runner.temp }}/up
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-logs-stock
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+  patched:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk for the Zeek build (the runner's preinstalled SDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build C2A, the patched build (engine-hr26/build_patched.sh)
+        run: sh modules/telemetry/experiments/engine-hr26/build_patched.sh "$RUNNER_TEMP/b"
+      - name: The patched build over hr26 and the bad-checksum captures (engine-hr26/measure.sh)
+        run: |
+          set -eu
+          . modules/telemetry/experiments/engine-linux/pins.env
+          sh modules/telemetry/experiments/engine-hr26/measure.sh "$RUNNER_TEMP/m" "$(cat "$RUNNER_TEMP/b/image.txt")" "$ZEEK_VERSION" patched
+      - name: The patched build's table
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          rc=0
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table - "$RUNNER_TEMP/m/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Stage the artifacts (flat directories, the readings with the build record, each capture's hr26.log, and the logs S8 reads)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs"
+          cp "$RUNNER_TEMP/m/readings-patched.json" "$RUNNER_TEMP/b/build.txt" "$RUNNER_TEMP/up/"
+          for d in "$RUNNER_TEMP"/m/out/*/; do
+            n=$(basename "$d")
+            mkdir -p "$RUNNER_TEMP/logs/$n"
+            for cfg in c old; do cp "$d$cfg/hr26.log" "$RUNNER_TEMP/logs/$n/hr26-$cfg.log"; done
+          done
+          for n in crc-ctl crc-req crc-resp crc-inj hr26-last-octet-decoy hr26-dropped-fin-then-write hr26-dropped-rst-then-write; do
+            cp "$RUNNER_TEMP/m/out/$n/c/otsec_probe.log" "$RUNNER_TEMP/m/out/$n/c/conn.log" "$RUNNER_TEMP/logs/$n/"
+            [ ! -f "$RUNNER_TEMP/m/out/$n/c/weird.log" ] || cp "$RUNNER_TEMP/m/out/$n/c/weird.log" "$RUNNER_TEMP/logs/$n/"
+          done
+          find "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs" -type f | sort
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-measure-patched
+          path: ${{ runner.temp }}/up
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-logs-patched
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
+  table:
+    needs: [stock, patched]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: d4-hr26-measure-*
+          path: ${{ runner.temp }}/r
+          merge-multiple: true
+      - name: Both builds side by side (fails when a file is missing)
+        run: |
+          set -u
+          r=$RUNNER_TEMP/r
+          find "$r" -type f | sort
+          rc=0
+          for f in readings-stock.json readings-patched.json build.txt; do
+            [ -f "$r/$f" ] || { echo "MISSING: $r/$f"; rc=1; }
+          done
+          [ ! -f "$r/build.txt" ] || { echo '#### The patched build'; echo '```'; cat "$r/build.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$r/readings-stock.json" "$r/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
