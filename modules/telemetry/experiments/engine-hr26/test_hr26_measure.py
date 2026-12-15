@@ -221,3 +221,19 @@ def test_the_table_holds_the_bad_checksum_and_whole_capture_rows_of_both_builds(
     t = hr26_read.table(d, dict(d, build="patched"))
     assert "| crc-req | 12 | 4,8,14 | 4,8 / 4,8 |" in t
     assert "| idx-x | 0, 0 / 0, 0 | 1 / 1 | 1 (0) / 1 (0) | 1 / 1 | 1 / 1 | 2 / 2 | active_connection_reuse / active_connection_reuse | none / none |" in t
+
+
+def test_the_roll_up_names_a_mismatch_a_false_positive_and_a_blind_attack():
+    d = reading(0, 0, "0", "0")
+    d["hr26"][0].update(verdict="honest")
+    d["hr26"][0]["runs"]["c"]["i"] = 2
+    s = hr26_read.summary(d)
+    assert "0 of 1 sessions match" in s and "Honest sessions with a count above 0: x (dnp3)" in s
+    d = reading(0, 0, "0", "0")
+    s = hr26_read.summary(d)
+    assert "1 of 1 sessions match" in s and "Attack sessions with no count above 0: x (dnp3)" in s
+
+
+def test_control_the_roll_up_counts_a_session_as_seen_when_any_count_is_above_zero():
+    d = reading(0, 1, "0", ">0")
+    assert "Attack sessions with no count above 0: none" in hr26_read.summary(d)

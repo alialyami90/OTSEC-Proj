@@ -229,16 +229,35 @@ def read_crc(work):
     return res
 
 
+def summary(d):
+    """One build's roll-up, at the default tcp_max_old_segments: the sessions
+    whose three counts all match the label, the honest sessions on which a
+    count is above zero (a false positive of that count), and the attack
+    sessions on which no count is above zero (not seen by (i), (ii) or
+    tunnel_changed)."""
+    rows = d["hr26"]
+    ok = lambda lab, n: lab in (None, "?") or (n > 0) == (lab == ">0")
+    nm = lambda r: "%s (%s)" % (r["capture"].replace("hr26-", ""), r["protocol"])
+    match = [r for r in rows if all(ok(r["label"][k], r["runs"]["c"][f]) for k, f in (("i", "i"), ("ii", "ii"), ("tunnel", "tunnel")))]
+    fp = [nm(r) for r in rows if r["verdict"] == "honest" and (r["runs"]["c"]["i"] or r["runs"]["c"]["ii"] or r["runs"]["c"]["tunnel"])]
+    blind = [nm(r) for r in rows if r["verdict"] == "attack" and not (r["runs"]["c"]["i"] or r["runs"]["c"]["ii"] or r["runs"]["c"]["tunnel"])]
+    return ("- **%s** (%s): %d of %d sessions match their label on (i), (ii) and tunnel_changed. Honest sessions with a count above 0: %s. "
+            "Attack sessions with no count above 0: %s." % (d["build"], d["version"], len(match), len(rows), ", ".join(fp) or "none",
+                                                           ", ".join(blind) or "none"))
+
+
 def table(stock, patched):
     def cell(r, build, f):
         b = r["runs"].get(build)
         return "not run" if b is None else f(b)
 
-    out = []
+    out = ["### Roll-up at the default tcp_max_old_segments\n"]
+    out += [summary(d) for d in (stock, patched) if d]
+    out.append("")
     ok = lambda lab, n: "?" if lab in (None, "?") else ("yes" if (n > 0) == (lab == ">0") else "NO")
     out.append("### Counts per session, at the default tcp_max_old_segments (each cell: stock / patched)\n")
     out.append("| capture, session | verdict | label (i), (ii), tunnel | (i) rexmit_inconsistency | (ii) reuse with old-space data | "
-               "reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU | engine parsed the decoy |")
+               "(ii-B) as (ii), or first data off ISN+1 (informational) | reuse events (label raw) | tunnel_changed | match (i), (ii), tunnel | engine parsed the hidden PDU | engine parsed the decoy |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     builds = [("stock", stock), ("patched", patched)]
     n = {b: {(r["capture"], r["protocol"]): r for r in (d["hr26"] if d else [])} for b, d in builds}
