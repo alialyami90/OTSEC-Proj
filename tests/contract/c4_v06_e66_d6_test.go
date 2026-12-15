@@ -24,9 +24,18 @@ package contract
 // 478b426d and shown failing this test: the refusal removed from
 // ObservationFromEvent; > made >= (refuses the control at
 // event.Identifier); compared against C13's self (refuses the control
-// while C13's minor is below C4's; the guard below fails if they meet); a
-// non-nil observation returned with the refusal; and the later-minor error
-// joined with the asset conflict. The commit message has the results.
+// while C13's minor is below C4's); a non-nil observation returned with
+// the refusal; and the later-minor error joined with the asset conflict.
+// The commit message has the results.
+//
+// The guard for the third. From C13 0.8 (brief P4-4-C13-08-CODE) C13's
+// self and C4's minor are both 0.8, and C4 does not move (C13 0.8 §1.3).
+// While they are equal a check against C13's self reads every stamp as the
+// check against C4's minor does, so no event kills it. The test therefore
+// runs twice: once with C13's self as built, and once with it held one
+// minor below C4's for the run and restored after, so the control at
+// event.Identifier kills that check whatever the two minors are. Until
+// C13 0.8 the guard was a tripwire that failed when the minors met.
 //
 // Ground truth: GT-HAND, from the approved text. Every value is
 // constructed; none is device output. Evidence class: desk, and CI-Linux
@@ -37,6 +46,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	_ "unsafe" // for go:linkname
 
 	"otsec.local/otsec/contracts/event"
 	"otsec.local/otsec/contracts/netobs"
@@ -64,18 +74,39 @@ func c4v6s3Asset(m map[string]any) map[string]any {
 	return m["source"].(map[string]any)["asset"].(map[string]any)
 }
 
+// c4v6C13Self is contracts/netobs's self, C13's own minor, which
+// netobs.SelfIdentifier returns. It is unexported, and tests/contract may
+// not use netobs's test helpers, so it is reached by its linker name, as
+// c4v7CheckEventMinor is. go:linkname binds by name only: a rename of self
+// fails this package's link, and the test shows the binding reads as
+// SelfIdentifier() before the hold and that SelfIdentifier() follows it.
+//
+//go:linkname c4v6C13Self otsec.local/otsec/contracts/netobs.self
+var c4v6C13Self version.ID
+
 func TestC4v06E66LaterC4Observation(t *testing.T) {
 	c4, err := version.Parse(event.Identifier)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c13, err := version.Parse(netobs.SelfIdentifier())
-	if err != nil {
-		t.Fatal(err)
+	if c4v6C13Self.String() != netobs.SelfIdentifier() {
+		t.Fatalf("the linker name reads %v, not netobs's self %s", c4v6C13Self, netobs.SelfIdentifier())
 	}
-	if c4.Minor == c13.Minor {
-		t.Errorf("event.Identifier's minor equals C13's self (%d): the control no longer kills a check against C13's self", c4.Minor)
+	at := c4v6C13Self
+	t.Run("as-built", c4v6E66)
+
+	// The guard: C13's self held one minor below C4's.
+	held := version.ID{Name: at.Name, Major: at.Major, Minor: c4.Minor - 1}
+	c4v6C13Self = held
+	defer func() { c4v6C13Self = at }()
+	if netobs.SelfIdentifier() != held.String() {
+		t.Fatalf("C13's self held at %s, SelfIdentifier() is %s: the hold does not reach netobs", held, netobs.SelfIdentifier())
 	}
+	t.Run("self-below-C4", c4v6E66)
+}
+
+// c4v6E66 is E6-6's legs, with the body at C13's self as it stands.
+func c4v6E66(t *testing.T) {
 	later := c4v6Minor(t, 1)
 
 	top := func(m map[string]any) { m["d6_added_later"] = "x" }
