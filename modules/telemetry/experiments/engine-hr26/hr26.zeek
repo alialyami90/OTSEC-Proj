@@ -161,18 +161,18 @@ event tcp_packet(c: connection, is_orig: bool, flags: string, seq: count, ack: c
 	if ( len > 0 && s$reused )
 		{
 		local n = reuses[k];
-		local in_new = F;
-		local in_old = T;
+		local new_sp = F;
+		local old_sp = T;
 		if ( s$syn_since )
 			{
 			local dn = sdist(seq, (s$isn + 1) % 4294967296);
-			in_new = dn >= 0.0 && dn < window;
-			in_old = dabs(sdist(seq, s$ref_end)) < window;
+			new_sp = dn >= 0.0 && dn < window;
+			old_sp = dabs(sdist(seq, s$ref_end)) < window;
 			}
 		local what = fmt("seq=%d len=%d from_orig=%s", seq, len, is_orig);
-		if ( in_old && ! in_new )
+		if ( old_sp && ! new_sp )
 			put(c, "old_space_data", n, what);
-		else if ( in_old && in_new )
+		else if ( old_sp && new_sp )
 			put(c, "ambiguous_space_data", n, what);
 		}
 

@@ -127,7 +127,7 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
 def read_build(work, build):
     out = dict(build=build, version=open(os.path.join(work, "version.txt"), encoding="utf-8").read().strip(),
                hr26=[], crc=[], unsound=[])
-    names = sorted(os.path.basename(n)[:-5] for n in os.listdir(os.path.join(LABELS)) if n.endswith(".tsv"))
+    names = sorted(os.path.basename(n)[:-4] for n in os.listdir(os.path.join(LABELS)) if n.endswith(".tsv"))
     for name in names:
         frames = pcapfile.read(os.path.join(work, "gt", "hr26", name + ".pcap"))
         fr_us = {i + 1: us(f.ns / 1e9) for i, f in enumerate(frames)}
