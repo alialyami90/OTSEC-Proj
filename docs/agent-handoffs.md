@@ -4674,7 +4674,7 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Expected interfaces: none changes.
 - Deliverable: PRs off `main`, in order: (1) `idx-reversed-originator`, branch `agent/verification-gt-idx-rev`; (2) `hr26-reconnect-synless-side`, `hr26-reuse-isn-below-old-end`, `hr26-reuse-isn-above-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp` and `hr26-modbus-moved-port-write`, branch `agent/verification-gt-hr26c`, each labelled by C13 0.8's text where it names the case, with its basis stated.
 - Acceptance tests: the self-check list; each new test with a control; `a6-gt-pcap` green; the pins of D1's residual list and the `SILENT` set unchanged unless D1 rules.
-- Owed: the measured labels, after P4-4-HR26-SCRIPT merges and D1 dispatches the rerun.
+- Owed: the engine's measured readings, after P4-4-HR26-SCRIPT and P4-4-HR26-J31C merge and D1 dispatches the rerun. The rerun is engine-only, so the stage's labels stay `desk` until a run of the frame stage reads them (D4-164 item 3.2).
 - Explicit exclusions: the rig's legs (P4-4-RIG-IDX); relabels of existing cases.
 - Scratch files: `d6-hr26c-*`
 - Waiting (D4-155): as the template.

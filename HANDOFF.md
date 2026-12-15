@@ -35,8 +35,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Since then (D4-159):** #939, HR-26's measurement, is merged, and HR-26's counts and closing condition are ruled. C13 0.8's proposal is in progress.
 - **Since then (D4-160):** #942, #941 and #943 are merged, and C13 0.8 is approved.
 - **Since then (D4-161):** VID 4095's change is C13's and D4's; the briefs of D4-160 item 5 are issued.
-- **Since then (D4-162):** #946 to #949 and #952 are merged; C5 0.10 is approved, C13 0.8's contract half is coded, and HR-27 is a new high risk.
-- **Next, in order:** D4-162 item 4. Open items: D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **Since then (D4-164):** #958, #959, #961, #962 and #966 are merged; C5 0.10 is coded, and `replaced` is an honest cause of HR-26's (vii).
+- **Next, in order:** D4-164 item 4. Open items: D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).
