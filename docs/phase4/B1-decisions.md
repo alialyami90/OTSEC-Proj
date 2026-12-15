@@ -4829,7 +4829,7 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   - **The node's rule:** alert on any count above 0 at a known asset, with no threshold.
   - **CH-59 sites** alert by default. An owner's site fact makes the cross-VLAN form a named residual.
   - **Latency:** non-zero counts ride the next heartbeat. The bound is two heartbeat intervals plus intake, and C13 0.8 states it.
-  - **The dropped-RST and dropped-FIN forms:** D4 measures them. If no adopted count sees them, a count of their own is agreed first. Until then they are named residuals.
+  - **The dropped-RST and dropped-FIN forms:** D4 measures them. If no adopted count sees them, a count of their own is agreed first. Until then they are named residuals. (Superseded by D4-159 item 2.3: measured in #939.)
   - **HR-26 closes only on a counted run** on the shipped build, with the stage, agent and node in the loop.
 - **3. #932 (GT-PCAP set `hr26`, D6, head `2f645365`): accepted by D2 (7676139558), D3 (7676166841) and D7 (7676070301), with no blocking finding.** D4's review follows its #823 task.
   - Fixes for this PR:
@@ -4956,3 +4956,32 @@ Evidence: `desk` for the rulings and readings; `CI-Linux` and `CI-Windows` for t
   2. D4-154 items 8.4 to 8.6, with items 5.2 to 5.5 above. C13 0.8's list also carries the fragment condition of D1's addendum 7676050964: `hr26-ipv4-overlap-fragments` is seen only if (vii) compares the fragment copies or marks the flow `incomplete`; C13 0.8 states which, and the closing run checks it.
   3. HR25-B3-F (item 1.1), after owner item 30.
 - **Next decision number:** D4-159.
+
+## D4-159: #939 merged, HR-26's counts ruled, its closing condition, C13 0.8 started (D1, 2026-12-15)
+
+Evidence: `simulated`, CI-Linux, for the measurement (run 49439486369 at `1fa88ef2`, and the earlier run 49433165150 at `9193cdd3`); `desk` for the rulings and reviews.
+
+- **1. #939 (D4-154 item 8.3, the measurement of HR-26's counts, D4)** merged as `a33fc4d9` at `1fa88ef2`.
+  - Acceptances at the merged head: D6 (7720675465), D2 (7720614530), D3 (7720584985) and D7 (7720582800). D1's merge check: 30 `success`, the twenty `integration-long` legs included. D1 edited the body for D2's N3 and D6's N7 (body only).
+  - On the `hr26` set (16 captures, 32 sessions), the stock engine and the patched build (C2A) give the same counts on every session. Both match all 32 labels for counts (i) and (ii), and no honest session reads a count above 0. For 9 of the 13 attack sessions no count sees, (vii) is the only defence, and no run has exercised it (D3). The same 13 attack sessions read no count on either build.
+  - The `table` job first passed while its patched column read "not run". D4 fixed it in the PR: the reader now fails on a missing readings file and on an unsound measurement, with tests that fail against the old reader.
+- **2. D1's ruling 7721271482 on #930:**
+  1. (i), `rexmit_inconsistency` at the default `tcp_max_old_segments`, is adopted. The value 1000 is not: it raises (i) on the honest `hr26-keepalive-one-octet`.
+  2. (ii) is adopted as the sensor's rule, written in C13 0.8 and coded in S4 part 2's PR 3. #939 measured D4's model of the rule, not the sensor's code, so the code is tested against the same 32 labels. Its two untested limits (an honest reconnect whose SYN-ACK the span loses; a second SYN at the old end) become GT-PCAP cases, with ids from D1 when D6 is briefed.
+  3. The dropped-RST and dropped-FIN forms are not hidden: both builds parsed the write's function code in all four sessions, read from the engine's logs, not from the node. Their labels (`node=alert`, `seen_by=none`) do not yet follow #939, which measured every count at 0 on them: D6 changes them in the GT-PCAP PR of item 5.3, and until it merges they stay named residuals (D6's B1 on #940). D3's N4 on #932 stays open for the forms it names.
+  4. **HR-26's closing condition** (answers D4-158 item 5.3): an attack case that reads `not-shown` is not detected. Every attack case reads its own label at the node, and each case labelled `not-shown` or `alert-or-not-shown` is a named residual in HR-26's row, which the owner sees at the gate. Today these are `hr26-forged-ack-with-filler`, the DNP3 session of `hr26-last-octet-decoy` and `hr26-ipv4-overlap-fragments`. A case leaves the list only by a measured label change, and joins it only by D1's ruling, never by a relabel made so that a run passes (D6's N1 on #940).
+  5. S8 is not a mitigation of HR-26.
+- **3. D4-158 item 5.1, restated on #939's measurement** (D3, 7719843283 and 7720584985; D2, 7719898751):
+  - The patched build resyncs after a bad data CRC on a whole single-frame DNP3 PDU with its header intact, and writes S8 rows with cause `chunk_crc`; that scope is all that is measured.
+  - It counts the decoy's frame once (`chunk_crc=1`) and parses and counts neither the hidden write nor the honest poll the decoy covered (`crc-inj`, frame 13). "A counted resync with the write parsed" is not what the shipped build does.
+  - On the shipped build the flow reads healthy at the node while the PDU under the decoy is lost (D3).
+  - S8 writes no row for a valid-CRC decoy, so the six forged-ACK sessions leave none. The weirds that are the stock build's only signal are on no allow-list.
+  - Of the 13 uncounted attack sessions, 3 have an S8 row; on the two dropped DNP3 sessions the `app_parse` row is raised after the write's object header, within its frame, and is not S8 coverage of those forms. S8's "no false positive on this set" holds only because the set has no honest write.
+  - D3 adds the case to HR-25's row under S8 and to HR-26's row, each pointing to the other, with D4-158 item 5.5's pointer. No new row.
+- **4. C13 0.8's proposal is started** (P4-4-C13-08's second deliverable, D4, branch `agent/telemetry-c13-08`). It carries HR-26's text: the rulings above, D4-154 items 7 and 8.4, D4-158 items 5.2 and 7.2, and D1's ruling 7713669456 on #932.
+- **5. Next, in order:**
+  1. C13 0.8's proposal: records-auditor, then D1, D2, D3, D5 and D6 together.
+  2. D3's rows (item 3 above; D4-158 item 5.5).
+  3. D6's GT-PCAP PR: the cases for (ii)'s two limits (item 2.2), with ids from D1, and the dropped forms' labels (item 2.3).
+  4. D4-158 item 5.4 (the holder's buffer) and item 7.3 (HR25-B3-F, after owner item 30).
+- **Next decision number:** D4-160.
