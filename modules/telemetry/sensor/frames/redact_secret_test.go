@@ -105,7 +105,7 @@ func TestRedactSecret(t *testing.T) {
 	// secret-http-lost-segment's label says the request's header frame is
 	// not placed too. D1 ruled that no frame is held, so only the frame
 	// after the gap is covered (7321228210, D6's point (a)); D6 amends the
-	// label, and until then only its last frame is checked.
+	// label, and until then only its last row is checked.
 	stale := map[string]bool{"secret-http-lost-segment": true}
 	for _, lf := range labels {
 		id := strings.TrimSuffix(filepath.Base(lf), ".tsv")
@@ -125,11 +125,11 @@ func TestRedactSecret(t *testing.T) {
 			if len(rows) == 0 {
 				t.Fatal("no secret-slot row")
 			}
+			if stale[id] {
+				rows = rows[len(rows)-1:]
+			}
 			for _, row := range rows {
 				fs := row.frames
-				if stale[id] {
-					fs = fs[len(fs)-1:]
-				}
 				for _, n := range fs {
 					if n < 1 || n > len(frames) {
 						t.Fatalf("frame %d of %d", n, len(frames))

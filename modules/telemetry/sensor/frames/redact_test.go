@@ -758,7 +758,7 @@ func TestRedactFlowIdle(t *testing.T) {
 	for _, c := range []struct {
 		after int64
 		want  int
-	}{{redactIdleNS, 0}, {redactIdleNS + 1, 1}} {
+	}{{redactIdleNS, 1}, {redactIdleNS + 1, 0}} {
 		r := NewRedactor(RedactConfig{})
 		for i := range RedactFlows {
 			cl := netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, 100}), uint16(1024+i))

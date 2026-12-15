@@ -431,7 +431,8 @@ func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 		t.lineStart = false
 		switch {
 		case t.armed || (t.haveP && t.cack == t.lastP):
-			t.armed, t.slotOpen, t.crSeen, t.over, t.sec = false, true, false, false, t.sec[:0]
+			t.armed, t.haveP = false, false // the prompt is used: a later line at the same ACK is no slot
+			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]
 		case t.afterAcc:
 			t.skip = true // cover: typed ahead after an access command
 		}
