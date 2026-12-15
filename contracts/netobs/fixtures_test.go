@@ -61,7 +61,7 @@ func fxFunction() *Observation {
 		L2:        L2{SrcMAC: "00:30:a7:00:00:01", DstMAC: "00:30:a7:00:00:02", VLAN: ptr(10), EtherType: "0x0800"},
 		IP:        &IP{Src: "192.0.2.10", Dst: "192.0.2.20", L4: "tcp", Sport: ptr(51234), Dport: ptr(20000)},
 		Direction: DirectionClientServer, Protocol: "dnp3",
-		Citation: Citation{CaptureID: "ring:" + fxRun + ":3", FramesTotal: 2, Frames: []CitedFrame{
+		Citation: &Citation{CaptureID: "ring:" + fxRun + ":3", FramesTotal: 2, Frames: []CitedFrame{
 			{N: 17, CapturedLen: len(f1), WireLen: len(f1), SHA256: hash(f1)},
 			{N: 19, CapturedLen: len(f2), WireLen: len(f2), SHA256: hash(f2),
 				Redactions: []Redaction{{Offset: 60, Length: 8, Reason: ReasonCredential}}},

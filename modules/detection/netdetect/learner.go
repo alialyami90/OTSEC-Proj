@@ -163,7 +163,7 @@ func (l *Learner) Observe(seq uint64, o *netobs.Observation) error {
 		vlan = *o.L2.VLAN
 	}
 	var lans []string
-	for _, f := range o.Citation.Frames {
+	for _, f := range o.CitedFrames() {
 		if f.LAN != "" {
 			lans = append(lans, f.LAN)
 		}

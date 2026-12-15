@@ -44,23 +44,31 @@ var Kinds = []Kind{KindFlow, KindService, KindFunction, KindInsecure, KindEncryp
 // Observation is one C13 observation: as the sensor sends it on the
 // channel (Frames set on a first sight, Node absent), or as the node
 // stores it in a C4 event's netobs (Frames absent, Node set).
+//
+// Citation is a pointer so that an observation of an engine line with no
+// citable frame can carry CitationNone instead (C13 0.8 CH-81): below 0.8
+// exactly Citation is present, and from 0.8 exactly one of the two, a
+// layer-2 observation and a first sight carrying Citation. CitationNone is
+// one of CitationNoneCauses. Read the citation through CitedFrames and
+// CitedCaptureID, which are nil-safe.
 type Observation struct {
-	Schema       string   `json:"schema"`
-	Type         string   `json:"type"`
-	SensorID     string   `json:"sensor_id"`
-	RunID        string   `json:"run_id"`
-	Seq          string   `json:"seq"`
-	Kind         Kind     `json:"kind"`
-	FirstSight   bool     `json:"first_sight"`
-	FirstUTC     string   `json:"first_utc"`
-	LastUTC      string   `json:"last_utc"`
-	ResolutionNS int64    `json:"resolution_ns"`
-	L2           L2       `json:"l2"`
-	IP           *IP      `json:"ip,omitempty"`
-	Direction    string   `json:"direction"`
-	Protocol     string   `json:"protocol"`
-	Citation     Citation `json:"citation"`
-	Coverage     Coverage `json:"coverage"`
+	Schema       string    `json:"schema"`
+	Type         string    `json:"type"`
+	SensorID     string    `json:"sensor_id"`
+	RunID        string    `json:"run_id"`
+	Seq          string    `json:"seq"`
+	Kind         Kind      `json:"kind"`
+	FirstSight   bool      `json:"first_sight"`
+	FirstUTC     string    `json:"first_utc"`
+	LastUTC      string    `json:"last_utc"`
+	ResolutionNS int64     `json:"resolution_ns"`
+	L2           L2        `json:"l2"`
+	IP           *IP       `json:"ip,omitempty"`
+	Direction    string    `json:"direction"`
+	Protocol     string    `json:"protocol"`
+	Citation     *Citation `json:"citation,omitempty"`
+	CitationNone string    `json:"citation_none,omitempty"`
+	Coverage     Coverage  `json:"coverage"`
 	// MadeUTC is the sensor's clock when the agent numbered the record and
 	// wrote it to its buffer (new in 0.2, CH-21): required in a 0.2
 	// channel record, optional in a stored record of 0.2 or later.
@@ -181,6 +189,53 @@ type Flow struct {
 	ToDeviceContent   *string `json:"to_device_content,omitempty"`
 	ToDeviceConflicts *int64  `json:"to_device_conflicts,omitempty"`
 	StageEntry        *int64  `json:"stage_entry,omitempty"`
+
+	// New in 0.8, on a TCP end only, each a pointer so that absent, 0 and
+	// "" stay apart. ReuseOldSpace and TunnelChanged are the engine's counts
+	// of CH-82 and CopyConflicts, CopyContent and CopyCause the frame
+	// stage's of CH-83; AgentCause is the agent's own mark of CH-84. A 0.8
+	// channel TCP end carries RexmitInconsistent, ReuseOldSpace and
+	// TunnelChanged, or is incomplete with an AgentCause of counts-missing
+	// or engine-factory (C13 0.8 §1.2).
+	ReuseOldSpace *int64  `json:"reuse_old_space,omitempty"`
+	TunnelChanged *int64  `json:"tunnel_changed,omitempty"`
+	CopyConflicts *int64  `json:"copy_conflicts,omitempty"`
+	CopyContent   *string `json:"copy_content,omitempty"`
+	CopyCause     *string `json:"copy_cause,omitempty"`
+	AgentCause    *string `json:"agent_cause,omitempty"`
+}
+
+// The values of copy_content (CH-83 §7.2). Closed.
+const (
+	CopyContentCompared   = "compared"
+	CopyContentIncomplete = "incomplete"
+)
+
+// CopyContents lists every value of copy_content.
+var CopyContents = []string{CopyContentCompared, CopyContentIncomplete}
+
+// CopyCauses are the twelve tokens of copy_cause (CH-83 §7.3): the first
+// cause that made the covered entry incomplete. Closed.
+var CopyCauses = []string{"malformed", "fragment", "late-frame", "replaced", "wrap", "urg", "syn-payload", "hold",
+	"below-window", "ack-ahead", "keepalive-octet", "encap"}
+
+// The values of agent_cause (CH-84). Closed.
+const (
+	AgentCauseMidstream     = "midstream"
+	AgentCauseTableFull     = "table-full"
+	AgentCauseCountsMissing = "counts-missing"
+	AgentCauseEngineFactory = "engine-factory"
+)
+
+// AgentCauses lists every value of agent_cause.
+var AgentCauses = []string{AgentCauseMidstream, AgentCauseTableFull, AgentCauseCountsMissing, AgentCauseEngineFactory}
+
+// countsRelaxed reports whether f is an end the 0.8 channel accepts without
+// the engine's counts: incomplete with an agent_cause of counts-missing or
+// engine-factory (C13 0.8 §1.2, the third relaxed form).
+func (f *Flow) countsRelaxed(c *checker) bool {
+	return c.minor >= 8 && f.Incomplete != nil && *f.Incomplete && f.AgentCause != nil &&
+		(*f.AgentCause == AgentCauseCountsMissing || *f.AgentCause == AgentCauseEngineFactory)
 }
 
 // The values of to_device_content (CH-72 §2.1). Closed.
@@ -529,13 +584,66 @@ func (o *Observation) check(c *checker) {
 		c.fail(CodeConflict, "direction", "%q: only TCP has a direction", o.Direction)
 	}
 	c.token("protocol", o.Protocol)
+	o.checkCitation(c)
+	o.Coverage.check(c, "coverage")
+	o.Coverage.checkInterfaceNames(c, "coverage")
+	o.checkKind(c, l4)
+}
+
+// CitedFrames is o's cited frames, nil when o carries no citation (an
+// observation of an engine line with citation_none, C13 0.8 CH-81). Every
+// reader of the citation goes through it, so that none dereferences nil.
+func (o *Observation) CitedFrames() []CitedFrame {
+	if o.Citation == nil {
+		return nil
+	}
+	return o.Citation.Frames
+}
+
+// CitedCaptureID is the capture ID o's citation names, "" when o carries no
+// citation.
+func (o *Observation) CitedCaptureID() string {
+	if o.Citation == nil {
+		return ""
+	}
+	return o.Citation.CaptureID
+}
+
+// checkCitation applies C13 §3.2 and CH-81 to o's citation. Below 0.8 an
+// observation carries citation, always, and citation_none is refused as
+// decode by its presence. From 0.8 it carries exactly one of the two, and
+// citation_none is one of CitationNoneCauses, never on a layer-2
+// observation or a first sight, which take their citation from pipe 3 and
+// carry the bytes it names.
+func (o *Observation) checkCitation(c *checker) {
+	none := o.CitationNone != "" || c.keys["citation_none"]
+	if none && !c.new08("citation_none", true) {
+		none = false
+	}
+	has := o.Citation != nil || c.keys["citation"]
+	switch {
+	case !has && !none && c.minor < 8:
+		c.fail(CodeMissing, "citation", "an observation carries a citation")
+	case !has && !none:
+		c.fail(CodeMissing, "citation", "an observation carries exactly one of citation and citation_none")
+	case has && none:
+		c.fail(CodeConflict, "citation_none", "an observation carries exactly one of citation and citation_none")
+	}
+	if none {
+		switch {
+		case !contains(CitationNoneCauses, o.CitationNone):
+			c.fail(CodeForm, "citation_none", "%q is not one of %v", o.CitationNone, CitationNoneCauses)
+		case o.FirstSight || o.IP == nil:
+			c.fail(CodeConflict, "citation_none", "a layer-2 observation and a first sight carry a citation, never citation_none")
+		}
+	}
+	if o.Citation == nil {
+		return
+	}
 	o.Citation.check(c, "citation")
 	if run := captureRun(o.Citation.CaptureID); run != "" && run != o.RunID {
 		c.fail(CodeConflict, "citation.capture_id", "a ring of run %s, not this record's run", run)
 	}
-	o.Coverage.check(c, "coverage")
-	o.Coverage.checkInterfaceNames(c, "coverage")
-	o.checkKind(c, l4)
 }
 
 func (l *L2) check(c *checker) {
@@ -547,13 +655,14 @@ func (l *L2) check(c *checker) {
 	}
 	// On the 0.2 and 0.3 channels vlan is required, and 0, the null VID,
 	// is untagged; a stored record never carries 0 (C13 0.3 §15.4).
-	low := 1
+	// From 0.8 the VID 4095 is accepted (CH-86).
+	low, high := 1, vidMax(c.minor)
 	if c.need >= 2 {
 		low = 0
 		c.required("l2.vlan")
 	}
-	if l.VLAN != nil && (*l.VLAN < low || *l.VLAN > 4094) {
-		c.fail(CodeRange, "l2.vlan", "%d not in [%d, 4094]", *l.VLAN, low)
+	if l.VLAN != nil && (*l.VLAN < low || *l.VLAN > high) {
+		c.fail(CodeRange, "l2.vlan", "%d not in [%d, %d]", *l.VLAN, low, high)
 	}
 	if (l.InnerVLANs != nil || c.keys["l2.inner_vlans"]) && c.new02("l2.inner_vlans", true) {
 		switch n := len(l.InnerVLANs); {
@@ -563,8 +672,8 @@ func (l *L2) check(c *checker) {
 			c.fail(CodeRange, "l2.inner_vlans", "%d inner VIDs, above %d", n, MaxInnerVLANs)
 		}
 		for i, v := range l.InnerVLANs {
-			if v < 0 || v > 4094 {
-				c.fail(CodeRange, fmt.Sprintf("l2.inner_vlans[%d]", i), "%d not in [0, 4094]", v)
+			if v < 0 || v > high {
+				c.fail(CodeRange, fmt.Sprintf("l2.inner_vlans[%d]", i), "%d not in [0, %d]", v, high)
 			}
 		}
 	}
@@ -680,6 +789,7 @@ func (o *Observation) checkKind(c *checker, l4 string) {
 		}
 		f.check03(c, l4)
 		f.check07(c, l4)
+		f.check08(c, l4)
 	case o.Service != nil:
 		needsIP("service", "tcp", "udp")
 		if o.Service.Basis != "content" && o.Service.Basis != "port" {
@@ -797,7 +907,11 @@ func (f *Flow) check03(c *checker, l4 string) {
 		}
 		return
 	}
-	c.new03("flow.rexmit_inconsistent", f.RexmitInconsistent != nil)
+	// A 0.8 end that is incomplete with an agent cause of its own lacks the
+	// engine's counts by that cause (C13 0.8 §1.2).
+	if f.RexmitInconsistent != nil || !f.countsRelaxed(c) {
+		c.new03("flow.rexmit_inconsistent", f.RexmitInconsistent != nil)
+	}
 	if c.need >= 3 && f.ToDeviceOverlapOctets == nil && f.Incomplete == nil {
 		c.fail(CodeMissing, "flow.to_device_overlap_octets", "a 0.3 channel tcp end carries the overlap count, incomplete, or both")
 	}
@@ -898,6 +1012,94 @@ func (f *Flow) check07(c *checker, l4 string) {
 		c.sha256("flow.to_device_digest", *f.ToDeviceDigest)
 	case !digest && withDigest:
 		c.fail(CodeForm, "flow.to_device_digest", "absent beside content %q: required beside complete or open", content)
+	}
+}
+
+// check08 applies C13 0.8's placement and form rules to a TCP end's new keys
+// (CH-82 to CH-84). Each key is refused as decode below 0.8 by its presence,
+// whatever its value. From 0.8 each is on a TCP end only, a count is from 0
+// to 2^63 - 1, copy_conflicts and copy_content are present together, and
+// copy_cause is present exactly beside copy_content incomplete. agent_cause
+// is one of AgentCauses and present only beside incomplete: true. On the 0.8
+// channel a TCP end carries reuse_old_space and tunnel_changed (and
+// rexmit_inconsistent, in check03), unless countsRelaxed says it is
+// incomplete with an agent cause of counts-missing or engine-factory.
+func (f *Flow) check08(c *checker, l4 string) {
+	has := func(name string, set bool) bool { return set || c.keys[name] }
+	fields := []struct {
+		name       string
+		set, isNil bool
+	}{
+		{"flow.reuse_old_space", has("flow.reuse_old_space", f.ReuseOldSpace != nil), f.ReuseOldSpace == nil},
+		{"flow.tunnel_changed", has("flow.tunnel_changed", f.TunnelChanged != nil), f.TunnelChanged == nil},
+		{"flow.copy_conflicts", has("flow.copy_conflicts", f.CopyConflicts != nil), f.CopyConflicts == nil},
+		{"flow.copy_content", has("flow.copy_content", f.CopyContent != nil), f.CopyContent == nil},
+		{"flow.copy_cause", has("flow.copy_cause", f.CopyCause != nil), f.CopyCause == nil},
+		{"flow.agent_cause", has("flow.agent_cause", f.AgentCause != nil), f.AgentCause == nil},
+	}
+	for _, x := range fields {
+		if x.set && c.new08(x.name, true) {
+			c.null(x.name, x.isNil)
+		}
+	}
+	if c.minor < 8 {
+		return
+	}
+	if !(f.Phase == "end" && l4 == "tcp") {
+		for _, x := range fields {
+			if x.set {
+				c.fail(CodeConflict, x.name, "only on a tcp end (CH-82 to CH-84)")
+			}
+		}
+		return
+	}
+	for _, x := range []struct {
+		name string
+		v    *int64
+	}{{"flow.reuse_old_space", f.ReuseOldSpace}, {"flow.tunnel_changed", f.TunnelChanged}, {"flow.copy_conflicts", f.CopyConflicts}} {
+		if x.v != nil && *x.v < 0 {
+			c.fail(CodeRange, x.name, "%d not in [0, 2^63 - 1]", *x.v)
+		}
+	}
+	if c.need >= 8 && !f.countsRelaxed(c) {
+		if !fields[0].set {
+			c.fail(CodeMissing, "flow.reuse_old_space", "a 0.8 channel tcp end carries the engine's counts, or is incomplete with an agent_cause of counts-missing or engine-factory (CH-84)")
+		}
+		if !fields[1].set {
+			c.fail(CodeMissing, "flow.tunnel_changed", "a 0.8 channel tcp end carries the engine's counts, or is incomplete with an agent_cause of counts-missing or engine-factory (CH-84)")
+		}
+	}
+	// copy_conflicts and copy_content are present together; copy_cause
+	// exactly beside copy_content incomplete.
+	switch {
+	case fields[2].set && !fields[3].set:
+		c.fail(CodeMissing, "flow.copy_content", "copy_conflicts and copy_content are present together (CH-83)")
+	case !fields[2].set && fields[3].set:
+		c.fail(CodeMissing, "flow.copy_conflicts", "copy_conflicts and copy_content are present together (CH-83)")
+	}
+	incomplete := false
+	if f.CopyContent != nil {
+		if !contains(CopyContents, *f.CopyContent) {
+			c.fail(CodeForm, "flow.copy_content", "%q is not compared or incomplete", *f.CopyContent)
+		}
+		incomplete = *f.CopyContent == CopyContentIncomplete
+	}
+	switch {
+	case fields[4].set && !incomplete:
+		c.fail(CodeConflict, "flow.copy_cause", "present only beside copy_content incomplete (CH-83)")
+	case !fields[4].set && incomplete:
+		c.fail(CodeMissing, "flow.copy_cause", "required beside copy_content incomplete (CH-83)")
+	}
+	if f.CopyCause != nil && !contains(CopyCauses, *f.CopyCause) {
+		c.fail(CodeForm, "flow.copy_cause", "%q is not one of the twelve causes %v", *f.CopyCause, CopyCauses)
+	}
+	if f.AgentCause != nil {
+		if !contains(AgentCauses, *f.AgentCause) {
+			c.fail(CodeForm, "flow.agent_cause", "%q is not one of %v", *f.AgentCause, AgentCauses)
+		}
+		if f.Incomplete == nil || !*f.Incomplete {
+			c.fail(CodeForm, "flow.agent_cause", "present only beside incomplete: true (CH-84)")
+		}
 	}
 }
 
@@ -1183,13 +1385,14 @@ func (o *Observation) checkFrames(c *checker) {
 		c.fail(CodeMissing, "frames", "required on a first sight")
 		return
 	}
-	if len(o.Frames) != len(o.Citation.Frames) {
-		c.fail(CodeConflict, "frames", "%d frames for %d cited", len(o.Frames), len(o.Citation.Frames))
+	cited := o.CitedFrames()
+	if len(o.Frames) != len(cited) {
+		c.fail(CodeConflict, "frames", "%d frames for %d cited", len(o.Frames), len(cited))
 		return
 	}
 	for i, f := range o.Frames {
 		ff := fmt.Sprintf("frames[%d]", i)
-		cf := o.Citation.Frames[i]
+		cf := cited[i]
 		if f.N != cf.N {
 			c.fail(CodeConflict, ff+".n", "%d, but the citation lists %d", f.N, cf.N)
 		}

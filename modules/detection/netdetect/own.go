@@ -467,7 +467,7 @@ func (d *Detector) track(o *netobs.Observation) {
 		}
 		for _, s := range []string{o.IP.Src, o.IP.Dst} {
 			if a, ok := parseAddr(s); ok && d.own.recorded[a] {
-				d.see(a, vlan, o.Citation.Frames)
+				d.see(a, vlan, o.CitedFrames())
 			}
 		}
 	}

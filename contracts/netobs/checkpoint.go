@@ -27,19 +27,27 @@ import (
 // windows can hold an own-session-mismatch head that lists M7, which no
 // 0.6 checkpoint can (C13 0.7 §1.2); it adds no field either. This code
 // always writes 0.7, for both halves, so that one identifier is never
-// written by two binaries (C13 0.3 §1.2).
-const CheckpointIdentifier = "otsec.netcheckpoint/0.7"
+// written by two binaries (C13 0.3 §1.2). C13 0.8's code moves it to 0.8,
+// which holds C13 0.4 to 0.8 records and whose windows can hold the rule
+// tcp-session-conflict, the degraded value engine-counts and a flow that
+// is uncited, none of which a 0.7 checkpoint can, and whose endpoints may
+// name VID 4095 (C13 0.8 §1.2, CH-86); it adds no field. This code always
+// writes 0.8, for both halves.
+const CheckpointIdentifier = "otsec.netcheckpoint/0.8"
 
-// CheckpointIdentifier06 to CheckpointIdentifier01 are the schemas earlier
+// CheckpointIdentifier07 to CheckpointIdentifier01 are the schemas earlier
 // nodes wrote. The decoders read each strictly, as a checkpoint holding C13
 // records of the minor it maps to: a 0.1 checkpoint's coverage carries no
 // field new in 0.2 (CH-35's table, "Read"), a 0.2 checkpoint's windows no
 // rule new in 0.3 (C13 0.3 §1.2), a checkpoint below 0.4 none of G4's
 // three keys, whatever its value, and a checkpoint below 0.6 no rule or
-// degraded value new in 0.6, and a checkpoint below 0.7 no M7 item in a
-// window's head. A 0.4 checkpoint holds C13 0.3 records, a 0.5 checkpoint
-// C13 0.4 and 0.5 records, and a 0.6 checkpoint C13 0.4 to 0.6 records.
+// degraded value new in 0.6, a checkpoint below 0.7 no M7 item in a
+// window's head, and a checkpoint below 0.8 no 0.8 form. A 0.4 checkpoint
+// holds C13 0.3 records, a 0.5 checkpoint C13 0.4 and 0.5 records, a 0.6
+// checkpoint C13 0.4 to 0.6 records, and a 0.7 checkpoint C13 0.4 to 0.7
+// records.
 const (
+	CheckpointIdentifier07 = "otsec.netcheckpoint/0.7"
 	CheckpointIdentifier06 = "otsec.netcheckpoint/0.6"
 	CheckpointIdentifier05 = "otsec.netcheckpoint/0.5"
 	CheckpointIdentifier04 = "otsec.netcheckpoint/0.4"
@@ -49,9 +57,10 @@ const (
 )
 
 // checkpointChecker starts a checkpoint's validation: the schema one of the
-// seven, and the checker's minor that of the C13 records the checkpoint
-// holds. own is the checkpoint's own minor: 0.7 holds C13 0.4 to 0.7
-// records, so its windows are checked as alerts of 0.7 (C13 0.7 §1.2); 0.6
+// eight, and the checker's minor that of the C13 records the checkpoint
+// holds. own is the checkpoint's own minor: 0.8 holds C13 0.4 to 0.8
+// records, so its windows are checked as alerts of 0.8 (C13 0.8 §1.2); 0.7
+// holds C13 0.4 to 0.7 records, checked as alerts of 0.7 (C13 0.7 §1.2); 0.6
 // holds C13 0.4 to 0.6 records, checked as alerts of 0.6 (C13 0.6 §1.2); 0.5
 // holds C13 0.4 and 0.5 records, whose forms are equal, so its windows are
 // checked at C13 0.4 (C13 0.5 §1.2); 0.4 and 0.3 hold C13 0.3 records.
@@ -59,6 +68,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	c = &checker{minor: 3}
 	switch schema {
 	case CheckpointIdentifier:
+		c.minor, own = 8, 8
+	case CheckpointIdentifier07:
 		c.minor, own = 7, 7
 	case CheckpointIdentifier06:
 		c.minor, own = 6, 6
@@ -73,8 +84,8 @@ func checkpointChecker(schema string) (c *checker, own int) {
 	case CheckpointIdentifier01:
 		c.minor, own = 1, 1
 	default:
-		c.minor, own = 7, 7
-		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
+		c.minor, own = 8, 8
+		c.fail(CodeSchema, "schema", "%q is not %s, %s, %s, %s, %s, %s, %s or %s", schema, CheckpointIdentifier, CheckpointIdentifier07, CheckpointIdentifier06, CheckpointIdentifier05, CheckpointIdentifier04, CheckpointIdentifier03, CheckpointIdentifier02, CheckpointIdentifier01)
 	}
 	return c, own
 }
@@ -414,8 +425,13 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// §1.2).
 	// An own-session-mismatch alert whose head lists an M7 item is 0.7,
 	// the first minor with it (C13 0.7 §1.2).
+	// An alert of the rule tcp-session-conflict, one whose coverage carries
+	// engine-counts, and one with a flow that is uncited, is 0.8, the first
+	// minor with each (C13 0.8 §1.2).
 	schema := Identifier
 	switch {
+	case w.Rule == RuleTCPSessionConflict || contains(w.Coverage.Degraded, DegradedEngineCounts) || windowUncited(w.Cites):
+		schema = Identifier08
 	case w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
 		schema = Identifier07
 	case w.Rule == RuleDNP3DecodeStopped || contains(w.Coverage.Degraded, DegradedFirstSightsDeferred):
@@ -433,6 +449,17 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 		KeyText: w.KeyText, Params: params, BaselineValue: w.BaselineValue, Observation: w.Observation, Clock: ClockCapture,
 		AtUTC: w.AtUTC, WindowStartUTC: w.WindowStartUTC, Hits: w.Hits, Sources: int64(len(w.Sources)),
 		Related: related, RelatedTotal: total, Cites: w.Cites, Coverage: w.Coverage, Assets: assets, AssetsTotal: w.AssetsTotal}
+}
+
+// windowUncited reports whether any of a window's flows is uncited (CH-81).
+func windowUncited(cites []Cite) bool {
+	return slices.ContainsFunc(cites, func(ct Cite) bool { return ct.Uncited != "" })
+}
+
+// allUncited reports whether every flow of a non-empty list is uncited: an
+// alert of such flows has no capture (CH-81).
+func allUncited(cites []Cite) bool {
+	return len(cites) > 0 && !slices.ContainsFunc(cites, func(ct Cite) bool { return ct.Uncited == "" })
 }
 
 // Validate checks the checkpoint: its schema, half and sensor, the baseline
@@ -517,7 +544,7 @@ func (k *DetectorCheckpoint) validate(keys, nulls map[string]bool) error {
 		a := w.Alert(k, params)
 		// The window is judged as an alert of the checkpoint's minor.
 		a.Schema = fmt.Sprintf("otsec.netobs/0.%d", c.minor)
-		if w.Rule != RuleOwnSessionUnseen {
+		if w.Rule != RuleOwnSessionUnseen && !(c.minor >= 8 && allUncited(w.Cites)) {
 			a.Capture = fmt.Sprintf("%064x", 0)
 		}
 		if err := a.Validate(); err != nil {
@@ -665,7 +692,7 @@ func (k *DetectorCheckpoint) validateOwn(c *checker, new04 func(string, bool) bo
 			c.fail(CodeRange, f+".vlans", "%d VLANs, from 1 to %d, all %d when overflowed", len(e.VLANs), MaxEndpointVLANs, MaxEndpointVLANs)
 		}
 		for j, v := range e.VLANs {
-			if v < 0 || v > 4094 || (j > 0 && e.VLANs[j-1] >= v) {
+			if v < 0 || v > vidMax(c.minor) || (j > 0 && e.VLANs[j-1] >= v) {
 				c.fail(CodeOrder, f+".vlans", "0 to 4094, ascending")
 				break
 			}

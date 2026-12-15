@@ -463,8 +463,14 @@ func cloneCoverage(c netobs.Coverage) netobs.Coverage {
 }
 
 // cite is o's citation as an alert shows it: the first two cited frames,
-// or for sa-failed the request and the error, its first and last (C13 §7.1).
+// or for sa-failed the request and the error, its first and last (C13 §7.1),
+// and for an observation with no citation its uncited cause.
 func cite(o *netobs.Observation, rule netobs.Rule) netobs.Cite {
+	// An observation of an engine line that named no frame is an uncited
+	// flow of the alert, with the cause the sensor gave (C13 0.8 CH-81).
+	if o.Citation == nil {
+		return netobs.Cite{Uncited: o.CitationNone}
+	}
 	fs := o.Citation.Frames
 	pick := fs[:min(len(fs), netobs.MaxAlertFramesPerFlow)]
 	if rule == netobs.RuleSAFailed && len(fs) > 1 {

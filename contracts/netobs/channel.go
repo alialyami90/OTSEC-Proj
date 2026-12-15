@@ -117,6 +117,102 @@ type Heartbeat struct {
 	// FrameStage is new in 0.3 and required in a 0.3 heartbeat (CH-53).
 	// Its count is status only, never in Counters.
 	FrameStage *FrameStage `json:"frame_stage,omitempty"`
+
+	// FlowCounts is new in 0.8 and refused below it by its presence, whatever
+	// its value (CH-84): the rising counts of up to MaxFlowCounts covered
+	// flows, carried on the next heartbeat after they rise. It is optional
+	// at 0.8, and a heartbeat that has none leaves the key out.
+	FlowCounts []FlowCount `json:"flow_counts,omitempty"`
+}
+
+// MaxFlowCounts bounds a heartbeat's flow_counts (CH-84): 64 entries, at
+// most 384 octets each with the comma, 24 KiB, under MaxChannelFrame.
+const MaxFlowCounts = 64
+
+// FlowCount is one covered TCP flow's rising counts, carried by a heartbeat
+// (CH-84). The flow is its unordered five-tuple (Src and Dst with their
+// ports, the protocol being TCP) and its start, FirstUTC, which is the
+// first_utc of the end the connection will write: so two connections on one
+// five-tuple are two entries (D6's B7 on #941). The four counts are running
+// totals. CopyContent and CopyCause are present when the frame stage's
+// record joined the flow, and CopyCause exactly beside CopyContent
+// incomplete. Every key but those two is required.
+type FlowCount struct {
+	Src                string `json:"src"`
+	Dst                string `json:"dst"`
+	Sport              int    `json:"sport"`
+	Dport              int    `json:"dport"`
+	FirstUTC           string `json:"first_utc"`
+	RexmitInconsistent int64  `json:"rexmit_inconsistent"`
+	ReuseOldSpace      int64  `json:"reuse_old_space"`
+	TunnelChanged      int64  `json:"tunnel_changed"`
+	CopyConflicts      int64  `json:"copy_conflicts"`
+	CopyContent        string `json:"copy_content,omitempty"`
+	CopyCause          string `json:"copy_cause,omitempty"`
+}
+
+// check applies CH-84's rules to one flow_counts entry, at path f: its
+// addresses in their canonical form, its ports, its start, each count from
+// 0 to 2^63 - 1, and copy_content and copy_cause as a TCP end's. It returns
+// a key by which two entries of one connection are told, "" when the start
+// cannot be read: the five-tuple, in either order, and the start's instant.
+func (e *FlowCount) check(c *checker, f string) string {
+	a, ok1 := c.addr(f+".src", e.Src)
+	b, ok2 := c.addr(f+".dst", e.Dst)
+	for _, p := range []struct {
+		name string
+		v    int
+	}{{"sport", e.Sport}, {"dport", e.Dport}} {
+		if p.v < 0 || p.v > 65535 {
+			c.fail(CodeRange, f+"."+p.name, "%d not in [0, 65535]", p.v)
+		}
+	}
+	t, ok3 := c.utc(f+".first_utc", e.FirstUTC)
+	for _, x := range []struct {
+		name string
+		v    int64
+	}{{"rexmit_inconsistent", e.RexmitInconsistent}, {"reuse_old_space", e.ReuseOldSpace}, {"tunnel_changed", e.TunnelChanged}, {"copy_conflicts", e.CopyConflicts}} {
+		if x.v < 0 {
+			c.fail(CodeRange, f+"."+x.name, "%d not in [0, 2^63 - 1]", x.v)
+		}
+	}
+	if e.CopyContent != "" && !contains(CopyContents, e.CopyContent) {
+		c.fail(CodeForm, f+".copy_content", "%q is not compared or incomplete", e.CopyContent)
+	}
+	switch incomplete := e.CopyContent == CopyContentIncomplete; {
+	case e.CopyCause != "" && !incomplete:
+		c.fail(CodeConflict, f+".copy_cause", "present only beside copy_content incomplete (CH-83)")
+	case e.CopyCause == "" && incomplete:
+		c.fail(CodeMissing, f+".copy_cause", "required beside copy_content incomplete (CH-83)")
+	case e.CopyCause != "" && !contains(CopyCauses, e.CopyCause):
+		c.fail(CodeForm, f+".copy_cause", "%q is not one of the twelve causes %v", e.CopyCause, CopyCauses)
+	}
+	if !ok1 || !ok2 || !ok3 {
+		return ""
+	}
+	x, y := fmt.Sprintf("%s|%d", a, e.Sport), fmt.Sprintf("%s|%d", b, e.Dport)
+	if y < x {
+		x, y = y, x
+	}
+	return fmt.Sprintf("%s|%s|%d", x, y, t.UnixNano())
+}
+
+// checkFlowCounts applies CH-84 to h.FlowCounts: at most MaxFlowCounts
+// entries, each as FlowCount.check says, and no two for one connection
+// (the five-tuple in either order and the start).
+func (h *Heartbeat) checkFlowCounts(c *checker) {
+	if n := len(h.FlowCounts); n > MaxFlowCounts {
+		c.fail(CodeRange, "flow_counts", "%d entries, above %d", n, MaxFlowCounts)
+	}
+	seen := map[string]bool{}
+	for i := range h.FlowCounts {
+		f := fmt.Sprintf("flow_counts[%d]", i)
+		k := h.FlowCounts[i].check(c, f)
+		if k != "" && seen[k] {
+			c.fail(CodeConflict, f, "a second entry for one connection: the five-tuple and first_utc name it once")
+		}
+		seen[k] = true
+	}
 }
 
 // FrameStage is the frame stage's own counts, run totals (CH-53). Every
@@ -163,6 +259,51 @@ type Agent struct {
 	// value and are never folded into counters.table_evictions. A run
 	// total, never decreasing.
 	FirstSightEvictions *uint64 `json:"first_sight_evictions,omitempty"`
+
+	// New in 0.8, required in a 0.8 heartbeat and refused below it by their
+	// presence, status only and never in Counters (CH-80, CH-81, CH-84,
+	// CH-86): the ring index's citation counts, the engine lines read and
+	// not listed, and the frame stage's and the agent's HR-26 counts. Run
+	// totals, never decreasing. Each cite_none_* counts the lookups that
+	// took the cause of the same name (CH-81).
+	CiteCountDiffers     *uint64 `json:"cite_count_differs,omitempty"`
+	CiteKeysEvicted      *uint64 `json:"cite_keys_evicted,omitempty"`
+	CitePartial          *uint64 `json:"cite_partial,omitempty"`
+	CiteNoneNoRing       *uint64 `json:"cite_none_no_ring,omitempty"`
+	CiteNoneNoEntry      *uint64 `json:"cite_none_no_entry,omitempty"`
+	CiteNoneNotMeasured  *uint64 `json:"cite_none_not_measured,omitempty"`
+	CiteNoneTie          *uint64 `json:"cite_none_tie,omitempty"`
+	CiteNoneRange        *uint64 `json:"cite_none_range,omitempty"`
+	CiteNoneLate         *uint64 `json:"cite_none_late,omitempty"`
+	CiteNoneEvicted      *uint64 `json:"cite_none_evicted,omitempty"`
+	CiteNoneRotated      *uint64 `json:"cite_none_rotated,omitempty"`
+	CiteNoneIndexRefused *uint64 `json:"cite_none_index_refused,omitempty"`
+	EngineLinesUnlisted  *uint64 `json:"engine_lines_unlisted,omitempty"`
+	CountsMissing        *uint64 `json:"counts_missing,omitempty"`
+	CoveredTableFull     *uint64 `json:"covered_table_full,omitempty"`
+	FlowCountsOverflow   *uint64 `json:"flow_counts_overflow,omitempty"`
+	IndexWriteFailed     *uint64 `json:"index_write_failed,omitempty"`
+}
+
+// counts08 lists the agent's seventeen counts new in 0.8 by their field
+// names (CH-80, CH-81, CH-84, CH-86).
+func (a *Agent) counts08() []struct {
+	name string
+	v    *uint64
+} {
+	return []struct {
+		name string
+		v    *uint64
+	}{
+		{"cite_count_differs", a.CiteCountDiffers}, {"cite_keys_evicted", a.CiteKeysEvicted}, {"cite_partial", a.CitePartial},
+		{"cite_none_no_ring", a.CiteNoneNoRing}, {"cite_none_no_entry", a.CiteNoneNoEntry},
+		{"cite_none_not_measured", a.CiteNoneNotMeasured}, {"cite_none_tie", a.CiteNoneTie},
+		{"cite_none_range", a.CiteNoneRange}, {"cite_none_late", a.CiteNoneLate}, {"cite_none_evicted", a.CiteNoneEvicted},
+		{"cite_none_rotated", a.CiteNoneRotated}, {"cite_none_index_refused", a.CiteNoneIndexRefused},
+		{"engine_lines_unlisted", a.EngineLinesUnlisted}, {"counts_missing", a.CountsMissing},
+		{"covered_table_full", a.CoveredTableFull}, {"flow_counts_overflow", a.FlowCountsOverflow},
+		{"index_write_failed", a.IndexWriteFailed},
+	}
 }
 
 // counts06 lists the agent's count new in 0.6 by its field name (CH-70).
@@ -409,6 +550,17 @@ func (h *Heartbeat) validateChannel(want string, keys, nulls map[string]bool) er
 				c.null("agent."+x.name, x.v == nil)
 			}
 		}
+		for _, x := range h.Agent.counts08() {
+			if c.new08("agent."+x.name, x.v != nil) {
+				c.null("agent."+x.name, x.v == nil)
+			}
+		}
+	}
+	if h.FlowCounts != nil || c.keys["flow_counts"] {
+		if c.new08("flow_counts", true) {
+			c.null("flow_counts", h.FlowCounts == nil)
+			h.checkFlowCounts(c)
+		}
 	}
 	if c.new03("frame_stage", h.FrameStage != nil) {
 		c.null("frame_stage", h.FrameStage == nil)
@@ -535,6 +687,10 @@ func (h *Heartbeat) Follows(prev *Heartbeat) error {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}
 		pa, na = prev.Agent.counts06(), h.Agent.counts06()
+		for i := range pa {
+			fall("agent."+pa[i].name, pa[i].v, na[i].v)
+		}
+		pa, na = prev.Agent.counts08(), h.Agent.counts08()
 		for i := range pa {
 			fall("agent."+pa[i].name, pa[i].v, na[i].v)
 		}

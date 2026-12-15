@@ -8,12 +8,20 @@ import (
 )
 
 // Citation names the packets that show an item (C13 §3.2): a capture, and
-// the first min(FramesTotal, MaxCitedFrames) frames in it.
+// the first min(FramesTotal, MaxCitedFrames) frames in it. Continues, new in
+// 0.8 (CH-81), is present only as true: the flow goes on in the next ring
+// file of the run, so the list holds the frames of the capture named and
+// FramesTotal counts the frames after the boundary too.
 type Citation struct {
 	CaptureID   string       `json:"capture_id"`
 	Frames      []CitedFrame `json:"frames"`
 	FramesTotal int64        `json:"frames_total"`
+	Continues   *bool        `json:"continues,omitempty"`
 }
+
+// CitationNoneCauses are the nine closed causes of an observation's
+// citation_none and an alert flow's uncited.<i> (CH-81), new in 0.8.
+var CitationNoneCauses = []string{"no-ring", "no-entry", "not-measured", "tie", "range", "late", "evicted", "rotated", "index-refused"}
 
 // CitedFrame is one frame of a citation. SHA256 is over the frame's
 // link-layer bytes as stored, redacted, with no pcap record header.
@@ -68,7 +76,25 @@ func (ct *Citation) check(c *checker, field string) {
 	case n > MaxCitedFrames:
 		c.fail(CodeRange, field+".frames", "%d frames, above %d", n, MaxCitedFrames)
 	}
-	if ct.FramesTotal < int64(n) || (n < MaxCitedFrames && ct.FramesTotal != int64(n)) {
+	// continues is new in 0.8: refused as decode below it by its presence,
+	// whatever its value, and from 0.8 only as true, beside a list shorter
+	// than MaxCitedFrames and a frames_total above the list (CH-81).
+	continues := false
+	if ct.Continues != nil || c.keys[field+".continues"] {
+		if c.new08(field+".continues", true) {
+			c.null(field+".continues", ct.Continues == nil)
+			if ct.Continues != nil && !*ct.Continues {
+				c.fail(CodeForm, field+".continues", "present only as true")
+			}
+			continues = ct.Continues != nil && *ct.Continues
+		}
+	}
+	switch {
+	case continues:
+		if n >= MaxCitedFrames || ct.FramesTotal <= int64(n) {
+			c.fail(CodeConflict, field+".continues", "beside %d listed frames and frames_total %d: only a list shorter than %d with a total above it continues", n, ct.FramesTotal, MaxCitedFrames)
+		}
+	case ct.FramesTotal < int64(n) || (n < MaxCitedFrames && ct.FramesTotal != int64(n)):
 		c.fail(CodeConflict, field+".frames_total", "%d, but %d frames are listed: the list holds the first min(total, %d)", ct.FramesTotal, n, MaxCitedFrames)
 	}
 	for i, f := range ct.Frames {
@@ -182,7 +208,7 @@ const HSRNotDecoded = "not-decoded"
 // DegradedFirstSightsDeferred is new in 0.6 and refused below it.
 var Degraded = []string{"drops-driver", "drops-decoder", "drops-channel", "decoder-errors",
 	"sessions-unparsed", "table-evictions", "dnp3-pending-overflow", "interface-bound",
-	DegradedFirstSightsDeferred}
+	DegradedFirstSightsDeferred, DegradedEngineCounts}
 
 // DegradedFirstSightsDeferred is the degraded value new in 0.6 (CH-71): the
 // frame stage's first-sight budget was spent since the previous heartbeat,
@@ -192,14 +218,34 @@ var Degraded = []string{"drops-driver", "drops-decoder", "drops-channel", "decod
 // DegradesIP).
 const DegradedFirstSightsDeferred = "first-sights-deferred"
 
+// DegradedEngineCounts is the degraded value new in 0.8 (CH-84): the
+// engine's count rows are not loaded, or the connection-key factory is not
+// the default, so every TCP end of the run is incomplete. It concerns TCP
+// counts only, not IP coverage, so the hold, the own-session check and the
+// learner ignore it, as they ignore first-sights-deferred (C13 0.8 §8;
+// DegradesIP). It is refused as form below 0.8.
+const DegradedEngineCounts = "engine-counts"
+
 // DegradesIP reports whether a coverage.degraded list names a condition
-// other than first-sights-deferred: whether the record or heartbeat that
-// carries it is degraded to the readers that suspend on a loss of IP
-// coverage (C13 0.6 §4). A list holding only first-sights-deferred reads,
-// to them, as not degraded; any other value, a later minor's unknown one
-// included (CH-35 item 4), reads as degraded.
+// other than first-sights-deferred and engine-counts: whether the record
+// or heartbeat that carries it is degraded to the readers that suspend on
+// a loss of IP coverage (C13 0.6 §4, 0.8 §8). A list holding only those
+// two reads, to them, as not degraded; any other value, a later minor's
+// unknown one included (CH-35 item 4), reads as degraded.
 func DegradesIP(degraded []string) bool {
-	return slices.ContainsFunc(degraded, func(d string) bool { return d != DegradedFirstSightsDeferred })
+	return slices.ContainsFunc(degraded, func(d string) bool {
+		return d != DegradedFirstSightsDeferred && d != DegradedEngineCounts
+	})
+}
+
+// vidMax is the highest VLAN ID a record of the given minor may carry: 4094
+// below 0.8, and 4095 from 0.8, the value 802.1Q reserves, which a tap can
+// still see and the sender chooses (C13 0.8 CH-86).
+func vidMax(minor int) int {
+	if minor >= 8 {
+		return 4095
+	}
+	return 4094
 }
 
 // MaxInterfaceName bounds each coverage.interfaces[].name of a record or
@@ -259,9 +305,12 @@ func (cv *Coverage) check(c *checker, field string) {
 	if len(cv.VLANsSeen) > MaxVLANs {
 		c.fail(CodeRange, field+".vlans_seen", "%d VLANs, above %d", len(cv.VLANsSeen), MaxVLANs)
 	}
+	// VID 4095 is accepted from 0.8 and reported as seen, never as a
+	// configured VLAN (CH-86).
+	maxVID := vidMax(c.minor)
 	for i, v := range cv.VLANsSeen {
-		if v < 1 || v > 4094 {
-			c.fail(CodeRange, fmt.Sprintf("%s.vlans_seen[%d]", field, i), "%d not in [1, 4094]", v)
+		if v < 1 || v > maxVID {
+			c.fail(CodeRange, fmt.Sprintf("%s.vlans_seen[%d]", field, i), "%d not in [1, %d]", v, maxVID)
 		}
 		if i > 0 && v <= cv.VLANsSeen[i-1] {
 			c.fail(CodeOrder, field+".vlans_seen", "ascending, without repeats")
@@ -283,7 +332,7 @@ func (cv *Coverage) check(c *checker, field string) {
 		f := fmt.Sprintf("%s.degraded[%d]", field, i)
 		if c.later {
 			c.token(f, d)
-		} else if !contains(Degraded, d) || (d == DegradedFirstSightsDeferred && c.minor < 6) {
+		} else if !contains(Degraded, d) || (d == DegradedFirstSightsDeferred && c.minor < 6) || (d == DegradedEngineCounts && c.minor < 8) {
 			c.fail(CodeForm, f, "%q is not a degraded condition", d)
 		}
 		if slices.Index(cv.Degraded, d) != i {

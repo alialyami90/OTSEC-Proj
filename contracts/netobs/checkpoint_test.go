@@ -50,7 +50,7 @@ func TestLearnerCheckpointRules(t *testing.T) {
 		code Code
 		mut  func(k *LearnerCheckpoint)
 	}{
-		{"schema", CodeSchema, func(k *LearnerCheckpoint) { k.Schema = "otsec.netcheckpoint/0.8" }},
+		{"schema", CodeSchema, func(k *LearnerCheckpoint) { k.Schema = "otsec.netcheckpoint/0.9" }},
 		{"half", CodeForm, func(k *LearnerCheckpoint) { k.Half = HalfDetector }},
 		{"sensor", CodeForm, func(k *LearnerCheckpoint) { k.SensorID = "sensor-1" }},
 		{"other sensor's draft", CodeConflict, func(k *LearnerCheckpoint) { k.SensorID = fxAsset }},
@@ -299,7 +299,9 @@ func TestDetectorCheckpointRules(t *testing.T) {
 		{"endpoint address form", CodeForm, func(k *DetectorCheckpoint) { k.Endpoints[0].IP = "192.0.2.010" }},
 		{"endpoint with no VLAN", CodeRange, func(k *DetectorCheckpoint) { k.Endpoints[0].VLANs = []int{} }},
 		{"endpoint overflow short", CodeRange, func(k *DetectorCheckpoint) { k.Endpoints[0].VLANsOverflow = true }},
-		{"endpoint VLAN 4095", CodeOrder, func(k *DetectorCheckpoint) { k.Endpoints[0].VLANs = []int{4095} }},
+		{"endpoint VLAN 4095 below 0.8", CodeOrder, func(k *DetectorCheckpoint) {
+			k.Schema, k.Endpoints[0].VLANs = CheckpointIdentifier07, []int{4095}
+		}},
 		{"endpoint VLANs unsorted", CodeOrder, func(k *DetectorCheckpoint) { k.Endpoints[1].VLANs = []int{10, 0} }},
 		{"endpoint LAN", CodeForm, func(k *DetectorCheckpoint) { k.Endpoints[1].LANs = []string{"b", "a"} }},
 		{"endpoints past the bound", CodeRange, func(k *DetectorCheckpoint) {

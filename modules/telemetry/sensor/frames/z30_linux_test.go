@@ -390,7 +390,7 @@ func (r *frig) z30Run(t *testing.T, agentBin string, n, rate int, distinct bool)
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := netobs.DecodeFromSensorIn(f, netobs.SelfIdentifier())
+		h, err := netobs.DecodeFromSensorIn(f, netobs.Identifier07)
 		if err != nil || h.Heartbeat == nil {
 			t.Fatalf("the agent's record %d: %v", res.beats+1, err)
 		}

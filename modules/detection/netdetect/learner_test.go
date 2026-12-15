@@ -40,7 +40,7 @@ func lxObs(t testing.TB, k netobs.Kind, src, dst string, dport int) *netobs.Obse
 		L2:        netobs.L2{SrcMAC: "02:00:00:00:00:01", DstMAC: "02:00:00:00:00:02", VLAN: ptr(10), EtherType: "0x0800"},
 		IP:        &netobs.IP{Src: src, Dst: dst, L4: "tcp", Sport: ptr(51234), Dport: ptr(dport)},
 		Direction: netobs.DirectionClientServer, Protocol: "dnp3",
-		Citation: netobs.Citation{CaptureID: "ring:" + lxRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{{N: 17, CapturedLen: 74, WireLen: 74, SHA256: fmt.Sprintf("%064x", 1)}}},
+		Citation: &netobs.Citation{CaptureID: "ring:" + lxRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{{N: 17, CapturedLen: 74, WireLen: 74, SHA256: fmt.Sprintf("%064x", 1)}}},
 		Coverage: netobs.Coverage{SensorVersion: "0.1.0", Engine: netobs.Engine{Name: "test-engine", Version: "1"},
 			Interfaces: []netobs.Interface{{Name: "eth1", Attachment: "span", LAN: "single"}},
 			PRP:        netobs.PRP{LANsSeen: []string{}}, HSR: netobs.HSRNotDecoded, VLANsSeen: []int{10}, UntaggedSeen: true,

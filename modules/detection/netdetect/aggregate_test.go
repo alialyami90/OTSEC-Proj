@@ -554,7 +554,7 @@ func TestFunctionCiteSpansTwoFlows(t *testing.T) {
 	const req, resp = "d28b6a40d18ce05c59368118fc9d479c31fd74dfe4a9dc1429cdd0aba60291a0", "f3a95f14ca770ec74f2696e271637ec488b9dbb43f9c3bd02375990178514450"
 	o := lxObs(t, netobs.KindFunction, "192.0.2.14", "192.0.2.20", 20000)
 	o.IP.L4, o.IP.Sport, o.Direction = "udp", ptr(41017), netobs.DirectionNone
-	o.Citation = netobs.Citation{CaptureID: "ring:" + lxRun + ":9", FramesTotal: 2, Frames: []netobs.CitedFrame{
+	o.Citation = &netobs.Citation{CaptureID: "ring:" + lxRun + ":9", FramesTotal: 2, Frames: []netobs.CitedFrame{
 		{N: 3, CapturedLen: 77, WireLen: 77, SHA256: req},
 		{N: 4, CapturedLen: 79, WireLen: 79, SHA256: resp},
 	}}

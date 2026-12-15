@@ -238,10 +238,11 @@ func baselineOne(t *testing.T) *Event {
 // laterBaseline is otsec.netbaseline/0. + (baselineSelf's minor + 1). This
 // package does not import contracts/netobs (netobs imports event), so it
 // is computed from the stamp netobs.BaselineIdentifier carries today,
-// otsec.netbaseline/0.1; tests/contract's E6-2 reads it from netobs.
+// otsec.netbaseline/0.2 (C13 0.8 CH-86); tests/contract's E6-2 reads it
+// from netobs.
 func laterBaseline(t *testing.T) string {
 	t.Helper()
-	v, err := version.Parse("otsec.netbaseline/0.1")
+	v, err := version.Parse("otsec.netbaseline/0.2")
 	if err != nil {
 		t.Fatal(err)
 	}

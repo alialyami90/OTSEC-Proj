@@ -140,7 +140,7 @@ func tcpEnd() *netobs.Observation {
 		IP:           &netobs.IP{Src: "192.0.2.10", Dst: "192.0.2.20", L4: "tcp", Sport: ptr(50001), Dport: ptr(23)},
 		Direction:    netobs.DirectionClientServer,
 		Protocol:     "telnet",
-		Citation:     netobs.Citation{CaptureID: "ring:" + fxRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{cited}},
+		Citation:     &netobs.Citation{CaptureID: "ring:" + fxRun + ":3", FramesTotal: 1, Frames: []netobs.CitedFrame{cited}},
 		Flow:         flow,
 	})
 }

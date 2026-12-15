@@ -46,27 +46,34 @@ const (
 	// before one whole fragment. An alert of a minor below 0.6 with it is
 	// refused, as a 0.5 reader refuses it.
 	RuleDNP3DecodeStopped Rule = "dnp3-decode-stopped"
+	// RuleTCPSessionConflict is new in 0.8 (CH-85): a TCP end or a
+	// flow_counts entry at a known asset with a count above 0 of
+	// rexmit_inconsistent, reuse_old_space, tunnel_changed or
+	// copy_conflicts. An alert of a minor below 0.8 with it is refused, as a
+	// 0.7 reader refuses it. Its head grammar and its judgement are the
+	// node-detector brief's.
+	RuleTCPSessionConflict Rule = "tcp-session-conflict"
 )
 
 // Rules lists every Rule.
 var Rules = []Rule{RuleUnknownPair, RuleNewService, RuleNewFunction, RuleUnauthorizedWrite,
 	RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleUnresolvedAddress, RuleSAFailed,
-	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped, RuleTCPSessionConflict}
 
 // BaselineFree are the rules that run before any baseline is acknowledged
-// (D4-68 ruling 10; CH-51; CH-69). The other five judge against the
+// (D4-68 ruling 10; CH-51; CH-69; CH-85). The other five judge against the
 // acknowledged baseline.
 var BaselineFree = []Rule{RuleOwnSessionOutsideRecord, RuleNodeAddressSpoofed, RuleOwnSessionUnseen, RuleSAFailed,
-	RuleOwnSessionMismatch, RuleDNP3DecodeStopped}
+	RuleOwnSessionMismatch, RuleDNP3DecodeStopped, RuleTCPSessionConflict}
 
 // ruleParams are the parameters each rule's alert shows, in order.
 // own-session-mismatch shows none (CH-51, D1's ruling 5), and neither does
-// dnp3-decode-stopped (CH-69).
+// dnp3-decode-stopped (CH-69) or tcp-session-conflict (CH-85).
 var ruleParams = map[Rule][]string{
 	RuleUnknownPair: nil, RuleNewService: nil, RuleNewFunction: nil, RuleUnauthorizedWrite: nil,
 	RuleOwnSessionOutsideRecord: {"tie_grace_s"}, RuleNodeAddressSpoofed: nil,
 	RuleOwnSessionUnseen: {"tie_grace_s"}, RuleUnresolvedAddress: nil, RuleSAFailed: nil,
-	RuleOwnSessionMismatch: nil, RuleDNP3DecodeStopped: nil,
+	RuleOwnSessionMismatch: nil, RuleDNP3DecodeStopped: nil, RuleTCPSessionConflict: nil,
 }
 
 // RuleParams returns the parameters rule r's alert shows, in order.
@@ -81,9 +88,13 @@ type Param struct {
 // Cite is one cited observation's citation in an alert: its capture and up
 // to MaxAlertFramesPerFlow of its frames in citation order, whichever flows
 // they belong to (C13 0.2 CH-50), shown as "<capture_id> <n>=<sha256> ...".
+// From 0.8 a flow whose observation had no citable frame is a Cite with
+// Uncited set to the cause (one of CitationNoneCauses) and neither of the
+// other two (CH-81), shown as the detail uncited.<i> in place of cite.<i>.
 type Cite struct {
-	CaptureID string      `json:"capture_id"`
-	Frames    []CiteFrame `json:"frames"`
+	CaptureID string      `json:"capture_id,omitempty"`
+	Frames    []CiteFrame `json:"frames,omitempty"`
+	Uncited   string      `json:"uncited,omitempty"`
 }
 
 // CiteFrame is one cited frame.
@@ -167,6 +178,9 @@ func (a *Alert) Validate() error {
 	if ok && a.Rule == RuleDNP3DecodeStopped && c.minor < 6 {
 		ok = false
 	}
+	if ok && a.Rule == RuleTCPSessionConflict && c.minor < 8 {
+		ok = false
+	}
 	if !ok {
 		c.fail(CodeForm, "rule", "%q is not a rule of a 0.%d alert", a.Rule, c.minor)
 	}
@@ -237,12 +251,18 @@ func (a *Alert) Validate() error {
 			c.fail(CodeForm, fmt.Sprintf("related[%d]", i), "%v is not a valid event ID", id)
 		}
 	}
+	// From 0.8 a flow carries cite.<i> or uncited.<i> (CH-81): with every
+	// flow uncited the alert has no capture and no frames_missing, as
+	// own-session-unseen has none; otherwise it has a capture.
+	noCite := c.minor >= 8 && allUncited(a.Cites)
 	switch {
 	case unseen && (len(a.Cites) != 0 || a.Capture != ""):
 		c.fail(CodeConflict, "cite", "own-session-unseen cites nothing")
 	case !unseen && (len(a.Cites) == 0 || len(a.Cites) > MaxAlertFlows):
 		c.fail(CodeRange, "cite", "%d flows, not in [1, %d]", len(a.Cites), MaxAlertFlows)
-	case !unseen:
+	case noCite && a.Capture != "":
+		c.fail(CodeConflict, "capture", "every flow is uncited, so the alert has no capture (CH-81)")
+	case !unseen && !noCite:
 		c.sha256("capture", a.Capture)
 	}
 	frames := int64(0)
@@ -254,6 +274,18 @@ func (a *Alert) Validate() error {
 	}
 	for i, ct := range a.Cites {
 		f := fmt.Sprintf("cite.%d", i+1)
+		if ct.Uncited != "" {
+			uf := fmt.Sprintf("uncited.%d", i+1)
+			switch {
+			case c.minor < 8:
+				c.fail(CodeDecode, uf, "new in otsec.netobs/0.8; not in a 0.%d alert", c.minor)
+			case ct.CaptureID != "" || len(ct.Frames) != 0:
+				c.fail(CodeConflict, uf, "a flow carries cite.%d or uncited.%d, never both (CH-81)", i+1, i+1)
+			case !contains(CitationNoneCauses, ct.Uncited):
+				c.fail(CodeForm, uf, "%q is not one of %v", ct.Uncited, CitationNoneCauses)
+			}
+			continue
+		}
 		if !ValidCaptureID(ct.CaptureID) {
 			c.fail(CodeForm, f, "%q is not a capture ID", ct.CaptureID)
 		}
@@ -398,6 +430,10 @@ func (a *Alert) Health() (event.Health, error) {
 		d["param."+p.Name] = p.Value
 	}
 	for i, ct := range a.Cites {
+		if ct.Uncited != "" {
+			d[fmt.Sprintf("uncited.%d", i+1)] = ct.Uncited
+			continue
+		}
 		s := []string{ct.CaptureID}
 		for _, fr := range ct.Frames {
 			s = append(s, strconv.FormatInt(fr.N, 10)+"="+fr.SHA256)
@@ -491,12 +527,21 @@ func AlertFromHealth(h event.Health) (*Alert, error) {
 		}
 	}
 	for i := 1; i <= MaxAlertFlows; i++ {
-		k := fmt.Sprintf("cite.%d", i)
+		k, uk := fmt.Sprintf("cite.%d", i), fmt.Sprintf("uncited.%d", i)
 		v, ok := d[k]
-		if !ok {
+		uv, uok := d[uk]
+		if !ok && !uok {
 			break
 		}
-		known[k] = true
+		known[k], known[uk] = true, true
+		if ok && uok {
+			c.fail(CodeConflict, uk, "a flow carries cite.%d or uncited.%d, never both (CH-81)", i, i)
+			break
+		}
+		if uok {
+			a.Cites = append(a.Cites, Cite{Uncited: uv})
+			continue
+		}
 		f := strings.Split(v, " ")
 		ct := Cite{CaptureID: f[0]}
 		for _, s := range f[1:] {
