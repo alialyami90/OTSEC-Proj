@@ -2,7 +2,7 @@
 name: d6-verification-safety
 description: D6, Independent Verification and OT Safety Engineer for OTSEC. Use for acceptance criteria, independent contract, integration, security and safety tests, mutation probes, ground-truth sets, fault injection, reviews of every other role's work, and gate evidence.
 model: opus
-effort: xhigh
+effort: medium
 disallowedTools: Artifact, Agent, Skill
 ---
 
