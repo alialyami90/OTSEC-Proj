@@ -9,6 +9,7 @@ import json
 import os
 import struct
 import sys
+import types
 
 import pytest
 
@@ -154,6 +155,51 @@ def test_a_control_never_adds_to_the_rules_count():
     assert (s["ii"], s["ii_unrefined"], s["ii_reset"]) == (0, 1, 1)
 
 
+def test_the_synless_control_reads_zero_where_the_rule_counts_a_syn_less_sides_data():
+    # J-31's control, "a SYN-less side is never in the old space": the script writes no
+    # old_space_data_synless row for a side with no SYN since the reuse, so the case built
+    # for it (hr26-reconnect-synless-side) reads (ii) above 0 by the rule and 0 by the control.
+    s = read([row("syn"), row("connection_reused", n=1), row("old_space_data", n=1)])
+    assert (s["ii"], s["ii_synless"]) == (1, 0)
+    # Where the old-space data is a side's own with a SYN since, both write the row and agree.
+    s = read([row("syn"), row("connection_reused", n=1), row("old_space_data", n=1), row("old_space_data_synless", n=1)])
+    assert (s["ii"], s["ii_synless"]) == (1, 1)
+    s = read([row("syn"), row("connection_reused", n=1)])
+    assert (s["ii"], s["ii_synless"]) == (0, 0)
+    # By reuse number, as the other readings are, and its ambiguous rows apart.
+    s = read([row("syn"), row("connection_reused", n=1), row("old_space_data_synless", n=2), row("ambiguous_space_data_synless", n=1),
+              row("ambiguous_space_data", n=1)])
+    assert (s["ii"], s["ii_synless"], s["amb_synless"], s["ambiguous"]) == (0, 0, 1, 1)
+
+
+def synless_problems(mod):
+    """What is wrong with a reader's reading of the SYN-less control: empty for the real one."""
+    probs = []
+    base = [row("syn"), row("connection_reused", n=1), row("old_space_data", n=1)]
+    s = mod.session(SEL, {"hr26": base}, {1: 1_000_000}, [], [], [], CONN)
+    if s["ii_synless"] != 0:
+        probs.append("reads the rule's rows on a SYN-less side's data")
+    s = mod.session(SEL, {"hr26": base + [row("old_space_data_synless", n=1)]}, {1: 1_000_000}, [], [], [], CONN)
+    if s["ii_synless"] != 1:
+        probs.append("does not read its own row")
+    return probs
+
+
+def mutated_reader(old, new):
+    src = open(os.path.join(HERE, "hr26_read.py"), encoding="utf-8").read()
+    assert old in src
+    mod = types.ModuleType("hr26_read_mutant")
+    mod.__file__ = os.path.join(HERE, "hr26_read.py")
+    exec(compile(src.replace(old, new), mod.__file__, "exec"), mod.__dict__)
+    return mod
+
+
+def test_control_a_reader_that_reads_the_rules_rows_for_the_synless_control_is_caught():
+    assert synless_problems(hr26_read) == []
+    mutant = mutated_reader('kinds("old_space_data_synless")', 'kinds("old_space_data")')
+    assert synless_problems(mutant) == ["reads the rule's rows on a SYN-less side's data"]
+
+
 def test_rexmit_inconsistency_and_tunnel_changed_are_counted_per_session():
     other = row("rexmit_inconsistency", orig_p=47399)
     s = read([row("syn"), row("rexmit_inconsistency"), row("rexmit_inconsistency", ts=3.0), other, row("tunnel_changed")])
@@ -221,7 +267,8 @@ def test_weirds_of_the_sessions_connections_are_listed_by_name_and_those_of_no_c
 
 
 def reading(i, ii, label_i, label_ii):
-    run = dict(i=i, reuse_events=1, ii=ii, ii_unrefined=ii, ii_reset=ii, amb_unrefined=0, amb_reset=0, ii_b=ii, ambiguous=0,
+    run = dict(i=i, reuse_events=1, ii=ii, ii_unrefined=ii, ii_reset=ii, ii_synless=ii, amb_unrefined=0, amb_reset=0, amb_synless=0,
+               ii_b=ii, ambiguous=0,
                tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
                decoy="n/a", order_ok=True, resync=[], resync_marks=[], resync_overflow=0)
     r = dict(capture="hr26-x", protocol="dnp3", verdict="attack",
@@ -244,10 +291,11 @@ def test_control_the_table_says_no_when_a_reading_disagrees_with_its_label():
     assert "| NO, NO, yes / not run |" in t
 
 
-def with_ii(label, rule, unrefined, reset, capture="hr26-x", amb=0):
+def with_ii(label, rule, unrefined, reset, capture="hr26-x", amb=0, synless=None):
     d = reading(0, rule, "0", label)
     d["hr26"][0]["capture"] = capture
-    d["hr26"][0]["runs"]["c"].update(ii=rule, ii_unrefined=unrefined, ii_reset=reset, amb_unrefined=amb)
+    d["hr26"][0]["runs"]["c"].update(ii=rule, ii_unrefined=unrefined, ii_reset=reset, amb_unrefined=amb,
+                                     ii_synless=rule if synless is None else synless)
     return d
 
 
@@ -267,6 +315,24 @@ def test_the_table_sets_each_control_against_the_label_and_names_the_sessions_it
     # the rule itself against its label.
     t = hr26_read.table(with_ii(">0", 0, 1, 1), None)
     assert "the rule (ref_end kept, refined): disagrees with the label on x (dnp3)" in t
+
+
+def test_the_table_sets_the_synless_control_against_the_label():
+    # hr26-reconnect-synless-side: label >0; the rule reads 1, the control 0 (this case fails it).
+    d = with_ii(">0", 1, 1, 1, capture="hr26-reconnect-synless-side", synless=0)
+    t = hr26_read.table(d, None)
+    assert "| reconnect-synless-side, dnp3 | attack | >0 | 1 | yes | 1 | yes | 1 | yes | 0 | NO |" in t.replace(" / not run", "")
+    assert "control: a SYN-less side never in the old space: disagrees with the label on reconnect-synless-side (dnp3)" in t
+    assert "the rule (ref_end kept, refined): disagrees with the label on no session" in t
+    # Where the control agrees with the rule it shows no disagreement.
+    t = hr26_read.table(with_ii("0", 0, 0, 0), None)
+    assert "a SYN-less side never in the old space: disagrees with the label on no session" in t
+
+
+def test_control_a_table_that_forgot_the_synless_column_is_caught(monkeypatch):
+    d = with_ii(">0", 1, 1, 1, capture="hr26-reconnect-synless-side", synless=0)
+    monkeypatch.setattr(hr26_read, "VARIANTS", hr26_read.VARIANTS[:3] + (("control: a SYN-less side never in the old space", "ii", "ambiguous"),))
+    assert "disagrees with the label on reconnect-synless-side (dnp3)" not in hr26_read.table(d, None)
 
 
 def test_control_a_table_that_forgot_the_control_columns_is_caught(monkeypatch):
@@ -446,11 +512,25 @@ def test_a_readings_file_with_no_unsound_list_is_not_read_as_sound(tmp_path, cap
 
 def test_the_script_writes_each_reading_the_reader_reads():
     z = open(os.path.join(HERE, "hr26.zeek"), encoding="utf-8").read()
-    for suffix in ("", "_unrefined", "_reset"):
+    for suffix in ("", "_unrefined", "_reset", "_synless"):
         assert 'classify(c, n, "%s",' % suffix in z
     assert 'put(c, "old_space_data" + suffix' in z and 'put(c, "ambiguous_space_data" + suffix' in z
     # the rule keeps ref_end for a side that sent nothing; only the control clears it
     assert z.count("s$have_ref_r = F;") == 1 and "s$have_ref = F" not in z
+
+
+def classify_arg(z, suffix):
+    """The old-space argument of the script's classify call for a reading."""
+    (line,) = [ln for ln in z.splitlines() if ln.strip().startswith('classify(c, n, "%s",' % suffix)]
+    return line.split(",", 3)[3].rsplit(", new_sp", 1)[0].strip()
+
+
+def test_the_synless_reading_is_the_rules_old_space_and_a_syn_since():
+    z = open(os.path.join(HERE, "hr26.zeek"), encoding="utf-8").read()
+    assert classify_arg(z, "") == "near_k"
+    assert classify_arg(z, "_synless") == "near_k && s$syn_since"
+    # The control: a script whose synless reading lost the SYN-since condition is the rule's.
+    assert classify_arg(z.replace("near_k && s$syn_since", "near_k"), "_synless") == classify_arg(z, "")
 
 
 def test_the_capture_count_is_the_sets_own_and_not_a_number_in_the_script():
