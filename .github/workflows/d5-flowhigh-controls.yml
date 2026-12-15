@@ -64,6 +64,6 @@ jobs:
       - name: test 10, the series has no reference outside the contract, the validator and tests
         run: |
           g() { git grep -l SeriesNetCheckpointFlowHigh -- . ':(exclude)contracts/store' ':(exclude)platform/node/netcheckpointdoc.go' ':(exclude)*_test.go' ':(exclude).d5-flowhigh' ':(exclude).github' ':(exclude)docs'; }
-          out=$(g); echo "unplanted: [$out]"; test -z "$out"
+          out=$(g || true); echo "unplanted: [$out]"; test -z "$out"
           printf '\nvar _ = c5.SeriesNetCheckpointFlowHigh\n' >> platform/node/netdetector.go
-          out=$(g); echo "planted: [$out]"; test "$out" = "platform/node/netdetector.go"
+          out=$(g || true); echo "planted: [$out]"; test "$out" = "platform/node/netdetector.go"
