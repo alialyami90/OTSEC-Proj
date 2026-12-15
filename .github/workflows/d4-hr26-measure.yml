@@ -16,9 +16,12 @@
 # Offline files only: each engine runs in a container with --network none; the
 # runner keeps its network, which fetches the stock image by digest and, for
 # the build, Zeek's signed tarball and the base image. Nothing captures a
-# network or contacts a device. Only the readings (counts and weird names, no
-# capture bytes and no engine log) are uploaded and printed. A job fails only
-# when a measurement is not sound, never on a finding. Evidence class:
+# network or contacts a device. Uploaded: the readings (counts and weird
+# names), the patched build's record, and the engine's probe, weird and conn
+# logs of the five captures S8 reads (the bad-checksum captures and the last-
+# octet decoy; synthesized, no capture bytes). A job fails when a measurement
+# is not sound or when a file a step needs is missing, never on a finding; no
+# step's status hangs on a pipe (the default shell has no pipefail). Evidence class:
 # simulated, CI-Linux. Runs on a pull request that changes this folder or this
 # file, and by hand; it is not part of D1's merge check.
 name: d4-hr26-measure
@@ -45,13 +48,23 @@ jobs:
       - name: The stock build's table
         if: ${{ !cancelled() }}
         run: |
-          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/m/readings-stock.json" /nonexistent | tee -a "$GITHUB_STEP_SUMMARY"
+          set -u
+          rc=0
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/m/readings-stock.json" - > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Stage the artifact (one flat directory)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/up"
+          cp "$RUNNER_TEMP/m/readings-stock.json" "$RUNNER_TEMP/up/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: d4-hr26-measure-stock
-          path: ${{ runner.temp }}/m/readings-stock.json
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/up
+          if-no-files-found: error
   patched:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -71,15 +84,35 @@ jobs:
       - name: The patched build's table
         if: ${{ !cancelled() }}
         run: |
-          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table /nonexistent "$RUNNER_TEMP/m/readings-patched.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          set -u
+          rc=0
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table - "$RUNNER_TEMP/m/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Stage the artifacts (flat directories: readings and the build's record; the logs S8 reads)
+        if: ${{ !cancelled() }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs"
+          cp "$RUNNER_TEMP/m/readings-patched.json" "$RUNNER_TEMP/b/build.txt" "$RUNNER_TEMP/up/"
+          for n in crc-ctl crc-req crc-resp crc-inj hr26-last-octet-decoy; do
+            mkdir -p "$RUNNER_TEMP/logs/$n"
+            cp "$RUNNER_TEMP/m/out/$n/c/otsec_probe.log" "$RUNNER_TEMP/m/out/$n/c/conn.log" "$RUNNER_TEMP/logs/$n/"
+            [ ! -f "$RUNNER_TEMP/m/out/$n/c/weird.log" ] || cp "$RUNNER_TEMP/m/out/$n/c/weird.log" "$RUNNER_TEMP/logs/$n/"
+          done
+          find "$RUNNER_TEMP/up" "$RUNNER_TEMP/logs" -type f | sort
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: d4-hr26-measure-patched
-          path: |
-            ${{ runner.temp }}/m/readings-patched.json
-            ${{ runner.temp }}/b/build.txt
-          if-no-files-found: warn
+          path: ${{ runner.temp }}/up
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: d4-hr26-logs-patched
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: error
   table:
     needs: [stock, patched]
     if: ${{ !cancelled() }}
@@ -92,8 +125,16 @@ jobs:
           pattern: d4-hr26-measure-*
           path: ${{ runner.temp }}/r
           merge-multiple: true
-      - name: Both builds side by side
+      - name: Both builds side by side (fails when a file is missing)
         run: |
-          ls -l "$RUNNER_TEMP/r"
-          [ ! -f "$RUNNER_TEMP/r/build.txt" ] || { echo '#### The patched build'; echo '```'; cat "$RUNNER_TEMP/r/build.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$RUNNER_TEMP/r/readings-stock.json" "$RUNNER_TEMP/r/readings-patched.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          set -u
+          r=$RUNNER_TEMP/r
+          find "$r" -type f | sort
+          rc=0
+          for f in readings-stock.json readings-patched.json build.txt; do
+            [ -f "$r/$f" ] || { echo "MISSING: $r/$f"; rc=1; }
+          done
+          [ ! -f "$r/build.txt" ] || { echo '#### The patched build'; echo '```'; cat "$r/build.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 -I modules/telemetry/experiments/engine-hr26/hr26_read.py table "$r/readings-stock.json" "$r/readings-patched.json" > "$RUNNER_TEMP/table.md" || rc=$?
+          cat "$RUNNER_TEMP/table.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"

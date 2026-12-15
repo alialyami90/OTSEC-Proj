@@ -4,12 +4,15 @@ each session's counts with its label.
 
   hr26_read.py read WORK BUILD OUT.json   one build's readings (WORK/out, as
                                      measure.sh made it)
-  hr26_read.py table STOCK.json PATCHED.json   the tables, as Markdown on stdout
+  hr26_read.py table STOCK.json PATCHED.json   the tables, as Markdown on stdout;
+                                     a path of `-` means that build is not asked for
 
 Exits 1 from `read` when the measurement is not sound: an engine exit other
 than 0, a capture with no hr26.log, a label row whose session no engine line
 names, or a connection_reused whose SYN reached new_packet first (the
-tracker's assumption). It never exits 1 on a finding.
+tracker's assumption). It never exits 1 on a finding. `table` exits 1 when a
+readings file it is given does not exist, and when it is given none: a table
+is never printed with a build's column missing without the job failing.
 
 The label side is tests/fixtures/network/gt-pcap/hr26/*.tsv: each session's
 `case` row, whose note holds the counts D6 gave (rexmit_inconsistent,
@@ -82,6 +85,43 @@ def raw_reuse(note):
     return 0
 
 
+# The closed set of causes of the patch's counts, in the order of the
+# `dnp3_resync` event's `counts` vector (zeek-patch/hr25-resync.patch,
+# cause_name; docs/phase4/D4-hr25-design.md section 2.8).
+CAUSES = ("magic", "header_crc", "link_length", "chunk_crc", "embedded_header", "first_chunk_missing", "fir_restart",
+          "transport_seq", "fragment_limit", "app_parse", "gap", "truncated", "budget", "invariant")
+
+
+def resync_row(r):
+    """One `kind == resync` row of otsec_probe.log (patched build only), the
+    counts named, the zeros left out."""
+    counts = r.get("counts") or []
+    return dict(why=r.get("why"), orig=r.get("is_orig"), cause=r.get("cause"), scanned=r.get("scanned_octets"),
+                overflow=r.get("overflow"),
+                counts={(CAUSES[i] if i < len(CAUSES) else "#%d" % i): n for i, n in enumerate(counts) if n})
+
+
+def resync_read(probe, frame_of):
+    """The resync rows and the `resync_cause` marks on fc rows of one set of
+    probe rows. `frame_of` maps a time (us) to a capture frame number."""
+    rows = [resync_row(r) for r in probe if r.get("kind") == "resync"]
+    marks = [dict(frame=frame_of.get(us(r["ts"])), fc=r.get("fc"), orig=r.get("is_orig"), cause=r["resync_cause"])
+             for r in probe if r.get("kind") == PROBE_FC and r.get("resync_cause")]
+    return rows, marks
+
+
+def resync_cell(rows, marks):
+    """The cell the tables show: each row as why/direction, cause, counts and
+    scanned octets, then each mark as frame, fc and cause."""
+    d = lambda o: "orig" if o else "resp"
+    a = "; ".join("%s %s %s counts %s scanned %s%s" % (r["why"], d(r["orig"]), r["cause"],
+                                                      ",".join("%s=%d" % kv for kv in r["counts"].items()) or "none",
+                                                      r["scanned"], " overflow %s" % r["overflow"] if r["overflow"] else "")
+                  for r in rows) or "no resync row"
+    b = "; ".join("frame %s fc%s %s" % (m["frame"], m["fc"], m["cause"]) for m in marks) or "no resync_cause"
+    return "%s. %s" % (a, b)
+
+
 MODBUS = {3: "READ_HOLDING_REGISTERS", 6: "WRITE_SINGLE_REGISTER"}  # Zeek's names for the codes the set uses
 
 
@@ -115,6 +155,7 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
     m = [r for r in modbus if r.get("uid") in uids]
     # The tracker assumes connection_reused precedes its SYN's new_packet:
     # no SYN row of the tuple, at the reuse's time, may come before the reuse.
+    rs, marks = resync_read(p, {v: k for k, v in fr_us.items()})
     order_ok = all(not any(s["kind"] == "syn" and s["ts"] == r["ts"] for s in mine[:mine.index(r)]) for r in reused)
     return dict(
         i=len(kinds("rexmit_inconsistency")),
@@ -128,7 +169,8 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
         weirds_noconn=sorted({r["name"] for r in weird if not r.get("uid")}),
         hidden=parsed_at(nums(note.get("hides")), note.get("hidden_code"), fr_us, p, m),
         decoy=parsed_at(nums(note.get("decoy")), note.get("decoy_code"), fr_us, p, m),
-        order_ok=order_ok)
+        order_ok=order_ok, resync=rs, resync_marks=marks,
+        resync_overflow=sum(1 for r in probe if r.get("kind") == "resync" and r.get("why") == "overflow"))
 
 
 def read_build(work, build):
@@ -214,6 +256,8 @@ def read_crc(work):
         bad = us(m["bad"][1] / 1e9) if m["bad"] else None
         parsed = lambda lst: [n for n, t in lst if t in by_us]
         rows_after = sum(1 for r in probe if bad is not None and us(r["ts"]) > bad)
+        rs, marks = resync_read(jlines(os.path.join(d, "otsec_probe.log")),
+                                {us(ns / 1e9): n for n, ns in m["requests"] + m["responses"]})
         weird = jlines(os.path.join(d, "weird.log"))
         viol = jlines(os.path.join(d, "otsec_viol.log"))
         analyzer = jlines(os.path.join(d, "analyzer.log"))
@@ -227,7 +271,7 @@ def read_crc(work):
                              if r["kind"] == "rexmit_inconsistency") for cfg in CFGS},
             weirds=sorted({r["name"] for r in weird}), viol=sorted({r.get("reason", "") for r in viol}),
             analyzer_log=sorted({"%s: %s" % (r.get("analyzer_name"), r.get("failure_reason", "")) for r in analyzer}),
-            dnp3_log_rows=len(dnp3)))
+            dnp3_log_rows=len(dnp3), resync=rs, resync_marks=marks))
     return res
 
 
@@ -246,6 +290,36 @@ def summary(d):
     return ("- **%s** (%s): %d of %d sessions match their label on (i), (ii) and tunnel_changed. Honest sessions with a count above 0: %s. "
             "Attack sessions with no count above 0: %s." % (d["build"], d["version"], len(match), len(rows), ", ".join(fp) or "none",
                                                            ", ".join(blind) or "none"))
+
+
+def s8_table(anyb, builds, n, c):
+    """D3's S8: what the patch writes for a counted resync (kind `resync` rows
+    of otsec_probe.log, and `resync_cause` on the next fc row of the end), on
+    the four bad-checksum captures and the DNP3 form of the last-octet decoy,
+    and on any other session that has such a row. Stock has no resync script,
+    so its column reads "no resync row" by construction."""
+    out = ["\n### S8: the resync rows and `resync_cause` marks the patched build writes (stock / patched; stock's script has neither)\n",
+           "| capture, session | bad or hidden frame | stock / patched |", "| --- | --- | --- |"]
+    shown = lambda r, kk: ("last-octet-decoy" in r["capture"] and r["protocol"] == "dnp3") or any(
+        kk in n[b] and (n[b][kk]["runs"]["c"]["resync"] or n[b][kk]["runs"]["c"]["resync_marks"]) for b, _ in builds)
+    cellof = lambda x: resync_cell(x["resync"], x["resync_marks"])
+    others = 0
+    for r in anyb["hr26"]:
+        kk = (r["capture"], r["protocol"])
+        if not shown(r, kk):
+            others += 1
+            continue
+        out.append("| %s, %s | %s | %s |" % (r["capture"].replace("hr26-", ""), r["protocol"], r["label"]["hides"],
+                   " / ".join(cellof(n[b][kk]["runs"]["c"]) if kk in n[b] else "not run" for b, _ in builds)))
+    for x in anyb["crc"]:
+        nm = x["capture"]
+        out.append("| %s | %s | %s |" % (nm, x["bad_frame"] or "none",
+                   " / ".join(cellof(c[b][nm]) if nm in c[b] else "not run" for b, _ in builds)))
+    out.append("\nThe other %d hr26 sessions have no resync row and no `resync_cause` mark on either build.\n" % others)
+    ov = sum(n[b][(r["capture"], r["protocol"])]["runs"]["c"]["resync_overflow"] for b, _ in builds for r in anyb["hr26"]
+             if (r["capture"], r["protocol"]) in n[b])
+    out.append("`overflow` rows on the hr26 captures, both builds: %d." % ov)
+    return out
 
 
 def table(stock, patched):
@@ -307,6 +381,7 @@ def table(stock, patched):
             both(lambda y: ",".join(map(str, y["parsed_responses"])) or "none"), both(lambda y: str(y["fc_rows_after_bad"])),
             both(lambda y: "%d, %d" % (y["rexmit"]["c"], y["rexmit"]["old"])), both(lambda y: ",".join(y["weirds"]) or "none"), both(lambda y: "; ".join(y["viol"]) or "none"),
             both(lambda y: "; ".join(y["analyzer_log"]) or "none"), both(lambda y: str(y["dnp3_log_rows"]))))
+    out += s8_table(anyb, builds, n, c)
     out.append("\n### #928's two HR-26 forms, whole captures (the idx set's labels hold no count readings), stock / patched\n")
     out.append("| capture | (i) default, at 1000 | reuse events | (ii) reuse with old-space data (ambiguous) | (ii-B) | tunnel_changed | connections | weirds | ambiguous rows | first data off ISN+1 |")
     out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
@@ -333,12 +408,17 @@ def main(argv):
         print("%s: %d sessions read, %d crc captures; %d unsound" % (argv[3], len(d["hr26"]), len(d["crc"]), len(d["unsound"])))
         return 1 if d["unsound"] else 0
     if len(argv) == 4 and argv[1] == "table":
-        ld = lambda p: json.load(open(p, encoding="utf-8")) if os.path.exists(p) else None
-        s, p = ld(argv[2]), ld(argv[3])
-        if s is None and p is None:
-            print("no readings")
+        # A path of "-" is a build not asked for. A path that is given and does
+        # not exist is a measurement that did not happen: exit 1, no table.
+        missing = [p for p in argv[2:4] if p != "-" and not os.path.isfile(p)]
+        for p in missing:
+            print("MISSING readings file: " + p)
+        if missing or argv[2:4] == ["-", "-"]:
+            if not missing:
+                print("no readings asked for")
             return 1
-        sys.stdout.write(table(s, p))
+        ld = lambda p: None if p == "-" else json.load(open(p, encoding="utf-8"))
+        sys.stdout.write(table(ld(argv[2]), ld(argv[3])))
         return 0
     print(__doc__)
     return 2

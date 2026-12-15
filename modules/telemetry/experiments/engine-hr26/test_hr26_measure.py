@@ -4,6 +4,7 @@ captures' builder, and the reader's counts and tables, each with a control
 engine and its script (hr26.zeek) are exercised by the measurement's own job,
 which fails when a reading is not sound."""
 
+import copy
 import json
 import os
 import struct
@@ -184,7 +185,7 @@ def test_weirds_of_the_sessions_connections_are_listed_by_name_and_those_of_no_c
 
 def reading(i, ii, label_i, label_ii):
     run = dict(i=i, reuse_events=1, ii=ii, ii_b=ii, ambiguous=0, tunnel=0, syns=1, weirds=[], weirds_noconn=[], hidden="yes",
-               decoy="n/a", order_ok=True)
+               decoy="n/a", order_ok=True, resync=[], resync_marks=[], resync_overflow=0)
     r = dict(capture="hr26-x", protocol="dnp3", verdict="attack",
              label=dict(i=label_i, ii=label_ii, tunnel="0", raw_reuse=0, weird="none", hides="none", seen_by="none"),
              runs={"c": run, "old": dict(run)})
@@ -214,7 +215,7 @@ def test_the_table_holds_the_bad_checksum_and_whole_capture_rows_of_both_builds(
     d = reading(0, 0, "0", "0")
     d["crc"] = [dict(capture="crc-req", bad_frame=12, valid_requests=[4, 8, 14], parsed_requests=[4, 8], valid_responses=[6, 10, 16],
                      parsed_responses=[6, 10], fc_rows=4, fc_rows_after_bad=0, rexmit={"c": 0, "old": 0},
-                     weirds=["dnp3_corrupt_app_chunk_checksum"], viol=[], analyzer_log=[], dnp3_log_rows=2)]
+                     weirds=["dnp3_corrupt_app_chunk_checksum"], viol=[], analyzer_log=[], dnp3_log_rows=2, resync=[], resync_marks=[])]
     one = dict(i=0, reuse_events=1, ii=1, ii_b=1, ambiguous=0, ambiguous_detail="none", off_detail="none", tunnel=1, connections=2,
                weirds=["active_connection_reuse"])
     d["extra"] = [dict(capture="idx-x", runs={"c": one, "old": dict(one)})]
@@ -237,3 +238,91 @@ def test_the_roll_up_names_a_mismatch_a_false_positive_and_a_blind_attack():
 def test_control_the_roll_up_counts_a_session_as_seen_when_any_count_is_above_zero():
     d = reading(0, 1, "0", ">0")
     assert "Attack sessions with no count above 0: none" in hr26_read.summary(d)
+
+
+# --- S8: the resync rows and the marks ---
+
+CHUNK = [0, 0, 0, 1] + [0] * 10  # counts in CAUSES' order: chunk_crc = 1
+
+
+def test_the_resync_rows_name_their_counts_and_the_marks_name_their_frame():
+    probe = [dict(ts=1.0, uid="C1", kind="resync", ev="dnp3_resync", is_orig=True, why="first", cause="chunk_crc", counts=CHUNK,
+                  scanned_octets=0),
+             dict(ts=2.0, uid="C1", kind="fc", is_orig=True, fc=1, resync_cause="chunk_crc"),
+             dict(ts=3.0, uid="C1", kind="fc", is_orig=True, fc=1)]
+    rows, marks = hr26_read.resync_read(probe, {2_000_000: 13})
+    assert rows == [dict(why="first", orig=True, cause="chunk_crc", scanned=0, overflow=None, counts={"chunk_crc": 1})]
+    assert marks == [dict(frame=13, fc=1, orig=True, cause="chunk_crc")]
+    assert hr26_read.resync_cell(rows, marks) == "first orig chunk_crc counts chunk_crc=1 scanned 0. frame 13 fc1 chunk_crc"
+
+
+def test_control_a_build_with_no_resync_script_reads_no_row_and_no_mark():
+    rows, marks = hr26_read.resync_read([dict(ts=2.0, uid="C1", kind="fc", fc=1)], {})
+    assert (rows, marks) == ([], [])
+    assert hr26_read.resync_cell(rows, marks) == "no resync row. no resync_cause"
+
+
+def test_a_session_carries_its_connections_resync_rows_only():
+    mine = dict(ts=1.0, uid="C1", kind="resync", is_orig=False, why="end", cause="chunk_crc", counts=CHUNK, scanned_octets=3)
+    other = dict(mine, uid="C9")
+    s = read([row("syn")], probe=[mine, other])
+    assert [r["why"] for r in s["resync"]] == ["end"] and s["resync"][0]["scanned"] == 3
+    assert s["resync_overflow"] == 0
+
+
+def test_the_s8_table_shows_the_decoy_session_and_the_bad_checksum_captures_and_counts_the_rest():
+    d = reading(0, 0, "0", "0")
+    d["hr26"][0]["capture"] = "hr26-last-octet-decoy"
+    d["hr26"].append(copy.deepcopy(dict(d["hr26"][0], capture="hr26-other")))
+    d["hr26"][0]["runs"]["c"]["resync"] = [dict(why="first", orig=True, cause="chunk_crc", scanned=0, overflow=None, counts={"chunk_crc": 1})]
+    d["crc"] = [dict(capture="crc-req", bad_frame=12, valid_requests=[4], parsed_requests=[4], valid_responses=[6], parsed_responses=[6],
+                     fc_rows=1, fc_rows_after_bad=0, rexmit={"c": 0, "old": 0}, weirds=[], viol=[], analyzer_log=[], dnp3_log_rows=1,
+                     resync=[], resync_marks=[])]
+    t = hr26_read.table(d, None)
+    assert "| last-octet-decoy, dnp3 | none | first orig chunk_crc counts chunk_crc=1 scanned 0. no resync_cause / not run |" in t
+    assert "| crc-req | 12 | no resync row. no resync_cause / not run |" in t
+    assert "The other 1 hr26 sessions have no resync row" in t
+
+
+# --- the table command fails on missing data ---
+
+
+def write_readings(path):
+    path.write_text(json.dumps(reading(0, 0, "0", "0")), encoding="utf-8")
+    return str(path)
+
+
+def run_table(capsys, *paths):
+    rc = hr26_read.main(["hr26_read.py", "table", *paths])
+    return rc, capsys.readouterr().out
+
+
+def test_table_prints_and_exits_0_when_every_file_asked_for_exists(tmp_path, capsys):
+    a, b = write_readings(tmp_path / "a.json"), write_readings(tmp_path / "b.json")
+    rc, out = run_table(capsys, a, b)
+    assert rc == 0 and "Roll-up" in out and "not run" not in out
+    rc, out = run_table(capsys, a, "-")
+    assert rc == 0 and "0 / not run" in out
+
+
+def test_control_table_fails_when_a_readings_file_asked_for_is_missing(tmp_path, capsys):
+    # The old reader printed `not run` for a missing file and exited 0: a job
+    # that read the wrong path was green on half a table.
+    a = write_readings(tmp_path / "a.json")
+    missing = str(tmp_path / "r" / "readings-patched.json")
+    rc, out = run_table(capsys, a, missing)
+    assert rc == 1 and "MISSING readings file: " + missing in out and "Roll-up" not in out
+    rc, out = run_table(capsys, missing, a)
+    assert rc == 1 and "MISSING" in out
+    rc, out = run_table(capsys, str(tmp_path / "x.json"), str(tmp_path / "y.json"))
+    assert rc == 1 and out.count("MISSING") == 2
+
+
+def test_table_fails_when_it_is_asked_for_nothing(capsys):
+    rc, out = run_table(capsys, "-", "-")
+    assert rc == 1 and "Roll-up" not in out
+
+
+def test_table_does_not_take_a_directory_for_a_readings_file(tmp_path, capsys):
+    rc, out = run_table(capsys, str(tmp_path), "-")
+    assert rc == 1 and "MISSING" in out
