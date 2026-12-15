@@ -629,10 +629,13 @@ def test_the_counts_follow_the_verdict():
 
 # HR-26's named residuals (D4-159 item 2.4): the attack sessions labelled
 # not-shown or alert-or-not-shown. A session joins the list only by D1's
-# ruling, and leaves it only by a measured label change.
+# ruling, and leaves it only by a measured label change. The two
+# drifting-ref_end cases join by D1's 7749707441 item 2 on #976.
 RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-filler", "modbus"),
              ("hr26-last-octet-decoy", "dnp3"), ("hr26-ipv4-overlap-fragments", "dnp3"),
-             ("hr26-ipv4-overlap-fragments", "modbus")}
+             ("hr26-ipv4-overlap-fragments", "modbus"), ("hr26-far-ahead-junk-restart", "dnp3"),
+             ("hr26-far-ahead-junk-restart", "modbus"), ("hr26-decoy-moves-ref-end", "dnp3"),
+             ("hr26-decoy-moves-ref-end", "modbus")}
 # The attack sessions labelled none: the dropped RST and FIN, whose write
 # #939 measured the engine parsing (D4-159 item 2.3). A session joins the
 # list only by D1's ruling (D3's N1 on #943).

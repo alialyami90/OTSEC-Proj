@@ -1394,10 +1394,10 @@ def far_ahead_junk(i):
         s.rows()
         # (ii): each side's ref_end lies JUNK_AHEAD past its real end (C13 0.8 CH-82, "the end of the sequence space
         # that side had sent"), so the write and the answer lie outside both spaces. (vii): the junk is an octet
-        # held at or above the contiguous end + ContentHoldBytes: a hold of 2,048 octets, allocated as such with
-        # its presence map (C13 0.7 CH-73 section 3.3), cannot hold it, so it overflows (section 3.4 item 5), the
-        # first cause. Read as a count of held octets instead, 16 octets fit and the stage reads clean
-        # (SOURCE.md's row gives both readings).
+        # at or above the contiguous end + ContentHoldBytes ((vii) has no hash; in CH-73's to-device path,
+        # frames/content.go, the reference is the hashed end): the hold, read by position (D1's 7749707441 item 1)
+        # with its presence map (C13 0.7 CH-73 section 3.3), cannot hold it, so it overflows (section 3.4 item 5),
+        # the first cause.
         case_row(s, [junk, djunk, syn, hid[0]], verdict="attack", device_drops=nums_text([junk, syn]), master_drops=djunk,
                  why="unowned-mac", hides=hid[0], hidden_code=info[0], junk=junk, device_junk=djunk,
                  ahead_octets=JUNK_AHEAD, syn=syn, **counts(stage="incomplete", node="not-shown", seen_by="stage",
