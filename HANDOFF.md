@@ -32,7 +32,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **#823 merged before its second smoke run** (D4-158 item 1.1): no campaign is dispatched until HR25-B3-F has merged.
 - **New open items:** D4-158 item 5.
 - **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30. Item 30 is #823's build artifact, and it gates the smoke run.
-- **Next, in order:** D4-158 item 7. Open items: D4-158 items 5 and 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **Since then (D4-159):** #939, HR-26's measurement, is merged, and HR-26's counts and closing condition are ruled. C13 0.8's proposal is in progress.
+- **Next, in order:** D4-159 item 5. Open items: D4-158 items 5 and 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).
