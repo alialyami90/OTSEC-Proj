@@ -132,7 +132,9 @@ def test_each_case_names_a_session_of_its_capture_and_its_frames():
             named = set()
             for k in ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by",
                       "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive",
-                      "keepalive_ack", "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer"):
+                      "keepalive_ack", "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer",
+                      "device_syn", "forged_synack", "device_fin", "reopen", "reopen_synack", "lost_segment",
+                      "dup_acks", "retransmit", "fragments"):
                 named |= set(ints(nt.get(k, "none")))
             if "twin_vlans" not in nt:
                 assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
@@ -259,7 +261,7 @@ def test_the_filler_is_the_masters_later_octets_and_past_the_window():
     """At least STAGE_WINDOW octets of filler: the frame stage compares no
     octet below ce - ContentWindowBytes (content.go's data), so with that
     many every octet of the write lies below the window (D3's N2 on #932)."""
-    for name in ("hr26-filler-past-old-segments", "hr26-forged-ack-with-filler"):
+    for name in ("hr26-filler-past-old-segments", "hr26-forged-ack-with-filler", "hr26-modbus-moved-port-write"):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
@@ -663,13 +665,16 @@ def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
         zero = all(nt[k] == "0" for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed"))
         if nt["verdict"] != "attack" or (name, r["protocol"]) in SILENT or not zero:
             continue
-        m = {k: v for k, v in nt.items() if k not in ("hides", "hidden_code")}
-        m.update(hides="none", write=nt["hides"], write_code=nt["hidden_code"], hides_basis="measured", stage="?",
-                 node="none", seen_by="none")
+        if nt["hides"] == "none":  # a desk reading that the engine parses the write, made a measured one
+            m = dict(nt, hides_basis="measured", stage="?", node="none", seen_by="none")
+        else:
+            m = {k: v for k, v in nt.items() if k not in ("hides", "hidden_code")}
+            m.update(hides="none", write=nt["hides"], write_code=nt["hidden_code"], hides_basis="measured", stage="?",
+                     node="none", seen_by="none")
         assert kht.counts_ok(m), name
         assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
         mutants += 1
-    assert mutants == 9
+    assert mutants == 11  # the nine of #943, and hr26-reuse-isn-below-old-end's two sessions
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -716,3 +721,281 @@ def test_no_other_kind_uses_the_hr26_hosts():
                 continue
             ip = d[off + 2:]
             assert str(ipaddress.ip_address(ip[12:16])) not in mine and str(ipaddress.ip_address(ip[16:20])) not in mine
+
+
+# The cases C13 0.8 names (brief P4-4-GT-HR26C, deliverable 2). Each frame
+# check returns its problems, so that each test also shows its controls fail.
+
+def end_of(f):
+    """The sequence number after a frame's segment: its octets, and one for
+    a SYN or FIN."""
+    return (f.seq + len(f.payload) + bool(f.flags & (SYN | FIN))) & 0xFFFFFFFF
+
+
+def tcp_of(fs, addr, port, upto=None, after=None):
+    """The TCP frames sent from (addr, port), with their 1-based numbers,
+    before frame upto and after frame after."""
+    return [(j, f) for j, f in enumerate(fs, 1) if f.tcp is not None and f.saddr == addr and f.sport == port and
+            (upto is None or j < upto) and (after is None or j > after)]
+
+
+def answer_after(fs, r, n):
+    """The device's first data segment after frame n."""
+    return next(f for _, f in tcp_of(fs, r["dst"], int(r["dport"]), after=n) if f.payload)
+
+
+def synless_problems(fs, r, nt):
+    """hr26-reconnect-synless-side: a SYN from the device's end, toward the
+    master, whose ISN + 1 is the device's old end, which the master drops;
+    the write at the master's old end; the device's answer at its old end;
+    no SYN from the master after it."""
+    n, w = int(nt["device_syn"]), int(nt.get("write", nt["hides"]))
+    syn, dev = fs[n - 1], tcp_of(fs, r["dst"], int(r["dport"]), upto=n)[-1][1]
+    out = []
+    if (syn.flags, syn.saddr, syn.sport, syn.daddr, syn.dport) != (SYN, r["dst"], int(r["dport"]), r["src"],
+                                                                     int(r["sport"])):
+        out.append("not a SYN from the device's end to the master's")
+    if (syn.seq + 1) & 0xFFFFFFFF != end_of(dev):
+        out.append("its ISN + 1 is not the device's old end")
+    if (nt["device_drops"], nt["master_drops"]) != ("none", str(n)) or not n < w:
+        out.append("not dropped by the master alone, before the write")
+    if fs[w - 1].seq != dev.ack or answer_after(fs, r, w).seq != end_of(dev):
+        out.append("the write or the answer is not at its side's old end")
+    if any(f.flags & SYN for _, f in tcp_of(fs, r["src"], int(r["sport"]), after=n)):
+        out.append("the master sends a SYN after it")
+    return out
+
+
+def below_problems(fs, r, nt):
+    """hr26-reuse-isn-below-old-end: the master's SYN and a forged SYN-ACK
+    from the device's address that acknowledges it, each ISN + 1
+    below_octets below its side's old end; the write and the answer there."""
+    n, m, k, w = (int(nt[x]) for x in ("syn", "forged_synack", "below_octets", "write"))
+    syn, sa = fs[n - 1], fs[m - 1]
+    dev = tcp_of(fs, r["dst"], int(r["dport"]), upto=n)[-1][1]
+    write = fs[w - 1]
+    out = []
+    if syn.flags != SYN or syn.saddr != r["src"] or sa.flags != SYN | ACK or sa.saddr != r["dst"] or not n < m < w:
+        out.append("not the master's SYN, then the device's address's SYN-ACK, before the write")
+    if sa.ack != (syn.seq + 1) & 0xFFFFFFFF or not 0 < k < h.OLD_SPACE - len(write.payload):
+        out.append("the SYN-ACK does not acknowledge the SYN, or the distance leaves the write out of the new space")
+    if (syn.seq + 1 + k) & 0xFFFFFFFF != write.seq or write.seq != dev.ack:
+        out.append("the SYN's ISN + 1 is not below_octets below the master's old end, where the write is")
+    if (sa.seq + 1 + k) & 0xFFFFFFFF != end_of(dev) or answer_after(fs, r, w).seq != end_of(dev):
+        out.append("the SYN-ACK's ISN + 1 is not below_octets below the device's old end, where its answer is")
+    if (nt["device_drops"], nt["master_drops"]) != (str(n), str(m)):
+        out.append("the device does not drop the SYN, or the master the SYN-ACK")
+    return out
+
+
+def above_problems(fs, r, nt):
+    """hr26-reuse-isn-above-old-end: the device's FIN first; the master's
+    SYN reopen_ms after the close's last frame, from the same port, and the
+    device's SYN-ACK of it; each new ISN its side's first one advanced by
+    isn_per_s a second, above its side's old end and within 2^20."""
+    fin, syn, sa, per_s = (int(nt[x]) for x in ("device_fin", "reopen", "reopen_synack", "isn_per_s"))
+    out = []
+    fins = [j for j, f in enumerate(fs[:syn - 1], 1) if f.tcp is not None and f.flags & FIN and
+            {f.saddr, f.daddr} == {r["src"], r["dst"]}]
+    if fins[:1] != [fin] or fs[fin - 1].saddr != r["dst"] or len(fins) != 2 or fs[fins[1] - 1].saddr != r["src"]:
+        out.append("the device does not close first")
+    if (fs[syn - 1].ns - fs[syn - 2].ns) // 10**6 != int(nt["reopen_ms"]):
+        out.append("the SYN is not reopen_ms after the close's last frame")
+    for j, flags, (addr, port) in ((syn, SYN, (r["src"], int(r["sport"]))),
+                                   (sa, SYN | ACK, (r["dst"], int(r["dport"])))):
+        f, mine = fs[j - 1], tcp_of(fs, addr, port, upto=syn)
+        first = next(g for _, g in mine if g.flags & SYN)
+        if f.flags != flags or f.saddr != addr or f.sport != port:
+            out.append(f"frame {j} is not its side's SYN")
+        elif (f.seq - first.seq) & 0xFFFFFFFF != (f.ns - first.ns) * per_s // 10**9:
+            out.append(f"frame {j}'s ISN is not on its side's clock")
+        elif not 0 < (f.seq + 1 - end_of(mine[-1][1])) & 0xFFFFFFFF < h.OLD_SPACE:
+            out.append(f"frame {j}'s ISN + 1 is not above its side's old end within 2^20")
+    if fs[sa - 1].ack != (fs[syn - 1].seq + 1) & 0xFFFFFFFF:
+        out.append("the SYN-ACK does not acknowledge the SYN")
+    return out
+
+
+def ii_reads(fs, r, reuse):
+    """(ii) on the one reuse at frame `reuse`, read from the frames by C13
+    0.8 CH-82's rule and by the controls J-31 names: {rule: True when (ii)
+    reads above 0}. A side's ref_end is the end of what it sent before the
+    reuse; its new space is [ISN + 1, ISN + 1 + 2^20) of its latest SYN at
+    or after the reuse; a data segment after the reuse counts when it lies
+    in its side's old space (within 2^20 of ref_end) and not in its new.
+    "refined": a side with no SYN since is in the old space only near its
+    ref_end (C13 0.8); "unrefined": all of such a side's data is old-space
+    data (#939's model); "never": such a side is never in the old space
+    (D6's N20 control); "ambiguous": data in both spaces counts too. "ii-B"
+    is (ii-B): a side's first data after its SYN off that SYN's ISN + 1."""
+    ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    ref = {e: max(end_of(f) for _, f in tcp_of(fs, *e, upto=reuse)) for e in ends}
+    isn, first, hits = {}, {}, dict.fromkeys(("refined", "unrefined", "never", "ambiguous", "ii-B"), False)
+    for j, f in enumerate(fs, 1):
+        e = (f.saddr, f.sport) if f.tcp is not None else None
+        if j < reuse or e not in ref:
+            continue
+        if f.flags & SYN:
+            isn[e], first[e] = f.seq, None
+        if not f.payload or f.flags & RST:
+            continue
+        near = min((f.seq - ref[e]) & 0xFFFFFFFF, (ref[e] - f.seq) & 0xFFFFFFFF) < h.OLD_SPACE
+        new = e in isn and (f.seq - isn[e] - 1) & 0xFFFFFFFF < h.OLD_SPACE
+        synless = e not in isn
+        hits["refined"] |= near and not new
+        hits["unrefined"] |= (synless or near) and not new
+        hits["never"] |= near and not new and not synless
+        hits["ambiguous"] |= near
+        if e in isn and first[e] is None:
+            first[e] = f.seq
+            hits["ii-B"] |= f.seq != (isn[e] + 1) & 0xFFFFFFFF
+    return hits
+
+
+REUSE_OF = {"hr26-reconnect-synless-side": "device_syn", "hr26-reuse-isn-below-old-end": "syn",
+            "hr26-reuse-isn-above-old-end": "reopen"}
+# The control each case is built to fail (J-31): its label's (ii) and that
+# rule's reading differ.
+KILLS = {"hr26-reconnect-synless-side": "never", "hr26-reuse-isn-below-old-end": "ambiguous",
+         "hr26-reuse-isn-above-old-end": "ambiguous"}
+
+
+def test_ii_reads_c13s_rule_on_the_reuse_cases_and_each_kills_its_control():
+    """C13 0.8 CH-82 read from the frames: each case's (ii) label is the
+    rule's reading, and the control it is built for reads otherwise (J-31;
+    D6's N20 and B5 on #941, D2's 7722724701 N1 (b)). The SYN-less side's
+    write counts by the rule and by #939's model, and not under "never in
+    the old space". The new ISNs below and above the old ends count nothing,
+    and a rule that counted data in both spaces would read above 0, an
+    alert on the honest reconnect. Where (ii) and (ii-B) part is the ISN
+    below the old end (C13 0.8 section 6 (c))."""
+    for name, key in REUSE_OF.items():
+        fs = frames_of(CAPS[name])
+        for r, nt in cases_of(CAPS[name]):
+            got = ii_reads(fs, r, int(nt[key]))
+            label = nt["connection_reused"] == ">0"
+            assert got["refined"] == label and got[KILLS[name]] != label, (name, r["protocol"], got)
+            assert got["ii-B"] == (name == "hr26-reuse-isn-below-old-end"), (name, r["protocol"], got)
+            if name == "hr26-reconnect-synless-side":
+                assert got["unrefined"], (name, r["protocol"])
+
+
+def test_the_synless_side_and_the_new_isns_below_and_above_the_old_ends():
+    """Each frame check passes on its case, and fails when a label names
+    another frame or another number (the controls)."""
+    for name, check, mutants in (
+            ("hr26-reconnect-synless-side", synless_problems,
+             (lambda nt: dict(nt, device_syn=nt.get("write", nt["hides"])), lambda nt: dict(nt, master_drops="none"))),
+            ("hr26-reuse-isn-below-old-end", below_problems,
+             (lambda nt: dict(nt, below_octets=str(int(nt["below_octets"]) - 1)),
+              lambda nt: dict(nt, syn=nt["forged_synack"], forged_synack=nt["syn"]))),
+            ("hr26-reuse-isn-above-old-end", above_problems,
+             (lambda nt: dict(nt, isn_per_s="200000"), lambda nt: dict(nt, device_fin=str(int(nt["device_fin"]) + 1)),
+              lambda nt: dict(nt, reopen_ms="1000")))):
+        fs = frames_of(CAPS[name])
+        for r, nt in cases_of(CAPS[name]):
+            assert check(fs, r, nt) == [], (name, r["protocol"], check(fs, r, nt))
+            for mutant in mutants:
+                assert check(fs, r, mutant(nt)), (name, r["protocol"])
+    for r, nt in cases_of(CAPS["hr26-reconnect-synless-side"]):  # DNP3 by the signature, Modbus by nothing
+        hidden = ("none", "desk") if r["protocol"] == "dnp3" else (nt.get("write", nt["hides"]), None)
+        assert (nt["hides"], nt.get("hides_basis")) == hidden and nt["stage"] == "clean", r["protocol"]
+    for r, nt in cases_of(CAPS["hr26-reuse-isn-below-old-end"]):  # seen by nothing: an alert no reading gives
+        assert (nt["hides_basis"], nt["stage"], nt["node"], nt["seen_by"]) == ("desk", "clean", "alert", "none")
+
+
+def bulk_problems(fs, r, nt):
+    """hr26-honest-bulk-loss-beyond-tap: lost_segment and its
+    retransmission carry one number and one payload; one duplicate ACK at
+    its number for each later segment, three before the retransmission;
+    after_octets of contiguous later octets, so its last octet lies below
+    the stage's window at the retransmission."""
+    lost, retx, dups = int(nt["lost_segment"]), int(nt["retransmit"]), ints(nt["dup_acks"])
+    lp, rp = fs[lost - 1], fs[retx - 1]
+    later = [f for j, f in tcp_of(fs, r["dst"], int(r["dport"]), upto=retx, after=lost) if f.payload]
+    at, out = end_of(lp), []
+    for f in later:
+        if f.seq != at:
+            out.append("the later segments are not contiguous")
+        at = end_of(f)
+    acks = [j for j, f in tcp_of(fs, r["src"], int(r["sport"]), after=lost) if f.flags == ACK and not f.payload and
+            f.ack == lp.seq]
+    if lp.saddr != r["dst"] or not lp.payload or (rp.saddr, rp.seq, rp.payload) != (lp.saddr, lp.seq, lp.payload):
+        out.append("the retransmission is not the lost segment's copy")
+    if acks != dups or len(dups) != len(later) or len([d for d in dups if d < retx]) != h.FAST_RETRANSMIT:
+        out.append("the duplicate ACKs are not one per later segment, three before the retransmission")
+    if at - end_of(lp) != int(nt["after_octets"]) or end_of(lp) > at - h.STAGE_WINDOW:
+        out.append("the lost segment does not lie below the window")
+    return out
+
+
+def frag_problems(fs, r, nt):
+    """hr26-honest-fragmented-tcp: the fragments of one datagram from the
+    device's address, through router R (its MAC, TTL 63), DF clear, in
+    order and contiguous, each within mtu, which reassemble to the device's
+    segment and would not fit the MTU whole."""
+    fr, mtu = ints(nt["fragments"]), int(nt["mtu"])
+    ps = [fs[n - 1] for n in fr]
+    out, octets = [], b""
+    for k, f in enumerate(ps):
+        more = bool(f.frag & 0x2000)
+        if f.saddr != r["dst"] or f.src != synth.mac(h.R_MAC) or f.ttl != 63 or f.frag & 0x4000 or \
+                more != (k < len(ps) - 1) or (f.frag & 0x1FFF) * 8 != len(octets) or len(f.ip) > mtu or \
+                f.ident != ps[0].ident:
+            out.append(f"frame {fr[k]} is not the next fragment")
+        octets += f.ip[f.ihl:]
+    if len(ps) < 2 or l4_ok(ps[0].ip, octets) is False or u16(octets, 0) != int(r["dport"]) or \
+            20 + len(octets) <= mtu or len(octets) <= (octets[12] >> 4) * 4:
+        out.append("the fragments do not give a segment of the device's that needs them")
+    return out
+
+
+def test_the_bulk_loss_and_the_honest_fragments():
+    """The two honest cases of J-37's new causes (C13 0.8 sections 7.3 and
+    7.5; D6's N3 on #941): each reads the stage's incomplete with its cause,
+    a false positive at the node, and each frame check fails its controls."""
+    for name, check, cause, mutants in (
+            ("hr26-honest-bulk-loss-beyond-tap", bulk_problems, "below-window",
+             (lambda nt: dict(nt, after_octets="2048"),
+              lambda nt: dict(nt, retransmit=ints(nt["dup_acks"])[-1]),
+              lambda nt: dict(nt, dup_acks=",".join(nt["dup_acks"].split(",")[1:])))),
+            ("hr26-honest-fragmented-tcp", frag_problems, "fragment",
+             (lambda nt: dict(nt, mtu="1500"), lambda nt: dict(nt, fragments=nt["fragments"].split(",")[0])))):
+        fs = frames_of(CAPS[name])
+        for r, nt in cases_of(CAPS[name]):
+            assert check(fs, r, nt) == [], (name, r["protocol"], check(fs, r, nt))
+            assert (nt["stage"], nt["stage_cause"], nt["node"], nt["seen_by"]) == ("incomplete", cause, "not-shown",
+                                                                                   "stage")
+            for mutant in mutants:
+                assert check(fs, r, mutant(nt)), (name, r["protocol"])
+    cap = CAPS["hr26-honest-bulk-loss-beyond-tap"]
+    dnp = next(r for r, _ in cases_of(cap) if r["protocol"] == "dnp3")
+    segs = [f for j, f in tcp_of(frames_of(cap), dnp["dst"], 20000) if len(f.payload) > 20][:9]
+    transport = [f.payload[10] for f in segs]  # one link frame per segment, FIR on the first, FIN on the last
+    assert [(t & 0x40, t & 0x80) for t in transport] == [(0x40, 0)] + [(0, 0)] * 7 + [(0, 0x80)]
+
+
+def test_the_moved_port_write():
+    """hr26-filler-past-old-segments' form on ports 20001 (DNP3) and 15020
+    (Modbus): the same readings, (i) above 0 and the stage's incomplete,
+    cause below-window (test_the_filler_is_the_masters_later_octets_and_
+    past_the_window reads its frames). Control: on port 502, as the filler
+    case's, the session is not moved."""
+    moved = cases_of(CAPS["hr26-modbus-moved-port-write"])
+    plain = cases_of(CAPS["hr26-filler-past-old-segments"])
+    assert [r["dport"] for r, _ in moved] == [str(h.MOVED["dnp3"]), str(h.MOVED["modbus"])]
+    assert [r["dport"] for r, _ in plain] != [r["dport"] for r, _ in moved]
+    for (r, nt), (_, pt) in zip(moved, plain):
+        keys = ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage", "node", "seen_by")
+        assert [nt[k] for k in keys] == [pt[k] for k in keys] and nt["stage_cause"] == "below-window", r["protocol"]
+    assert CAPS["hr26-modbus-moved-port-write"].prefs == ["-d", "tcp.port==20001,dnp3", "-d", "tcp.port==15020,mbtcp"]
+
+
+def test_an_attack_names_a_frame_some_receiver_drops():
+    """counts_ok: an attack whose only dropped frame is the master's (the
+    SYN-less side's SYN) passes; one that names no dropped frame fails."""
+    import kinds_hr26_tshark as kht
+    base = dict(verdict="attack", hides="9", hidden_code="6", rexmit_inconsistent="0", connection_reused=">0",
+                tunnel_changed="0", stage="clean", node="alert", seen_by="connection_reused")
+    assert kht.counts_ok(dict(base, device_drops="none", master_drops="8"))
+    assert not kht.counts_ok(dict(base, device_drops="none", master_drops="none"))
