@@ -300,6 +300,32 @@ func TestRedactTelnetLateCommand(t *testing.T) {
 	noneOf(t, "the password line after it", out, "Test#pw-f")
 }
 
+// TestRedactTelnetLostPrompt: a client whose ACK reaches no further than
+// where the server's octets resume after a gap may be answering octets this
+// stage never saw, a prompt among them, so its line is covered (FuzzRedact's
+// leak, ops [0 0 0 1 4 0 0] of TestRedactSessionFaults). One that has read
+// beyond the gap is read as usual.
+func TestRedactTelnetLostPrompt(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	s.cli([]byte("ACC\r\n"))
+	s.k.snx += uint32(len(prompt)) // the prompt is lost before the stage
+	seq, ack := s.k.cnx, s.k.snx
+	s.srv([]byte("\r\nLevel 1\r\n=>"))
+	out, reds := s.cliAt(seq, ack, []byte("Test#pw-g\r\n"))
+	wantReds(t, "a line that has read only up to the gap's end", reds, np(po4, 11))
+	noneOf(t, "a line that has read only up to the gap's end", out, "Test#pw-g")
+
+	s = newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.k.snx += 5 // the banner is lost
+	s.srv([]byte(prompt))
+	out, reds = s.cli([]byte("Test#pw-h\r\n"))
+	wantReds(t, "a line that has read the prompt after the gap", reds, cred(po4, 11))
+	noneOf(t, "a line that has read the prompt after the gap", out, "Test#pw-h")
+}
+
 // TestRedactTelnetCopy: a segment sent again that lies in a recorded slot
 // is covered as the slot, at the same offset (secret-telnet-retransmit).
 func TestRedactTelnetCopy(t *testing.T) {

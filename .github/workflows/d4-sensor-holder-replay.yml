@@ -566,6 +566,8 @@ jobs:
           S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
           S3b-2 a line typed before the prompt was read takes its slot	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:\n\t\t\tt\.skip = true/\t\tcase false:\n\t\t\tt.skip = true/
           S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
+          S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/\t\tcase t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:\n/\t\tcase false:\n/
+          S3b-2 the gap's end bound <= for <	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case t.haveGap \&\& int32(g.ack-t.gapTo) < 0:/
           MUTANTS
           echo "survivors: $surv"; test -z "$surv" # TEMPORARY
           # Leg F's control (D1's ruling 7318765646 on #888): the close's

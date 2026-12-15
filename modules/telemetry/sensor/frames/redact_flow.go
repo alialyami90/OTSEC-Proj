@@ -213,12 +213,12 @@ func (r *Redactor) data(fl *rflow, fromClient bool, d *rdir, g tseg, slot int) {
 	switch diff := int32(g.seq - d.next); {
 	case !d.have:
 		d.next, d.have = g.seq, true
-		fl.midstream(fromClient)
+		fl.midstream(fromClient, g.seq)
 		r.fail(slot) // cover: the octets before were never seen
 	case diff > 0:
 		r.fail(slot) // cover: a gap
 		d.next = g.seq
-		fl.gap(fromClient)
+		fl.gap(fromClient, g.seq)
 	case diff < 0:
 		from = min(int(-int64(diff)), len(g.pay))
 		for i := range from {
@@ -239,17 +239,20 @@ func (r *Redactor) data(fl *rflow, fromClient bool, d *rdir, g tseg, slot int) {
 
 // midstream is the first data octets of a direction the redactor did not
 // open: its lines are not known to start here.
-func (fl *rflow) midstream(fromClient bool) {
-	fl.gap(fromClient)
+func (fl *rflow) midstream(fromClient bool, seq uint32) {
+	fl.gap(fromClient, seq)
 }
 
 // gap resets what a direction's reader knows of its line.
-func (fl *rflow) gap(fromClient bool) {
+func (fl *rflow) gap(fromClient bool, seq uint32) {
 	switch {
 	case fl.tel != nil && fromClient:
 		fl.tel.slotOpen, fl.tel.skip, fl.tel.echo = false, true, false
 	case fl.tel != nil:
+		// seq is where the server's octets resume: a client that has read
+		// no further than it may be answering octets this stage never saw.
 		fl.tel.lineKnown, fl.tel.armed = false, false
+		fl.tel.haveGap, fl.tel.gapTo = true, seq
 	case fl.ftp != nil && fromClient:
 		fl.ftp.skipC = true
 	case fl.ftp != nil:
@@ -387,6 +390,8 @@ type telnetState struct {
 	pas       bool
 	haveP     bool
 	lastP     uint32
+	haveGap   bool
+	gapTo     uint32
 	cack      uint32
 	prevCR    bool
 	cst       uint8
@@ -417,6 +422,8 @@ func (t *telnetState) guard(r *Redactor, fl *rflow, g tseg) {
 		r.fail(rsTelnet) // cover: no server data read, or its lines not known
 	case g.flags&tcpACK == 0 || int32(g.ack-fl.srv.next) > 0:
 		r.fail(rsTelnet) // cover: it has read server octets this stage has not
+	case t.haveGap && int32(g.ack-t.gapTo) <= 0:
+		r.fail(rsTelnet) // cover: it may be answering server octets this stage never saw, a lost prompt
 	}
 }
 
