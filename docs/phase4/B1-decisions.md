@@ -5003,10 +5003,10 @@ Evidence: `desk` for the proposal, the rulings and the reviews; CI-Linux for #94
   4. **D3, at its next threat-model change, in HR-26's row:** the residual list as ruled (7722049599 items 11 and 12: the `keepalive-octet` cause, tunnels other than the four measured, midstream), with the dropped RST and FIN sessions removed (item 3 above); the adaptive sender that forces `not-shown` (D3, 7721888161); a heartbeat the byte budget refuses, and the queue past 128 rising flows (7723006018); a write with no data answer reads (ii) 0, and D4's model reading the lost-SYN-ACK reconnect as an attack (7722704520); the row's statements that C13 0.8 is not approved. Also D4-143 item 5.5's two other residuals (7721621612).
   5. **D6:** build `idx-reversed-originator` (J-8's case, before S4 part 2's PR 3), then before HR-26's closing run is pinned: `hr26-reconnect-synless-side`, ruling 7722049599 item 13's other ids (`hr26-reuse-isn-below-old-end`, `hr26-honest-bulk-loss-beyond-tap`, `hr26-honest-fragmented-tcp`, `hr26-modbus-moved-port-write`), and `hr26-reuse-isn-above-old-end` (D1 assigns it here, for D2's twin in 7722724701).
 - **5. Next, in order:**
-  1. C13 0.8's contract half (D4). It leaves CH-86's widening to VID 4095 until D5's C8 minor is coded. D5 writes the C5 minor first, then the C8 minor.
+  1. C13 0.8's contract half (D4). It leaves CH-86's widening to VID 4095 until D5's C8 minor is coded. D5 writes the C5 minor first, then the C8 minor. D4 then codes CH-86's widening in `contracts/netobs`, with J-27 and J-46; until it merges, CH-86's hiding route stays open.
   2. D3: the threat-model change (item 4.4) first, then P4-4-SL3-IDX.
   3. D6's cases (item 4.5).
-  4. The work C13 0.8 gated, in D4-153 item 7.3's order: the patched-build run for the DNP3 citation rows (L-2) and the bad-checksum decoy, P4-4-SL3-IDX, S3b part (3)'s index writer, and S4 part 2's PR 3; with D4-152 items 5.3 to 5.5 (part 2's last PR's conditions, the node-detector brief, S3b part (2)).
+  4. The work C13 0.8 gated, in D4-153 item 7.3's order: the patched-build run for the DNP3 citation rows (L-2) and the bad-checksum decoy, P4-4-SL3-IDX (item 5.2), S3b part (3)'s index writer, and S4 part 2's PR 3; with D4-152 items 5.3 and 5.4 (part 2's last PR's conditions, the node-detector brief, S3b part (2)).
   5. D7's pins check, due 2026-12-22 (D4-127 item 5).
   6. D4-158 item 5.4 (the holder's buffer) and item 7.3 (HR25-B3-F, after owner item 30).
 - **Next decision number:** D4-161.
