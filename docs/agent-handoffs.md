@@ -4678,3 +4678,79 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 - Explicit exclusions: the rig's legs (P4-4-RIG-IDX); relabels of existing cases.
 - Scratch files: `d6-hr26c-*`
 - Waiting (D4-155): as the template.
+
+## Briefs issued under D4-165 item 4.1 (D1, 2026-12-15)
+
+### P4-4-SB-S3b-23 (D4; D3 first, then D6 and D2 review; D7 reads the release rows): S3b parts (2) and (3), the redactor, then the ring and its index writer
+- Objective and rationale: R6, AP-30, AP-33, HR-24 and HR-26. Part 1 (#891) built the overlap records. P4-4-SB-S3b's other deliverables are not built: redaction by position failing closed, the site build's refusal of a slot that is off, and the ring. The ring holds only redacted bytes (SL-22), so part (2) merges first. The index writer merges before S4 part 2's PR 3 (C13 0.8 §1.4).
+- Owner, and the reviewers: D4. D3 reads each PR first (redaction, the fuzz target, the files the agent opens). D6 and D2 then review together on the same head. D7 reads any change to the frame stage's build and the ring's sizing.
+- Required inputs and dependencies:
+  - P4-4-SB-S3b above: its acceptance tests, exclusions and risks stand, except where this brief changes them;
+  - D4-146 items 3.2 and 3.5 (Q2's redaction rules; D2's FTP points) and item 4.5 (the `secret-*` work);
+  - D4-146 item 4.3 (C13 §3.2's `slot-not-placed`, widened through P4-4-CH53-COR);
+  - D4-150 item 3.13.2 (the first sight's hash over redacted bytes replaces the `0x2A` stand-in in `frames/l2.go`);
+  - the redactor's side of CH-74 (P4-4-SB-S4 parts 1 and 2, amended for C13 0.7: the shared slot function);
+  - C13 0.8 §2 (CH-78), §5 (CH-81's `no-ring` and `index-refused`) and §11, as coded in #952;
+  - D4-162 item 3.1 part 1, with D4-164 item 2 (pipe 3's `KindL2` words 11 to 14; the kept condition);
+  - SL-3, SL-22, SL-T15 and SL-T25 in `docs/phase4/D3-sensor-link.md`, as amended under P4-4-SL3-IDX and D4-162;
+  - G1's `secret-*` sets on `main`.
+- Files or modules each role may modify:
+  - D4: `modules/telemetry/sensor/frames/`, `modules/telemetry/sensor/internal/pipe3/` (D3 reviews it), `cmd/otsec-sensor-frames/`, and the frame stage's mutant list in `.github/workflows/d4-sensor-holder-replay.yml`.
+  - D6: its rig legs in `tests/integration/sensor_rig/`, and new `secret-*` cases, on a paired PR by a D6 instance D1 names.
+  - D7: `docs/release.md`.
+- Expected interfaces: C13 0.8 as coded. Pipe 3 Version 3; words 11 to 14 of `KindL2` are reserved today. If they need a version bump, D4 says so on the PR and D1 rules.
+- Deliverable: two PRs off `main`, in order.
+  1. **Part (2), the redactor**, branch `agent/telemetry-sensor-frames-s3b2`. It builds:
+     - redaction by position, failing closed, with Q2's coverage and §3.2's `slot-not-placed` as widened;
+     - the shared slot function, with CH-74's digest side;
+     - the first sight's hash over the redacted bytes, in place of the stand-in;
+     - the site build's refusal of a slot that is off.
+  2. **Part (3), the ring and its index writer**, branch `agent/telemetry-sensor-frames-s3b3`, after part (2) merges. It builds:
+     - the ring files and their index (CH-78 §2.1 to §2.5): the header and entries as §2.3 proposes, or a layout D4 states on the PR;
+     - files named from the `run_id` and `k`;
+     - deletion order: the index file first, then the ring file;
+     - the `index_write_failed` count;
+     - at `ring_bytes` 0: no ring and no index, and a start removes earlier runs' files;
+     - pipe 3's `KindL2` words 11 to 14, carrying `k`, `n` and the ring offset.
+
+     D4 states on the PR the ring file's format, with its per-record cost (§2.4), and what a start with the ring on does with earlier runs' files (§2.5 leaves this to this brief). D3 reads both, and D1 rules before the merge.
+- Acceptance tests:
+  - from P4-4-SB-S3b: the redaction fuzz target and its property; its SL-T25 rows; G-2's site-build half; SL-T15's build check;
+  - J-1's writer controls (a hash taken before redaction; an entry skipped; index `k` paired with ring file `k+1`);
+  - J-24's stage half, run with the ring both off and on;
+  - `stage_frame` strictly rising across files;
+  - every test with its control shown failing in CI, and the self-check list;
+  - `replay` and `a6-sensor-rig` with 0 unknown; `a6-gt-pcap` when a GT-PCAP path is touched; both `go` jobs and both Windows shards; `integration-long` under `full-ci`.
+- Owed:
+  - the agent's reader of the index (S4 part 2's PR 3);
+  - D6's ring-index legs (P4-4-RIG-IDX);
+  - D7's release rows: the index writer, and its sizing with D5 (D4-164 item 3.4).
+- Explicit exclusions:
+  - the agent;
+  - any C13 text, which goes into D4's records PR (D4-165 item 4.2);
+  - CH-83's (vii) and the `assets` line (S4 part 2, below);
+  - wiring;
+  - any device;
+  - the owner's PC for privileged legs.
+- Uncertainty or safety risks:
+  - redaction that fails open forwards credentials;
+  - the ring holds frames: its site default stays 0 (O-11);
+  - a flood of small frames is a retention lever the sender holds (CH-78 §2.4).
+- Scratch files: `d4-s3b23-*`
+- Waiting (D4-155): as the template.
+
+### P4-4-SB-S4, part 2: amended for C13 0.8 (D4-165)
+Part 2's brief stands, with its amendments above, and with these additions. The reviewers stay D6, D2 and D3.
+- **PR 3, the mapping with frame citations**, merges after S3b part (3), on D4-151 item 4.4 and D4-152 item 4. It builds:
+  - CH-79 to CH-82;
+  - J-31's controls, as #969 coded them in the experiment;
+  - `L2` forms the citation from `KindL2`'s words 11 to 14, never from `ring.Frame` (D4-162 item 3.1 part 1);
+  - the J-row with the control "a rule that reads `first_sight`";
+  - the reserved share of lookups for layer-2 records (its unit as C13 0.9 states it, D4-164 item 2.5);
+  - the three cause counters and the kept condition's own counter, in the agent's local status (D4-164 items 2.1 to 2.4);
+  - Z-30 whole (D4-152).
+- **A later PR** builds the rest:
+  - the agent's 0.8 heartbeat counters, with CH-84's start check; the heartbeat stays at 0.7 until then (D4-161 item 3);
+  - the frame stage's (vii) (CH-83), with the `assets` reader and the `config_digest` line (D4-164 item 3.4). Pipe 3's layout for its records is proposed on the PR, and D3 reads it.
+- **Before part 2's last PR merges:** D4-150 items 3.17 and 3.21, and D4-151 item 5.6.
+- **Not in part 2:** the node's rules, including HR-27's interim rule (the node-detector brief); C13 text (D4's records PR).
