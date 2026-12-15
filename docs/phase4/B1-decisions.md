@@ -5151,7 +5151,7 @@ Evidence: `simulated`, CI-Linux, for the measurement (run 49555084264 of `d4-hr2
      - D4-164 item 3.1 (1)'s case;
      - a statement of what the `weird` key's `none` means. The six sessions RESULTS-24 lists under disagreement 5 have `weird=none` and still raise engine weirds on their connection.
 - **4. Next, in order:**
-  1. The S3b part (3) and S4 part 2 briefs, with D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 items 3.4 and 3.5. Then the node-detector brief (D4-162 item 3.2).
+  1. **Issued with this entry** (`docs/agent-handoffs.md`): P4-4-SB-S3b-23, S3b parts (2) and (3), and S4 part 2's amendment for C13 0.8. They carry D4-162 item 3.1 as D4-164 item 2 rules it, and D4-164 item 3.4. D4 builds them in that order. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   2. D4's records PR: D4-164 item 3.6, D4-162 item 3.5, and C13 0.9's draft with D4-164 items 2.1, 2.5 and 3.7; and C13 0.8's text for D4-164 items 3.1 (1) and 3.9.
   3. Item 3.1's brief, then D6's GT-PCAP PR of item 3.3.
   4. D4-160 items 5.4 to 5.6 (D7's pins check is due 2026-12-22).

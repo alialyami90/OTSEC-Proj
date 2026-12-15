@@ -4741,14 +4741,14 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
 
 ### P4-4-SB-S4, part 2: amended for C13 0.8 (D4-165)
 Part 2's brief stands, with its amendments above, and with these additions. The reviewers stay D6, D2 and D3.
-- **PR 3, the mapping with frame citations**, merges after S3b part (3), on D4-151 item 4.4 and D4-152 item 4. It builds:
+- **PR 3, the mapping with frame citations**, merges after S3b part (3), on D4-151 item 4.4 and D4-152 items 3.4 and 5.2. It stays unwired: no build writes HR-26's counts before CH-84's start check is coded (C13 0.8 §1.4). It builds:
   - CH-79 to CH-82;
   - J-31's controls, as #969 coded them in the experiment;
   - `L2` forms the citation from `KindL2`'s words 11 to 14, never from `ring.Frame` (D4-162 item 3.1 part 1);
   - the J-row with the control "a rule that reads `first_sight`";
   - the reserved share of lookups for layer-2 records (its unit as C13 0.9 states it, D4-164 item 2.5);
   - the three cause counters and the kept condition's own counter, in the agent's local status (D4-164 items 2.1 to 2.4);
-  - Z-30 whole (D4-152).
+  - Z-30 whole (D4-152 item 1.4).
 - **A later PR** builds the rest:
   - the agent's 0.8 heartbeat counters, with CH-84's start check; the heartbeat stays at 0.7 until then (D4-161 item 3);
   - the frame stage's (vii) (CH-83), with the `assets` reader and the `config_digest` line (D4-164 item 3.4). Pipe 3's layout for its records is proposed on the PR, and D3 reads it.
