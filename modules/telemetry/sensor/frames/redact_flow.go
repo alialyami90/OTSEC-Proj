@@ -417,8 +417,6 @@ func (t *telnetState) guard(r *Redactor, fl *rflow, g tseg) {
 		r.fail(rsTelnet) // cover: no server data read, or its lines not known
 	case g.flags&tcpACK == 0 || int32(g.ack-fl.srv.next) > 0:
 		r.fail(rsTelnet) // cover: it has read server octets this stage has not
-	case t.armed && int32(g.ack-t.armEnd) < 0:
-		r.fail(rsTelnet) // cover: typed ahead of the prompt
 	}
 }
 
