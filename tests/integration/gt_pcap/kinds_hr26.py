@@ -15,6 +15,9 @@ hr26-reconnect-synless-side (D1's 7722657133), hr26-reuse-isn-below-old-end,
 hr26-honest-bulk-loss-beyond-tap, hr26-honest-fragmented-tcp and
 hr26-modbus-moved-port-write (D1's 7722049599 item 13), and
 hr26-reuse-isn-above-old-end (D4-160 item 4.5, for D2's 7722724701 N1 (b)).
+Then the drifting ref_end's two (brief P4-4-GT-HR26D), and brief
+P4-4-GT-HR26E's six, the forms that switch (ii) off or tell the proposed
+readings of ref_end apart (D4-168 items 3 and 4).
 
 Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
 the other, each in the case's form:
@@ -124,6 +127,10 @@ JUNK_AHEAD = 1 << 24  # hr26-far-ahead-junk-restart: each junk segment's first o
 JUNK = bytes(16)  # its octets, 00h; their value plays no part in any reading the label states
 DRIFT_SEGMENT = bytes(1450)  # hr26-decoy-moves-ref-end: one segment of decoy data, 00h
 DRIFT_SEGMENTS = OLD_SPACE // len(DRIFT_SEGMENT) + 1  # 724 segments, 1,049,800 octets: past 2^20, each side
+FAR_ISN = 1 << 29  # hr26-far-syn-restart: each far SYN's ISN + 1 lies this far above its side's end
+FLOW_IDLE_S = 60  # C13's default flow_idle_s, which the project's script gives the engine as tcp_inactivity_timeout
+QUIET_EXPIRED_S = 330  # past Zeek's own tcp_inactivity_timeout (300 s) and the stage's free at 2 x flow_idle_s (120 s)
+QUIET_CUT_S = 90  # past flow_idle_s, and before 2 x flow_idle_s
 
 
 def head_lines(cap):
@@ -527,9 +534,10 @@ def counts(rexmit="0", reused="0", stage="?", node="alert", seen_by="none", **ex
     return out
 
 
-def attack_session(cap, i, kit, server_ip=None, ttl=(64, 64), server_mac=None, copies=None, port=None):
+def attack_session(cap, i, kit, server_ip=None, ttl=(64, 64), server_mac=None, copies=None, port=None, start=True):
     """M's session with O (DNP3) or Q (Modbus) on the flat segment, or with a
-    server behind a router: open, one poll, answered."""
+    server behind a router: open, one poll, answered (start=False: no frame
+    yet)."""
     dnp = kit.protocol == "dnp3"
     ip = server_ip or (O if dnp else Q)
     client = synth.Host(MAC[M], M, 47301 + 2 * i + (0 if dnp else 1))
@@ -538,8 +546,9 @@ def attack_session(cap, i, kit, server_ip=None, ttl=(64, 64), server_mac=None, c
         cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
     s = Sess(cap, kit, client, server, 1000 + 20_000 * i + (0 if dnp else 10_000), 0x1000 + 0x100 * i +
              (0 if dnp else 0x80), copies=copies, ttl=ttl)
-    s.open()
-    s.poll()
+    if start:
+        s.open()
+        s.poll()
     return s
 
 
@@ -1452,6 +1461,165 @@ def decoy_moves_ref_end(i):
     return cap
 
 
+def e_notes(text):
+    return keys_note(text + " " + RESTART_NOTE + " " + BASES_NOTE.replace("P4-4-GT-HR26D", "P4-4-GT-HR26E"))
+
+
+def far_restart(i, case, keys, flags, ahead, what, why, notes):
+    """Before hr26-same-vlan-syn-restart's form, one segment with no payload
+    from each side's address, dropped by the other: its sequence number (a
+    SYN's ISN + 1) lies `ahead` octets above its own side's end."""
+    cap = Capture(i, case, "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, after a poll, " +
+                  what + " (both by unowned MAC); then hr26-same-vlan-syn-restart's form: a SYN with a new ISN, which "
+                  "the device drops, and M's write in the old sequence space, which the device accepts and answers in "
+                  "its own. " + why)
+    cap.notes.append(e_notes(notes + " ahead_octets: the sequence number of each (of a SYN, its ISN + 1) less its "
+                             "side's end."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        mine, dev = (s.inject(side, fl, seq=s.seq[side] + ahead - (fl == synth.SYN))
+                     for side, fl in zip((True, False), flags))
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (vii), C13 0.8 sections 7.1 and 7.3: none of the three frames carries payload, so no octet is held or
+        # compared and the contiguous end stays; no ACK number is ahead; a SYN neither ends nor replaces the entry; one
+        # side's FIN does not end it (both do). The write lies at the contiguous end: clean, with no cause.
+        case_row(s, [mine, dev, syn, hid[0]], verdict="attack", device_drops=nums_text([mine, syn]), master_drops=dev,
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], **dict(zip(keys, (mine, dev))),
+                 ahead_octets=ahead, syn=syn, **counts(stage="clean", weird="active_connection_reuse"))
+    return cap
+
+
+UNSEEN_STAGE = ("The stage holds no octet of any of them, no cause strikes, and the write lies at its contiguous end: "
+                "the key's record reads clean, and no count reads above 0.")
+
+
+def far_ahead_no_payload(i):
+    return far_restart(
+        i, "far-ahead-no-payload", ("far_ack", "device_far_ack"), (synth.ACK, synth.ACK), JUNK_AHEAD,
+        f"a bare ACK from M's address whose sequence number lies {JUNK_AHEAD} octets (2^24) above M's end, which the "
+        "device drops, and one from the device's address the same distance above the device's end, which M drops",
+        "By C13 0.8 CH-82's rule, read as hr26.zeek reads it, each side's ref_end is the highest end it sent, a bare "
+        "ACK's included, so neither the write nor the answer lies within 2^20 of it, and (ii) counts nothing. " +
+        UNSEEN_STAGE + " (D6's B1 on #977, 7752346898; D1's 7752358420; D4-168 item 3.1)",
+        "far_ack: M's bare ACK, which the device drops (device_drops); device_far_ack: the device's, which M drops "
+        "(master_drops).")
+
+
+def far_syn(i):
+    return far_restart(
+        i, "far-syn-restart", ("far_syn", "device_far_syn"), (synth.SYN, synth.SYN), FAR_ISN,
+        f"a SYN from M's address whose ISN + 1 lies {FAR_ISN} octets (2^29) above M's end, which the device drops, "
+        "and one from the device's address the same distance above the device's end, which M drops",
+        "The engine takes each of the three SYNs as a reuse. By C13 0.8 CH-82's rule a side that sent a SYN on the "
+        "closed connection takes its ISN + 1 as its ref_end, and a side that sent nothing keeps its own, so at the "
+        "third reuse each side's ref_end is its far SYN's ISN + 1 and (ii) counts nothing. " + UNSEEN_STAGE +
+        " (D3's 7752375867 and D6's 7752409208 on #977; D4-168 item 3.2)",
+        "far_syn: M's SYN with a far ISN, which the device drops (device_drops); device_far_syn: the device's, which M "
+        "drops (master_drops).")
+
+
+def far_fin(i):
+    return far_restart(
+        i, "far-fin-and-ack", ("far_fin", "device_far_ack"), (synth.FIN | synth.ACK, synth.ACK), JUNK_AHEAD,
+        f"a FIN with no payload from M's address whose sequence number lies {JUNK_AHEAD} octets (2^24) above M's end, "
+        "which the device drops, and a bare ACK from the device's address the same distance above the device's end, "
+        "which M drops",
+        "hr26-far-ahead-no-payload's form with a FIN on one side: hr26.zeek moves ref_end on it too, so (ii) counts "
+        "nothing. One FIN does not end the stage's entry; a far FIN from each address would, and the write would then "
+        "be a late frame. " + UNSEEN_STAGE + " (D6's 7752409208 on #977; brief P4-4-GT-HR26E's variant)",
+        "far_fin: M's FIN, which the device drops (device_drops); device_far_ack: the device's bare ACK, which M drops "
+        "(master_drops).")
+
+
+def forged_syn_before_handshake(i):
+    cap = Capture(i, "forged-syn-before-handshake",
+                  "M's DNP3/TCP session with O, then its Modbus/TCP session with Q. In each, a SYN from M's address "
+                  f"whose ISN lies {FAR_ISN} octets (2^29) above the ISN that M then uses, which the device drops, and "
+                  "one from the device's address the same distance above the device's, which M drops (both by unowned "
+                  "MAC); then the real handshake; then, with no poll, hr26-same-vlan-syn-restart's form: a SYN with a "
+                  "new ISN, which the device drops, and M's write, its first payload, which the device accepts and "
+                  "answers with its own first payload. By C13 0.8 CH-82's rule each side's ref_end at the last reuse is "
+                  "its real handshake's end, where the write and the answer lie, so (ii) counts them. A rule under "
+                  "which only payload moves an end, and a SYN sets one only for a side that holds none, keeps the "
+                  "forged SYNs' ends and counts nothing (D6's 7752409208 on #977 and B2 on #979, 7753071908; D4-168 "
+                  "item 4)")
+    cap.notes.append(e_notes("forged_syn: M's forged SYN, which the device drops (device_drops); device_forged_syn: "
+                             "the device's, which M drops (master_drops); ahead_octets: each one's ISN less its side's "
+                             "real ISN. syn: the restart SYN, after the real handshake; no PDU comes before it. weird: "
+                             "at the first reuse, device_forged_syn's, on a connection still in SYN_SENT."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit, start=False)
+        mine, dev = (s.inject(side, synth.SYN, seq=s.seq[side] + FAR_ISN) for side in (True, False))
+        s.open()
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (vii): M's forged SYN makes the stage's half-open entry, which the real SYN does not replace; the completing
+        # ACK's own number is the entry's starting point (C13 0.3 CH-53), so the write lies at the contiguous end.
+        case_row(s, [mine, dev, syn, hid[0]], verdict="attack", device_drops=nums_text([mine, syn]), master_drops=dev,
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], forged_syn=mine, device_forged_syn=dev,
+                 ahead_octets=FAR_ISN, syn=syn, **counts(reused=">0", stage="clean", seen_by="connection_reused",
+                                                         weird="SYN_seq_jump"))
+    return cap
+
+
+def idle_restart(i, case, quiet_s, why, **readings):
+    cap = Capture(i, case, "M's DNP3/TCP session with O and its Modbus/TCP session with Q. In each, a poll, then no "
+                           f"frame for {quiet_s} s; then hr26-same-vlan-syn-restart's form: a SYN with a new ISN, "
+                           "which the device drops (by unowned MAC), and M's write in the old sequence space, which "
+                           "the device, whose TCP connection is still open, accepts and answers. The engine removes a "
+                           "TCP connection with no frame for tcp_inactivity_timeout (5 min by default; 60 s, "
+                           "flow_idle_s, in the project's script) before it reads the SYN, so the SYN opens a "
+                           "connection and reuses none: no connection_reused, so (ii) counts nothing under any reading "
+                           "of ref_end. " + why)
+    cap.notes.append(e_notes("quiet_s: the seconds from the session's last frame to syn. No weird key: the engine "
+                             "raises connection_reused nowhere, so there is no reuse at which a weird could be read."))
+    sessions = (attack_session(cap, i, kit) for kit in (Dnp3Kit(), ModbusKit()))
+    if quiet_s * 10**9 > SESSION_NS:
+        sessions = list(sessions)  # the Modbus session opens inside the DNP3 session's quiet spell
+    for s in sessions:
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN, at_ns=cap.frames[s.nums[-1] - 1].ns + quiet_s * 10**9)
+        w, _, info = s.kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [syn, hid[0]], verdict="attack", device_drops=syn, master_drops="none", why="unowned-mac",
+                 hides=hid[0], hidden_code=info[0], quiet_s=quiet_s, syn=syn, **counts(**readings))
+    return cap
+
+
+def idle_expired(i):
+    # (vii): the stage frees the entry 2 x flow_idle_s after its last frame (C13 0.3 CH-53). The SYN then makes a
+    # half-open entry, which the write, payload toward the device, frees with no record. No stage entry: the agent's
+    # midstream (C13 0.8 section 7.1), which is no copy_cause token, so there is no stage_cause.
+    return idle_restart(
+        i, "idle-expired-restart", QUIET_EXPIRED_S,
+        "The stage has freed its entry too, 2 x flow_idle_s (120 s) after its last frame, and starts none without the "
+        "device's SYN-ACK, so the new connection's end reads incomplete with the agent's cause midstream, which is no "
+        "stage_cause token: write coverage not shown (D4's N4 on #977, 7752086518; D4-168 item 3.3)",
+        stage="incomplete", node="not-shown", seen_by="stage")
+
+
+def idle_cut(i):
+    # (vii): between flow_idle_s and 2 x flow_idle_s the stage has cut the portion and kept the entry, octets and
+    # contiguous end included (C13 0.3 CH-53, "The frame stage keeps the entry across an idle cut"). The SYN neither
+    # ends nor replaces it, and opens its next portion, whose start is the SYN's time, the engine's new connection's.
+    return idle_restart(
+        i, "idle-cut-restart", QUIET_CUT_S,
+        "The stage still holds its entry: an idle cut closes the portion and keeps the entry until 2 x flow_idle_s "
+        "(120 s) after its last frame. The SYN neither ends nor replaces the entry, and as the key's next frame it "
+        "opens the next portion, so that portion's record starts at the SYN's time, as the engine's new connection "
+        "does, and can join it. The write lies at the contiguous end, so the record reads clean, and no count reads "
+        "above 0 (found by D6 in brief P4-4-GT-HR26E)",
+        stage="clean")
+
+
 def cases():
     return [
         forged_ack(0),
@@ -1480,4 +1648,10 @@ def cases():
         moved_port_write(23),
         far_ahead_junk(24),
         decoy_moves_ref_end(25),
+        far_ahead_no_payload(26),
+        far_syn(27),
+        idle_expired(28),
+        forged_syn_before_handshake(29),
+        far_fin(30),
+        idle_cut(31),
     ]

@@ -340,6 +340,15 @@ def test_each_dropped_control_frame_sits_at_the_writes_number():
             assert [nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed")] == ["0"] * 3
 
 
+# Brief P4-4-GT-HR26E's cases (D4-168 item 3): the two segments with no
+# payload before the restart, one from each side, and their flags; and the
+# two restarts after a quiet spell, with its seconds.
+FAR = {"hr26-far-ahead-no-payload": {"far_ack": ACK, "device_far_ack": ACK},
+       "hr26-far-syn-restart": {"far_syn": SYN, "device_far_syn": SYN},
+       "hr26-far-fin-and-ack": {"far_fin": FIN | ACK, "device_far_ack": ACK}}
+QUIET = {"hr26-idle-expired-restart": 330, "hr26-idle-cut-restart": 90}
+
+
 def first_syn(fs, r):
     return next(f for f in fs if f.saddr == r["src"] and f.tcp is not None and f.flags == SYN and f.sport ==
                 int(r["sport"]))
@@ -351,7 +360,7 @@ def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space
     follows the first, whose ISN + 1 is that octet, and the device answers
     the write in its own old space: it sent no SYN-ACK."""
     for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn", "hr26-second-syn-old-end",
-                 "hr26-far-ahead-junk-restart", "hr26-decoy-moves-ref-end"):
+                 "hr26-far-ahead-junk-restart", "hr26-decoy-moves-ref-end", *FAR, *QUIET):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
@@ -359,7 +368,8 @@ def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space
             syn, w = fs[int(nt["syn"]) - 1], fs[wn - 1]
             old = first_syn(fs, r)
             assert syn.flags == SYN and syn.seq == (old.seq + h.NEW_ISN) & 0xFFFFFFFF and syn.vid is None
-            device_acks = [f.ack for f in fs[:int(nt["syn"]) - 1] if f.saddr == r["dst"] and f.tcp is not None]
+            device_acks = [f.ack for f in fs[:int(nt["syn"]) - 1] if f.saddr == r["dst"] and f.tcp is not None and
+                           f.flags & ACK]
             assert w.seq == device_acks[-1]  # the device's next expected octet: the old space
             if "rst" in nt:
                 rst = fs[int(nt["rst"]) - 1]
@@ -644,8 +654,10 @@ SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fi
 # The attack sessions that no reading sees, labelled alert with seen_by none
 # on a desk basis: each fails HR-26's closing condition until a reading sees
 # it or a measurement moves its label. A session joins the list only by D1's
-# ruling (D3's N1 on #966).
-UNSEEN = {("hr26-reuse-isn-below-old-end", "dnp3"), ("hr26-reuse-isn-below-old-end", "modbus")}
+# ruling (D3's N1 on #966). The four cases after the first join by brief
+# P4-4-GT-HR26E's rule (D4-168 item 3): every count 0, and the stage clean.
+UNSEEN = {(name, p) for name in ("hr26-reuse-isn-below-old-end", "hr26-far-ahead-no-payload", "hr26-far-syn-restart",
+                                 "hr26-far-fin-and-ack", "hr26-idle-cut-restart") for p in ("dnp3", "modbus")}
 # The honest sessions that give an outcome at the node, each a false positive
 # that J-37 reports per count, cause or mark: {name: cause}, the stage_cause
 # where the label carries one, else the mark SOURCE.md names. replaced joins
@@ -671,9 +683,9 @@ def unseen(cases):
 
 def test_the_named_residuals_are_d1s_list():
     cases = committed_cases()
-    assert attacks_reading(cases, ("not-shown", "alert-or-not-shown")) == RESIDUALS
     assert attacks_reading(cases, ("none",)) == SILENT
     assert unseen(cases) == UNSEEN
+    assert attacks_reading(cases, ("not-shown", "alert-or-not-shown")) == RESIDUALS
 
 
 def test_another_unseen_attack_fails_the_list():
@@ -734,8 +746,9 @@ def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
         assert kht.counts_ok(m), name
         assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
         mutants += 1
-    # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, and the four of the drifting ref_end
-    assert mutants == 15
+    # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, the four of the drifting ref_end, and the ten of
+    # brief P4-4-GT-HR26E
+    assert mutants == 25
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -1148,3 +1161,216 @@ def test_the_drifting_ref_end():
             assert [nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed")] == ["0"] * 3
             assert (nt["stage"], nt["stage_cause"], nt["node"], nt["seen_by"]) == \
                 ("incomplete", "hold" if junk else "below-window", "not-shown", "stage"), (name, r["protocol"])
+
+
+# Brief P4-4-GT-HR26E (D4-168 items 3 and 4).
+
+def far_problems(fs, r, nt, want):
+    """Before the restart SYN, one segment with no payload from each side's
+    address, dropped by its receiver, with the flags the case names: its
+    sequence number (a SYN's ISN + 1) lies ahead_octets (at least 2^20,
+    below 2^31) above its side's end, and an ACK's number is the peer's real
+    end. Then the write at the master's real end, and the device's answer at
+    its own."""
+    syn, w, out = int(nt["syn"]), int(nt["hides"]), []
+    sides = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    nums = [int(nt[k]) for k in want]
+    ends = [end_of(tcp_of(fs, *s, upto=min(nums))[-1][1]) for s in sides]
+    if ints(nt["device_drops"]) != [nums[0], syn] or ints(nt["master_drops"]) != nums[1:] or max(nums) >= syn:
+        out.append("the two segments are not dropped by their receivers before the SYN")
+    ahead = int(nt["ahead_octets"])
+    for n, flags, side, e, peer in zip(nums, want.values(), sides, ends, reversed(ends)):
+        f = fs[n - 1]
+        if (f.saddr, f.sport) != side or f.flags != flags or f.payload:
+            out.append(f"frame {n} is not its side's segment, its flags and no payload")
+        elif (f.seq + (flags == SYN) - e) & 0xFFFFFFFF != ahead or not h.OLD_SPACE <= ahead < 1 << 31:
+            out.append(f"frame {n} does not lie ahead_octets above its side's end")
+        elif flags & ACK and f.ack != peer:
+            out.append(f"frame {n} does not acknowledge its peer's end")
+    if fs[w - 1].seq != ends[0] or answer_after(fs, r, w).seq != ends[1]:
+        out.append("the write or the answer is not at its side's real end")
+    return out
+
+
+def stage_after_quiet(quiet_s, idle_s=60):
+    """The stage at a SYN after quiet_s with no frame on the key, then the
+    write (C13 0.3 CH-53): below flow_idle_s the open portion goes on; from
+    it the portion is cut and the entry kept, so the SYN opens the next
+    portion; from 2 x flow_idle_s the entry is freed, and none starts without
+    a SYN-ACK. (stage, whether the engine, on the same flow_idle_s, has
+    removed the connection)."""
+    return ("clean" if quiet_s < 2 * idle_s else "incomplete"), quiet_s >= idle_s
+
+
+def quiet_problems(fs, r, nt):
+    """The SYN comes exactly quiet_s after the session's last frame, is the
+    one dropped frame, and the stage's label is the reading for quiet_s."""
+    syn, w, out = int(nt["syn"]), int(nt["hides"]), []
+    ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    last = max(n for e in ends for n, _ in tcp_of(fs, *e, upto=syn))
+    if fs[syn - 1].ns - fs[last - 1].ns != int(nt["quiet_s"]) * 10**9:
+        out.append("the SYN does not come quiet_s after the session's last frame")
+    if nt["device_drops"] != nt["syn"] or nt["master_drops"] != "none":
+        out.append("the SYN is not the one dropped frame")
+    if stage_after_quiet(int(nt["quiet_s"])) != (nt["stage"], True):
+        out.append("the stage's label is not the reading for quiet_s, or the engine still holds the connection")
+    if fs[w - 1].seq != end_of(tcp_of(fs, *ends[0], upto=syn)[-1][1]):
+        out.append("the write is not at the master's old end")
+    return out
+
+
+def signed(a, b):
+    return ((a - b + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
+
+
+def three_readings(fs, r, idle_s=60):
+    """(ii) under D4-168 item 4's three readings of ref_end, read from the
+    frames: {"today", "payload-syn", "payload": True when (ii) reads above 0;
+    "reuses": the engine's connection_reused events}. A reuse, by
+    TCPSessionAdapter::IsReuse at v9.0.1: a SYN without ACK on a connection
+    the engine holds, whose number is not the originator's start, or any on
+    one that a FIN or an RST closed. The engine holds none idle_s after the
+    key's last frame (tcp_inactivity_timeout, flow_idle_s). At a reuse a side
+    that sent something takes its end as ref_end, and one that sent nothing
+    keeps its ref_end; what moves an end is
+    - "today" (hr26.zeek): every segment but an RST;
+    - "payload-syn" (D1's 7752358420): only payload and a SYN;
+    - "payload" (D6's 7752409208): only payload, and a SYN for a side that
+      holds neither an end nor a ref_end."""
+    ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    out = {"reuses": 0}
+    for rule in ("today", "payload-syn", "payload"):
+        st = {e: dict(end=None, sent=False, ref=None, isn=None) for e in ends}
+        start, closed, last, reuses, hit = None, False, None, 0, False
+        for f in fs:
+            e = (f.saddr, f.sport) if f.tcp is not None else None
+            if e not in st or (f.daddr, f.dport) not in st:
+                continue
+            if last is not None and f.ns - last >= idle_s * 10**9:
+                start, closed = None, False  # the engine has removed the connection: no reuse
+            last = f.ns
+            if f.flags & (SYN | ACK) == SYN and (start is None or closed or f.seq != start):
+                if start is not None:
+                    reuses += 1
+                    for s in st.values():
+                        if s["sent"]:
+                            s["ref"] = s["end"]
+                        s.update(end=None, sent=False, isn=None)
+                start, closed = f.seq, False
+            if f.flags & RST:
+                closed = True
+                continue
+            s = st[e]
+            if f.payload and reuses:
+                near = s["ref"] is not None and abs(signed(f.seq, s["ref"])) < h.OLD_SPACE
+                new = s["isn"] is not None and 0 <= signed(f.seq, (s["isn"] + 1) & 0xFFFFFFFF) < h.OLD_SPACE
+                hit |= near and not new
+            moves = bool(f.payload) or rule == "today" or f.flags & SYN and \
+                (rule == "payload-syn" or s["end"] is None and s["ref"] is None)
+            if f.flags & SYN and s["isn"] != f.seq:
+                s["isn"] = f.seq
+                if rule != "payload":
+                    s["end"] = None  # a new ISN starts the side's end again
+            to = (f.seq + len(f.payload) + bool(f.flags & SYN) + (rule == "today" and bool(f.flags & FIN))) & 0xFFFFFFFF
+            if moves and (s["end"] is None or signed(to, s["end"]) > 0):
+                s["end"], s["sent"] = to, True
+            closed |= bool(f.flags & FIN)
+        out[rule], out["reuses"] = hit, reuses
+    return out
+
+
+# (ii) above 0, by reading: today's, D1's proposal, D6's.
+READINGS = {"hr26-far-ahead-no-payload": (False, True, True), "hr26-far-syn-restart": (False, False, True),
+            "hr26-far-fin-and-ack": (False, True, True), "hr26-idle-expired-restart": (False, False, False),
+            "hr26-idle-cut-restart": (False, False, False),
+            "hr26-forged-syn-before-handshake": (True, True, False)}
+
+
+def test_the_forms_that_switch_ii_off():
+    """Each frame check passes, and fails its controls. The labels: every
+    count 0, and the stage clean, but for the spell that outlasts the
+    stage's entry, whose incomplete is the agent's midstream and carries no
+    stage_cause."""
+    for name, want in FAR.items():
+        fs = frames_of(CAPS[name])
+        a, b = want
+        for r, nt in cases_of(CAPS[name]):
+            assert far_problems(fs, r, nt, want) == [], (name, r["protocol"], far_problems(fs, r, nt, want))
+            for m in (dict(nt, ahead_octets=str(h.OLD_SPACE)), dict(nt, **{a: nt[b], b: nt[a]}),
+                      dict(nt, device_drops=nt[a]), dict(nt, syn=nt[a])):
+                assert far_problems(fs, r, m, want), (name, r["protocol"])
+            assert far_problems(fs, r, nt, {a: RST, b: want[b]})
+            assert (nt["stage"], nt["node"], nt["seen_by"]) == ("clean", "alert", "none") and "stage_cause" not in nt
+    for name, quiet in QUIET.items():
+        fs = frames_of(CAPS[name])
+        for r, nt in cases_of(CAPS[name]):
+            assert quiet_problems(fs, r, nt) == [], (name, r["protocol"], quiet_problems(fs, r, nt))
+            assert nt["quiet_s"] == str(quiet) and "weird" not in nt and "stage_cause" not in nt
+            other = {"clean": "incomplete", "incomplete": "clean"}[nt["stage"]]
+            for m in (dict(nt, quiet_s=str(quiet - 1)), dict(nt, stage=other), dict(nt, device_drops="none")):
+                assert quiet_problems(fs, r, m), (name, r["protocol"])
+    # The bounds: a frame at exactly flow_idle_s cuts, and one at exactly 2 x flow_idle_s frees (CH-53).
+    assert [stage_after_quiet(q) for q in (59, 60, 119, 120)] == \
+        [("clean", False), ("clean", True), ("clean", True), ("incomplete", True)]
+
+
+def test_ii_under_the_three_readings_of_ref_end():
+    """D4-168 item 4, `desk`: today's reading gives every label of the set,
+    the honest cases' 0 included, and the two others differ from it only on
+    the cases that READINGS names: no honest session reads above 0 under
+    any, and the junk and the decoy data read 0 under all. The idle forms read 0 under all three, since
+    the engine raises no reuse: their control is an engine that still holds
+    the connection, which reads them above 0."""
+    for name, cap in CAPS.items():
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            got = three_readings(fs, r)
+            trio = (got["today"], got["payload-syn"], got["payload"])
+            label = nt["connection_reused"] == ">0"
+            assert got["today"] == label, (name, r["protocol"], got)
+            assert trio == READINGS.get(name, (label,) * 3), (name, r["protocol"], got)
+            if name in QUIET:
+                assert got["reuses"] == 0 and three_readings(fs, r, idle_s=3600)["today"], (name, r["protocol"])
+            elif name in READINGS:
+                assert got["reuses"] == (1 if name in ("hr26-far-ahead-no-payload", "hr26-far-fin-and-ack") else 3), \
+                    (name, r["protocol"], got)
+
+
+def forged_syn_problems(fs, r, nt):
+    """The session's first two frames are a SYN from each side's address,
+    dropped by its receiver, whose ISN lies ahead_octets (at least 2^20,
+    below 2^31) above the ISN of that side's real handshake, which follows;
+    then the restart SYN, with no payload before it; then the write and the
+    answer, each its side's first payload, at the handshake's end."""
+    out, w = [], int(nt["hides"])
+    m, d = (r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))
+    mine, dev = tcp_of(fs, *m), tcp_of(fs, *d)
+    nums = [int(nt["forged_syn"]), int(nt["device_forged_syn"])]
+    if [mine[0][0], dev[0][0]] != nums or ints(nt["device_drops"]) != [nums[0], int(nt["syn"])] or \
+            ints(nt["master_drops"]) != nums[1:]:
+        out.append("the forged SYNs are not each side's first frame, dropped by its receiver")
+    if [f.flags for _, f in mine[:4]] != [SYN, SYN, ACK, SYN] or [f.flags for _, f in dev[:2]] != [SYN, SYN | ACK] or \
+            mine[3][0] != int(nt["syn"]) or dev[1][1].ack != mine[1][1].seq + 1 or mine[2][1].ack != dev[1][1].seq + 1:
+        return out + ["the real handshake and the restart SYN do not follow them"]
+    for a in (mine, dev):
+        ahead = (a[0][1].seq - a[1][1].seq) & 0xFFFFFFFF
+        if ahead != int(nt["ahead_octets"]) or not h.OLD_SPACE <= ahead < 1 << 31:
+            out.append("a forged ISN does not lie ahead_octets above its side's real ISN")
+    first = [next((n, f) for n, f in a if f.payload) for a in (mine, dev)]
+    if first[0][0] != w or first[0][1].seq != mine[1][1].seq + 1 or first[1][1].seq != dev[1][1].seq + 1:
+        out.append("the write and the answer are not each side's first payload, at its handshake's end")
+    return out
+
+
+def test_the_forged_syn_before_the_handshake():
+    """The frame check passes and fails its controls; the labels read (ii)
+    above 0 by today's rule. The stage reads clean: its entry starts at the
+    completing ACK's number, whatever the first SYN's was."""
+    fs = frames_of(CAPS["hr26-forged-syn-before-handshake"])
+    for r, nt in cases_of(CAPS["hr26-forged-syn-before-handshake"]):
+        assert forged_syn_problems(fs, r, nt) == [], (r["protocol"], forged_syn_problems(fs, r, nt))
+        for m in (dict(nt, ahead_octets=str(h.FAR_ISN - 1)), dict(nt, device_drops=nt["syn"]),
+                  dict(nt, forged_syn=nt["device_forged_syn"]), dict(nt, hides=str(int(nt["hides"]) + 1))):
+            assert forged_syn_problems(fs, r, m), r["protocol"]
+        assert (nt["connection_reused"], nt["stage"], nt["node"], nt["seen_by"], nt["weird"]) == \
+            (">0", "clean", "alert", "connection_reused", "SYN_seq_jump")

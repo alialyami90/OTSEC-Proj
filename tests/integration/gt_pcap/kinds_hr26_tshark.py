@@ -87,6 +87,7 @@ from gtlabel import obj_name
 SA_REPLY_TIMEOUT_NS = 5_000_000_000
 STAGE_WINDOW = 2048  # C13 0.7's content window (CH-73 section 3.3)
 PRP_WINDOW_MS = 400  # C13's default prp_window_ms
+FLOW_IDLE_S = 60  # C13's default flow_idle_s
 WRITE_CODES = {"dnp3": {2}, "modbus": {5, 6, 15, 16}}
 READ_CODES = {"dnp3": {1}, "modbus": {1, 2, 3, 4}}
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
@@ -497,6 +498,12 @@ def case(name, r, nt, whole, session, device, read_view, fail):
             got.append(f"device SYN {pk(n).ints('tcp.seq_raw')}")
         if "junk" in nt or "decoy_data" in nt:
             drift(r, nt, pk, session, client, server, hides, got, fail)
+        if "forged_syn" in nt:
+            forged_syns(r, nt, pk, session, client, server, hides, got, fail)
+        elif "ahead_octets" in nt and "junk" not in nt:
+            far(r, nt, pk, session, client, server, hides, got, fail)
+        if "quiet_s" in nt:
+            quiet(r, nt, pk, session, got, fail)
         moved_modbus = r["protocol"] == "modbus" and server[1] != 502
         if "decoy" in nt and moved_modbus != (nt.get("decoy_reader") == "decode-as") or \
                 "decoy_reader" in nt and not ("decoy" in nt and moved_modbus):
@@ -543,6 +550,76 @@ def drift(r, nt, pk, session, client, server, hides, got, fail):
     if pk(hides[0]).ints("tcp.seq_raw")[0] != ends[client] or answer is None or \
             pk(answer).ints("tcp.seq_raw")[0] != ends[server]:
         fail(r, "the write or the device's answer is not at its side's real end")
+
+
+FAR = {"far_ack": ACK, "far_syn": SYN, "far_fin": FIN | ACK, "device_far_ack": ACK, "device_far_syn": SYN}
+
+
+def far(r, nt, pk, session, client, server, hides, got, fail):
+    """The forms with no payload (brief P4-4-GT-HR26E): before the SYN, one
+    segment from the master's address (device_drops, with the SYN) and one
+    from the device's (master_drops), each with its key's flags and no
+    payload, its number (a SYN's ISN + 1) ahead_octets above its side's end,
+    at least 2^20 and below 2^31, and an ACK's number its peer's end. Then
+    the write at the master's end and the device's answer at its own. The
+    stage reads clean: nothing to hold or compare, and no ACK ahead."""
+    syn, keys = int(nt["syn"]), [k for k in FAR if k in nt]
+    nums, sides = [int(nt[k]) for k in keys], (client, server)
+    own = [[m for m in session if nums and m < min(nums) and kidx.sender(pk(m)) == s] for s in sides]
+    if len(keys) != 2 or keys[0].startswith("device_") or not keys[1].startswith("device_") or not all(own) or \
+            ints(nt["device_drops"]) != [nums[0], syn] or ints(nt["master_drops"]) != nums[1:] or max(nums) >= syn:
+        fail(r, f"{keys} {nums} are not one segment from each side, dropped by its receiver, before the SYN")
+        return
+    ends, ahead = [end(pk(m[-1])) for m in own], int(nt["ahead_octets"])
+    for k, n, side, e, peer in zip(keys, nums, sides, ends, reversed(ends)):
+        p = pk(n)
+        if kidx.sender(p) != side or flags(p) != FAR[k] or p.ints("tcp.len") != [0] or \
+                (p.ints("tcp.seq_raw")[0] + (FAR[k] == SYN) - e) % 2**32 != ahead or not 2**20 <= ahead < 2**31 or \
+                FAR[k] & ACK and p.ints("tcp.ack_raw")[0] != peer:
+            fail(r, f"{k} {n} is no segment without payload ahead_octets {ahead} above its side's end {e}")
+        got.append(f"{k} {p.ints('tcp.seq_raw')}")
+    answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]),
+                  None)
+    if pk(hides[0]).ints("tcp.seq_raw")[0] != ends[0] or answer is None or \
+            pk(answer).ints("tcp.seq_raw")[0] != ends[1]:
+        fail(r, "the write or the device's answer is not at its side's real end")
+    if nt["stage"] != "clean":
+        fail(r, "segments without payload give the stage no cause")
+
+
+def forged_syns(r, nt, pk, session, client, server, hides, got, fail):
+    """hr26-forged-syn-before-handshake: each side's first frame is a SYN
+    its receiver drops, whose ISN lies ahead_octets above that of the
+    handshake that follows; then the restart SYN; and the write and the
+    answer are their sides' first payload, at the handshake's end."""
+    nums, ahead = [int(nt["forged_syn"]), int(nt["device_forged_syn"])], int(nt["ahead_octets"])
+    sent = [[m for m in session if kidx.sender(pk(m)) == s] for s in (client, server)]
+    mine, dev = sent
+    seqs = [[pk(m).ints("tcp.seq_raw")[0] for m in ms] for ms in sent]
+    data = [next((m for m in ms if pk(m).ints("tcp.len")[0]), None) for ms in sent]
+    if [ms[0] for ms in sent] != nums or ints(nt["device_drops"]) != [nums[0], int(nt["syn"])] or \
+            ints(nt["master_drops"]) != nums[1:] or mine[3] != int(nt["syn"]) or \
+            [flags(pk(m)) for m in mine[:4] + dev[:2]] != [SYN, SYN, ACK, SYN, SYN, SYN | ACK] or \
+            any((q[0] - q[1]) % 2**32 != ahead for q in seqs) or not 2**20 <= ahead < 2**31 or \
+            data[0] != hides[0] or data[1] is None or \
+            any(pk(n).ints("tcp.seq_raw")[0] != q[1] + 1 for n, q in zip(data, seqs)):
+        fail(r, f"frames {nums} are no forged SYNs {ahead} octets above the handshake's ISNs {seqs}, with the write and "
+                "the answer their sides' first payload")
+    got.append(f"forged SYNs {nums}")
+
+
+def quiet(r, nt, pk, session, got, fail):
+    """The restart after a quiet spell (brief P4-4-GT-HR26E): the SYN, the
+    one dropped frame, quiet_s after the session's last frame and at least
+    FLOW_IDLE_S, so the engine holds no connection to reuse; the stage clean
+    while it keeps its entry, for 2 x FLOW_IDLE_S, and incomplete after."""
+    syn, q = int(nt["syn"]), int(nt["quiet_s"])
+    last = max(m for m in session if m < syn)
+    gap = kt.epoch_ns(pk(syn)) - kt.epoch_ns(pk(last))
+    if gap != q * 10**9 or ints(nt["device_drops"]) != [syn] or q < FLOW_IDLE_S or "weird" in nt or \
+            nt["stage"] != ("clean" if q < 2 * FLOW_IDLE_S else "incomplete"):
+        fail(r, f"the SYN comes {gap} ns after the session's last frame, and the stage's label is {nt['stage']}")
+    got.append(f"quiet {gap} ns")
 
 
 def last_octet(r, nt, pk, hides, dec, hq, dq, got, fail):
@@ -916,4 +993,27 @@ CONTROLS = [
     ("hr26", "hr26-far-ahead-junk-restart", "case", "device_drops=8,10;", "device_drops=8;"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "decoy_octets=1049800", "decoy_octets=1048576"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
+    # The forms that switch (ii) off (brief P4-4-GT-HR26E): a distance within
+    # 2^20 or one octet off, the two sides' frames swapped, the restart SYN
+    # left out of device_drops, the FIN read as a bare ACK, and the stage's
+    # reading changed with an outcome that follows it.
+    ("hr26", "hr26-far-ahead-no-payload", "case", "ahead_octets=16777216", "ahead_octets=1048575"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "far_ack=8;device_far_ack=9", "far_ack=9;device_far_ack=8"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "device_drops=8,10;", "device_drops=8;"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-far-syn-restart", "case", "ahead_octets=536870912", "ahead_octets=536870911"),
+    ("hr26", "hr26-far-syn-restart", "case", "far_syn=8;device_far_syn=9", "far_ack=8;device_far_ack=9"),
+    ("hr26", "hr26-far-syn-restart", "case", "connection_reused=0", "connection_reused=>0"),
+    ("hr26", "hr26-far-fin-and-ack", "case", "far_fin=8", "far_ack=8"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "ahead_octets=536870912", "ahead_octets=536870911"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "forged_syn=1;device_forged_syn=2",
+     "forged_syn=2;device_forged_syn=1"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "connection_reused=>0", "connection_reused=0"),
+    ("hr26", "hr26-idle-expired-restart", "case", "quiet_s=330", "quiet_s=329"),
+    ("hr26", "hr26-idle-expired-restart", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-idle-cut-restart", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-idle-cut-restart", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
 ]
