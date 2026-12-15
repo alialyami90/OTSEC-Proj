@@ -43,7 +43,7 @@ def idx_names():
 
 def test_deep_reading_reproduces_every_idx_flow_row(sets):
     names = idx_names()
-    assert len(names) == 18
+    assert len(names) == 19
     for n in names:
         fs, rows = cap(sets, "idx", n)
         assert any(r["kind"] == "flow" for r in rows), n
