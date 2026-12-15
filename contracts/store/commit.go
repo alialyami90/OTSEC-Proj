@@ -196,7 +196,7 @@ func (i DocumentInfo) Validate() error {
 			SeriesIdentity, SeriesFinding, SeriesAdvisorySet, SeriesBaselineNetwork}
 	case DocumentWorkingState:
 		series = []string{SeriesCheckpointLearner, SeriesCheckpointDetector, SeriesIdentityRead,
-			SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake, SeriesNetCheckpointFlowHigh}
+			SeriesNetCheckpointLearner, SeriesNetCheckpointDetector, SeriesNetCheckpointIntake}
 	default:
 		return errf(CodeInvalid, nil, "unknown document kind %q", i.Kind)
 	}

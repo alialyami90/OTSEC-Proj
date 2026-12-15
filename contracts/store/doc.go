@@ -117,4 +117,4 @@
 package store
 
 // Identifier is this contract's identifier, parsed by contracts/version.
-const Identifier = "otsec.store/0.10"
+const Identifier = "otsec.store/0.9"
