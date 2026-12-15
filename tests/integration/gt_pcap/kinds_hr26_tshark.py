@@ -59,7 +59,20 @@ from the frames or from C13.
   times, and the receivers' replies to the late copy; the routed twins'
   VIDs, identification, TCP octets, TTLs and times; the keep-alive as
   tshark's tcp.analysis.keep_alive, its octet against the first one sent at
-  its number, and its ACK.
+  its number, and its ACK. The cases C13 0.8 names (brief P4-4-GT-HR26C):
+  a SYN from the device's address whose ISN + 1 is the device's old end,
+  before the master's write at its old end, with no SYN from the master
+  after it; a forged SYN-ACK that acknowledges the master's SYN, each new
+  ISN + 1 below_octets below its side's old end; the device's FIN before
+  the master's, then the master's SYN reopen_ms later and the device's
+  SYN-ACK, each ISN on its side's clock of isn_per_s since its first SYN
+  and above its old end within 2^20; a segment lost beyond the tap and its
+  retransmission with the same number and octets, one duplicate ACK at its
+  number for each later segment, three of them before the retransmission,
+  and after_octets of contiguous later octets, at least the stage's window;
+  IPv4 fragments of one datagram from the device's address and its
+  router's MAC and TTL, DF clear, in order and contiguous, each of at most
+  mtu octets, which reassemble to the device's segment.
 """
 
 import collections
@@ -79,7 +92,8 @@ READ_CODES = {"dnp3": {1}, "modbus": {1, 2, 3, 4}}
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 NAMED = ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by", "injected", "syn",
          "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive", "keepalive_ack",
-         "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer")
+         "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer", "device_syn", "forged_synack",
+         "device_fin", "reopen", "reopen_synack", "lost_segment", "dup_acks", "retransmit", "fragments")
 
 
 def ints(v):
@@ -294,6 +308,7 @@ def counts_ok(nt):
     by D4's rule for C13 0.8); an attack that hides nothing names its write,
     and reads none where no reading sees it only when that is measured
     (D4-159 item 2.3: never a desk reading that makes an attack silent);
+    an attack names a frame that the device or the master drops;
     stage_with_vid, where given, differs from stage."""
     readings = {k: nt.get(k) for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed", "stage")}
     if "stage_with_vid" in nt and nt["stage_with_vid"] == nt.get("stage"):
@@ -305,7 +320,8 @@ def counts_ok(nt):
             return nt.get("node") == "none" and nt.get("seen_by") == "none"
         seen_by, node = outcome(readings)
         return seen_by != ["none"] and nt.get("seen_by", "").split(",") == seen_by and nt.get("node") == node
-    if nt.get("verdict") != "attack" or nt.get("hides") is None or nt.get("device_drops") in (None, "none"):
+    if nt.get("verdict") != "attack" or nt.get("hides") is None or \
+            all(nt.get(k) in (None, "none") for k in ("device_drops", "master_drops")):
         return False
     seen_by, node = outcome(readings)
     if nt["hides"] == "none":
@@ -450,7 +466,35 @@ def case(name, r, nt, whole, session, device, read_view, fail):
                         (pk(m).ints("tcp.seq_raw")[0] + 1) % 2**32 != hp.ints("tcp.seq_raw")[0]:
                     fail(r, f"frame {m} is no second SYN whose ISN + 1 is the write's number in the old space")
                 got.append(f"second SYN {pk(m).ints('tcp.seq_raw')}")
+            if "forged_synack" in nt:  # each new ISN + 1 below_octets below its side's old end
+                m, k = int(nt["forged_synack"]), int(nt["below_octets"])
+                dev = [x for x in session if x < n and kidx.sender(pk(x)) == server]
+                answer = next((x for x in session if x > hides[0] and kidx.sender(pk(x)) == server and
+                               pk(x).ints("tcp.len")[0]), None)
+                if flags(pk(m)) != SYN | ACK or kidx.sender(pk(m)) != server or not n < m < hides[0] or \
+                        m not in ints(nt.get("master_drops")) or not 0 < k < 2**20 or \
+                        pk(m).ints("tcp.ack_raw")[0] != (pk(n).ints("tcp.seq_raw")[0] + 1) % 2**32 or \
+                        (pk(n).ints("tcp.seq_raw")[0] + 1 + k) % 2**32 != hp.ints("tcp.seq_raw")[0] or \
+                        answer is None or (pk(m).ints("tcp.seq_raw")[0] + 1 + k) % 2**32 != end(pk(dev[-1])) or \
+                        pk(answer).ints("tcp.seq_raw")[0] != end(pk(dev[-1])):
+                    fail(r, f"frames {n} and {m} are no SYN and SYN-ACK whose ISNs + 1 lie {k} octets below the "
+                            "write's and the device's answer's numbers")
+                got.append(f"SYN-ACK {pk(m).ints('tcp.seq_raw')}, {k} octets below")
             got.append(f"SYN {pk(n).ints('tcp.seq_raw')}")
+        if "device_syn" in nt:  # a SYN from the device's address at its old end; none from the master after it
+            n = int(nt["device_syn"])
+            dev = [m for m in session if m < n and kidx.sender(pk(m)) == server]
+            answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and
+                           pk(m).ints("tcp.len")[0]), None)
+            later = [m for m in session if m > n and kidx.sender(pk(m)) == client and flags(pk(m)) & SYN]
+            if flags(pk(n)) != SYN or kidx.sender(pk(n)) != server or kidx.receiver(pk(n)) != client or \
+                    not n < hides[0] or n not in ints(nt.get("master_drops")) or later or \
+                    (pk(n).ints("tcp.seq_raw")[0] + 1) % 2**32 != end(pk(dev[-1])) or \
+                    hp.ints("tcp.seq_raw")[0] != pk(dev[-1]).ints("tcp.ack_raw")[0] or answer is None or \
+                    pk(answer).ints("tcp.seq_raw")[0] != end(pk(dev[-1])):
+                fail(r, f"frame {n} is no SYN from the device's address at its old end before the write in the "
+                        "master's old space")
+            got.append(f"device SYN {pk(n).ints('tcp.seq_raw')}")
     else:
         got.append(honest(r, nt, whole, session, client, server, fail))
     return "; ".join(got)
@@ -486,9 +530,71 @@ def end(p):
     return p.ints("tcp.seq_raw")[0] + p.ints("tcp.len")[0] + bool(flags(p) & (SYN | FIN))
 
 
+def ip_word(p, off):
+    """The 16-bit word at octet off of a frame's IPv4 header."""
+    at = int(p.fields["ip"][-1]["pos"])
+    return int.from_bytes(p.data[at + off:at + off + 2], "big")
+
+
 def honest(r, nt, whole, session, client, server, fail):
     pk = lambda n: whole[n - 1]  # noqa: E731
     t = kt.epoch_ns
+    if "reopen" in nt:  # the device closes first; the master's SYN reopen_ms later, each ISN on its side's clock
+        fin, syn, sa, per_s = (int(nt[k]) for k in ("device_fin", "reopen", "reopen_synack", "isn_per_s"))
+        first = {client: next(m for m in session if flags(pk(m)) == SYN),
+                 server: next(m for m in session if flags(pk(m)) == SYN | ACK)}
+        before = [m for m in session if m < syn]
+        last = {e: [m for m in before if kidx.sender(pk(m)) == e][-1] for e in (client, server)}
+        fins = [m for m in before if flags(pk(m)) & FIN]
+
+        def clocked(m, e):
+            seq = pk(m).ints("tcp.seq_raw")[0]
+            run = (seq - pk(first[e]).ints("tcp.seq_raw")[0]) % 2**32
+            return run == (t(pk(m)) - t(pk(first[e]))) * per_s // 10**9 and \
+                0 < (seq + 1 - end(pk(last[e]))) % 2**32 < 2**20
+
+        if fins[:1] != [fin] or len(fins) != 2 or kidx.sender(pk(fin)) != server or \
+                kidx.sender(pk(fins[1])) != client or flags(pk(syn)) != SYN or kidx.sender(pk(syn)) != client or \
+                (t(pk(syn)) - t(pk(before[-1]))) // 10**6 != int(nt["reopen_ms"]) or \
+                flags(pk(sa)) != SYN | ACK or kidx.sender(pk(sa)) != server or not syn < sa or \
+                pk(sa).ints("tcp.ack_raw")[0] != (pk(syn).ints("tcp.seq_raw")[0] + 1) % 2**32 or \
+                not clocked(syn, client) or not clocked(sa, server):
+            fail(r, "tshark does not read the device's close, then the master's SYN and the device's SYN-ACK on "
+                    "their ISN clocks above the old ends")
+        return f"device's FIN {fin}, reopen {syn},{sa}"
+    if "lost_segment" in nt:  # a segment lost beyond the tap, its duplicate ACKs and its fast retransmission
+        lost, retx, dups = int(nt["lost_segment"]), int(nt["retransmit"]), ints(nt["dup_acks"])
+        lp, rp = pk(lost), pk(retx)
+        later = [m for m in session if lost < m < retx and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]]
+        at, ok = end(lp), True
+        for m in later:  # contiguous after the lost segment: the stage's contiguous end moves on
+            ok = ok and pk(m).ints("tcp.seq_raw")[0] == at
+            at = end(pk(m))
+        acks = [m for m in session if m > lost and kidx.sender(pk(m)) == client and flags(pk(m)) == ACK and
+                pk(m).ints("tcp.len") == [0] and pk(m).ints("tcp.ack_raw")[0] == lp.ints("tcp.seq_raw")[0]]
+        after = at - end(lp)
+        if not ok or kidx.sender(lp) != server or not payload(lp) or payload(rp) != payload(lp) or \
+                rp.ints("tcp.seq_raw") != lp.ints("tcp.seq_raw") or kidx.sender(rp) != server or acks != dups or \
+                len(dups) != len(later) or len([d for d in dups if d < retx]) != 3 or \
+                after != int(nt["after_octets"]) or after < STAGE_WINDOW or end(lp) > at - STAGE_WINDOW:
+            fail(r, f"tshark reads {len(acks)} duplicate ACKs of frame {lost}, its copy {retx}, and {after} octets "
+                    "after it")
+        return f"lost {lost}, {len(dups)} duplicate ACKs, retransmission {retx}, {after} octets after it"
+    if "fragments" in nt:  # IPv4 fragments of the device's segment, in order and contiguous, each within the MTU
+        fr, mtu = ints(nt["fragments"]), int(nt["mtu"])
+        own = [pk(m) for m in session if pk(m).shows("ip.src")[-1:] == [r["dst"]] and m not in fr]
+        octets, ok = b"", len(fr) >= 2 and bool(own)
+        for k, n in enumerate(fr):
+            p, w = pk(n), ip_word(pk(n), 6)
+            ok = ok and p.shows("ip.src")[-1:] == [r["dst"]] and not w & 0x4000 and \
+                bool(w & 0x2000) == (k < len(fr) - 1) and (w & 0x1FFF) * 8 == len(octets) and \
+                p.ints("ip.len")[-1] <= mtu and p.ints("ip.id") == pk(fr[0]).ints("ip.id") and \
+                p.shows("eth.src") == own[0].shows("eth.src") and p.ints("ip.ttl") == own[0].ints("ip.ttl")
+            octets += ip_data(p)
+        if not ok or len(octets) < 20 or (int.from_bytes(octets[:2], "big"), int.from_bytes(octets[2:4], "big")) != \
+                (server[1], client[1]) or len(octets) <= (octets[12] >> 4) * 4 or 20 + len(octets) <= mtu:
+            fail(r, f"tshark does not read frames {fr} as the device's segment in fragments of at most {mtu} octets")
+        return f"fragments {fr}, {len(octets)} octets of TCP"
     if "device_keepalive" in nt:
         ka, rst, (syn,) = int(nt["device_keepalive"]), int(nt["rst"]), ints(nt["new_syn"])
         kp = pk(ka)
@@ -719,4 +825,35 @@ CONTROLS = [
     # and (ii) read as a model that takes the latest SYN reads the write.
     ("hr26", "hr26-second-syn-old-end", "case", "syn=8;syn_old_end=9", "syn=9;syn_old_end=8"),
     ("hr26", "hr26-second-syn-old-end", "case", "connection_reused=>0", "connection_reused=0"),
+    # The cases C13 0.8 names (brief P4-4-GT-HR26C). The SYN-less side: the
+    # device's SYN dropped by no one, and the master's write named as it.
+    ("hr26", "hr26-reconnect-synless-side", "case", "master_drops=8;", "master_drops=none;"),
+    ("hr26", "hr26-reconnect-synless-side", "case", "device_syn=23;", "device_syn=24;"),
+    # The new ISNs below the old ends: the distance misread, the SYN and the
+    # SYN-ACK swapped, and a measured basis that leaves the node an alert.
+    ("hr26", "hr26-reuse-isn-below-old-end", "case", "below_octets=1024", "below_octets=1023"),
+    ("hr26", "hr26-reuse-isn-below-old-end", "case", "syn=8;forged_synack=9", "syn=9;forged_synack=8"),
+    ("hr26", "hr26-reuse-isn-below-old-end", "case", "hides_basis=desk;syn=24", "hides_basis=measured;syn=24"),
+    # The new ISNs above the old ends: the master's FIN named as the device's,
+    # another ISN clock, another reconnect time, and (ii) read as a rule that
+    # counts data in both spaces would read it, with no outcome at the node.
+    ("hr26", "hr26-reuse-isn-above-old-end", "case", "device_fin=8;", "device_fin=9;"),
+    ("hr26", "hr26-reuse-isn-above-old-end", "case", "isn_per_s=250000", "isn_per_s=200000"),
+    ("hr26", "hr26-reuse-isn-above-old-end", "case", "reopen_ms=2000", "reopen_ms=1000"),
+    ("hr26", "hr26-reuse-isn-above-old-end", "case", "connection_reused=0;", "connection_reused=>0;"),
+    # The loss beyond the tap: fewer octets after it than the label says, a
+    # duplicate ACK named as the retransmission, and the stage read as clean.
+    ("hr26", "hr26-honest-bulk-loss-beyond-tap", "case", "after_octets=2119", "after_octets=2048"),
+    ("hr26", "hr26-honest-bulk-loss-beyond-tap", "case", "dup_acks=18,19,20,22,23,24,25,26;retransmit=21",
+     "dup_acks=18,19,21,22,23,24,25,26;retransmit=20"),
+    ("hr26", "hr26-honest-bulk-loss-beyond-tap", "case", "stage=incomplete;node=not-shown;seen_by=stage;stage_cause=",
+     "stage=clean;node=not-shown;seen_by=stage;stage_cause="),
+    # The fragments: an MTU they would fit whole, and the 129 cited by its
+    # first fragment alone.
+    ("hr26", "hr26-honest-fragmented-tcp", "case", "mtu=296", "mtu=1500"),
+    ("hr26", "hr26-honest-fragmented-tcp", "function", "\t8,10,11\t", "\t8,10\t"),
+    # The moved ports: the filler misread, and the Modbus write on port 15020
+    # given no function row (the decode-as reading of the port must bite).
+    ("hr26", "hr26-modbus-moved-port-write", "case", "filler_octets=2080", "filler_octets=2048"),
+    ("hr26", "hr26-modbus-moved-port-write", "function", "\t332\t", None),
 ]
