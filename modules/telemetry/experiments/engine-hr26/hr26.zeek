@@ -23,9 +23,9 @@
 ##!   below the old space's end does not hide the segment (informational; the
 ##!   ruling's discriminator is the old-space reading above).
 ##! - "tunnel_changed": the event, count (ii)'s other part.
-##! - "syn": every SYN, with its sequence number and the side's generation, so
-##!   that the order of the events can be checked (does connection_reused
-##!   precede the SYN's tcp_packet?).
+##! - "syn": every SYN, with its raw sequence number and the side's generation,
+##!   so that the order of the events can be checked (does connection_reused
+##!   precede the SYN's new_packet?).
 ##!
 ##! The tracker (a model of the discriminator, `desk` until measured): for each
 ##! side of a five-tuple (the endpoints taken as strings, so the two readings
@@ -84,15 +84,6 @@ function canon(id: conn_id): string
 	local x = ep(id$orig_h, id$orig_p);
 	local y = ep(id$resp_h, id$resp_p);
 	return x < y ? x + "|" + y : y + "|" + x;
-	}
-
-## 0 for the endpoint that sorts first, 1 for the other.
-function side_of(id: conn_id, is_orig: bool): count
-	{
-	local x = ep(id$orig_h, id$orig_p);
-	local y = ep(id$resp_h, id$resp_p);
-	local o_first = x < y;
-	return (is_orig == o_first) ? 0 : 1;
 	}
 
 ## a - b modulo 2^32, as a signed distance in [-2^31, 2^31).
@@ -155,15 +146,30 @@ event connection_reused(c: connection)
 	put(c, "connection_reused", reuses[k], "");
 	}
 
-event tcp_packet(c: connection, is_orig: bool, flags: string, seq: count, ack: count, len: count, payload: string)
+## The tracker reads new_packet, not tcp_packet: tcp_packet's seq is relative
+## to the connection's own ISN (measured: 18446744073709545617, which is 2^64
+## less 5999, on a segment in an old sequence space), so it cannot say which
+## space a segment is in. new_packet's p$tcp$seq is the raw number.
+event new_packet(c: connection, p: pkt_hdr)
 	{
-	if ( "R" in flags )
+	if ( ! p?$tcp )
 		return;
 
-	local k = canon(c$id);
-	local s = side(k, side_of(c$id, is_orig));
-	local syn = "S" in flags;
-	local end = (seq + len + (syn ? 1 : 0) + ("F" in flags ? 1 : 0)) % 4294967296;
+	local x = ep(c$id$orig_h, c$id$orig_p);
+	local y = ep(c$id$resp_h, c$id$resp_p);
+	local k = x < y ? x + "|" + y : y + "|" + x;
+	local src = p?$ip ? p$ip$src : (p?$ip6 ? p$ip6$src : c$id$orig_h);
+	local sender = ep(src, p$tcp$sport);
+	local is_orig = sender == x;
+	local s = side(k, sender == (x < y ? x : y) ? 0 : 1);
+	local seq = p$tcp$seq;
+	local len = p$tcp$dl;
+	local fl = p$tcp$flags;
+	# FIN is bit 0, SYN bit 1, RST bit 2 of the TCP flags.
+	if ( (fl / 4) % 2 == 1 )
+		return;
+	local syn = (fl / 2) % 2 == 1;
+	local end = (seq + len + (syn ? 1 : 0) + (fl % 2)) % 4294967296;
 
 	if ( len > 0 && s$reused )
 		{

@@ -8,7 +8,7 @@ each session's counts with its label.
 
 Exits 1 from `read` when the measurement is not sound: an engine exit other
 than 0, a capture with no hr26.log, a label row whose session no engine line
-names, or a connection_reused whose SYN reached tcp_packet first (the
+names, or a connection_reused whose SYN reached new_packet first (the
 tracker's assumption). It never exits 1 on a finding.
 
 The label side is tests/fixtures/network/gt-pcap/hr26/*.tsv: each session's
@@ -113,7 +113,7 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
     note = sel["note"]
     p = [r for r in probe if r.get("uid") in uids]
     m = [r for r in modbus if r.get("uid") in uids]
-    # The tracker assumes connection_reused precedes its SYN's tcp_packet:
+    # The tracker assumes connection_reused precedes its SYN's new_packet:
     # no SYN row of the tuple, at the reuse's time, may come before the reuse.
     order_ok = all(not any(s["kind"] == "syn" and s["ts"] == r["ts"] for s in mine[:mine.index(r)]) for r in reused)
     return dict(
@@ -160,7 +160,7 @@ def read_build(work, build):
                             jlines(os.path.join(r["d"], "modbus.log")), jlines(os.path.join(r["d"], "weird.log")),
                             jlines(os.path.join(r["d"], "conn.log")))
                 if not s["order_ok"]:
-                    out["unsound"].append("%s %s: a SYN's tcp_packet came before connection_reused" % (name, cfg))
+                    out["unsound"].append("%s %s: a SYN's new_packet came before connection_reused" % (name, cfg))
                 if s["syns"] == 0:
                     out["unsound"].append("%s %s: no engine row names the %s session" % (name, cfg, sel["protocol"]))
                 row["runs"][cfg] = s

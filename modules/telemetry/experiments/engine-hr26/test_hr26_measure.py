@@ -143,7 +143,7 @@ def test_rexmit_inconsistency_and_tunnel_changed_are_counted_per_session():
     assert (s["i"], s["tunnel"]) == (2, 1)
 
 
-def test_a_syn_that_reached_tcp_packet_before_its_reuse_is_flagged():
+def test_a_syn_that_reached_new_packet_before_its_reuse_is_flagged():
     ok = read([row("connection_reused", n=1), row("syn", n=1)])
     bad = read([row("syn", n=0), row("connection_reused", n=1)])
     assert ok["order_ok"] and not bad["order_ok"]
