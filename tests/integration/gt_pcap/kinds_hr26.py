@@ -1256,9 +1256,10 @@ def frag_objects():
 
 
 def fragmented(s, from_client, payload):
-    """One TCP segment that router R splits onto the FRAG_MTU link, DF
-    clear, as its IPv4 fragments in order; the sender's sequence number
-    moves on. Returns their frame numbers as a tuple."""
+    """One TCP segment, DF clear, that the device's own IP layer splits
+    onto its FRAG_MTU link to router R, which forwards the IPv4 fragments
+    in order; the sender's sequence number moves on. Returns their frame
+    numbers as a tuple."""
     a, b = (s.client, s.server) if from_client else (s.server, s.client)
     seg = synth.tcp(a.ip, b.ip, a.port, b.port, s.seq[from_client], s.seq[not from_client], synth.PSH | synth.ACK,
                     payload)
