@@ -23,10 +23,11 @@ hides, the decoy, and the weird the engine should raise. A reading and a label
 match when both are zero or both are above zero. Evidence class: simulated,
 CI-Linux. Stdlib only; run with python3 -I.
 
-Count (ii) is read three ways (hr26.zeek): by C13 0.8 section 6's rule (the
+Count (ii) is read four ways (hr26.zeek): by C13 0.8 section 6's rule (the
 `ref_end` a side that sent nothing keeps, and the refinement), and by each
-rule's control, the rule turned off alone: `unrefined` (the rule without the refinement) and
-`reset`. The table sets each against the label, so the run shows each control
+rule's control, the rule turned off alone: `unrefined` (the rule without the refinement),
+`reset` (without the `ref_end` rule) and `synless` (a SYN-less side is never in
+the old space, J-31's control of D6's N20). The table sets each against the label, so the run shows each control
 failing where it should (J-31).
 
 The PDU the engine is asked about is the label's `hides`, or its `write` when
@@ -188,6 +189,8 @@ def session(sel, run, fr_us, probe, modbus, weird, conn):
         ii_reset=len({r["n"] for r in kinds("old_space_data_reset")} & reuse_n),
         amb_unrefined=len({r["n"] for r in kinds("ambiguous_space_data_unrefined")}),
         amb_reset=len({r["n"] for r in kinds("ambiguous_space_data_reset")}),
+        ii_synless=len({r["n"] for r in kinds("old_space_data_synless")} & reuse_n),
+        amb_synless=len({r["n"] for r in kinds("ambiguous_space_data_synless")}),
         ii_b=len((old | {r["n"] for r in kinds("first_data_off_isn")}) & {r["n"] for r in reused}),
         ambiguous=len({r["n"] for r in kinds("ambiguous_space_data")}),
         tunnel=len(kinds("tunnel_changed")),
@@ -321,7 +324,8 @@ def summary(d):
 
 VARIANTS = (("the rule (ref_end kept, refined)", "ii", "ambiguous"),
             ("control: without the refinement", "ii_unrefined", "amb_unrefined"),
-            ("control: without the ref_end rule (reset)", "ii_reset", "amb_reset"))
+            ("control: without the ref_end rule (reset)", "ii_reset", "amb_reset"),
+            ("control: a SYN-less side never in the old space", "ii_synless", "amb_synless"))
 
 
 def ii_match(label, n):
@@ -331,7 +335,7 @@ def ii_match(label, n):
 
 
 def controls(d):
-    """One build's roll-up of count (ii) read three ways (VARIANTS), at the
+    """One build's roll-up of count (ii) read four ways (VARIANTS), at the
     default tcp_max_old_segments: for each reading, the sessions on which it
     disagrees with the label."""
     out = []
@@ -339,7 +343,7 @@ def controls(d):
         bad = ["%s (%s)" % (r["capture"].replace("hr26-", ""), r["protocol"]) for r in d["hr26"]
                if not ii_match(r["label"]["ii"], r["runs"]["c"][f])]
         out.append("  - %s: disagrees with the label on %s." % (name, ", ".join(bad) or "no session"))
-    return "- **%s** (%s), (ii) read three ways:\n%s" % (d["build"], d["version"], "\n".join(out))
+    return "- **%s** (%s), (ii) read four ways:\n%s" % (d["build"], d["version"], "\n".join(out))
 
 
 def s8_table(anyb, builds, n, c):
@@ -403,8 +407,8 @@ def table(stock, patched):
     out += [controls(d) for d in (stock, patched) if d]
     out.append("")
     out.append("| capture, session | verdict | label (ii) | the rule | match | without the refinement | match | "
-               "without the ref_end rule (reset) | match |")
-    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+               "without the ref_end rule (reset) | match | a SYN-less side never in the old space | match |")
+    out.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in anyb["hr26"]:
         kk = (r["capture"], r["protocol"])
         L = r["label"]

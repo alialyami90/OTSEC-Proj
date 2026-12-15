@@ -30,6 +30,15 @@
 ##!   nothing counted) instead of keeping the earlier one. A control: it reads
 ##!   0 on a second reuse where the device sent nothing on the connection the
 ##!   first reuse opened.
+##! - "old_space_data_synless", "ambiguous_space_data_synless": the same two
+##!   readings with the refinement taken the other way (J-31's control, "a
+##!   SYN-less side is never in the old space"): a side with no SYN since the
+##!   reuse is not in the old space at all, whatever its data, so only a side
+##!   that sent a SYN since can send old-space data. A control: it reads 0 on
+##!   a SYN-less side's data within the window of its `ref_end`, which the rule
+##!   counts (hr26-reconnect-synless-side is built for it). Its ambiguous rows
+##!   equal the rule's, since a segment in the new space belongs to a side
+##!   with a SYN since.
 ##! - "first_data_off_isn": the first data segment a side sends after a SYN that
 ##!   followed a reuse, when it does not start at that SYN's ISN + 1. A second
 ##!   reading of (ii), (ii-B): it needs no window, so a new ISN chosen just
@@ -170,7 +179,7 @@ function off_of(have: bool, ref: count, seq: count): string
 
 ## One reading of a data segment: in the old space and not the new one is
 ## old-space data; in both is ambiguous. suffix names the reading ("" is the
-## rule's, "_unrefined" and "_reset" its two controls).
+## rule's, "_unrefined", "_reset" and "_synless" its three controls).
 function classify(c: connection, n: count, suffix: string, old_sp: bool, new_sp: bool, what: string)
 	{
 	if ( old_sp && ! new_sp )
@@ -264,6 +273,9 @@ event new_packet(c: connection, p: pkt_hdr)
 		# Control 2, without the ref_end rule: a side that sent nothing on the
 		# closed connection has no ref_end.
 		classify(c, n, "_reset", near_r, new_sp, what);
+		# Control 3, the refinement the other way (J-31): a side with no SYN
+		# since the reuse is never in the old space.
+		classify(c, n, "_synless", near_k && s$syn_since, new_sp, what);
 		}
 
 	if ( syn )
