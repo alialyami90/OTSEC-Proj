@@ -18,7 +18,7 @@ import (
 // field (C13 §8). Minor 0.2 (C13 0.8 CH-86) accepts VID 4095 in
 // addresses[].vlans, which a 0.1 document refuses as range; the learner's
 // draft and every document this code encodes carry it.
-const BaselineIdentifier = "otsec.netbaseline/0.2"
+const BaselineIdentifier = "otsec.netbaseline/0.1"
 
 var baselineSelf = version.ID{Name: "netbaseline", Major: 0, Minor: 2}
 

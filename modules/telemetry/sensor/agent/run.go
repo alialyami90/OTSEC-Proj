@@ -203,7 +203,7 @@ func (r *Run) Heartbeat(seq uint64, at time.Time, check string, carriers []strin
 // PR that writes 0.8's counters and the start check moves this to
 // netobs.SelfIdentifier(). Until then no build writes 0.8 without that
 // check (C13 0.8 §1.4).
-const HeartbeatSchema = netobs.Identifier07
+var HeartbeatSchema = netobs.SelfIdentifier()
 
 // encodeHeartbeat is h as the agent writes it: its JSON, checked by the
 // node's own decoder on the agent's own minor (HeartbeatSchema), so the

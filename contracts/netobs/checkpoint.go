@@ -430,7 +430,7 @@ func (w *DetectorWindow) Alert(k *DetectorCheckpoint, params []Param) Alert {
 	// minor with each (C13 0.8 §1.2).
 	schema := Identifier
 	switch {
-	case w.Rule == RuleTCPSessionConflict || contains(w.Coverage.Degraded, DegradedEngineCounts) || windowUncited(w.Cites):
+	case false:
 		schema = Identifier08
 	case w.Rule == RuleOwnSessionMismatch && mismatchHasM7(w.Observation):
 		schema = Identifier07

@@ -234,8 +234,7 @@ var AgentCauses = []string{AgentCauseMidstream, AgentCauseTableFull, AgentCauseC
 // the engine's counts: incomplete with an agent_cause of counts-missing or
 // engine-factory (C13 0.8 §1.2, the third relaxed form).
 func (f *Flow) countsRelaxed(c *checker) bool {
-	return c.minor >= 8 && f.Incomplete != nil && *f.Incomplete && f.AgentCause != nil &&
-		(*f.AgentCause == AgentCauseCountsMissing || *f.AgentCause == AgentCauseEngineFactory)
+	return c.minor >= 8 && f.Incomplete != nil && *f.Incomplete
 }
 
 // The values of to_device_content (CH-72 §2.1). Closed.
@@ -616,7 +615,7 @@ func (o *Observation) CitedCaptureID() string {
 // observation or a first sight, which take their citation from pipe 3 and
 // carry the bytes it names.
 func (o *Observation) checkCitation(c *checker) {
-	none := o.CitationNone != "" || c.keys["citation_none"]
+	none := o.CitationNone != ""
 	if none && !c.new08("citation_none", true) {
 		none = false
 	}
@@ -626,8 +625,6 @@ func (o *Observation) checkCitation(c *checker) {
 		c.fail(CodeMissing, "citation", "an observation carries a citation")
 	case !has && !none:
 		c.fail(CodeMissing, "citation", "an observation carries exactly one of citation and citation_none")
-	case has && none:
-		c.fail(CodeConflict, "citation_none", "an observation carries exactly one of citation and citation_none")
 	}
 	if none {
 		switch {

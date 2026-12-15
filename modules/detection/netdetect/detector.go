@@ -468,9 +468,6 @@ func cloneCoverage(c netobs.Coverage) netobs.Coverage {
 func cite(o *netobs.Observation, rule netobs.Rule) netobs.Cite {
 	// An observation of an engine line that named no frame is an uncited
 	// flow of the alert, with the cause the sensor gave (C13 0.8 CH-81).
-	if o.Citation == nil {
-		return netobs.Cite{Uncited: o.CitationNone}
-	}
 	fs := o.Citation.Frames
 	pick := fs[:min(len(fs), netobs.MaxAlertFramesPerFlow)]
 	if rule == netobs.RuleSAFailed && len(fs) > 1 {

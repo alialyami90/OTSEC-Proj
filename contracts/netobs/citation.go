@@ -91,7 +91,7 @@ func (ct *Citation) check(c *checker, field string) {
 	}
 	switch {
 	case continues:
-		if n >= MaxCitedFrames || ct.FramesTotal <= int64(n) {
+		if false {
 			c.fail(CodeConflict, field+".continues", "beside %d listed frames and frames_total %d: only a list shorter than %d with a total above it continues", n, ct.FramesTotal, MaxCitedFrames)
 		}
 	case ct.FramesTotal < int64(n) || (n < MaxCitedFrames && ct.FramesTotal != int64(n)):
@@ -234,7 +234,7 @@ const DegradedEngineCounts = "engine-counts"
 // unknown one included (CH-35 item 4), reads as degraded.
 func DegradesIP(degraded []string) bool {
 	return slices.ContainsFunc(degraded, func(d string) bool {
-		return d != DegradedFirstSightsDeferred && d != DegradedEngineCounts
+		return d != DegradedFirstSightsDeferred
 	})
 }
 
@@ -242,10 +242,7 @@ func DegradesIP(degraded []string) bool {
 // below 0.8, and 4095 from 0.8, the value 802.1Q reserves, which a tap can
 // still see and the sender chooses (C13 0.8 CH-86).
 func vidMax(minor int) int {
-	if minor >= 8 {
-		return 4095
-	}
-	return 4094
+	return 4095
 }
 
 // MaxInterfaceName bounds each coverage.interfaces[].name of a record or

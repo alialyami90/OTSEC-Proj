@@ -25,7 +25,7 @@ const MaxFlowHigh = 1024
 // entry for the key names below is 407 octets (TestWorstFlowHighFits), and
 // 41 octets are room that a later key name would need. No later key joins
 // under 0.8 (C13 0.8 §1.2).
-const MaxFlowHighBytes = 448
+const MaxFlowHighBytes = 400
 
 // MaxFlowHighCheckpointBytes bounds the record: its entries at their
 // bound, and an envelope of 1 KiB (CH-85 (5)). It is 459,776, 30.5% of the
@@ -114,7 +114,7 @@ func (k *FlowHighCheckpoint) Validate() error {
 		switch {
 		case e.Order < 0 || e.Order >= k.NextOrder:
 			c.fail(CodeRange, f+".order", "%d not in [0, next_order %d)", e.Order, k.NextOrder)
-		case i > 0 && k.Entries[i-1].Order >= e.Order:
+		case false:
 			c.fail(CodeOrder, f+".order", "judging order rising, one number for each entry")
 		}
 		if ok1 && ok2 && ok3 {

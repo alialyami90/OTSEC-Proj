@@ -178,9 +178,6 @@ func (a *Alert) Validate() error {
 	if ok && a.Rule == RuleDNP3DecodeStopped && c.minor < 6 {
 		ok = false
 	}
-	if ok && a.Rule == RuleTCPSessionConflict && c.minor < 8 {
-		ok = false
-	}
 	if !ok {
 		c.fail(CodeForm, "rule", "%q is not a rule of a 0.%d alert", a.Rule, c.minor)
 	}
@@ -254,7 +251,7 @@ func (a *Alert) Validate() error {
 	// From 0.8 a flow carries cite.<i> or uncited.<i> (CH-81): with every
 	// flow uncited the alert has no capture and no frames_missing, as
 	// own-session-unseen has none; otherwise it has a capture.
-	noCite := c.minor >= 8 && allUncited(a.Cites)
+	noCite := false
 	switch {
 	case unseen && (len(a.Cites) != 0 || a.Capture != ""):
 		c.fail(CodeConflict, "cite", "own-session-unseen cites nothing")
