@@ -1,0 +1,93 @@
+# TEMPORARY, for HR25-B3's PR only, and removed with the smoke workflow
+# (HR25-B3-F) and the smoke/hr25-b3-reuse branch before merge. D1's ruling
+# 7764929020 on #823: the smoke's fuzz job against the two archives that run
+# 49740815328 (at 3611390c) uploaded, without building again. It is the
+# smoke's `fuzz` job (d4-zeek-dnp3-hr25-fuzz-smoke.yml) with these changes
+# and no other (test_hr25_fuzz.py compares the two job texts):
+#   - no `needs`: the two build jobs are not part of this workflow;
+#   - the two downloads name that run (run-id) and carry the token
+#     (github-token), and the two tar hashes are the literals that run's
+#     build jobs printed ("build tar: sha256 ..."), checked by the script's
+#     `unpack` before anything is unpacked, as the build job's outputs were;
+#   - the job's token is `actions: read` besides `contents: read`: the least
+#     that lists and downloads another run's artifacts; no step reads the
+#     token, and checkout keeps no credential (persist-credentials: false).
+# It runs on a push to smoke/hr25-b3-reuse only, never on the PR's branch or
+# on smoke/hr25-b3 (whose smoke workflow builds). The archives expire on
+# 2026-12-17 (hr25-build-leak at 07:43Z, hr25-build at 08:49Z); after that
+# this workflow cannot run. The same disclosure rule: this job uploads
+# nothing, declares no output, and no job follows it; every run's output
+# goes to a folder no step prints; counts only. Evidence class: CI-Linux.
+name: d4-zeek-dnp3-hr25-fuzz-smoke-reuse
+on:
+  push:
+    branches:
+      - smoke/hr25-b3-reuse
+permissions:
+  contents: read
+env:
+  FUZZ: modules/telemetry/experiments/engine-linux/zeek-patch/fuzz/hr25_fuzz.sh
+  FUZZ_ENV: modules/telemetry/experiments/engine-linux/zeek-patch/fuzz/hr25_fuzz.env
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Smoke only, not the campaign - 900 seconds per target per build
+        run: |
+          sed -i 's/^HR25_FUZZ_SECONDS=1800$/HR25_FUZZ_SECONDS=900/' "$FUZZ_ENV"
+          grep -x 'HR25_FUZZ_SECONDS=900' "$FUZZ_ENV"
+      - name: Free disk (the runner's preinstalled SDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Install the packages hr25_fuzz.env names
+        run: |
+          . "$FUZZ_ENV"
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $HR25_FUZZ_PACKAGES
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hr25-build
+          path: ${{ runner.temp }}/hr25-download
+          github-token: ${{ github.token }}
+          run-id: 49740815328
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hr25-build-leak
+          path: ${{ runner.temp }}/hr25-download
+          github-token: ${{ github.token }}
+          run-id: 49740815328
+      - name: The build tar's hash, members, path and runner, then unpacked, then its binaries
+        env:
+          TAR_SHA256: 492663ae5ba05e8b7af3a0288b66d1ca82c977c6e106c459036e5b50cce0beaf
+        run: sh "$FUZZ" unpack "$RUNNER_TEMP/hr25-fuzz" build "$RUNNER_TEMP/hr25-download/hr25-build.tar" "$TAR_SHA256"
+      - name: Smoke only - the leak build's tar, checked the same way, its runner against the build job's
+        env:
+          TAR_SHA256: 49079c4514d348104aea22c4e8bb834b58f7b49ce004d87706a56d0d69097b72
+        run: sh "$FUZZ" unpack "$RUNNER_TEMP/hr25-fuzz" leak "$RUNNER_TEMP/hr25-download/hr25-build-leak.tar" "$TAR_SHA256"
+      - name: The seeds, converted by the pinned script, against the corpus pin, and the bit-7 check
+        run: sh "$FUZZ" seeds "$RUNNER_TEMP/hr25-fuzz"
+      - name: Smoke only - the bit-7 control, a harness reading bit 1, on the real seeds
+        run: sh "$FUZZ" bit7-control "$RUNNER_TEMP/hr25-fuzz"
+      - name: dnp3_tcp, smoke
+        run: sh "$FUZZ" campaign "$RUNNER_TEMP/hr25-fuzz" dnp3_tcp
+      - name: dnp3_udp, smoke
+        run: sh "$FUZZ" campaign "$RUNNER_TEMP/hr25-fuzz" dnp3_udp
+      - name: Replay every input that gave a report, alone, on the three builds, and the cov-delete seeds on C2A
+        run: sh "$FUZZ" replay "$RUNNER_TEMP/hr25-fuzz"
+      - name: Coverage of C2A's final corpus, and the coverage condition
+        run: sh "$FUZZ" coverage "$RUNNER_TEMP/hr25-fuzz"
+      - name: Smoke only - the fuzz-lsan control's replays, compared replay by replay, counts only
+        run: sh "$FUZZ" lsan-control "$RUNNER_TEMP/hr25-fuzz"
+      - name: Summary (smoke)
+        if: ${{ !cancelled() }}
+        run: |
+          sh "$FUZZ" summary "$RUNNER_TEMP/hr25-fuzz" > "$RUNNER_TEMP/hr25-fuzz/summary.md"
+          cat "$RUNNER_TEMP/hr25-fuzz/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
