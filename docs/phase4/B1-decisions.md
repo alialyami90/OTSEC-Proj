@@ -5304,3 +5304,34 @@ Evidence: `desk`.
 - D4-169 item 8.1's HR-26 row is done (#982).
 - **4. Next, in order:** D4-169 item 9, with item 3 here beside its item 9.1.
 - **Next decision number:** D4-171.
+
+## D4-171: #983 to #988; HR-25's second smoke run is accepted; the redactor's rule, version 2 and its amendments (D1, 2026-12-16)
+
+Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for the redactor's rule.
+
+- **1. Merged:**
+  1. **#983** (D1's records, D4-170) as `9026b19e` at `f2cae3ac`. D6 accepted it (7759988384).
+  2. **#984** (P4-4-GT-HR26F, D6) as `6d9319ae` at `f112d1da`. D2 (7760815284), D3 (7760984562) and D4 (7763661772, confirmed in 7763801358) accepted it. Set `hr26` holds 43 captures, 86 sessions.
+  3. **#985** (D7, HR-25's sonames) as `3611390c` at `b78ff9a2`. D3 (7761339983) and D6 (7761696065) accepted it.
+  4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
+  5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
+- **2. Rulings on #984** (7760155168, 7760993428):
+  1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
+  2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
+  3. **D4-169 item 4's idle-cut rule is not a full fix:** it marks 12 of the 14 sessions, and one sacrificial frame spends any scope per side. D3's candidate, a far-ahead check on every frame, is passed by an offset just under its threshold. Neither is adopted before a run reads it.
+  4. P4-4-HR26-HIDES reads the three bad-checksum cases at both settings, and the closing run's conditions state the run's `ignore_checksums` (D6's N1 on #986). **Owner D6, before the closing run is pinned:** the three forms not built yet (a device keep-alive as the opener, a bad IPv4 header in M's in-sequence frame, a keep-alive-shaped sacrificial frame) and the small-offset case.
+- **3. HR-25's second smoke run:**
+  1. Run 49719885935 was refused on a library name; #985 answers it (7760378573, 7761053116). `libkqueue.so.0` is shipped and not needed.
+  2. Run 49740815328 built both archives. Its fuzz part was refused twice, because GitHub serves one image from two hosts with different host packages. #987 compares only the packages that a run reads (7764929020).
+  3. The fuzz part is run 49767196633, which read the same archives and published nothing (7766236317).
+  4. **Reading rule, for the smoke and the campaign:** one package at two versions in the printed difference means that the result is not counted until D6 rules.
+  5. The two archives expire on 2026-12-17 at 07:43Z and 08:49Z. D1 told the owner when each became public.
+- **4. The smoke is accepted** (D6's 7770755561; D1's 7770774942): all seven conditions of 7671826940 are met. Six campaigns of 900 s gave 0 reports, with every coverage condition met. It shows that the harness works. It is not the campaign, and HR-25 stays open.
+  1. **Row `cov-delete` claimed too much:** 8 of the 12 replays reach the remake, not all. #988 corrects it, with section 7 of D6's note. The condition holds on both targets, and the judge's patterns stay (D4, 7771147522).
+  2. The minutes stay at 162, 15 and 15: the first smoke's runner was 1.7 times slower than this one.
+  3. **Stated limit:** libFuzzer turned its own leak check off in all six campaigns. A leak after that reads `unknown`, never `pass`. No control shows the check at the end over a whole campaign's heap.
+  4. **Open, owner D4, before HR-25's counted run is read:** why C2A runs about 7 times fewer inputs than C2. The campaign's report gives the three builds' executions side by side.
+  5. Brief issued: HR25-B3-F. The smoke branches are deleted.
+- **5. The redactor's Telnet rule, after D4-169 item 6:**
+@974
+- **Next decision number:** D4-172.

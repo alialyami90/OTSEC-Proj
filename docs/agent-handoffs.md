@@ -4793,7 +4793,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
 - Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on (ii-B) only after this reading (D4-166 item 4.2, as D4-169 item 2.2 changes it).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
-- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E and P4-4-GT-HR26F merge, so that one run reads every case (D4-170 item 3).
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); P4-4-GT-HR26E (#980) and P4-4-GT-HR26F (#984) are merged, so that one run reads every case.
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
@@ -4804,7 +4804,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
   - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
   - the owed reading of D4-169 item 8.3, and the case D6 builds there;
-  - the two bad-checksum cases of P4-4-GT-HR26F read at `ignore_checksums=F` and at `-C`, each reading printed with its setting;
+  - the three bad-checksum cases of #984 (`hr26-idle-cut-bad-checksum-first`, `hr26-idle-cut-same-microsecond` and `hr26-idle-cut-same-microsecond-ipv4`) read at `ignore_checksums=F` and at `-C`. That needs an F configuration in `in-container.sh` and `hr26_read.py`, a table per setting, and the workflow change that goes with them (D4-171 item 2). Every table names the run's `ignore_checksums`, and the labels are F's;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
 - Acceptance tests: the self-check list; tests on made logs, each with its control:
   - a write one frame late;
@@ -4874,4 +4874,24 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Explicit exclusions: the idle-cut rule's code or token; the `ref_end` rule; `hr26.zeek`; the `secret-*` cases (D4-169 item 8.4, a later brief); other relabels.
 - Uncertainty or safety risks: how the engine takes a side's start from its first frame is `inference` (D4). So are the side it takes as originator when the device's frame opens the connection, and what it does with a bad-checksum frame on a key with no connection. D6 reads these in the v9.0.1 source and cites them, or the labels say `inference`.
 - Scratch files: `d6-hr26f-*`
+- Waiting (D4-155): as the template.
+
+## Brief issued under D4-171 item 4 (D1, 2026-12-16)
+
+### HR25-B3-F (D4; D6 and D3 review): the campaign's values, and the smoke workflow removed
+- Objective and rationale: D4-158 item 1.1 and D4-171 item 4. The second smoke run met all seven conditions, so the campaign's constants now rest on two measured runs, and the smoke workflow has no further use.
+- Owner, and the reviewers: D4. A D6 instance and D3 review together.
+- Required inputs and dependencies: D6's reading, 7770755561 (sections 2 and 5), and D1's ruling, 7770774942, both on #823; #988 merged first.
+- Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-linux/zeek-patch/fuzz/` and its tests; by D1's authorization here, `.github/workflows/d4-zeek-dnp3-hr25-fuzz-smoke.yml` (removal).
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/telemetry-hr25-b3f`:
+  - `hr25_fuzz.env`: `HR25_FUZZ_BUILD_MINUTES=162`, `HR25_FUZZ_PACK_MINUTES=15` and `HR25_FUZZ_SETUP_MINUTES=15` stay. The comments name runs 49740815328 and 49767196633, and say that 162 is the slower of two measured runs;
+  - the smoke workflow removed, with its layout and time tests and the two constants only it uses, `HR25_FUZZ_LEAK_BUILD_MINUTES` and `HR25_FUZZ_SMOKE_ONLY_MINUTES`;
+  - the script's `build-leak`, `bit7-control` and `lsan-control` modes and their tests kept;
+  - comments that call the smoke workflow present corrected, and `hr25_judge.py`'s docstring, which still quotes row `cov-delete`'s old words.
+- Acceptance tests: the self-check list; `test_hr25_fuzz.py` green; the campaign's layout and time tests and their controls unchanged and green; no other file names the removed workflow or constants as present.
+- Owed: the campaign, which D1 dispatches after the merge and after telling the owner (D4-169 item 5). A D6 instance judges it, with the reading rule of D4-171 item 3.
+- Explicit exclusions: any pin, pad, seed-pass bound or campaign setting; `HR25_FUZZ_SECONDS`; the campaign workflow; why C2A runs fewer inputs (D4-171 item 4.4).
+- Uncertainty or safety risks: the campaign may be the first run on two different hosts, so the first real use of #987's comparison.
+- Scratch files: `d4-hr25b3f-*`
 - Waiting (D4-155): as the template.
