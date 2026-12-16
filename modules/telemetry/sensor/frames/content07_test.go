@@ -215,6 +215,18 @@ func TestContentACKAhead(t *testing.T) {
 	if v := s.verdict(s.recs()); v != "match" {
 		t.Errorf("X-13, the relay's close first: %s, want match", v)
 	}
+
+	// The same, with the node's data octet carrying the ACK of the relay's
+	// FIN: the FIN counts one, so the ACK is not ahead of the octets read.
+	s = newSess(t)
+	s.line([]byte("I"))
+	s.put(s.k.finS())
+	s.line([]byte("D\r\n"))
+	s.put(s.k.finC())
+	s.put(tcpSeg(s.k.s, s.k.c, s.k.snx, s.k.cnx, tcpACK, nil))
+	if v := s.verdict(s.recs()); v != "match" {
+		t.Errorf("X-13, the relay's FIN acknowledged on a data octet: %s, want match", v)
+	}
 }
 
 // TestContentBounds: X-14. A copy below the window, and the hold passing
