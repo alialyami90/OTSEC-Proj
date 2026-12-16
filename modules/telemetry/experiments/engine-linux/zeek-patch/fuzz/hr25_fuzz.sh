@@ -23,9 +23,14 @@
 #        hr25_fuzz.sh unpack WORK KIND TAR SHA256
 #                                  checks TAR (KIND build, or leak in the
 #                                  smoke) against SHA256, its member list,
-#                                  its path and the record's runner, then
-#                                  unpacks it and checks the binaries and the
-#                                  libraries they load against the record
+#                                  its path, the record's sources and
+#                                  settings against this checkout's, and the
+#                                  record's runner against this one's (the
+#                                  packages that matter by D7's rule, not the
+#                                  whole list), then unpacks it and checks
+#                                  the binaries, the libraries they load and
+#                                  those libraries' packages against the
+#                                  record and the build runner's list
 #        hr25_fuzz.sh seeds WORK   writes the captures, converts them with
 #                                  hr25_seeds.py, checks the corpus pin, and
 #                                  runs the bit-7 check (row fuzz-bit7)
@@ -162,7 +167,13 @@ lcov_c2a() {
 }
 
 # The runner's state as each job reads it on its own runner (D7's
-# conditions 1 to 3 on #823): $1 is this runner's whole package list.
+# conditions 1 to 3 on #823): $1 is this runner's whole package list. The
+# list is recorded, with its hash, and is not compared: GitHub-hosted hosts
+# of one image version differ in host packages (kernels, cloud agents,
+# storage libraries) that no run reads (D1's 7764929020). What is compared:
+# these lines, and the versions of the packages that matter, found by
+# toolchain_paths, loaded_paths and hr25_build.py `owners` on each job's own
+# runner.
 dpkg_list() { dpkg-query -W -f '${binary:Package}=${Version}\n' | LC_ALL=C sort; }
 runner_state() {
   echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
@@ -173,6 +184,66 @@ runner_state() {
   # shellcheck disable=SC2086
   echo "packages: $(dpkg-query -W -f '${Package}=${Version} ' $HR25_FUZZ_PACKAGES libc6-dev 2> /dev/null)"
   echo "package list: sha256 $(sha256sum < "$1" | cut -c1-64) ($(wc -l < "$1") packages)"
+}
+
+# The sources and settings the binaries were built from, as the record
+# writes them and as `pre` checks them against this checkout's (so that a
+# build tar made at another commit is refused).
+pin_lines() {
+  echo "tarball: sha256 $ZEEK_TARBALL_SHA256 (build.sh verify: signature by subkey $ZEEK_SIGNING_SUBKEY_FPR)"
+  echo "option (i)'s patch: sha256 $HR23_PATCH_SHA256 (C2 and C2A)"
+  echo "A's patch: sha256 $HR25_PATCH_SHA256 (C2A only)"
+  echo "harness patch: sha256 $HR25_FUZZ_HARNESS_SHA256 (all three)"
+  echo "mutator: sha256 $HR25_FUZZ_MUTATOR_SHA256, bad-CRC share $HR25_FUZZ_BADCRC, sequence share p $HR25_FUZZ_SEQ_P (all three)"
+  echo "sanitizers: $HR25_FUZZ_SANITIZERS, UB checks $HR25_FUZZ_UB_CHECKS, -fno-sanitize-recover for them; checked on the compile lines of binpac's runtime and DNP3.cc in each build"
+  echo "coverage flags: $HR25_FUZZ_COVERAGE_FLAGS (all three)"
+}
+
+# The host a job runs on, recorded and not compared (D7 on #823): what can
+# change how a run behaves or how fast it goes, and never what the binaries
+# are. ROOT ($1, empty on a runner) is the root of /proc and /sys.
+host_state() {
+  hr=${1:-}
+  hv() { { cat "$hr$1" 2> /dev/null || echo unavailable; } | head -1 | tr -cd 'A-Za-z0-9 ._()@:/-' ; }
+  # The kernel creates the two ASLR files readable by root only (mode 0600).
+  hs() { { sudo -n cat "$hr$1" 2> /dev/null || echo unavailable; } | head -1 | tr -cd 'A-Za-z0-9 ._()@:/-' ; }
+  echo "kernel (recorded, not compared): $(uname -r)"
+  echo "kernel settings (recorded, not compared): randomize_va_space $(hv /proc/sys/kernel/randomize_va_space), mmap_rnd_bits $(hs /proc/sys/vm/mmap_rnd_bits), mmap_rnd_compat_bits $(hs /proc/sys/vm/mmap_rnd_compat_bits), ptrace_scope $(hv /proc/sys/kernel/yama/ptrace_scope), transparent_hugepage $( { sed -n 's/.*\[\(.*\)\].*/\1/p' "$hr/sys/kernel/mm/transparent_hugepage/enabled" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'a-z'), max_map_count $(hv /proc/sys/vm/max_map_count), overcommit_memory $(hv /proc/sys/vm/overcommit_memory)"
+  echo "cpu (recorded, not compared): model $( { sed -n 's/^model name[[:space:]]*: //p' "$hr/proc/cpuinfo" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'A-Za-z0-9 ._()@-'), flags sha256 $( { sed -n 's/^flags[[:space:]]*: //p' "$hr/proc/cpuinfo" 2> /dev/null | head -1 | tr ' ' '\n' | grep . | LC_ALL=C sort | sha256sum | cut -c1-64; } ), cpus $(nproc 2> /dev/null || echo unavailable), memory $( { sed -n 's/^MemTotal:[[:space:]]*//p' "$hr/proc/meminfo" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'A-Za-z0-9 ')"
+}
+
+# The files whose packages matter before unpacking (D7's rule, D1's
+# 7764929020): the toolchain's executables and the libraries ldd finds for
+# them (`strict`: each must have a package owner), and clang's resource
+# folder and its GCC installation (`sweep`: files with no owner are counted).
+# The loaded libraries' files are named after unpacking (loaded_paths).
+toolchain_paths() {
+  tab=$(printf '\t')
+  for t in clang-$V clang++-$V llvm-profdata-$V llvm-cov-$V; do
+    x=$(command -v $t) || { echo "$t is not installed"; return 1; }
+    r=$(readlink -f "$x")
+    printf 'strict\t%s\nstrict\t%s\n' "$x" "$r"
+    ldd "$r" 2> /dev/null | sed -n "s|^[[:space:]]*[^ ]* => \(/[^ ]*\) (0x[0-9a-f]*)\$|strict${tab}\1|p; s|^[[:space:]]*\(/[^ ]*\) (0x[0-9a-f]*)\$|strict${tab}\1|p"
+  done
+  printf 'sweep\t%s\n' "$(clang-$V -print-resource-dir)"
+  g=$(clang-$V -v 2>&1 | sed -n 's/^Selected GCC installation: //p' | head -1)
+  [ -z "$g" ] || printf 'sweep\t%s\n' "$g"
+}
+
+# The libraries the binaries load, in the files ldd.txt names (the runner's
+# and the dynamic loader; hr25_build.py `owners` leaves out the build tree).
+loaded_paths() {
+  tab=$(printf '\t')
+  sed -n "s|^[[:space:]]*[^ ]* => \(/[^ ]*\) (0x[0-9a-f]*)\$|strict${tab}\1|p; s|^[[:space:]]*\(/[^ ]*\) (0x[0-9a-f]*)\$|strict${tab}\1|p" "$f/ldd.txt" | LC_ALL=C sort -u
+}
+
+# The names of the packages that matter before unpacking, in file $1: the
+# owners of toolchain_paths, and the named packages.
+relevant_names() {
+  toolchain_paths > "$f/toolchain-paths.txt" || { cat "$f/toolchain-paths.txt"; return 1; }
+  python3 -I "$here/hr25_build.py" owners "$f/toolchain-paths.txt" /var/lib/dpkg/info "$1" || return 1
+  # shellcheck disable=SC2086
+  printf '%s\n' $HR25_FUZZ_PACKAGES libc6-dev >> "$1"
 }
 
 # The libraries that the builds' binaries load (D6's L1, extended by D7's
@@ -321,19 +392,13 @@ record() {
   ld=$(loaded_libs "$@") || { printf '%s\n' "$ld"; fail "a library the binaries load is refused; nothing is uploaded"; }
   {
     runner_state "$f/$rf/packages.txt"
-    echo "kernel (recorded, not compared): $(uname -r)"
+    host_state
     echo "work: $work"
     echo "$ld"
     echo "glibc source: glibc $(dpkg-query -W -f '${source:Version}' libc6-dev)"
     (cd "$f/glibc-src" && for x in *; do echo "glibc source file: $(sha256sum < "$x" | cut -c1-64) $x"; done)
     echo "compiler-rt licence: sha256 $HR25_FUZZ_COMPILER_RT_LICENSE_SHA256 ($HR25_FUZZ_COMPILER_RT_LICENSE_URL)"
-    echo "tarball: sha256 $ZEEK_TARBALL_SHA256 (build.sh verify: signature by subkey $ZEEK_SIGNING_SUBKEY_FPR)"
-    echo "option (i)'s patch: sha256 $HR23_PATCH_SHA256 (C2 and C2A)"
-    echo "A's patch: sha256 $HR25_PATCH_SHA256 (C2A only)"
-    echo "harness patch: sha256 $HR25_FUZZ_HARNESS_SHA256 (all three)"
-    echo "mutator: sha256 $HR25_FUZZ_MUTATOR_SHA256, bad-CRC share $HR25_FUZZ_BADCRC, sequence share p $HR25_FUZZ_SEQ_P (all three)"
-    echo "sanitizers: $HR25_FUZZ_SANITIZERS, UB checks $HR25_FUZZ_UB_CHECKS, -fno-sanitize-recover for them; checked on the compile lines of binpac's runtime and DNP3.cc in each build"
-    echo "coverage flags: $HR25_FUZZ_COVERAGE_FLAGS (all three)"
+    pin_lines
     echo "against the shipped image: clang $V, debug with -O1, the runner image above and its library versions. The result speaks for the source and the patches, not for the shipped binary (hr25_fuzz.env)"
     for b in "$@"; do
       echo "## $b"
@@ -436,9 +501,14 @@ unpack)
   # it is unpacked; the member list and the path are checked with it.
   dpkg_list > "$f/packages-$kind.txt"
   runner_state "$f/packages-$kind.txt" > "$f/runner-$kind.txt"
+  pin_lines > "$f/pins-$kind.txt"
+  r=0
+  out=$(relevant_names "$f/relevant-$kind.txt") || r=$?
+  printf '%s\n' "$out"
+  [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
   r=0
   out=$(python3 -I "$here/hr25_build.py" pre "$tarf" "$kind" "$work" "$f/runner-$kind.txt" "$f/packages-$kind.txt" \
-    "$f/c1p/record.txt") || r=$?
+    "$f/relevant-$kind.txt" "$f/pins-$kind.txt" "$f/c1p/record.txt") || r=$?
   if [ $r != 0 ]; then
     printf '%s\n' "$out"
     refuse "$(printf '%s\n' "$out" | head -1)"
@@ -458,6 +528,24 @@ unpack)
   r=0
   out=$(python3 -I "$here/hr25_build.py" post "$f/$first/record.txt" "$f/libraries-$kind.txt" "$f/binaries-$kind.txt") || r=$?
   [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
+  # D7's rule for the libraries just read (D1's 7764929020): the owners of
+  # what the binaries load, here, at the versions of the build runner's list
+  # (and, for the leak build, the build job's too).
+  loaded_paths > "$f/loaded-paths-$kind.txt"
+  r=0
+  out=$(python3 -I "$here/hr25_build.py" owners "$f/loaded-paths-$kind.txt" /var/lib/dpkg/info "$f/loaded-names-$kind.txt" "$f/") || r=$?
+  printf '%s\n' "$out"
+  [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
+  lists="$f/$first/packages.txt"
+  [ $kind = build ] || lists="$lists $f/c1p/packages.txt"
+  r=0
+  # shellcheck disable=SC2086
+  out=$(python3 -I "$here/hr25_build.py" packages-check "$f/packages-$kind.txt" "$f/loaded-names-$kind.txt" $lists) || r=$?
+  printf '%s\n' "$out"
+  [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
+  python3 -I "$here/hr25_build.py" list-diff "$f/$first/packages.txt" "$f/packages-$kind.txt"
+  echo "this runner:"
+  host_state
   echo ok > "$ho"
   echo "hr25_fuzz.sh: hand-over ($kind): the tar's hash, members, path, runner, binaries and libraries match"
   # The fuzz job's disk at its peak before the campaigns (D6's N5).

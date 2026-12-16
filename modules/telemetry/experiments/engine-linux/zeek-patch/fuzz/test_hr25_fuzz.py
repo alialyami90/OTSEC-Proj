@@ -3,8 +3,8 @@
 (hr25_seeds.py), the bit-7 check, the coverage judge and site map, the
 summary and its verdicts, the campaigns' counts and lsan-control
 (hr25_judge.py), the build tar and its hand-over (hr25_build.py), the script
-and the workflows' two jobs (hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml and
-its smoke), each job's time, the settings against the fuzz- rows, and
+and the workflows' two jobs (hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml,
+its smoke and the smoke's fuzz job on an earlier run's archives), each job's time, the settings against the fuzz- rows, and
 HR-23's fuzz files left as on `main`.
 
 Each rule has a control: a named mutation, built here, that the rule's own
@@ -21,6 +21,7 @@ import io
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -1890,6 +1891,33 @@ def test_smoke_workflow_control_fails(name, edit):
         check_layout(wf, smoke=True)
 
 
+# --- The record's pin lines ------------------------------------------------
+
+def pin_lines_expected():
+    """The seven lines `pin_lines` writes into the record and `pre` checks
+    against it, from build.env's and hr25_fuzz.env's own values."""
+    v = {}
+    for f in (os.path.join(HERE, "..", "build.env"), ENVF):
+        v.update({k: x.strip('"') for k, x in re.findall(r"^([A-Z0-9_]+)=(.*)$", read(f), re.M)})
+    return (f"tarball: sha256 {v['ZEEK_TARBALL_SHA256']} (build.sh verify: signature by subkey {v['ZEEK_SIGNING_SUBKEY_FPR']})\n"
+            f"option (i)'s patch: sha256 {v['HR23_PATCH_SHA256']} (C2 and C2A)\n"
+            f"A's patch: sha256 {v['HR25_PATCH_SHA256']} (C2A only)\n"
+            f"harness patch: sha256 {v['HR25_FUZZ_HARNESS_SHA256']} (all three)\n"
+            f"mutator: sha256 {v['HR25_FUZZ_MUTATOR_SHA256']}, bad-CRC share {v['HR25_FUZZ_BADCRC']}, "
+            f"sequence share p {v['HR25_FUZZ_SEQ_P']} (all three)\n"
+            f"sanitizers: {v['HR25_FUZZ_SANITIZERS']}, UB checks {v['HR25_FUZZ_UB_CHECKS']}, -fno-sanitize-recover for them; "
+            "checked on the compile lines of binpac's runtime and DNP3.cc in each build\n"
+            f"coverage flags: {v['HR25_FUZZ_COVERAGE_FLAGS']} (all three)\n")
+
+
+def check_pin_lines(src, tmp_path):
+    body = (f'. "{os.path.join(HERE, "..", "build.env").replace(os.sep, "/")}"\n. "{ENVF.replace(os.sep, "/")}"\n'
+            + shell_function(src, "pin_lines") + "pin_lines\n")
+    rc, out, err = run_shell(tmp_path, body, {})
+    assert rc == 0, err
+    assert out == pin_lines_expected(), out
+
+
 # --- The pads and each job's time ------------------------------------------
 
 def job_timeout(wf, job):
@@ -2024,6 +2052,9 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
                         'echo "$v"')
     tool(bin_ / "dmesg", f"cat '{dmesg.as_posix()}'")
     tool(bin_ / "python3", python3_body)
+    # The toolchain's executables, which `unpack` names to the owners rule.
+    for clang in ("clang-18", "clang++-18", "llvm-profdata-18", "llvm-cov-18"):
+        tool(bin_ / clang, 'case "$1" in -print-resource-dir) echo /nonexistent/clang ;; *) echo "LLVM version 18.1.3" ;; esac')
     tool(bin_ / "sleep", 'case $1 in -*) echo "negative sleep $1" >&2; exit 1 ;; esac\necho "slept $1"')
     for b in ("c1p", "c2", "c2a", "leak"):
         d = f / b / "zeek-9.0.1" / "build" / "src" / "fuzzers"
@@ -2045,7 +2076,9 @@ def step_rig(src, tmp_path, fuzzer_body, env=None, python3_body="exit 0"):
         text, n = re.subn(rf"^{k}=\S*$", f"{k}={v}", text, flags=re.M)
         assert n == 1, k
     (script.parent / "hr25_fuzz.env").write_text(text, newline="\n")
-    (tmp_path / "build.env").write_text("HR25_PATCH_SHA256=x\n")
+    # build.env's pins, which `pin_lines` writes into the record and `unpack` checks against it.
+    (tmp_path / "build.env").write_text("HR25_PATCH_SHA256=x\nHR23_PATCH_SHA256=y\nZEEK_TARBALL_SHA256=z\n"
+                                        "ZEEK_SIGNING_SUBKEY_FPR=k\n")
     run_env = dict(os.environ, PATH=bin_.as_posix() + os.pathsep + os.environ["PATH"])
 
     def run(mode, *args, timeout=30):
@@ -2394,8 +2427,8 @@ def test_script_unpack_refuses_when_post_refuses(tmp_path):
 
 UNPACK_POST_CONTROLS = [
     # D6's mutant: the line that refuses the hand-over when post fails, dropped.
-    ("post-refusal-dropped", ('  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n  echo ok > "$ho"\n',
-                              '  echo ok > "$ho"\n')),
+    ("post-refusal-dropped", ('  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n  # D7\'s rule for the libraries just read',
+                              '  # D7\'s rule for the libraries just read')),
     ("no-df-after-unpack", ('before the campaigns (D6\'s N5).\n  df -h "$work" | tail -1\n',
                             'before the campaigns (D6\'s N5).\n')),
 ]
@@ -2419,6 +2452,448 @@ def test_script_unpack_control_unpacked_before_the_check_fails(tmp_path):
     src = src.replace(first, '  tar -xf "$tarf" -C "$work" --no-same-owner\n' + first)
     with pytest.raises(AssertionError):
         check_unpack_refuses_before_unpacking(src, tmp_path)
+
+
+def check_unpack_packages(src, tmp_path):
+    """D1's 7764929020: `unpack` names the toolchain's files to the owners
+    rule before `pre` (a refusal there stops it before unpacking), hands
+    `pre` the names and this checkout's pins, then names the loaded
+    libraries to the rule and checks their packages against the build
+    runner's list (and, for the leak build, the build job's), each refusal
+    in the hand-over file."""
+    for kind in ("build", "leak"):
+        for case, body, reason in (
+                ("toolchain", 'case "$4" in *toolchain-paths.txt) echo "no package owns a file the run reads: clang"; '
+                              'exit 1 ;; esac\nexit 0', "no package owns a file the run reads: clang"),
+                ("loaded", 'case "$4" in *loaded-paths-*) echo "no package owns a file the run reads: libc.so.6"; '
+                           'exit 1 ;; esac\nexit 0', "no package owns a file the run reads: libc.so.6"),
+                ("check", '[ "$3" = packages-check ] && { echo "the build runner and the fuzz runner differ"; exit 1; }\n'
+                          'exit 0', "the build runner and the fuzz runner differ"),
+                ("passed", "exit 0", None)):
+            t = tmp_path / f"{kind}-{case}"
+            t.mkdir()
+            log = t / "calls"
+            run, work = step_rig(src, t, "exit 0", python3_body=f'echo "$*" >> {log.as_posix()}\n' + body)
+            for name, tool in (("ldd", "exit 0"), ("df", 'echo "df $*"')):
+                (t / "bin" / name).write_text("#!/bin/sh\n" + tool + "\n", newline="\n")
+                (t / "bin" / name).chmod(0o755)
+            root = "c1p c2 c2a" if kind == "build" else "leak"
+            tarf = t / "t.tar"
+            with tarfile.open(tarf, "w") as tf:
+                for b in root.split():
+                    info = tarfile.TarInfo(f"fuzz/{b}/sharedlib")
+                    info.size = 7
+                    tf.addfile(info, io.BytesIO(b"lib.so\n"))
+                info = tarfile.TarInfo(f"fuzz/{root.split()[0]}/marker")
+                info.size = 1
+                tf.addfile(info, io.BytesIO(b"m"))
+            tp = re.sub(r"^([A-Za-z]):/", lambda m: "/" + m.group(1).lower() + "/", tarf.as_posix())
+            rc, out, err = run("unpack", kind, tp, hashlib.sha256(tarf.read_bytes()).hexdigest())
+            ho = (work / "fuzz" / f"handover-{kind}").read_text().strip()
+            calls = log.read_text().split("\n")
+            pre = [c for c in calls if " pre " in c]
+            if case == "toolchain":
+                assert rc != 0 and ho == reason and not pre, (kind, case, ho, out, err)
+                assert not (work / "fuzz" / root.split()[0] / "marker").exists(), (kind, case)
+                continue
+            assert (work / "fuzz" / root.split()[0] / "marker").exists(), (kind, case)
+            # `pre` is given the names and the pins, after the owners rule ran on the toolchain.
+            assert len(pre) == 1 and re.search(rf"relevant-{kind}\.txt \S*pins-{kind}\.txt \S*c1p/record\.txt$", pre[0]), pre
+            assert [c for c in calls if " owners " in c][0].split()[3].endswith("toolchain-paths.txt"), calls
+            if case in ("loaded", "check"):
+                assert rc != 0 and ho == reason, (kind, case, ho, out, err)
+                continue
+            assert rc == 0 and ho == "ok", (kind, ho, out, err)
+            checks = [c for c in calls if " packages-check " in c]
+            lists = checks[0].split()[5:]
+            want = [f"fuzz/{'c1p' if kind == 'build' else 'leak'}/packages.txt"] + (["fuzz/c1p/packages.txt"] if kind == "leak" else [])
+            assert [re.sub(r"^.*/(fuzz/[^/]+/packages.txt)$", r"\1", x) for x in lists] == want, lists
+            assert any(" list-diff " in c for c in calls), calls
+            loaded = [c.split() for c in calls if " owners " in c and "loaded-paths-" in c]
+            assert len(loaded) == 1 and len(loaded[0]) == 7 and loaded[0][6].endswith("/fuzz/"), loaded
+            assert "this runner:" in out and "kernel (recorded, not compared):" in out, out
+
+
+@needs_sh
+def test_script_unpack_names_the_packages_that_matter(tmp_path):
+    check_unpack_packages(read(SCRIPT), tmp_path)
+
+
+UNPACK_PACKAGES_CONTROLS = [
+    ("toolchain-refusal-dropped", ('  out=$(relevant_names "$f/relevant-$kind.txt") || r=$?\n  printf \'%s\\n\' "$out"\n'
+                                   '  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n',
+                                   '  out=$(relevant_names "$f/relevant-$kind.txt") || r=$?\n  printf \'%s\\n\' "$out"\n')),
+    ("loaded-refusal-dropped", ('"$f/loaded-names-$kind.txt" "$f/") || r=$?\n  printf \'%s\\n\' "$out"\n'
+                                '  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n',
+                                '"$f/loaded-names-$kind.txt" "$f/") || r=$?\n  printf \'%s\\n\' "$out"\n')),
+    ("check-refusal-dropped", ('$lists) || r=$?\n  printf \'%s\\n\' "$out"\n  [ $r = 0 ] || refuse "$(printf \'%s\\n\' "$out" | head -1)"\n',
+                               '$lists) || r=$?\n  printf \'%s\\n\' "$out"\n')),
+    ("leak-not-against-the-build-job", ('  [ $kind = build ] || lists="$lists $f/c1p/packages.txt"\n', '')),
+    ("pre-without-the-names", ('"$f/relevant-$kind.txt" "$f/pins-$kind.txt" "$f/c1p/record.txt"', '"$f/pins-$kind.txt" "$f/c1p/record.txt"')),
+    ("loaded-in-the-build-tree-not-left-out", ('"$f/loaded-names-$kind.txt" "$f/")', '"$f/loaded-names-$kind.txt")')),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", UNPACK_PACKAGES_CONTROLS, ids=[c[0] for c in UNPACK_PACKAGES_CONTROLS])
+def test_script_unpack_packages_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_unpack_packages(src.replace(*edit), tmp_path)
+
+
+# --- The packages that matter (D1's 7764929020) --------------------------------
+
+def owners_fixture(tmp_path):
+    """A dpkg info folder of a few packages, a clang resource folder with one
+    file that no package owns, and the path lines the script writes."""
+    info = tmp_path / "info"
+    info.mkdir(parents=True)
+    res = tmp_path / "res"
+    (res / "include").mkdir(parents=True)
+    (res / "include" / "a.h").write_text("x")
+    (res / "stray.txt").write_text("x")
+    link = res / "lib"
+    # dpkg names a multi-arch package's file list with an arch (libc6:amd64.list),
+    # which Windows cannot hold in a file name: the names here have none, and
+    # a test of the arch form is for POSIX only.
+    pkgs = {"libc6": ["/usr/lib/x86_64-linux-gnu/libc.so.6", "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"],
+            "libstdc++6": ["/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33", "/usr/lib/x86_64-linux-gnu/libstdc++.so.6"],
+            "clang-18": ["/usr/bin/clang-18"],
+            "libclang-common-18-dev": [(res / "include" / "a.h").as_posix()],
+            "zlib1g": ["/usr/lib/x86_64-linux-gnu/libz.so.1"]}
+    for p, files in pkgs.items():
+        (info / f"{p}.list").write_text("/usr\n" + "".join(x + "\n" for x in files))
+    (info / "not-a-list.txt").write_text("/usr/lib/x86_64-linux-gnu/libz.so.1\n")
+    return info, res, link
+
+
+def run_owners(tmp_path, strict, sweeps=(), exclude=None, mod=None, resolve=None):
+    info, res, _ = owners_fixture(tmp_path)
+    paths = tmp_path / "paths.txt"
+    paths.write_text("".join(f"strict\t{x}\n" for x in strict) + "".join(f"sweep\t{(res if s is True else s).as_posix()}\n" for s in sweeps))
+    mod = mod or load(BUILD, "hr25_build_o")
+    out = tmp_path / "names.txt"
+    kw = {"resolve": resolve} if resolve else {"resolve": lambda p: p}
+    line = mod.owner_names(str(paths), str(info), str(out), exclude, **kw)
+    return line, out.read_text().split()
+
+
+def check_owners(tmp_path, mod=None):
+    """The rule: the owners of the named files, by the forms a dpkg list may
+    hold a path in (a folder merged into /usr, a symlink's target); a named
+    file with no owner is refused, a swept folder's file without one is
+    counted; the build tree's own files are left out."""
+    strict = ["/lib/x86_64-linux-gnu/libc.so.6", "/lib64/../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2".replace("/lib64/..", ""),
+              "/usr/lib/x86_64-linux-gnu/libstdc++.so.6", "/usr/bin/clang-18", "/home/runner/fuzz/c1p/build/libhilti.so"]
+    line, names = run_owners(tmp_path / "ok", strict, [True], exclude="/home/runner/fuzz/", mod=mod)
+    assert names == ["clang-18", "libc6", "libclang-common-18-dev", "libstdc++6"], names
+    assert line.endswith("1 swept files have no owner and are not compared by this rule)"), line
+    # The symlink named by its target only.
+    _, names = run_owners(tmp_path / "t", ["/usr/lib/x86_64-linux-gnu/libz.so.1"], mod=mod,
+                          resolve=lambda p: p.replace("libz.so.1", "libz.so.1"))
+    assert names == ["zlib1g"], names
+    # A named file with no owner is refused, by its name.
+    m = mod or load(BUILD, "hr25_build_o2")
+    with pytest.raises(m.Refused, match="no package owns a file the run reads: libfoo.so.1"):
+        run_owners(tmp_path / "lost", ["/usr/lib/x86_64-linux-gnu/libfoo.so.1", "/usr/bin/clang-18"], mod=m)
+    # Not a file in the build tree: the same file, not excluded, is refused.
+    with pytest.raises(m.Refused, match="no package owns a file the run reads: libhilti.so"):
+        run_owners(tmp_path / "tree", ["/home/runner/fuzz/c1p/build/libhilti.so"], mod=m)
+    # A line that is neither strict nor sweep is refused.
+    info, _, _ = owners_fixture(tmp_path / "form")
+    (tmp_path / "form" / "p.txt").write_text("other\t/usr/bin/x\n")
+    with pytest.raises(m.Refused, match="a path line is not in its form"):
+        m.owner_names(str(tmp_path / "form" / "p.txt"), str(info), str(tmp_path / "form" / "o.txt"))
+
+
+def test_owners_rule(tmp_path):
+    check_owners(tmp_path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a file name with a colon")
+def test_owners_rule_names_a_multi_arch_package_with_its_arch(tmp_path):
+    info = tmp_path / "info"
+    info.mkdir()
+    (info / "libc6:amd64.list").write_text("/usr/lib/x86_64-linux-gnu/libc.so.6\n")
+    (info / "Bad Name.list").write_text("/usr/lib/x86_64-linux-gnu/libc.so.6\n")
+    paths = tmp_path / "p"
+    paths.write_text("strict\t/lib/x86_64-linux-gnu/libc.so.6\n")
+    mod = load(BUILD, "hr25_build_ma")
+    mod.owner_names(str(paths), str(info), str(tmp_path / "o"), resolve=lambda p: p)
+    assert (tmp_path / "o").read_text() == "libc6:amd64\n"
+
+
+def owners_run(mod, tmp_path, lists, strict, resolve, raw=None):
+    """owner_names of MOD on a dpkg info folder made of LISTS ({package:
+    [lines]}) and RAW ({file name: bytes}); returns the names written."""
+    info = tmp_path / "info"
+    info.mkdir(parents=True)
+    for p, files in lists.items():
+        (info / f"{p}.list").write_text("".join(x + "\n" for x in files))
+    for n, data in (raw or {}).items():
+        (info / n).write_bytes(data)
+    paths = tmp_path / "paths.txt"
+    paths.write_text("".join(f"strict\t{x}\n" for x in strict))
+    mod.owner_names(str(paths), str(info), str(tmp_path / "names.txt"), resolve=resolve)
+    return (tmp_path / "names.txt").read_text().split()
+
+
+def resolve_like_a_runner(p):
+    """A runner's `realpath` for a tree where /opt/d is a link to /usr/lib/x
+    and a link named libq.so.1 points at libq.so.1.3; `..` is folded."""
+    p = posixpath.normpath(p)
+    if p == "/opt/d" or p.startswith("/opt/d/"):
+        p = "/usr/lib/x" + p[len("/opt/d"):]
+    return p + ".3" if p.endswith("/libq.so.1") else p
+
+
+# N3 (D6 on #987): each path is reached through one resolved form only, and
+# N2: a `/usr/lib` path whose list holds it under `/lib`. (lists, path, resolve, package)
+RESOLVED_CASES = {
+    "a-links-target-listed-alone": ({"libq": ["/usr/lib/x/libq.so.1.3"]}, "/usr/lib/x/libq.so.1", resolve_like_a_runner),
+    "a-links-name-under-its-real-folder": ({"libq": ["/usr/lib/x/libq.so.1"]}, "/opt/d/libq.so.1", resolve_like_a_runner),
+    "dot-dot-in-the-path": ({"libq": ["/usr/lib/llvm-18/lib/libclang-cpp.so.18.1"]},
+                            "/usr/lib/llvm-18/bin/../lib/libclang-cpp.so.18.1", resolve_like_a_runner),
+    "a-list-written-with-lib-for-a-usr-lib-path": ({"libq": ["/lib/x86_64-linux-gnu/libs.so.1"]},
+                                                   "/usr/lib/x86_64-linux-gnu/libs.so.1", lambda p: p),
+}
+
+
+@pytest.mark.parametrize("name", list(RESOLVED_CASES))
+def test_owners_reach_a_path_through_its_resolved_forms(tmp_path, name):
+    lists, path, res = RESOLVED_CASES[name]
+    assert owners_run(load(BUILD, "hr25_build_ol"), tmp_path, lists, [path], res) == ["libq"]
+
+
+def test_owners_survive_a_dpkg_list_that_is_not_utf8(tmp_path):
+    """One dpkg list with a byte that is not UTF-8 (a file name in some
+    package) does not stop the rule, nor hide another list's lines (N2)."""
+    names = owners_run(load(BUILD, "hr25_build_onu0"), tmp_path, {"libc6": ["/usr/lib/x86_64-linux-gnu/libc.so.6"]},
+                       ["/usr/lib/x86_64-linux-gnu/libc.so.6"], lambda p: p,
+                       raw={"odd.list": b"/usr/share/odd-\xff\xfe-name\n/usr/share/odd/x\n"})
+    assert names == ["libc6"], names
+
+
+_CALC = "    out = [path, posixpath.join(resolve(d), b), resolve(path)]\n"
+RESOLVED_FORM_MUTANTS = [
+    ("only-the-given-form", (_CALC, "    out = [path]\n"), "a-links-target-listed-alone"),
+    ("the-fully-resolved-form-dropped", (_CALC, "    out = [path, posixpath.join(resolve(d), b)]\n"), "a-links-target-listed-alone"),
+    ("the-resolved-folder-form-dropped", (_CALC, "    out = [path, resolve(path)]\n"), "a-links-name-under-its-real-folder"),
+    ("the-given-form-only-for-dot-dot", (_CALC, "    out = [path]\n"), "dot-dot-in-the-path"),
+    ("the-lib-form-of-a-usr-path-dropped", ('    return out + [c[len("/usr"):] for c in out if c.startswith("/usr/") and c[len("/usr"):].startswith(ALIASED)]',
+                                            "    return out"), "a-list-written-with-lib-for-a-usr-lib-path"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", RESOLVED_FORM_MUTANTS, ids=[c[0] for c in RESOLVED_FORM_MUTANTS])
+def test_owners_resolved_forms_control_fails(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_orm", edit)
+    lists, path, res = RESOLVED_CASES[case]
+    with pytest.raises(mod.Refused, match="no package owns a file the run reads"):
+        owners_run(mod, tmp_path, lists, [path], res)
+
+
+def test_owners_non_utf8_control_fails(tmp_path):
+    mod = load(BUILD, "hr25_build_onu", (r'        for line in text(os.path.join(info, fn), "surrogateescape").split("\n"):',
+                                          r'        for line in text(os.path.join(info, fn)).split("\n"):'))
+    info = tmp_path / "info"
+    info.mkdir()
+    (info / "odd.list").write_bytes(b"/usr/share/odd-\xff-name\n")
+    (tmp_path / "p").write_text("strict\t/usr/bin/x\n")
+    with pytest.raises(UnicodeDecodeError):
+        mod.owner_names(str(tmp_path / "p"), str(info), str(tmp_path / "o"), resolve=lambda p: p)
+
+
+OWNERS_MUTANTS = [
+    ("strict-unowned-passes", ("        if not o:\n            b = posixpath.basename(p)", "        if False:\n            b = posixpath.basename(p)")),
+    ("merged-usr-not-tried", ("    if path.startswith(ALIASED):\n", "    if False:\n")),
+    ("build-tree-not-left-out", ("            if not (exclude and p.startswith(exclude)):\n", "            if True:\n")),
+    ("swept-files-not-owned", ("    for p in swept:\n        o = own(p)\n        names |= o\n", "    for p in swept:\n        o = own(p)\n")),
+    ("non-list-files-read", ('        if not fn.endswith(".list"):\n', "        if False:\n")),
+    ("sweep-refuses-unowned", ("        unowned += not o\n", "        unowned += not o\n        ownerless.append('x') if not o else None\n")),
+]
+
+
+@pytest.mark.parametrize("name,edit", OWNERS_MUTANTS, ids=[c[0] for c in OWNERS_MUTANTS])
+def test_owners_control_fails(tmp_path, name, edit):
+    mod = load(BUILD, "hr25_build_om", edit)
+    with pytest.raises(BaseException):
+        check_owners(tmp_path, mod)
+
+
+def test_packages_check_and_list_diff(tmp_path):
+    mod = load(BUILD, "hr25_build_pc")
+    here, build, other, names = (tmp_path / n for n in ("here", "build", "other", "names"))
+    here.write_text("libssl3t64:amd64=3.0.13-0ubuntu3.18\nlibc6:amd64=2.39-0ubuntu8.12\nlinux-azure=7.0.0-1020\n")
+    build.write_text("libssl3t64:amd64=3.0.13-0ubuntu3.18\nlibc6:amd64=2.39-0ubuntu8.12\nlinux-aws=7.0.0-1018\n")
+    other.write_text("libssl3t64:amd64=3.0.13-0ubuntu3.19\nlibc6:amd64=2.39-0ubuntu8.12\n")
+    names.write_text("libc6:amd64\nlibssl3t64:amd64\n")
+    assert mod.packages_check(str(here), str(names), [str(build)]).startswith("packages that matter: equal")
+    with pytest.raises(mod.Refused) as r:
+        mod.packages_check(str(here), str(names), [str(build), str(other)])
+    assert str(r.value) == ("the build runner and the fuzz runner differ\n  libssl3t64:amd64=3.0.13-0ubuntu3.18\n"
+                            "  libssl3t64:amd64=3.0.13-0ubuntu3.19")
+    buf = io.StringIO()
+    old, sys.stdout = sys.stdout, buf
+    try:
+        assert mod.main(["list-diff", str(build), str(here)]) == 0
+        assert mod.main(["list-diff", str(here), str(here)]) == 0
+    finally:
+        sys.stdout = old
+    assert buf.getvalue() == ("the whole package lists differ in 2 lines (recorded, not compared):\n  linux-aws=7.0.0-1018\n"
+                              "  linux-azure=7.0.0-1020\nthe whole package lists are equal\n")
+
+
+def check_packages_check_refuses(mod, tmp_path):
+    here, build, other, names = (tmp_path / n for n in ("here", "build", "other", "names"))
+    here.write_text("libc6:amd64=2.39-0ubuntu8.12\n")
+    build.write_text("libc6:amd64=2.39-0ubuntu8.12\n")
+    other.write_text("libc6:amd64=2.39-0ubuntu8.13\n")
+    names.write_text("libc6:amd64\n")
+    try:
+        mod.packages_check(str(here), str(names), [str(build), str(other)])
+    except mod.Refused:
+        return
+    raise AssertionError("not refused")
+
+
+PACKAGES_CHECK_MUTANTS = [
+    ("only-the-first-build-list", ("    d = sorted({x for b in builds for x in relevant_diff(text(b), h, w)})\n",
+                                   "    d = sorted({x for b in builds[:1] for x in relevant_diff(text(b), h, w)})\n")),
+    ("nothing-compared", ("    if d:\n        raise Refused(\"the build runner and the fuzz runner differ\" + list_lines(d))\n    return \"packages that matter",
+                          "    if False:\n        raise Refused(\"the build runner and the fuzz runner differ\" + list_lines(d))\n    return \"packages that matter")),
+]
+
+
+def test_packages_check_refuses_a_second_builds_difference(tmp_path):
+    check_packages_check_refuses(load(BUILD, "hr25_build_pc2"), tmp_path)
+
+
+@pytest.mark.parametrize("name,edit", PACKAGES_CHECK_MUTANTS, ids=[c[0] for c in PACKAGES_CHECK_MUTANTS])
+def test_packages_check_control_fails(tmp_path, name, edit):
+    with pytest.raises(AssertionError):
+        check_packages_check_refuses(load(BUILD, "hr25_build_pcm", edit), tmp_path)
+
+
+# --- The host a job runs on: recorded, not compared ----------------------------
+
+def check_host_state(src, tmp_path, sudo='[ "$1" = -n ] || exit 2\nshift\nexec "$@"'):
+    """The two ASLR files are root-only on a real host (N1, D6 on #987): they
+    are read through `sudo -n cat`, and read `unavailable` when that fails."""
+    root = tmp_path / "root"
+    for p, v in (("proc/sys/kernel/randomize_va_space", "2\n"), ("proc/sys/vm/mmap_rnd_bits", "32\n"),
+                 ("proc/sys/vm/max_map_count", "1048576\n"), ("proc/sys/kernel/yama/ptrace_scope", "1\n"),
+                 ("sys/kernel/mm/transparent_hugepage/enabled", "always [madvise] never\n"),
+                 ("proc/cpuinfo", "processor : 0\nmodel name\t: AMD EPYC 7763 64-Core Processor\nflags\t\t: fpu sse avx2 \n"),
+                 ("proc/meminfo", "MemTotal:       16379000 kB\nMemFree: 1 kB\n")):
+        (root / p).parent.mkdir(parents=True, exist_ok=True)
+        (root / p).write_text(v)
+    body = shell_function(src, "host_state") + f'host_state "{root.as_posix()}"\n'
+    rc, out, err = run_shell(tmp_path, body, {"uname": "echo 7.0.0-1020-azure", "nproc": "echo 4", "sudo": sudo})
+    assert rc == 0, err
+    lines = out.split("\n")
+    assert lines[0] == "kernel (recorded, not compared): 7.0.0-1020-azure", out
+    rnd = "32" if "exec" in sudo else "unavailable"
+    assert lines[1] == ("kernel settings (recorded, not compared): randomize_va_space 2, mmap_rnd_bits " + rnd +
+                        ", mmap_rnd_compat_bits unavailable, ptrace_scope 1, transparent_hugepage madvise, "
+                        "max_map_count 1048576, overcommit_memory unavailable"), out
+    flags = hashlib.sha256(b"avx2\nfpu\nsse\n").hexdigest()  # sorted, one per line, the trailing space dropped
+    assert lines[2] == (f"cpu (recorded, not compared): model AMD EPYC 7763 64-Core Processor, flags sha256 {flags}, cpus 4, "
+                        "memory 16379000 kB"), out
+
+
+@needs_sh
+def test_script_host_state_records_the_hosts_settings(tmp_path):
+    check_host_state(read(SCRIPT), tmp_path)
+
+
+@needs_sh
+def test_script_host_state_reads_the_root_only_files_through_sudo_or_says_unavailable(tmp_path):
+    # The files here are readable by anyone; a failing `sudo -n` must still
+    # give `unavailable`, so a plain read of them would show.
+    check_host_state(read(SCRIPT), tmp_path, sudo="exit 1")
+
+
+HOST_STATE_MUTANTS = [
+    ("the-aslr-files-read-without-sudo", ('sudo -n cat "$hr$1"', 'cat "$hr$1"')),
+    ("thp-not-the-bracketed-word", ("sed -n 's/.*\\[\\(.*\\)\\].*/\\1/p'", "sed -n 's/^\\(.*\\) .*/\\1/p'")),
+    ("flags-not-sorted", ("LC_ALL=C sort | sha256sum", "sha256sum")),
+    ("ptrace-scope-not-read", ("ptrace_scope $(hv /proc/sys/kernel/yama/ptrace_scope), ", "")),
+    ("mmap-rnd-bits-not-read", ("mmap_rnd_bits $(hs /proc/sys/vm/mmap_rnd_bits), ", "")),
+    ("cpu-model-not-read", ("model $( { sed -n 's/^model name", "model $( { sed -n 's/^vendor name")),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", HOST_STATE_MUTANTS, ids=[c[0] for c in HOST_STATE_MUTANTS])
+def test_script_host_state_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    # A plain read of the two root-only files shows only when `sudo -n` fails.
+    sudo = "exit 1" if name == "the-aslr-files-read-without-sudo" else None
+    with pytest.raises(AssertionError):
+        check_host_state(src.replace(*edit), tmp_path, **({"sudo": sudo} if sudo else {}))
+
+
+def check_toolchain_paths(src, tmp_path):
+    """The files the owners rule is given before unpacking: each tool, found
+    and fully resolved, and the libraries and loader that ldd names for it
+    (as strict lines), clang's resource folder and its GCC installation
+    (as swept folders)."""
+    bin_ = tmp_path / "bin"
+    ldd = ('printf "\\tlinux-vdso.so.1 (0x00007ffc)\\n\\tlibLLVM.so.18.1 => /lib/x86_64-linux-gnu/libLLVM.so.18.1 (0x00007f01)\\n'
+           '\\t/lib64/ld-linux-x86-64.so.2 (0x00007f02)\\n\\tlibgone.so => not found\\n"')
+    clang = ('case "$1" in -print-resource-dir) echo /usr/lib/llvm-18/lib/clang/18 ;; '
+             '-v) echo "Selected GCC installation: /usr/lib/gcc/x86_64-linux-gnu/14" >&2 ;; esac')
+    stubs = {"ldd": ldd, "clang-18": clang, "clang++-18": clang, "llvm-profdata-18": clang, "llvm-cov-18": clang}
+    body = shell_function(src, "toolchain_paths") + 'V=18\ntoolchain_paths\n'
+    rc, out, err = run_shell(tmp_path, body, stubs)
+    assert rc == 0, err
+    lines = out.split("\n")
+    for t in ("clang-18", "clang++-18", "llvm-profdata-18", "llvm-cov-18"):
+        assert any(x.startswith("strict\t") and x.endswith("/" + t) for x in lines), (t, out)
+    assert lines.count("strict\t/lib/x86_64-linux-gnu/libLLVM.so.18.1") == 4, out
+    assert lines.count("strict\t/lib64/ld-linux-x86-64.so.2") == 4, out
+    assert not any("vdso" in x or "gone" in x for x in lines), out
+    assert lines.count("sweep\t/usr/lib/llvm-18/lib/clang/18") == 1 and lines.count("sweep\t/usr/lib/gcc/x86_64-linux-gnu/14") == 1, out
+
+
+@needs_sh
+def test_script_toolchain_paths(tmp_path):
+    check_toolchain_paths(read(SCRIPT), tmp_path)
+
+
+TOOLCHAIN_MUTANTS = [
+    ("loader-not-named", ("s|^[[:space:]]*\\(/[^ ]*\\) (0x[0-9a-f]*)\\$|strict${tab}\\1|p\"\n  done", "\"\n  done")),
+    ("one-tool-only", ("for t in clang-$V clang++-$V llvm-profdata-$V llvm-cov-$V; do\n    x=$(command", "for t in clang-$V; do\n    x=$(command")),
+    ("no-gcc-folder", ("  [ -z \"$g\" ] || printf 'sweep\\t%s\\n' \"$g\"\n", "")),
+    ("no-resource-folder", ("  printf 'sweep\\t%s\\n' \"$(clang-$V -print-resource-dir)\"\n", "")),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", TOOLCHAIN_MUTANTS, ids=[c[0] for c in TOOLCHAIN_MUTANTS])
+def test_script_toolchain_paths_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_toolchain_paths(src.replace(*edit), tmp_path)
+
+
+@needs_sh
+def test_script_pin_lines_are_the_checkouts_pins(tmp_path):
+    check_pin_lines(read(SCRIPT), tmp_path)
+
+
+@needs_sh
+def test_script_pin_lines_control_a_changed_line_fails(tmp_path):
+    src = read(SCRIPT)
+    old = '  echo "A\'s patch: sha256 $HR25_PATCH_SHA256 (C2A only)"\n'
+    assert src.count(old) == 1
+    with pytest.raises(AssertionError):
+        check_pin_lines(src.replace(old, old.replace("C2A only", "C2A")), tmp_path)
 
 
 # --- The pins move together ------------------------------------------------
@@ -3804,6 +4279,21 @@ RUNNER = ("runner image: ubuntu24 20261201.1\nclang: Ubuntu clang version 18.1.3
           "packages: clang-18=1:18.1.3-1ubuntu1 bison=2:3.8.2+dfsg-1build2 flex=2.6.4-8.2build1 "
           "libc6-dev=2.39-0ubuntu8.13 \n")
 PACKAGES = "bison=2:3.8.2+dfsg-1build2\nlibc6-dev:amd64=2.39-0ubuntu8.13\nzlib1g:amd64=1:1.3.dfsg-3.1ubuntu2\n"
+# The packages that matter on the fuzz runner (hr25_build.py `owners` writes
+# them), and the sources and settings of this checkout as the record writes
+# them (hr25_fuzz.sh pin_lines). The record is in the form of run
+# 49740815328's, written before these two existed: it has neither a line for
+# the packages that matter nor the host's settings besides the kernel.
+NAMES = "bison\nlibc6-dev:amd64\nzlib1g:amd64\n"
+PIN_LINES = ("tarball: sha256 " + "1" * 64 + " (build.sh verify: signature by subkey X)\n"
+             "harness patch: sha256 " + "2" * 64 + " (all three)\n"
+             "sanitizers: address,undefined, UB checks all, -fno-sanitize-recover for them; checked\n")
+KERNEL_RECORD = "kernel (recorded, not compared): 7.0.0-1018-aws\n"
+KERNEL_HERE = "kernel (recorded, not compared): 7.0.0-1020-azure\n"
+HOST_PACKAGES = ("linux-azure=7.0.0-1020.21~24.04.2\nlinux-image-azure=7.0.0-1020.21~24.04.2\n"
+                 "liblldb-17t64=1:17.0.6-9ubuntu1\nlibboost-thread1.83.0:amd64=1.83.0-2.1ubuntu3.2\n"
+                 "walinuxagent=2.15.0.1-0ubuntu1~24.04.1\n")
+BUILD_HOST_PACKAGES = "linux-aws=7.0.0-1018.19~24.04.1\nec2-hibinit-agent=1.0.0-0ubuntu16.24.04.1\n"
 
 
 def runner_text(packages=PACKAGES, runner=RUNNER):
@@ -3840,7 +4330,7 @@ def build_files(mod, tmp_path, kind="build"):
         f" {h(v)} {len(v)} {k}\n" for k, v in GLIBC.items()) + "Files:\n x\n").encode()
     for k, v in dict(GLIBC, **{"glibc_2.39-0ubuntu8.13.dsc": dsc}).items():
         files[f"fuzz/glibc-src/{k}"] = v
-    rec = (runner_text() + f"work: {WORK}\nlibrary: libc.so.6 {'a' * 64}\nglibc source: glibc 2.39-0ubuntu8.13\n"
+    rec = (runner_text() + PIN_LINES + KERNEL_RECORD + f"work: {WORK}\nlibrary: libc.so.6 {'a' * 64}\nglibc source: glibc 2.39-0ubuntu8.13\n"
            + "".join(f"glibc source file: {h(v)} {k.split('/')[-1]}\n" for k, v in files.items()
                      if k.startswith("fuzz/glibc-src/")) + rec_notice)
     first = mod.ROOTS[kind][0]
@@ -3990,23 +4480,34 @@ def test_tar_check_control_a_link_out_of_the_roots_fails(tmp_path):
         check_tar(tmp_path / "b", links=[("fuzz/c1p/zeek-9.0.1/x", "../../../private")])
 
 
-def check_pre(tmp_path, kind="build", mutate=None, runner=None, packages=PACKAGES, build_record=None):
-    """D6's L1 to L3 and D7's conditions: before unpacking, the member list,
-    the path, and the record's runner against this one's (and, for the leak
-    build, against the build job's record)."""
+def check_pre(tmp_path, kind="build", mutate=None, runner=None, packages=PACKAGES, build_record=None, names=NAMES,
+              pins=PIN_LINES, build_packages=PACKAGES):
+    """D6's L1 to L3 and D7's conditions, with D1's ruling 7764929020: before
+    unpacking, the member list, the path, this checkout's sources and
+    settings against the record's, and the record's runner against this
+    one's: equal image, clang, tools, GCC and named packages, and equal
+    versions of the packages in `names` against the tar's whole list (not the
+    whole list); for the leak build also against the build job's record and
+    list. `packages` is this runner's whole list, `build_packages` the build
+    job's (the leak build's tar holds its own, PACKAGES)."""
     mod = load(BUILD, "hr25_build_p")
     files, _, _ = build_files(mod, tmp_path, kind)
     if mutate:
         mutate(files)
     tar = write_tar(tmp_path / "t.tar", files)
-    (tmp_path / "runner.txt").write_text(runner or runner_text(packages))
+    (tmp_path / "runner.txt").write_text(runner or runner_text(packages) + KERNEL_HERE)
     (tmp_path / "packages.txt").write_text(packages)
-    (tmp_path / "build-record.txt").write_text(build_record or runner_text())
+    (tmp_path / "names.txt").write_text(names)
+    (tmp_path / "pins.txt").write_text(pins)
+    job = tmp_path / "buildjob"
+    job.mkdir()
+    (job / "record.txt").write_text(build_record or runner_text(build_packages))
+    (job / "packages.txt").write_text(build_packages)
     buf = io.StringIO()
     old, sys.stdout = sys.stdout, buf
     try:
         rc = mod.main(["pre", tar, kind, WORK, str(tmp_path / "runner.txt"), str(tmp_path / "packages.txt"),
-                       str(tmp_path / "build-record.txt")])
+                       str(tmp_path / "names.txt"), str(tmp_path / "pins.txt"), str(job / "record.txt")])
     finally:
         sys.stdout = old
     return rc, buf.getvalue()
@@ -4017,35 +4518,88 @@ def test_hand_over_before_unpacking_passes(tmp_path, kind):
     assert check_pre(tmp_path, kind) == (0, "")
 
 
+ZLIB, ZLIB3 = "zlib1g:amd64=1:1.3.dfsg-3.1ubuntu2", "zlib1g:amd64=1:1.3.dfsg-3.1ubuntu3"
+WHOLE = "the whole package lists differ in {n} lines (recorded, not compared):"
+
+
+def check_host_packages_are_not_compared(tmp_path):
+    """D1's 7764929020: two hosts of one image version differ in host
+    packages (kernels, cloud agents, storage and LLDB libraries, Boost's),
+    and the whole list's hash with them; none of them is a package that
+    matters, so the hand-over passes, and the build runner's list holds
+    others the other way."""
+    rc, out = check_pre(tmp_path, packages=PACKAGES + HOST_PACKAGES, build_packages=PACKAGES + BUILD_HOST_PACKAGES,
+                        mutate=lambda fs: fs.__setitem__("fuzz/c1p/packages.txt", (PACKAGES + BUILD_HOST_PACKAGES).encode()))
+    assert (rc, out) == (0, ""), out
+
+
+def test_hand_over_ignores_the_hosts_own_packages_and_kernel(tmp_path):
+    check_host_packages_are_not_compared(tmp_path)
+
+
 def test_hand_over_before_unpacking_refusals(tmp_path):
     """Each refusal, with its fixed line; a changed package's lines name
     packages only."""
     moved = PACKAGES.replace("zlib1g:amd64=1:1.3.dfsg-3.1ubuntu2", "zlib1g:amd64=1:1.3.dfsg-3.1ubuntu3")
+    zl = f"\n  {ZLIB}\n  {ZLIB3}"
     cases = {
-        "runner": ({"packages": moved}, "the build runner and the fuzz runner differ\n"
-                   "  zlib1g:amd64=1:1.3.dfsg-3.1ubuntu2\n  zlib1g:amd64=1:1.3.dfsg-3.1ubuntu3\n"),
-        "clang": ({"runner": runner_text().replace("(1ubuntu1)", "(1ubuntu2)")},
+        "runner": ({"packages": moved}, "the build runner and the fuzz runner differ" + zl + "\n"
+                   + WHOLE.format(n=2) + zl + "\n"),
+        "clang": ({"runner": runner_text().replace("(1ubuntu1)", "(1ubuntu2)") + KERNEL_HERE},
                   "the build runner and the fuzz runner differ\n"),
-        "unknown-here": ({"runner": runner_text().replace("ubuntu24 20261201.1", "unknown unknown")},
+        "named": ({"runner": runner_text().replace("bison=2:3.8.2+dfsg-1build2", "bison=2:3.8.2+dfsg-1build3") + KERNEL_HERE},
+                  "the build runner and the fuzz runner differ\n"),
+        "unknown-here": ({"runner": runner_text().replace("ubuntu24 20261201.1", "unknown unknown") + KERNEL_HERE},
                          "a record field is empty or unknown\n"),
         "path": ({"mutate": edit_record(f"work: {WORK}", "work: /tmp/w")}, "the tar was refused on its path\n"),
         "members": ({"mutate": add("fuzz/private/x")}, "the tar was refused on its member list\n"),
         "no-record": ({"mutate": drop("fuzz/c1p/record.txt")}, "the record is missing\n"),
         "leak-vs-build": ({"kind": "leak", "build_record": runner_text().replace("20261201.1", "20261208.2")},
                           "the leak build's runner differs from the build job's\n"),
+        # D7's rule on the leak build: a package that matters, in the build
+        # job's list and not at the leak build's, with the records equal.
+        "leak-list-vs-build": ({"kind": "leak", "build_packages": PACKAGES.replace(ZLIB.split("=")[1], ZLIB3.split("=")[1])},
+                               "the leak build's runner differs from the build job's\n"),
+        # The tar's record names other sources or settings than this checkout's.
+        "pins": ({"pins": PIN_LINES.replace("2" * 64, "3" * 64)},
+                 "the build was made from other sources or settings than this checkout's\n"),
+        "pin-missing": ({"mutate": edit_record("sanitizers: address,undefined", "sanitizers: address")},
+                        "the build was made from other sources or settings than this checkout's\n"),
+        "a-package-that-matters-is-missing-here": ({"packages": PACKAGES.replace(ZLIB + "\n", "")},
+                                                   "a package that the run reads is not in this runner's list\n"),
+        "name-not-in-its-form": ({"names": NAMES + "Bad Name\n"}, "a package name is not in its form\n"),
+        "no-name": ({"names": ""}, "no package is named for the comparison\n"),
+        "line-not-in-its-form": ({"packages": PACKAGES.replace(ZLIB, "zlib1g:amd64=")}, "a package line is not in its form\n"),
     }
     for name, (kw, want) in cases.items():
         rc, out = check_pre(tmp_path / name, **kw)
         assert (rc, out) == (1, want), (name, out)
 
 
-@pytest.mark.parametrize("name,edit", [
+HAND_OVER_MUTANTS = [
     # A runner compared only on its image, or the leak build not against the
     # build job's record.
     ("image-only", ('    for k in RUNNER_KEYS:\n', '    for k in RUNNER_KEYS[:1]:\n')),
     ("leak-not-compared", ('    if kind == "leak":\n', '    if False:\n')),
     ("unknown-equal", ('if len(v) != 1 or not v[0] or "unknown" in v[0].split():', 'if len(v) != 1:')),
-], ids=["image-only", "leak-not-compared", "unknown-equal"])
+    # D1's 7764929020: the whole list compared again, so that host packages
+    # refuse; the packages that matter not compared; the leak build's list
+    # not against the build job's; the sources and settings not checked; a
+    # name that this runner lacks passing.
+    ("whole-list-compared", ('NOT_COMPARED = ("package list",)\n', 'NOT_COMPARED = ()\n')),
+    ("relevant-packages-not-compared", ('    d = relevant_diff(build_pk, here_pk, wanted)\n    if d:\n', '    d = []\n    if d:\n')),
+    ("leak-list-not-compared", ("            if relevant_diff(text(os.path.join(", "            if False and relevant_diff(text(os.path.join(")),
+    ("pins-not-checked", ('    check_pins(rec.decode("utf-8", "replace"), text(pins))\n', '')),
+    ("pins-any-line", ('    if any(x not in have for x in pins.split("\\n") if x):', '    if not any(x in have for x in pins.split("\\n") if x):')),
+    ("missing-here-passes", ("    if here_must_hold and keys - {", "    if False and keys - {")),
+    ("name-form-not-checked", ('            if not re.fullmatch(NAME_FORM, n):\n', '            if False:\n')),
+    ("line-form-not-checked", ('        if any(not re.fullmatch(LIST_LINE, x) for x in sel):\n', '        if False:\n')),
+    # The host's own kernel compared (it is recorded, never compared).
+    ("kernel-compared", ('"package list")\n# The whole', '"package list", "kernel (recorded, not compared)")\n# The whole')),
+]
+
+
+@pytest.mark.parametrize("name,edit", HAND_OVER_MUTANTS, ids=[c[0] for c in HAND_OVER_MUTANTS])
 def test_hand_over_before_unpacking_control_fails(tmp_path, monkeypatch, name, edit):
     real = load
 
@@ -4053,7 +4607,9 @@ def test_hand_over_before_unpacking_control_fails(tmp_path, monkeypatch, name, e
         return real(path, mod_name, edit if path == BUILD else e)
     monkeypatch.setitem(globals(), "load", edited)
     with pytest.raises(AssertionError):
-        test_hand_over_before_unpacking_refusals(tmp_path)
+        test_hand_over_before_unpacking_refusals(tmp_path / "r")
+        check_host_packages_are_not_compared(tmp_path / "h")
+        assert check_pre(tmp_path / "p") == (0, "")
 
 
 def test_hand_over_after_unpacking(tmp_path):

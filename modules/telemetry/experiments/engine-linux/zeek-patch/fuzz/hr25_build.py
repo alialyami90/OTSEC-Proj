@@ -51,10 +51,36 @@ list, the licence files, `notices/`, the record and glibc's source, all read
 from the tar itself. KIND is `build` (roots fuzz/c1p, fuzz/c2, fuzz/c2a) or
 `leak` (fuzz/leak), each with fuzz/glibc-src.
 
-`pre TAR KIND WORK RUNNER PACKAGES [BUILDRECORD]` (D6's L1 to L3, D7's
-record conditions 1 to 5): before unpacking, the member list, the work path
-the record names, and the runner the record names against this one's; for
-`leak`, its record's runner against the build job's record too.
+`pre TAR KIND WORK RUNNER PACKAGES NAMES PINS [BUILDRECORD]` (D6's L1 to L3,
+D7's record conditions 1 to 5, D1's ruling 7764929020): before unpacking,
+the member list, the work path the record names, the sources and settings
+the record names against this checkout's (PINS), and the runner the record
+names against this one's. What is compared of the runner: the image, clang,
+the LLVM tools, the GCC installation and the named packages, each equal; and
+the version of each package in NAMES, the packages that matter by the rule
+below, against the build runner's whole list in the tar. The whole list is
+recorded and not compared: its differences are printed, as package lines
+only. For `leak`, its record's runner and its list's relevant packages
+against the build job's too. A record written before NAMES and PINS existed
+(the build tar of run 49740815328) is compared the same way, since both
+come from this runner and the tar's own list, not from a new record line.
+
+`owners PATHS INFO OUT [EXCLUDE]` is the rule that finds the packages that
+matter, computed by each job on its own runner: the dpkg owners (INFO's
+*.list files) of the files PATHS names. A `strict` line names a file that
+must have an owner (a refusal otherwise); a `sweep` line names a folder
+whose files are counted when they have none. hr25_fuzz.sh names the
+toolchain's executables and the libraries `ldd` finds for them (strict),
+clang's resource folder and its GCC installation (swept), and, after
+unpacking, the runner libraries and the loader that the binaries load
+(strict; the build tree's own files are EXCLUDEd). OUT gets the owners'
+names.
+
+`packages-check HERE NAMES BUILD...`: the versions of NAMES's packages in
+each BUILD list against HERE's, equal, else the differing lines.
+
+`list-diff BUILD HERE` prints the whole lists' differing lines, package
+lines only, and refuses nothing.
 
 `post RECORD LIBRARIES BINARIES`: after unpacking, the binaries and the
 runner libraries they load against the record.
@@ -68,7 +94,10 @@ Usage: python -I hr25_build.py links NINJA NEEDED SONAMES
        python -I hr25_build.py dsc DIR
        python -I hr25_build.py dsc-files DSC
        python -I hr25_build.py tar-check TAR KIND WORK
-       python -I hr25_build.py pre TAR KIND WORK RUNNER PACKAGES [BUILDRECORD]
+       python -I hr25_build.py pre TAR KIND WORK RUNNER PACKAGES NAMES PINS [BUILDRECORD]
+       python -I hr25_build.py owners PATHS INFO OUT [EXCLUDE]
+       python -I hr25_build.py packages-check HERE NAMES BUILD...
+       python -I hr25_build.py list-diff BUILD HERE
        python -I hr25_build.py post RECORD LIBRARIES BINARIES
 """
 import hashlib
@@ -97,6 +126,12 @@ NCSA = "University of Illinois/NCSA"
 # The record's lines that describe the runner; each must be present, not
 # empty and not `unknown`, and equal across jobs (D7's conditions 1 and 3).
 RUNNER_KEYS = ("runner image", "clang", "llvm-profdata", "llvm-cov", "gcc installation", "packages", "package list")
+# The whole package list's line is recorded and its form checked, and it is
+# not compared: two GitHub-hosted hosts that name one image version differ in
+# about 60 host packages (kernels, cloud agents, storage libraries), none of
+# which a run reads (D1's 7764929020). The packages that matter are compared
+# by the rule of `owners`.
+NOT_COMPARED = ("package list",)
 # D6's B1: what the statement lists as copyleft and not compiled.
 COPYLEFT = ("auxil/libunistd/", "auxil/c-ares/m4/", "auxil/c-ares/LICENSES/")
 # D7's runner libraries (7669681360, section 1), with glibc's and GCC's
@@ -134,8 +169,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def text(path):
-    with open(path, encoding="utf-8") as fh:
+def text(path, errors="strict"):
+    with open(path, encoding="utf-8", errors=errors) as fh:
         return fh.read().replace("\r\n", "\n")
 
 
@@ -672,20 +707,150 @@ def tar_check(tar, kind, work, run_id, commit, copyright_sources=None, license_m
 # --- the hand-over (D6's L1 to L3; D7's conditions 1 to 5) -----------------------
 
 def compare_runner(a, b):
-    """Equal runner lines of two records, else Refused."""
+    """Equal runner lines of two records, else Refused; the whole package
+    list's line is not compared (see NOT_COMPARED)."""
     ra, rb = runner_lines(a), runner_lines(b)
-    if ra != rb:
+    if {k: v for k, v in ra.items() if k not in NOT_COMPARED} != {k: v for k, v in rb.items() if k not in NOT_COMPARED}:
         raise Refused("the build runner and the fuzz runner differ")
+
+
+LIST_LINE = r"[a-z0-9.+:-]+=[A-Za-z0-9.+~:-]+"
+NAME_FORM = r"[a-z0-9][a-z0-9.+-]*(:[a-z0-9-]+)?"
+ALIASED = ("/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/", "/libx32/")
 
 
 def package_diff(build_list, here_list):
     """The lines that differ between two package lists, package=version only."""
-    a = {x for x in build_list.split("\n") if re.fullmatch(r"[a-z0-9.+:-]+=[A-Za-z0-9.+~:-]+", x)}
-    b = {x for x in here_list.split("\n") if re.fullmatch(r"[a-z0-9.+:-]+=[A-Za-z0-9.+~:-]+", x)}
+    a = {x for x in build_list.split("\n") if re.fullmatch(LIST_LINE, x)}
+    b = {x for x in here_list.split("\n") if re.fullmatch(LIST_LINE, x)}
     return sorted(a ^ b)
 
 
-def pre(tar, kind, work, runner, packages, build_record=None):
+def list_lines(diff):
+    return "".join("\n  " + x for x in diff)
+
+
+def relevant_diff(build_list, here_list, names, here_must_hold=True):
+    """The differing lines of the packages in NAMES (one per line; an
+    architecture suffix is not part of the match) between two package lists.
+    Refuses a name or a line that is not in its form, and a name that this
+    runner's list lacks (a name comes from this runner's dpkg), unless
+    here_must_hold is false (two build jobs' lists)."""
+    keys = set()
+    for n in names.split("\n"):
+        if n:
+            if not re.fullmatch(NAME_FORM, n):
+                raise Refused("a package name is not in its form")
+            keys.add(n.split(":")[0])
+    if not keys:
+        raise Refused("no package is named for the comparison")
+    picked = []
+    for t in (build_list, here_list):
+        sel = [x for x in t.split("\n") if x.split("=")[0].split(":")[0] in keys]
+        if any(not re.fullmatch(LIST_LINE, x) for x in sel):
+            raise Refused("a package line is not in its form")
+        picked.append("\n".join(sel))
+    if here_must_hold and keys - {x.split("=")[0].split(":")[0] for x in picked[1].split("\n")}:
+        raise Refused("a package that the run reads is not in this runner's list")
+    return package_diff(*picked)
+
+
+def candidates(path, resolve):
+    """The forms of a path that a dpkg file list may hold it under: as given,
+    under /usr when its first folder is merged into /usr (and a /usr form
+    also without it, for a list written the older way), with its folder
+    resolved, and fully resolved."""
+    d, b = posixpath.split(path)
+    out = [path, posixpath.join(resolve(d), b), resolve(path)]
+    if path.startswith(ALIASED):
+        out.append("/usr" + path)
+    out = [c.replace("\\", "/") for c in out]
+    return out + [c[len("/usr"):] for c in out if c.startswith("/usr/") and c[len("/usr"):].startswith(ALIASED)]
+
+
+def owner_names(paths, info, out, exclude=None, resolve=os.path.realpath):
+    """The packages that own the files PATHS names (see the module doc);
+    writes their names to OUT and returns the line to print."""
+    strict, swept = [], []
+    for x in text(paths).split("\n"):
+        if not x:
+            continue
+        k, _, p = x.partition("\t")
+        if k not in ("strict", "sweep") or not (p.startswith("/") or os.path.isabs(p)):
+            raise Refused("a path line is not in its form")
+        if k == "strict":
+            if not (exclude and p.startswith(exclude)):
+                strict.append(p)
+        else:
+            for d, dirs, files in os.walk(p):
+                swept.extend(os.path.join(d, n).replace("\\", "/") for n in files + [n for n in dirs
+                                                                                  if os.path.islink(os.path.join(d, n))])
+    want = {c: None for p in strict + swept for c in candidates(p, resolve)}
+    held = {}
+    for fn in sorted(os.listdir(info)):
+        if not fn.endswith(".list"):
+            continue
+        pkg = fn[:-len(".list")]
+        if not re.fullmatch(NAME_FORM, pkg):
+            continue
+        # A file name that is not UTF-8 is not a refusal: the bytes are kept
+        # as they are and match no wanted path.
+        for line in text(os.path.join(info, fn), "surrogateescape").split("\n"):
+            if line in want:
+                held.setdefault(line, set()).add(pkg)
+
+    def own(p):
+        return set().union(*(held.get(c, set()) for c in candidates(p, resolve)))
+
+    names, ownerless = set(), []
+    for p in strict:
+        o = own(p)
+        names |= o
+        if not o:
+            b = posixpath.basename(p)
+            ownerless.append("no package owns a file the run reads: "
+                        + (b if re.fullmatch(r"[A-Za-z0-9_.+~-]+", b) else "(name not in its form)"))
+    unowned = 0
+    for p in swept:
+        o = own(p)
+        names |= o
+        unowned += not o
+    if ownerless:
+        raise Refused("\n".join(sorted(set(ownerless))[:20]))
+    with open(out, "w", encoding="ascii", newline="\n") as fh:
+        fh.write("".join(n + "\n" for n in sorted(names)))
+    return (f"packages that own what the run reads: {len(names)} (from {len(strict)} named files and "
+            f"{len(swept)} in swept folders; {unowned} swept files have no owner and are not compared by this rule)")
+
+
+def packages_check(here, names, builds):
+    """Equal versions of NAMES's packages in each build list and this one."""
+    h, w = text(here), text(names)
+    d = sorted({x for b in builds for x in relevant_diff(text(b), h, w)})
+    if d:
+        raise Refused("the build runner and the fuzz runner differ" + list_lines(d))
+    return "packages that matter: equal in the build runner's list and this one's"
+
+
+def check_pins(record, pins):
+    """Every line of PINS (the sources and settings of this checkout, as the
+    record writes them) is a line of the record: a build made from other
+    patches, mutator, sanitizer or coverage flags is refused."""
+    have = set(record.split("\n"))
+    if any(x not in have for x in pins.split("\n") if x):
+        raise Refused("the build was made from other sources or settings than this checkout's")
+
+
+def differ(build_list, here_list, relevant):
+    """The refusal of a runner difference: the packages that matter, then the
+    whole lists' other differences, as package lines only."""
+    whole = package_diff(build_list, here_list)
+    return Refused("the build runner and the fuzz runner differ" + list_lines(relevant)
+                   + (f"\nthe whole package lists differ in {len(whole)} lines (recorded, not compared):"
+                      + list_lines(whole) if whole else ""))
+
+
+def pre(tar, kind, work, runner, packages, names, pins, build_record=None):
     with tarfile.open(tar, "r:") as tf:
         members = check_members(tf, kind, work)
         first = ROOTS[kind][0]
@@ -696,15 +861,22 @@ def pre(tar, kind, work, runner, packages, build_record=None):
     fields = record_fields(rec.decode("utf-8", "replace"))
     if fields.get("work") != [work]:
         raise Refused("the tar was refused on its path")
-    here = record_fields(text(runner))
+    check_pins(rec.decode("utf-8", "replace"), text(pins))
+    here, build_pk, here_pk, wanted = record_fields(text(runner)), pk.decode("utf-8", "replace"), text(packages), text(names)
     try:
         compare_runner(fields, here)
     except Refused as r:
-        diff = package_diff(pk.decode("utf-8", "replace"), text(packages))
-        raise Refused(str(r) + "".join("\n  " + x for x in diff))
+        if "differ" not in str(r):
+            raise
+        raise differ(build_pk, here_pk, relevant_diff(build_pk, here_pk, wanted))
+    d = relevant_diff(build_pk, here_pk, wanted)
+    if d:
+        raise differ(build_pk, here_pk, d)
     if kind == "leak":
         try:
             compare_runner(fields, record_fields(text(build_record)))
+            if relevant_diff(text(os.path.join(os.path.dirname(build_record), "packages.txt")), build_pk, wanted, False):
+                raise Refused("the build runner and the fuzz runner differ")
         except Refused as r:
             raise Refused("the leak build's runner differs from the build job's" if "differ" in str(r) else str(r))
     return 0
@@ -746,8 +918,19 @@ def main(argv):
             tar_check(argv[1], argv[2], argv[3], os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA"))
             sys.stdout.write("tar-check: ok\n")
             return 0
-        if len(argv) in (6, 7) and argv[0] == "pre" and argv[2] in ROOTS:
+        if len(argv) in (8, 9) and argv[0] == "pre" and argv[2] in ROOTS:
             return pre(*argv[1:])
+        if len(argv) in (4, 5) and argv[0] == "owners":
+            sys.stdout.write(owner_names(*argv[1:]) + "\n")
+            return 0
+        if len(argv) >= 4 and argv[0] == "packages-check":
+            sys.stdout.write(packages_check(argv[1], argv[2], argv[3:]) + "\n")
+            return 0
+        if len(argv) == 3 and argv[0] == "list-diff":
+            d = package_diff(text(argv[1]), text(argv[2]))
+            sys.stdout.write(f"the whole package lists differ in {len(d)} lines (recorded, not compared):"
+                             + list_lines(d) + "\n" if d else "the whole package lists are equal\n")
+            return 0
         if len(argv) == 4 and argv[0] == "post":
             return post(*argv[1:])
     except Refused as r:
