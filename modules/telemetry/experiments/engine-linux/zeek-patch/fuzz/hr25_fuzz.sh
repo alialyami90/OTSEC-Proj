@@ -185,10 +185,22 @@ loaded_libs() {
   for b in "$@"; do
     for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done); do
       echo "== $b $x"
-      (cd "$f/$b/zeek-9.0.1/build" && ldd "$x") || true
+      # As the fuzzers run, under `env -i` (D3's N3 on #985).
+      (cd "$f/$b/zeek-9.0.1/build" && env -i PATH="$PATH" ldd "$x") || true
     done
   done > "$f/ldd.txt"
   python3 -I "$here/hr25_build.py" loaded "$f/ldd.txt" "$f"
+}
+
+# The shared objects of the build tree $1: `soname<TAB>path under it` for each
+# regular `*.so*` file that is an ELF file, an empty soname for one that has
+# none (hr25_build.py `links` refuses it, D6's B2 on #985; a non-ELF file is
+# not listed, a symlink has no entry).
+list_sonames() {
+  (cd "$1" && find . -type f -name '*.so*' | LC_ALL=C sort | while read -r x; do
+    readelf -h "$x" > /dev/null 2>&1 || continue
+    readelf -d "$x" 2> /dev/null | sed -n "s|.*(SONAME)[^[]*\[\(.*\)\].*|\1	${x#./}|p" | grep . || printf '\t%s\n' "${x#./}"
+  done)
 }
 
 # Each build's two fuzzers and shared library, by SHA-256.
@@ -265,11 +277,8 @@ build_one() {
     echo "== $x"
     readelf -d "$x"
   done) > "$f/$b/needed.txt"
-  # The build tree's shared objects by soname, tab-separated from their
-  # paths under build/ (the tie of D7's statement; a symlink has no entry).
-  (cd "$s/build" && find . -type f -name '*.so*' | LC_ALL=C sort | while read -r x; do
-    readelf -d "$x" 2> /dev/null | sed -n "s|.*(SONAME)[^[]*\[\(.*\)\].*|\1	${x#./}|p"
-  done) > "$f/$b/sonames.txt"
+  # The build tree's shared objects by soname (the tie of D7's statement).
+  list_sonames "$s/build" > "$f/$b/sonames.txt"
   # What a refusal would otherwise hide, as fixed public build data before
   # the check: each binary's NEEDED entries and run path, and the build
   # tree's shared objects by soname (hr25_build.py `show`; it prints no
@@ -277,6 +286,9 @@ build_one() {
   python3 -I "$here/hr25_build.py" show "$f/$b/needed.txt" "$f/$b/sonames.txt"
   python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" "$f/$b/sonames.txt" \
     || fail "$b: a compile, link or NEEDED line is outside the licence statement's list; nothing is uploaded"
+  # What the binaries load, read after this build (D6's N1 on #985): a
+  # refusal costs one build, not three.
+  ld=$(loaded_libs "$b") || { printf '%s\n' "$ld"; fail "$b: a library the binaries load is refused; nothing is uploaded"; }
   (cd "$s" && sha256sum src/analyzer/protocol/dnp3/DNP3.cc src/analyzer/protocol/dnp3/DNP3.h $(cd "$s" && find build -name 'dnp3_pac.cc' -o -name 'dnp3_pac.h' | sort)) > "$f/$b/generated.sha256"
   find "$s/build" -name '*.o' -type f -delete
   df -h "$work" | tail -1
