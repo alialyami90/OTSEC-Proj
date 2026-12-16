@@ -4846,3 +4846,27 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Uncertainty or safety risks: which engine connection the stage's record joins is not settled. The label says so.
 - Scratch files: `d6-hr26e-*`
 - Waiting (D4-155): as the template.
+
+## Brief issued under D4-170 item 3 (D1, 2026-12-16)
+
+### P4-4-GT-HR26F (D6; D2, D3 and D4 review): the quiet forms' late write, the three decoys and the forged-ISN restart
+- Objective and rationale: D4-170 items 2 and 3. After a quiet spell the stage's record and the engine's new connection join, and the session reads `clean`. These forms show how far that reaches, and which of them pass the idle-cut rule of D4-169 item 4. They are owed before the stage run that reads that rule, before P4-4-HR26-HIDES' run for the forged-ISN restart, and before HR-26's closing run is pinned.
+- Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
+- Required inputs and dependencies: D4-169 items 2, 4 and 8.3; D4-170; D4's 7757505554 (Answer 2) on #980; D6's 7759743880 on #981 and 7759845563 on #982; D2's 7754526664 on #980; HR-26's row; CH-53 (C13 0.3) and C13 0.8 §7; `frames/overlap.go`; set `hr26` on `main`.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/verification-gt-hr26f`, DNP3 and Modbus for each:
+  - `hr26-idle-cut-late-write`: 90 s of quiet, a first frame that opens the new portion, dropped frames that keep the stage's entry alive, and the write after twice `flow_idle_s`;
+  - `hr26-idle-cut-device-first`: after the spell the device's in-sequence frame, then M's far ACK, then the write;
+  - `hr26-idle-cut-same-microsecond`: an in-sequence frame with a bad checksum and the restart SYN in one microsecond, then the write;
+  - `hr26-idle-cut-bad-checksum-first`: the device's frame, an in-sequence frame from M with a bad checksum, then M's far ACK, then the write;
+  - `hr26-forged-isn-restart`: the forged SYNs before the handshake, as in `hr26-forged-syn-before-handshake`, and a restart SYN that carries the forged ISN;
+  - two honest controls for the idle-cut rule: `hr26-honest-poll-after-idle-cut` (a poll after 90 s) and `hr26-honest-keepalive-after-idle-cut` (a device keep-alive as the first frame).
+- Acceptance tests: as P4-4-GT-HR26E's, with #980's frame-derived join test extended to every new case; each key's basis stated, and the stage label derived first from CH-53's text; `SOURCE.md` states for each case whether the idle-cut rule would mark it, as `desk`, and sets no key by it; the self-check list; `a6-gt-pcap` green.
+  - An attack session that reads `clean` with every count at 0 joins `UNSEEN` by D1's ruling on the PR. One that reads `not-shown` leaves the residual pin red until D1 rules.
+  - An honest session that raises an outcome joins `FALSE_POSITIVES` with its cause, by D1's ruling.
+- Owed: the engine's readings, by P4-4-HR26-HIDES' run; the stage's, by the stage run D1 briefs after it.
+- Explicit exclusions: the idle-cut rule's code or token; the `ref_end` rule; `hr26.zeek`; the `secret-*` cases (D4-169 item 8.4, a later brief); other relabels.
+- Uncertainty or safety risks: how the engine takes a side's start from its first frame is `inference` (D4). The labels say so.
+- Scratch files: `d6-hr26f-*`
+- Waiting (D4-155): as the template.
