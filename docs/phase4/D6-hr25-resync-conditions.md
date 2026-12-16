@@ -6,7 +6,7 @@ D6, 2026-11-15. Brief P4-4-HR25 (`docs/agent-handoffs.md`), deliverable 2: the `
   - `tests/integration/gt_pcap/resync-cases.tsv`: 168 cases, one row each, with the configuration each expectation holds under, and 189 twins (section 3.3). The 56 from `dnp3-resync-udp-insert-valid-middle` on are brief P4-4-HR2325S's deliverable 3 (section 3.5).
   - `tests/integration/gt_pcap/resync-conditions.tsv`: the judge, the values, the false-positive set, the changed expectations, the reruns, the reporting, the fuzz pins, the coverage condition, S5 and the static checks.
   - `test_resync_conditions.py` pins both by SHA-256 (LF line endings, as Git stores them), and checks the rules in section 10 against them. The values are its `CASES_SHA256` and `CONDITIONS_SHA256`, and this note does not repeat them.
-- **Where they are pinned for the run** (row `pin-files`): D4 adds `RESYNC_CASES_SHA256` and `RESYNC_CONDITIONS_SHA256` to `modules/telemetry/experiments/engine-linux/pins.env` in deliverable 3, with the values the test holds. D6 does not edit D4's files. A run with other files is a rehearsal (row `judge-counted`).
+- **Where they are pinned for the run** (row `pin-files`): D4 added `RESYNC_CASES_SHA256` and `RESYNC_CONDITIONS_SHA256` to `modules/telemetry/experiments/engine-linux/pins.env` (HR25-B2, #803), with the values the test holds. D6 does not edit D4's files. A run with other files is a rehearsal (row `judge-counted`).
 - **Evidence class: `desk`,** except section 7's counts from HR-25's second smoke run, which are `CI-Linux`. For this note, nothing was built, captured or run against any engine. No device or network was contacted, and no session content was read.
 - **Zeek's code** is read from GitHub at the tag `v9.0.1`, by file, with these SHA-256s. The first six match the HR-23 note's table, and `FuzzBuffer.h` matches the HR-25 note's.
 
@@ -23,7 +23,7 @@ D6, 2026-11-15. Brief P4-4-HR25 (`docs/agent-handoffs.md`), deliverable 2: the `
   | `scripts/base/init-bare.zeek` | `05e960679cdc6832276c35f8dc2623bce3fa786555cbf80a4a4f19cd9cc4c675` | the sampling options, `udp_inactivity_timeout`, the fragment limit |
 
 - **Inputs:** the design note's sections 2, 3 and 5; D1's rulings 6893095629 and 6893581874 on #690; D6's lists 6885310412 (T1 to T14), 6893379733 (section 4, twelve groups), 6893532533 (its additions) and 6893732701 (the `gap` case and the third count); HR-25's row in `docs/threat-model.md` (its "When it closes", from D1's 6879752967 item 5); `docs/phase4/D4-hr23-design.md` section 4, HR-23's stage 2, whose own pins D6 has not yet written; `docs/phase4/D6-engine-run-pass-conditions.md` and the GT-PCAP code.
-- **What this PR is not:** the builder and the captures. Section 9 says what is owed before the counted run.
+- **What this PR is not:** the builder and the captures. Both are merged since, and section 10 says where they are.
 
 ## 1. The configurations and the judge
 
@@ -203,7 +203,7 @@ Rows `fuzz-*` and `cov-*`, on the design's section 5.
   - a bad-CRC share of 1 in 8 per CRC;
   - a sequence share of 1 in 8 (`fuzz-seqshare`): the mutator renumbers each frame without FIR to follow the frame before it on its end, and leaves the mutated number with this probability;
   - 30 minutes per target per build, on libFuzzer's own clock (`-max_total_time`), which starts after Zeek's set-up and includes the seed pass.
-- **The seed pass's bound.** Every campaign's seed pass ends within 600 s of its fuzzer's start, which leaves at least 1,200 s of mutation. It is not a row: it is `HR25_FUZZ_SEED_PASS_SECONDS` in `hr25_fuzz.env`, on D6's ruling (7669580206 on #823, section 2). A campaign past the bound, or with no INITED line, is counted, and the result is `unknown`. D1 then rules a longer run, as row `fuzz-time` says, never with new seeds.
+- **The seed pass's bound.** Every campaign's seed pass ends within 600 s of its fuzzer's start, which leaves at least 1,200 s of mutation. It is not a row: it is `HR25_FUZZ_SEED_PASS_SECONDS` in `hr25_fuzz.env`, on D6's ruling (7669580206 on #823, section 2). A campaign past the bound, or with no INITED line, is counted, and the result is `unknown`. D1 then rules a longer run, never with new seeds, as row `fuzz-time` does for an unmet `cov-`.
 - **The limit of the leak check** (D6's 7669580206, section 2, condition 3):
   - **libFuzzer's check after each input turns itself off after about 1,001 scans.** It did so in all six campaigns of the second smoke run (49767196633, `CI-Linux`, 900 s each). The summary counts those campaigns, with no verdict of its own.
   - **After that, only ASan's check at the process's end is left.** A leak that it reports leaves no input and has no class across the three builds. So a later leak reads `unknown`, never `pass`, where its input might have read `fail`.
@@ -214,7 +214,7 @@ Rows `fuzz-*` and `cov-*`, on the design's section 5.
   - each cause's branch, `invariant` and `fragment_limit` excepted, with `transport_seq` included, and `budget` too, since F and O are reachable;
   - the drop function, and both arms of its branch: remake and keep (D6's N6);
   - the remake of an interpreter that holds an incomplete unit, followed by a parse on that end (`cov-delete`). It is judged on the converted `chunk-crc-open` and `fir-restart` seeds, each replayed alone on C2A under ASan with no report:
-    - on each target, at least one of these seeds reaches the remake arm, read from the replays' own profiles;
+    - on each target, at least one of these seeds reaches the remake arm, read from the merged profile of that target's replays;
     - not every one does: 8 of the 12 replays did in smoke run 49767196633 (`CI-Linux`);
     - the seeds' names also match the two `other-end-chunk-crc-open` cases, 4 of the 12 replays, whose failed frame is on an end with no fragment in progress. That agrees with the count (`desk`); the run prints sums only, not which replays reached the arm;
     - coverage shows no order. That the interpreter holds an incomplete unit, and that a parse follows on that end, rest on how the four other cases are built (`desk`);
@@ -324,10 +324,10 @@ Each check is run once on a copy of the patch with its defect planted, and must 
 
 Seven planted mutants were each killed: a route moved, a transport mismatched, a cause misnamed, a solved header changed, a twin dropped, a weird misnamed, and `-max_len` lowered. After D3's review six more were each killed: input (7)'s CRC octets changed, input (7) put back to `05 64` alone, a new case's cause dropped, its transport mismatched, its weird misnamed, and the `builder-s5-7` row renamed. Each ran on a copy of the files with the hash test deselected, on the owner's PC, `desk`.
 
-**Not pinned here, and owed before the counted run:**
-- **The builder and the captures** (row `pin-builder`). `resync_cases.py` must write every case and twin frame by frame with `dnp3.py`. Their hashes and labels go in `tests/fixtures/network/gt-pcap/resync/`, and `a6-gt-pcap` must rebuild and check them. The brief gives D6 the GT-PCAP paths, so D6 writes it, in its own PR under this brief. Until it merges, no run counts.
-- **D4's site map** for the coverage condition (row `cov-where`).
-- **D4's two `pins.env` lines** (row `pin-files`).
+**Not pinned here:** nothing is owed on the files themselves.
+- **The builder and the captures** (row `pin-builder`) are merged: `resync_cases.py` writes every case and twin, `tests/fixtures/network/gt-pcap/resync/` holds their hashes and labels, and `a6-gt-pcap`'s `resync` job rebuilds them and checks both.
+- **The site map** for the coverage condition (row `cov-where`) is `SITES` in `hr25_judge.py`, pinned by `HR25_FUZZ_SITEMAP_SHA256` in `hr25_fuzz.env` (section 7).
+- **The two `pins.env` lines** (row `pin-files`) are on `main`, and equal the two files' SHA-256s.
 
 **Limits:**
 - **Every expectation here is `desk`.** It comes from the design and from Zeek's source as read, and the run settles it. A case that fails on a correct implementation is raised with D1 before the run, and changes both files in a new commit, never after.
