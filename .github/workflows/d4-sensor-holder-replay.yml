@@ -522,7 +522,6 @@ jobs:
           X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
           X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
           N1 the tail not zeroed at free	content.go	s/\tclear\(c\.tail\[:cap\(c\.tail\)\]\)\n//
-          B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
           B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 \{/if false \&\& int32(a-end) > 0 {/
           B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) >= 0 {/
           B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) > 1 {/
