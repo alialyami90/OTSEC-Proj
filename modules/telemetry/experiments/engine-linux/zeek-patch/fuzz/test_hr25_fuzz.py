@@ -3403,10 +3403,21 @@ def test_script_unpack_loaded_control_fails(tmp_path, name, edit):
 BROKER_EDGE = NINJA[NINJA.index("build auxil/broker/libbroker/libbroker.so.2.8"):NINJA.index("build auxil/spicy/lib/libhilti.so")]
 SPICY_EDGES = NINJA[NINJA.index("build auxil/spicy/lib/libhilti.so"):NINJA.index("build src/fuzzers/zeek-dnp3_tcp-fuzzer")]
 USR = "/usr/lib/x86_64-linux-gnu/"
-LOST = "a link edge of a build-tree library that a binary needs is missing: "
+LOST = "a link edge of a build-tree library is missing: "
+TREE = "/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1"
+RUN_PATH = " 0x000000000000001d ({key})            Library {word}: [{value}]\n"
+HILTI_ENTRY = " 0x0000000000000001 (NEEDED)             Shared library: [libhilti.so]\n"
 OUTSIDE_SONAME = "a shared object in the build tree has a soname outside the listed ones: "
 NO_SONAME = "a shared object in the build tree has no soname: "
 GCC_ENTRY = " Shared library: [libgcc_s.so.1]\n"
+RUN_PATH_REFUSED = "a {key} element is empty or relative: "
+
+
+def run_path(key, value):
+    """One readelf -d line of the run path (the test's RUN_PATH is the form)."""
+    return RUN_PATH.format(key=key, word="runpath" if key == "RUNPATH" else "rpath", value=value)
+
+
 UDP_ENTRIES = ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n 0x0000000000000001 (NEEDED)             Shared library: "
                "[libzeek_fuzzer_shared.so]\n 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n")
 
@@ -3441,6 +3452,26 @@ EDGE_CONTROLS = [
     # listed, an entry before any binary's name.
     ("n3-empty-needed-entry", dict(needed=(GCC_ENTRY, GCC_ENTRY + " 0x01 (NEEDED)  Shared library: []\n")),
      OUTSIDE + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    # D6's N5: the edge of an accepted library that no binary names in
+    # NEEDED (it loads through libspicy.so) is read too.
+    ("n5-archive-on-hiltis-edge-when-only-spicy-needs-hilti",
+     dict(needed=(HILTI_ENTRY, ""), ninja=("auxil/spicy/3rdparty/libjustrx.a", USR + "libfoo.a")),
+     LINK_REFUSED + USR + "libfoo.a"),
+    # D3's N5: an empty or relative element of a binary's own run path.
+    ("n5-relative-runpath-element", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", TREE + "/build/src:build/src"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "build/src (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-dot-in-an-rpath", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RPATH", "."))),
+     RUN_PATH_REFUSED.format(key="RPATH") + ". (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-leading-empty-element", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", ":" + TREE + "/build/src"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-doubled-colon", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", TREE + "/build/src::" + TREE + "/build/x"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-empty-run-path", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", ""))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-run-path-before-any-binary", dict(needed=run_path("RUNPATH", "lib") + NEEDED),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "lib (in no binary)"),
+    ("n5-element-not-in-its-form", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", "two words"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(not in its form) (in zeek-dnp3_tcp-fuzzer)"),
     ("n2-binary-without-entries", dict(needed=(UDP_ENTRIES, "== src/fuzzers/zeek-dnp3_udp-fuzzer\n")),
      "the NEEDED entries of the three binaries were not read"),
     ("n2-entry-before-any-binary", dict(needed=" 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n" + NEEDED),
@@ -3457,9 +3488,12 @@ def test_links_edge_control_fails(tmp_path, name, kw, refused):
 
 EDGE_MUTANTS = [
     ("edges-of-the-needed-libraries-not-read",
-     ("    wanted = {p: n for n in sorted(needs) for p in so.get(n, []) if n not in LINKED}\n", "    wanted = {}\n"),
+     ("    wanted = {p: n for n in sorted(BUILD_SONAMES) for p in so.get(n, []) if n not in LINKED}\n", "    wanted = {}\n"),
      ("b1-archive-on-brokers-edge", "b1-archive-on-hiltis-edge", "b1-archive-on-spicys-edge", "b1-latomic-on-brokers-edge",
       "b1-brokers-edge-missing", "b1-hilti-and-spicy-edges-missing")),
+    ("edges-of-the-needed-libraries-only", ("for n in sorted(BUILD_SONAMES) for p in so.get(n, [])",
+                                           "for n in sorted(needs) for p in so.get(n, [])"),
+     ("n5-archive-on-hiltis-edge-when-only-spicy-needs-hilti",)),
     ("missing-edge-not-refused", ("    if lost:\n", "    if False:\n"),
      ("b1-brokers-edge-missing", "b1-brokers-edge-is-not-a-link", "b1-hilti-and-spicy-edges-missing")),
     ("any-rule-is-a-link", ('    link_rule = r"C(XX)?_(EXECUTABLE|SHARED_LIBRARY)_LINKER"\n', '    link_rule = r".*"\n'),
@@ -3469,6 +3503,14 @@ EDGE_MUTANTS = [
     ("no-soname-not-read", ('    for p in so.get("", []):\n', "    for p in []:\n"), ("b2-no-soname",)),
     ("kqueue-allowed-as-needed", ("    allowed = RUNNER_SONAMES | BUILD_SONAMES\n",
                                   "    allowed = RUNNER_SONAMES | BUILD_SONAMES | SHIPPED_NOT_NEEDED\n"), ("b2-kqueue-as-needed",)),
+    ("run-paths-not-read", ("    for b, key, value in read_run_paths(text(needed)):\n", "    for b, key, value in []:\n"),
+     ("n5-relative-runpath-element", "n5-dot-in-an-rpath", "n5-leading-empty-element", "n5-doubled-colon",
+      "n5-empty-run-path", "n5-run-path-before-any-binary", "n5-element-not-in-its-form")),
+    ("every-run-path-is-fine", ('not (e.startswith("/") or', 'not (True or'),
+     ("n5-relative-runpath-element", "n5-dot-in-an-rpath", "n5-leading-empty-element", "n5-doubled-colon",
+      "n5-empty-run-path", "n5-run-path-before-any-binary", "n5-element-not-in-its-form")),
+    ("empty-value-is-no-element", ('    parts = value.split(":")\n', '    parts = value.split(":") if value else []\n'),
+     ("n5-empty-run-path",)),
     ("empty-needed-entry-skipped", ('\\[([^\\]]*)\\]", x)\n        if m:\n            if cur is None:',
                                     '\\[([^\\]]+)\\]", x)\n        if m:\n            if cur is None:'),
      ("n3-empty-needed-entry",)),
@@ -3487,6 +3529,38 @@ def test_links_edge_mutant_fails_its_controls(tmp_path, name, edit, cases):
         _, kw, refused = next(c for c in EDGE_CONTROLS if c[0] == case)
         with pytest.raises(AssertionError):
             check_links(tmp_path / case, mod=mod, refused=refused, **soname_case(kw))
+
+
+GOOD_RUN_PATHS = (
+    # CMake's build-tree form, `-Wl,-rpath,DIR:DIR:`, with its trailing empty
+    # element; $ORIGIN forms; an absolute path inside the tree and outside it.
+    run_path("RUNPATH", TREE + "/build/src:" + TREE + "/build/auxil/spicy/lib:")
+    + run_path("RPATH", "$ORIGIN:$ORIGIN/../lib:${ORIGIN}/x")
+    + run_path("RUNPATH", "/usr/lib/llvm-18/lib/clang/18/lib/linux:" + TREE + "/build/src"))
+
+
+def good_run_paths():
+    return NEEDED.replace(GCC_ENTRY, GCC_ENTRY + GOOD_RUN_PATHS)
+
+
+def test_links_run_paths_of_a_good_build_pass(tmp_path):
+    """D3's N5: the form CMake writes for a build tree is not refused, nor is
+    an absolute or $ORIGIN element; `show` prints them."""
+    check_links(tmp_path, needed=good_run_paths())
+
+
+RUN_PATH_GOOD_MUTANTS = [
+    ("trailing-empty-element-refused", ('    if len(parts) > 1 and parts[-1] == "":\n', "    if False:\n")),
+    ("origin-refused", ("|ORIGIN)", "|ORIGINX)")),
+    ("absolute-refused", ('not (e.startswith("/") or', 'not (e.startswith("//") or')),
+]
+
+
+@pytest.mark.parametrize("name,edit", RUN_PATH_GOOD_MUTANTS, ids=[c[0] for c in RUN_PATH_GOOD_MUTANTS])
+def test_links_run_path_mutant_refuses_a_good_build(tmp_path, name, edit):
+    mod = load(BUILD, "hr25_build_rp_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, needed=good_run_paths(), mod=mod)
 
 
 def test_links_kqueue_is_listed_as_shipped_and_not_needed(tmp_path):
@@ -3519,6 +3593,10 @@ LDD_FILES2 = [
      (f"libhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)",
       f"libhilti.so => {OWN}auxil/spicy/lib dir/libhilti.so (0x00007f02)"),
      "an ldd line was not read: libhilti.so (for libzeek_fuzzer_shared.so in c1p)"),
+    # D3's N6: a line that ends in the arrow is not read either.
+    ("n6-ldd-line-ending-in-the-arrow",
+     (f"libhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)", "libhilti.so =>"),
+     "an ldd line was not read: libhilti.so (for libzeek_fuzzer_shared.so in c1p)"),
     ("b2-library-in-the-tree-not-listed",
      (f"libspicy.so => {OWN}auxil/spicy/lib/libspicy.so (0x00007f03)\n",
       f"libspicy.so => {OWN}auxil/spicy/lib/libspicy.so (0x00007f03)\n\tlibfoo.so.9 => {OWN}auxil/x/libfoo.so.9 (0x00007f09)\n"),
@@ -3534,6 +3612,17 @@ def test_loaded_edge_control_fails(tmp_path, name, edit, refused):
         check_loaded(tmp_path / "x", ldd=bad)
 
 
+def test_loaded_hashes_the_path_it_classifies(tmp_path):
+    """D3's N6: a path that climbs and returns inside the tree is read, and
+    printed, as its normalised form; the files are known by that form only."""
+    raw = loaded_case((f"libbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)\n\tlibhilti.so",
+                       f"libbroker.so.4 => {OWN}auxil/broker/libbroker/../libbroker/libbroker.so.4 (0x00007f01)\n\tlibhilti.so"))
+    assert check_loaded(tmp_path / "a", ldd=raw) == check_loaded(tmp_path / "b")
+    mod = load(BUILD, "hr25_build_nr", ("            digest = sha(read(npath))\n", "            digest = sha(read(path))\n"))
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "c", ldd=raw, mod=mod)
+
+
 def test_loaded_refuses_an_empty_ldd_file(tmp_path):
     check_loaded(tmp_path, ldd="", refused="ldd was not read for any binary")
     with pytest.raises(AssertionError):
@@ -3543,7 +3632,9 @@ def test_loaded_refuses_an_empty_ldd_file(tmp_path):
 LDD_MUTANTS2 = [
     ("path-not-normalised", ("        npath = posixpath.normpath(path)\n", "        npath = path\n"),
      "n1-path-climbs-out-of-the-tree"),
-    ("other-ldd-lines-skipped", ('            if " => " in x:\n', "            if False:\n"), "n2-ldd-line-of_another-form"),
+    ("other-ldd-lines-skipped", ('            if "=>" in x:\n', "            if False:\n"), "n2-ldd-line-of_another-form"),
+    ("the-arrow-needs-its-spaces", ('            if "=>" in x:\n', '            if " => " in x:\n'),
+     "n6-ldd-line-ending-in-the-arrow"),
     ("tree-library-not-listed-passes", ("        if inside and name not in BUILD_SONAMES:\n", "        if False:\n"),
      "b2-library-in-the-tree-not-listed"),
 ]

@@ -16,11 +16,14 @@ latter is tied to a file in the build tree that carries that soname, as
 SONAMES lists them (hr25_fuzz.sh writes it from readelf -d of every regular
 *.so* ELF file under build/, one with no soname included), while no file in
 the build tree carries a runner library's soname. The link edge of each of
-those that a binary needs is read by the fuzzers' rule, and a missing edge
-is refused (D6's B1 on #985). Any other shared object in the tree is
+those in the tree is read by the fuzzers' rule, a library that no binary
+names included, and a missing edge is refused (D6's B1 and N5 on #985). Any other shared object in the tree is
 refused, libkqueue.so.0 excepted: built beside the static archive that Zeek
 links, shipped and not loaded (D1's 7761053116), and refused as NEEDED
-(D6's B2). Every refusal of every stage is reported in one run.
+(D6's B2). An empty or relative element of a binary's RUNPATH or RPATH is
+refused, a $ORIGIN form and an absolute path passing, and so does a single
+empty element at the end (D3's N5 on #985; see run_path_bad). Every refusal
+of every stage is reported in one run.
 
 `show NEEDED SONAMES` prints, before `links`, the build data a failed try
 would otherwise hide: each binary's NEEDED entries and run path, and the
@@ -226,6 +229,39 @@ def read_needed(t):
     return per, stray
 
 
+def read_run_paths(t):
+    """[(binary, "RUNPATH" or "RPATH", value)] of readelf -d's run path lines,
+    the binary being "" before any binary's name."""
+    out, cur = [], ""
+    for x in t.split("\n"):
+        if x.startswith("== "):
+            cur = x[3:].strip()
+            continue
+        m = re.search(r"\((RUNPATH|RPATH)\)\s+Library (?:runpath|rpath): \[([^\]]*)\]", x)
+        if m:
+            out.append((cur, m.group(1), m.group(2)))
+    return out
+
+
+def run_path_bad(value):
+    """The elements of one run path that are refused: an empty one (a leading
+    or doubled colon, or a whole value that is empty) and a relative one. An
+    absolute path and a $ORIGIN form pass, and so does one empty element at
+    the end after another. CMake's build-tree link lines carry
+    `-Wl,-rpath,DIR:DIR:` (this file's fixtures do), and ld keeps the string
+    as given, so a good build's run path can end in a colon; refusing that
+    could refuse a good build (an inference, not read from a build: `show`
+    prints the real value). Zeek's own CMake sets only CMAKE_INSTALL_RPATH
+    (cmake/SetupRPATH.cmake), applied at install and not in the build tree,
+    and no CMAKE_BUILD_RPATH, so the build tree's run path is CMake's own:
+    absolute directories (D3's N5 on #985)."""
+    parts = value.split(":")
+    if len(parts) > 1 and parts[-1] == "":
+        parts = parts[:-1]
+    return [e for e in dict.fromkeys(parts)
+            if not (e.startswith("/") or re.fullmatch(r"\$(\{ORIGIN\}|ORIGIN)(/.*)?", e))]
+
+
 def links(ninja, needed, sonames, tree=None):
     """D6's B1 (a) to (c) and D7's tie; raises Refused, once, with one line
     for each thing refused in any stage (D1's 7760378573: each try is a
@@ -250,12 +286,13 @@ def links(ninja, needed, sonames, tree=None):
         msgs.append("a compile edge has a source under a copyleft path: " + ", ".join(bad))
     per, stray = read_needed(text(needed))
     needs = {n for names in per.values() for n in names} & BUILD_SONAMES
-    # D6's B1 on #985: the link edge of each build-tree library that a binary
-    # needs is read by the same rule as the fuzzers' (a static archive
-    # linked into one of them ships in the tar and leaves no NEEDED entry).
-    # Each is found by its file's path from SONAMES; a missing edge is a
-    # refusal. libzeek_fuzzer_shared.so is read with LINKED.
-    wanted = {p: n for n in sorted(needs) for p in so.get(n, []) if n not in LINKED}
+    # D6's B1 on #985: the link edge of each build-tree library is read by
+    # the same rule as the fuzzers' (a static archive linked into one of them
+    # ships in the tar and leaves no NEEDED entry). D6's N5: of every
+    # accepted soname, not only those a binary names (one can load through
+    # another). Each is found by its file's path from SONAMES; a missing edge
+    # is a refusal. libzeek_fuzzer_shared.so is read with LINKED.
+    wanted = {p: n for n in sorted(BUILD_SONAMES) for p in so.get(n, []) if n not in LINKED}
     found, bad = set(), []
     link_rule = r"C(XX)?_(EXECUTABLE|SHARED_LIBRARY)_LINKER"
     for outs, rule, ins, var in edges:
@@ -275,7 +312,7 @@ def links(ninja, needed, sonames, tree=None):
     if found != set(LINKED):
         msgs.append("a link edge of the fuzzers or of libzeek_fuzzer_shared.so is missing")
     if lost:
-        msgs.append("a link edge of a build-tree library that a binary needs is missing: " + ", ".join(lost))
+        msgs.append("a link edge of a build-tree library is missing: " + ", ".join(lost))
     allowed = RUNNER_SONAMES | BUILD_SONAMES
     off = {}
     for b, names in [("", stray)] + sorted(per.items()):
@@ -286,6 +323,17 @@ def links(ninja, needed, sonames, tree=None):
                     where.append(posixpath.basename(b) or "no binary")
     for n in sorted(off):
         msgs.append(f"a NEEDED entry is outside the listed runner libraries: {n or '(empty)'} (in {', '.join(off[n])})")
+    # D3's N5 on #985: the ELF's own RUNPATH and RPATH. An element that is
+    # empty (the trailing one aside) or relative is refused; see run_path_bad.
+    odd = {}
+    for b, key, value in read_run_paths(text(needed)):
+        for e in run_path_bad(value):
+            where = odd.setdefault((key, e), [])
+            if (posixpath.basename(b) or "no binary") not in where:
+                where.append(posixpath.basename(b) or "no binary")
+    for key, e in sorted(odd):
+        shown = "(empty)" if not e else e if re.fullmatch(r"[A-Za-z0-9_.+/$@-]+", e) else "(not in its form)"
+        msgs.append(f"a {key} element is empty or relative: {shown} (in {', '.join(odd[(key, e)])})")
     # The tie: a build-tree soname needs a file of that soname in the build
     # tree (a runner's library of the same name is not one), and no file in
     # the build tree may carry a runner library's soname.
@@ -369,8 +417,8 @@ def loaded(lddfile, root, read=read_file):
             refuse(f"a library the binaries load was not found: {nf.group(1)} (for {posixpath.basename(binary)} in {b})")
             continue
         if not m:
-            if " => " in x:
-                first = x.split(" => ")[0].strip()
+            if "=>" in x:
+                first = x.split("=>")[0].strip()
                 listed[cur] += 1
                 refuse("an ldd line was not read: "
                        + (first if re.fullmatch(r"[A-Za-z0-9_.+-]+", first) else "(name not in its form)")
@@ -394,7 +442,7 @@ def loaded(lddfile, root, read=read_file):
             refuse(f"a library resolved inside the build tree is not one of the listed ones: {name} -> {npath[len(own):]}")
             continue
         try:
-            digest = sha(read(path))
+            digest = sha(read(npath))
         except OSError:
             refuse(f"a library the binaries load cannot be read: {name}")
             continue
