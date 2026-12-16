@@ -369,8 +369,15 @@ func slotUnplaced(t *testing.T, name string, run func(s *tsess, pw []byte) []pip
 // so no ACK of its own shows it. (d) The relay's FIN not captured and the
 // node's ACK of it: one octet above.
 func TestContentSlotUnplaced(t *testing.T) {
+	// A banner is read before the injected octet, and the octet carries the
+	// banner's end as its ACK: above the previous line's, and not above the
+	// octets read, so neither ACK rule flags it, and only the gap does (D3's
+	// B-2 on #974: an input whose held octet carries the access command's
+	// ACK is flagged by the typed-ahead rule alone, and the check on the
+	// gap is never tried).
 	slotUnplaced(t, "B1 (a) an octet held above a gap at the prompt", func(s *tsess, pw []byte) []pipe3.Record {
 		s.line([]byte("ACC\r\n"))
+		s.dev([]byte("\r\nBanner\r\n"))
 		s.put(badSum(s.seg(s.k.cnx+100, tcpACK, []byte{'X'})))
 		s.prompt()
 		s.secret(pw)
@@ -801,6 +808,10 @@ func FuzzContent(f *testing.F) {
 		cat(op(1, 0, []byte("a\r"))),
 		cat(prompt, op(1|0x80, 0, []byte("pw\r\n"))),
 		cat(op(1, 0, []byte("a\r\n")), prompt, op(1|0x80, 3, []byte("pw\r\n"))),
+		// A prompt the reply disarms with no line filled, and a line that
+		// starts with an ACK below the end of the reply's first octet (D3's
+		// B-1 on #974).
+		cat(prompt, op(0, 0, []byte("\r\n=>")), op(1|0x80, 0, []byte("pw\r\n"))),
 	} {
 		f.Add(s)
 	}

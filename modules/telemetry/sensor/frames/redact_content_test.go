@@ -1,6 +1,7 @@
 package frames
 
 import (
+	"strings"
 	"testing"
 
 	"otsec.local/otsec/modules/telemetry/sensor/internal/pipe3"
@@ -44,6 +45,195 @@ func TestContentSharedPrompt(t *testing.T) {
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("after a command prompt: %s, want match", v)
+	}
+	// The same prompts, the password line read after the relay's reply (two
+	// capture interfaces read in either order), carrying the ACK of the
+	// prompt's text: the line is not left to the stage's hash, and the run
+	// reads unjudged, never comparison (D3's B-1 on #974).
+	for _, p := range []string{"\r\nPassword: ?", "\r\nPasscode: ", "\r\nNew PW: ?", "\r\nENTER PWD>", "\r\nEnter the password: ", "\r\nContrasena: ",
+		long, "\r\nPassword:\r\n", "\r\nPassword: \r\n\r\n", "\r\nPassword:\n"} {
+		k := newConn(nodePort, relay, 1000, 7000)
+		o := newOStageWith(t, cfg)
+		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.line([]byte("ACC\r\n"))
+		s.dev([]byte(p))
+		text := s.k.snx - uint32(len(p)-len(strings.TrimRight(p, "\r\n")))
+		s.dev([]byte("\r\nLevel 1\r\n=>"))
+		s.lateSecret(text, []byte("Test#pw-1\r\n"))
+		rs := s.close()
+		if v := s.verdict(rs); v != "unjudged" || rs[len(rs)-1].Flags&pipe3.FlagContentIncomplete == 0 {
+			t.Errorf("after the prompt %q, the password line read after the reply: %s, flags %#x, want unjudged and content incomplete", p, v, rs[len(rs)-1].Flags)
+		}
+	}
+}
+
+// lateSecret sends the node's password line carrying ack, an octet of the
+// relay's stream: the line a capture reads after the relay's reply.
+func (s *tsess) lateSecret(ack uint32, pw []byte) {
+	s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, ack, tcpACK|0x08, pw))
+	s.k.cnx += uint32(len(pw))
+}
+
+// newSessAt is newSess with the relay's first sequence number sisn.
+func newSessAt(t *testing.T, sisn uint32) *tsess {
+	o := newOStage(t, ovlConfig())
+	k := newConn(nodePort, relay, 1000, sisn)
+	return &tsess{o: o, k: k, us: k.handshake(o, 0)}
+}
+
+// TestContentLateLine: D3's B-1 on #974 (CH-73 section 3.4 item 8). A
+// prompt that the relay's next octets disarm before any line fills it
+// leaves pendEnd, where the disarming octet ends. A client line that starts
+// with an ACK below it has not read the reply, so it may answer the prompt,
+// and a capture reads it after the reply only by the order it read them in:
+// the content is incomplete, whatever the line, and no digest is sent. The
+// rule is one-sided, with no lower bound, so a second prompt, a reply that
+// arms again, and a client that read the prompt's text and not what
+// followed it are all caught. A line that has read the reply (an ACK at or
+// above pendEnd) is no such line. Each late row fails at 8dc11c13, where the
+// line is in the stage's hash.
+func TestContentLateLine(t *testing.T) {
+	const reply = "\r\n=>"
+	late := func(name string, sisn uint32, play func(s *tsess) uint32) {
+		t.Helper()
+		slotUnplaced(t, name, func(_ *tsess, pw []byte) []pipe3.Record {
+			s := newSessAt(t, sisn)
+			ack := play(s)
+			s.lateSecret(ack, pw)
+			return s.close()
+		})
+	}
+	acc := func(s *tsess) { s.line([]byte("ACC\r\n")) }
+
+	late("the ACK is the prompt's end", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte(reply))
+		return end
+	})
+	late("the ACK is one below the prompt's end", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte(reply))
+		return end - 1
+	})
+	late("spaces after the prompt, the reply in two segments, one space unread", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.dev([]byte("\r\nPassword:"))
+		s.dev([]byte("  "))
+		end := s.k.snx
+		s.dev([]byte("\r\nLev"))
+		s.dev([]byte("el 1\r\n=>"))
+		return end - 1
+	})
+	late("spaces after the prompt, the reply in two segments, the ACK the spaces' end", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.dev([]byte("\r\nPassword:"))
+		s.dev([]byte("  "))
+		end := s.k.snx
+		s.dev([]byte("\r\nLev"))
+		s.dev([]byte("el 1\r\n=>"))
+		return end
+	})
+	late("two unfilled prompts, the late line of the first", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte("\r\nBad\r\n"))
+		s.prompt()
+		s.dev([]byte(reply))
+		return end
+	})
+	late("two unfilled prompts, a line that read the first reply", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		s.dev([]byte("\r\nBad\r\n"))
+		read := s.k.snx
+		s.prompt()
+		s.dev([]byte(reply))
+		return read
+	})
+	late("a reply that arms again", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte("\r\nPassword accepted\r\n=>"))
+		return end
+	})
+	late("the ACK is one below the end of the octet that ended the prompt", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		s.dev([]byte("\r\n="))
+		ended := s.k.snx
+		s.dev([]byte(">"))
+		return ended - 1
+	})
+	// The prompt's end is 0xFFFFFFFF and the octet that ends it lies past the
+	// wrap: the line's ACK is the larger number and the earlier octet.
+	late("the sequence numbers wrap between the prompt and the reply", 0xFFFFFFF1, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte(reply))
+		return end
+	})
+	// D1's order (7757416543): a line that has read the reply is read first,
+	// and the late password line after it. It sets the ACK that the
+	// typed-ahead rule compares with, so the late line is still flagged.
+	late("a line that has read the reply, then the late password line", 7000, func(s *tsess) uint32 {
+		acc(s)
+		s.prompt()
+		end := s.k.snx
+		s.dev([]byte(reply))
+		s.put(s.seg(s.k.cnx, tcpACK|0x08, []byte("EVIL\r\n")))
+		s.k.cnx += 6
+		return end
+	})
+
+	// The controls: a line sent after the reply was read is no late line,
+	// down to the octet that ended the prompt, where the ACK equals pendEnd.
+	for _, c := range []struct {
+		name string
+		play func(s *tsess)
+	}{
+		{"a line after the reply", func(s *tsess) {
+			acc(s)
+			s.prompt()
+			s.dev([]byte(reply))
+			s.line([]byte("ID\r\n"))
+		}},
+		{"an ACK equal to the end of the octet that ended the prompt", func(s *tsess) {
+			acc(s)
+			s.prompt()
+			s.dev([]byte("\r\n="))
+			ended := s.k.snx
+			s.dev([]byte(">"))
+			s.coll = append(s.coll, "ID\r\n"...)
+			s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, ended, tcpACK|0x08, []byte("ID\r\n")))
+			s.k.cnx += 4
+		}},
+		{"two unfilled prompts, a line that read both replies", func(s *tsess) {
+			acc(s)
+			s.prompt()
+			s.dev([]byte("\r\nBad\r\n"))
+			s.prompt()
+			s.dev([]byte(reply))
+			s.line([]byte("ID\r\n"))
+		}},
+		{"a reply that arms again, a line that read it", func(s *tsess) {
+			acc(s)
+			s.prompt()
+			s.dev([]byte("\r\nPassword accepted\r\n=>"))
+			s.line([]byte("ID\r\n"))
+		}},
+	} {
+		s := newSess(t)
+		c.play(s)
+		if v := s.verdict(s.close()); v != "match" {
+			t.Errorf("%s: %s, want match", c.name, v)
+		}
 	}
 }
 

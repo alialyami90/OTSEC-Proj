@@ -2,6 +2,7 @@ package frames
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -275,4 +276,124 @@ func TestRedactTelnetBareLFSkipped(t *testing.T) {
 	out, reds := s.cli([]byte("Test#pw-g\r\n"))
 	wantReds(t, "the rest of that line, in a segment that has read the prompt", reds, np(po4, 11))
 	noneOf(t, "the rest of that line", out, "Test#pw-g")
+}
+
+// TestRedactTelnetUnfilledPrompt: D3's B-1 on #974. A prompt that the
+// server's next octets disarm before any line fills it leaves pendEnd,
+// where the disarming octet ends. A client line that starts with an ACK
+// below it has not read the reply and is covered as not placed, after the
+// window case, so a line inside the prompt's window is still placed with its
+// echo cover. The rule is one-sided, with no lower bound: a second prompt, a
+// reply that arms again, and a client that read the prompt's text and not
+// what followed it are all caught. A line that has read the reply is
+// unaffected. Each not-placed row fails at 8dc11c13, where the line is
+// stored in the frame.
+func TestRedactTelnetUnfilledPrompt(t *testing.T) {
+	const pw = "Test#pw-l\r\n"
+	const reply = "\r\nLevel 1\r\n=>"
+	late := func(what string, s *rsess, seq, ack uint32, want Redaction) {
+		t.Helper()
+		out, reds := s.cliAt(seq, ack, []byte(pw))
+		wantReds(t, what, reds, want)
+		noneOf(t, what, out, "Test#pw-l")
+	}
+
+	// The window case comes first: the line that has read exactly the prompt
+	// is the slot, and a client that read all but the last octet of the
+	// octet before the disarming one is inside the window too.
+	s := login(t, RedactConfig{}, prompt)
+	seq, end := s.k.cnx, s.k.snx
+	s.srv([]byte(reply))
+	late("the ACK is the prompt's end", s, seq, end, cred(po4, 11))
+
+	s = login(t, RedactConfig{}, prompt)
+	seq, end = s.k.cnx, s.k.snx
+	s.srv([]byte(reply))
+	late("the ACK is one below the prompt's end", s, seq, end-1, np(po4, 11))
+
+	s = login(t, RedactConfig{}, prompt)
+	seq, end = s.k.cnx, s.k.snx
+	s.srv([]byte("\r\n="))
+	ended := s.k.snx
+	s.srv([]byte(">"))
+	late("the ACK is the last line end of the window", s, seq, ended-1, cred(po4, 11))
+
+	// Spaces after the prompt, the reply in two segments.
+	for _, c := range []struct {
+		what string
+		back uint32
+		want Redaction
+	}{{"one space unread", 1, np(po4, 11)}, {"the spaces read", 0, cred(po4, 11)}} {
+		s = login(t, RedactConfig{}, "\r\nPassword:")
+		s.srv([]byte("  "))
+		seq, end = s.k.cnx, s.k.snx
+		s.srv([]byte("\r\nLev"))
+		s.srv([]byte("el 1\r\n=>"))
+		late("spaces after the prompt, the reply in two segments, "+c.what, s, seq, end-c.back, c.want)
+	}
+
+	// Two prompts left unfilled: the late line of the first, and a line that
+	// read the first reply and not the second prompt.
+	for _, c := range []struct {
+		what  string
+		first bool
+	}{{"the late line of the first", true}, {"a line that read the first reply", false}} {
+		s = login(t, RedactConfig{}, prompt)
+		seq, end = s.k.cnx, s.k.snx
+		s.srv([]byte("\r\nBad\r\n"))
+		read := s.k.snx
+		s.srv([]byte(prompt))
+		s.srv([]byte("\r\n=>"))
+		ack := read
+		if c.first {
+			ack = end
+		}
+		late("two unfilled prompts, "+c.what, s, seq, ack, np(po4, 11))
+	}
+
+	// A reply that arms again.
+	s = login(t, RedactConfig{}, prompt)
+	seq, end = s.k.cnx, s.k.snx
+	s.srv([]byte("\r\nPassword accepted\r\n=>"))
+	late("a reply that arms again", s, seq, end, np(po4, 11))
+
+	// The sequence numbers wrap: the prompt's end is 0xFFFFFFFF, and the
+	// octet that ends it lies past the wrap.
+	k := newConn(nodePort, netip.AddrPortFrom(relayA, 23), 1000, 0xFFFFFFDD)
+	s = &rsess{t: t, r: NewRedactor(RedactConfig{}), k: k}
+	s.handshake()
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	s.cli([]byte("ACC\r\n"))
+	s.srv([]byte(prompt))
+	seq, end = s.k.cnx, s.k.snx
+	if end != 0xFFFFFFFF {
+		t.Fatalf("the prompt ends at %#x, the test means 0xFFFFFFFF", end)
+	}
+	s.srv([]byte(reply))
+	late("the sequence numbers wrap, one below the prompt's end", s, seq, end-1, np(po4, 11))
+
+	// The controls: a line that has read the reply is not covered, down to
+	// the octet that ended the prompt, where the ACK equals pendEnd.
+	s = login(t, RedactConfig{}, prompt)
+	s.srv([]byte("\r\n=>"))
+	_, reds := s.cli([]byte("ID\r\n"))
+	wantReds(t, "a line after the reply", reds)
+
+	s = login(t, RedactConfig{}, prompt)
+	seq = s.k.cnx
+	s.srv([]byte("\r\n="))
+	ended = s.k.snx
+	s.srv([]byte(">"))
+	_, reds = s.cliAt(seq, ended, []byte("ID\r\n"))
+	wantReds(t, "an ACK equal to the end of the octet that ended the prompt", reds)
+
+	// D1's order (7757416543): a line that has read the reply, then the late
+	// password line: the first sets the ACK the typed-ahead rule compares
+	// with, so the late line is covered still.
+	s = login(t, RedactConfig{}, prompt)
+	seq, end = s.k.cnx, s.k.snx
+	s.srv([]byte("\r\n=>"))
+	_, reds = s.cliAt(seq, s.k.snx, []byte("EVIL\r\n"))
+	wantReds(t, "a line that has read the reply", reds)
+	late("then the late password line", s, seq+6, end, np(po4, 11))
 }

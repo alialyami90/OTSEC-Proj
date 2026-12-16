@@ -348,6 +348,12 @@ func redactSeeds() [][]byte {
 	lost.k.snx += uint32(len("\r\nPassword: ?"))
 	gapTo := lost.k.snx
 	lost.s("\r\nLevel 1\r\n=>").at(lost.k.cnx, gapTo, pw)
+	// D3's B-1 on #974: the password line read after the reply, with an ACK
+	// one below the prompt's end, which no window places
+	// (TestRedactTelnetUnfilledPrompt).
+	unfilled := login()
+	unfilledEnd := unfilled.k.snx
+	unfilled.s("\r\nLevel 1\r\n=>").at(unfilled.k.cnx, unfilledEnd-1, pw)
 	seeds := [][]byte{
 		lost.enc(),
 		login().c(pw).s("\r\nLevel 1\r\n=>").c("QUI\r\n").enc(),
@@ -459,5 +465,7 @@ func redactSeeds() [][]byte {
 	} {
 		seeds = append(seeds, op)
 	}
+	// Last, so that the numbers of the seeds above stay as they were.
+	seeds = append(seeds, unfilled.enc())
 	return seeds
 }
