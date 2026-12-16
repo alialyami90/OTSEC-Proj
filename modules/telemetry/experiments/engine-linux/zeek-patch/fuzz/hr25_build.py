@@ -5,12 +5,29 @@ calls it; it reads only build output made from pinned public inputs before
 any fuzzer runs, and prints fixed words, file and package names and hashes,
 never a run's output.
 
-`links NINJA NEEDED` (D6's B1): in build.ninja, no compile edge has a source
-under a copyleft path the licence statement lists as not compiled; the link
-lines of the two fuzzers and of libzeek_fuzzer_shared.so name only the build
-tree, LLVM's compiler runtime and the listed runner libraries; and every
-NEEDED entry of the three (readelf -d, as hr25_fuzz.sh writes NEEDED) is in
-that list.
+`links NINJA NEEDED SONAMES` (D6's B1; D7's statement on #823 of 2026-12-16,
+D1's 7760378573): in build.ninja, no compile edge has a source under a
+copyleft path the licence statement lists as not compiled; the link lines of
+the two fuzzers and of libzeek_fuzzer_shared.so name only the build tree,
+LLVM's compiler runtime and the listed runner libraries; every NEEDED entry
+of the three (readelf -d, as hr25_fuzz.sh writes NEEDED) is a listed runner
+library or one of the build tree's own shared objects; and each of the
+latter is tied to a file in the build tree that carries that soname, as
+SONAMES lists them (hr25_fuzz.sh writes it from readelf -d of every regular
+*.so* file under build/), while no file in the build tree carries a runner
+library's soname. Every refusal of every stage is reported in one run.
+
+`show NEEDED SONAMES` prints, before `links`, the build data a failed try
+would otherwise hide: each binary's NEEDED entries and run path, and the
+build tree's shared objects by soname. Fixed words and values that pass a
+form check; nothing a fuzzer wrote.
+
+`loaded LDD ROOT` (D6's L1, extended): after the build, and again after
+unpacking, the libraries the binaries load: the runner's by soname and
+SHA-256 (`library:`), the build tree's own by SHA-256 and path
+(`binary:`, compared with the record's like the binaries); a library not
+found, a build-tree soname that resolves outside the build tree and a runner
+soname that resolves inside it are refused.
 
 `readme TEMPLATE` prints the notices README: the committed template with
 @RUN_ID@ and @COMMIT@ replaced by GITHUB_RUN_ID (digits) and GITHUB_SHA (40
@@ -36,7 +53,9 @@ runner libraries they load against the record.
 
 Every refusal prints one fixed line and exits 1.
 
-Usage: python -I hr25_build.py links NINJA NEEDED
+Usage: python -I hr25_build.py links NINJA NEEDED SONAMES
+       python -I hr25_build.py show NEEDED SONAMES
+       python -I hr25_build.py loaded LDD ROOT
        python -I hr25_build.py readme TEMPLATE
        python -I hr25_build.py dsc DIR
        python -I hr25_build.py dsc-files DSC
@@ -79,7 +98,11 @@ RUNNER_L = {"c", "m", "dl", "pthread", "rt", "resolv", "stdc++", "gcc", "gcc_s",
 RUNNER_SONAMES = {"libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1", "libresolv.so.2",
                   "ld-linux-x86-64.so.2", "libstdc++.so.6", "libgcc_s.so.1", "libssl.so.3", "libcrypto.so.3",
                   "libpcap.so.0.8", "libmaxminddb.so.0", "libuv.so.1", "libz.so.1"}
-BUILD_SONAMES = {"libzeek_fuzzer_shared.so"}
+# The build tree's own shared objects (D7's statement of 2026-12-16 on #823):
+# the fuzz library, Broker (shared unless --enable-static-broker; its CAF,
+# prometheus-cpp, civetweb and SQLite are inside it), and Spicy's hilti and
+# spicy (shared because Zeek sets BUILD_SHARED_LIBS before it adds Spicy).
+BUILD_SONAMES = {"libzeek_fuzzer_shared.so", "libbroker.so.4", "libhilti.so", "libspicy.so"}
 COMPILER_RT = "/usr/lib/llvm-18/lib/clang/18/lib/linux/"
 LINKED = ("src/fuzzers/zeek-dnp3_tcp-fuzzer", "src/fuzzers/zeek-dnp3_udp-fuzzer", "libzeek_fuzzer_shared.so")
 
@@ -160,47 +183,186 @@ def link_token_ok(tok, tree):
     return True
 
 
-def links(ninja, needed, tree=None):
-    """D6's B1 (a) to (c); raises Refused. tree is the unpacked source,
-    zeek-9.0.1, which holds build/ (by default, from NINJA's path). A link
-    line is its inputs, LINK_FLAGS, LINK_LIBRARIES and LINK_PATH (D6's B2 on
-    #823), as CMake's Ninja link rules pass them. A refusal names the source
-    path, token or soname it refused (D6's N4 on #823): public build data from
-    the pinned inputs, read before any fuzzer runs."""
+def read_sonames(t):
+    """{soname: [path relative to build/]} of SONAMES' `soname<TAB>path` lines."""
+    out = {}
+    for x in t.split("\n"):
+        if not x:
+            continue
+        name, sep, path = x.partition("\t")
+        if (not sep or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name) or not re.fullmatch(r"[A-Za-z0-9_./+-]+", path)
+                or path.startswith("/") or ".." in path.split("/")):
+            raise Refused("the build tree's soname list is not in its form")
+        out.setdefault(name, []).append(path)
+    return out
+
+
+def read_needed(t):
+    """({binary: [NEEDED sonames]}, [NEEDED entries before any binary's name])."""
+    per, stray, cur = {}, [], None
+    for x in t.split("\n"):
+        if x.startswith("== "):
+            cur = x[3:].strip()
+            per.setdefault(cur, [])
+            continue
+        m = re.search(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", x)
+        if m:
+            if cur is None:
+                stray.append(m.group(1))
+            else:
+                per[cur].append(m.group(1))
+    return per, stray
+
+
+def links(ninja, needed, sonames, tree=None):
+    """D6's B1 (a) to (c) and D7's tie; raises Refused, once, with one line
+    for each thing refused in any stage (D1's 7760378573: each try is a
+    30-minute build). tree is the unpacked source, zeek-9.0.1, which holds
+    build/ (by default, from NINJA's path). A link line is its inputs,
+    LINK_FLAGS, LINK_LIBRARIES and LINK_PATH (D6's B2 on #823), as CMake's
+    Ninja link rules pass them. A refusal names the source path, token or
+    soname it refused (D6's N4 on #823): public build data from the pinned
+    inputs, read before any fuzzer runs."""
     tree = tree or posixpath.dirname(posixpath.dirname(ninja.replace("\\", "/")))
     edges = ninja_edges(text(ninja))
+    so = read_sonames(text(sonames))
+    msgs, bad = [], []
     for outs, rule, ins, _ in edges:
         if re.match(r"C(XX)?_COMPILER", rule):
             for i in ins:
                 rel = posixpath.relpath(i, tree) if i.startswith("/") else posixpath.normpath(
                     posixpath.join("build", i))
-                if any(rel.startswith(c) for c in COPYLEFT):
-                    raise Refused("a compile edge has a source under a copyleft path: " + rel)
-    found = set()
+                if any(rel.startswith(c) for c in COPYLEFT) and rel not in bad:
+                    bad.append(rel)
+    if bad:
+        msgs.append("a compile edge has a source under a copyleft path: " + ", ".join(bad))
+    found, bad = set(), []
     for outs, rule, ins, var in edges:
         hit = {w for w in LINKED for o in outs if o == w or o.endswith("/" + w)}
         if not hit or not re.match(r"C(XX)?_(EXECUTABLE|SHARED_LIBRARY)_LINKER", rule):
             continue
         found |= hit
         for tok in ins + [t for k in ("LINK_FLAGS", "LINK_LIBRARIES", "LINK_PATH") for t in var.get(k, "").split()]:
-            if not link_token_ok(tok, tree):
-                raise Refused("a link line names a library outside the build tree, the compiler runtime and the "
-                              "listed runner libraries: " + tok)
+            if not link_token_ok(tok, tree) and tok not in bad:
+                bad.append(tok)
+    if bad:
+        msgs.append("a link line names a library outside the build tree, the compiler runtime and the "
+                    "listed runner libraries: " + ", ".join(bad))
     if found != set(LINKED):
-        raise Refused("a link edge of the fuzzers or of libzeek_fuzzer_shared.so is missing")
-    seen, cur = {}, None
-    for x in text(needed).split("\n"):
+        msgs.append("a link edge of the fuzzers or of libzeek_fuzzer_shared.so is missing")
+    per, stray = read_needed(text(needed))
+    allowed = RUNNER_SONAMES | BUILD_SONAMES
+    off = {}
+    for b, names in [("", stray)] + sorted(per.items()):
+        for n in names:
+            if n not in allowed:
+                where = off.setdefault(n, [])
+                if (posixpath.basename(b) or "no binary") not in where:
+                    where.append(posixpath.basename(b) or "no binary")
+    for n in sorted(off):
+        msgs.append(f"a NEEDED entry is outside the listed runner libraries: {n} (in {', '.join(off[n])})")
+    # The tie: a build-tree soname needs a file of that soname in the build
+    # tree (a runner's library of the same name is not one), and no file in
+    # the build tree may carry a runner library's soname.
+    for n in sorted({n for names in per.values() for n in names} & BUILD_SONAMES):
+        if n not in so:
+            msgs.append(f"a NEEDED build-tree library has no file of its soname in the build tree: {n}")
+    for n in sorted(set(so) & RUNNER_SONAMES):
+        msgs.append(f"a file in the build tree carries a runner library's soname: {n} ({so[n][0]})")
+    if len(per) != len(LINKED) or not all(per.values()):
+        msgs.append("the NEEDED entries of the three binaries were not read")
+    if msgs:
+        raise Refused("\n".join(msgs))
+
+
+def build_data(needed, sonames):
+    """The lines `show` prints, from the two files' texts. Values that fail their form are not echoed."""
+    form = re.compile(r"[A-Za-z0-9_.+:/$@-]*")
+    out, cur = [], None
+    for x in needed.split("\n"):
         if x.startswith("== "):
-            cur = x[3:].strip()
-            seen[cur] = 0
+            cur = posixpath.basename(x[3:].strip())
+            if not form.fullmatch(cur):
+                cur = "(name not in its form)"
+            out.append(f"build data: {cur}")
             continue
-        m = re.search(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", x)
-        if m:
-            if cur is None or m.group(1) not in RUNNER_SONAMES | BUILD_SONAMES:
-                raise Refused("a NEEDED entry is outside the listed runner libraries: " + m.group(1))
-            seen[cur] += 1
-    if len(seen) != len(LINKED) or not all(seen.values()):
-        raise Refused("the NEEDED entries of the three binaries were not read")
+        for key, pat in (("NEEDED", r"\(NEEDED\)\s+Shared library: \[([^\]]*)\]"),
+                         ("RUNPATH", r"\(RUNPATH\)\s+Library runpath: \[([^\]]*)\]"),
+                         ("RPATH", r"\(RPATH\)\s+Library rpath: \[([^\]]*)\]")):
+            m = re.search(pat, x)
+            if m:
+                v = m.group(1) if form.fullmatch(m.group(1)) else "(value not in its form)"
+                out.append(f"build data:   {key}: {v}")
+    for x in sonames.split("\n"):
+        if x:
+            name, _, path = x.partition("\t")
+            ok = form.fullmatch(name) and form.fullmatch(path)
+            out.append("build data: soname " + (f"{name} is {path}" if ok else "(entry not in its form)"))
+    return "\n".join(out) + "\n"
+
+
+def read_file(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def loaded(lddfile, root, read=read_file):
+    """The libraries the binaries load, from the concatenated `ldd` output
+    (`== BUILD BINARY` before each binary's), with ROOT the work's fuzz
+    folder; prints `library:` and `binary:` lines (see the module doc)."""
+    msgs, libs, bins, listed, cur = [], set(), set(), {}, None
+
+    def refuse(m):
+        if m not in msgs:
+            msgs.append(m)
+
+    for x in text(lddfile).split("\n"):
+        if x.startswith("== "):
+            b, _, binary = x[3:].partition(" ")
+            cur = (b, binary)
+            listed[cur] = 0
+            continue
+        if cur is None:
+            continue
+        b, binary = cur
+        nf = re.fullmatch(r"\s*(\S+) => not found", x)
+        m = re.fullmatch(r"\s*(\S+) => (/\S*) \(0x[0-9a-f]+\)", x)
+        if nf:
+            listed[cur] += 1
+            refuse(f"a library the binaries load was not found: {nf.group(1)} (for {posixpath.basename(binary)} in {b})")
+            continue
+        if not m:
+            continue
+        listed[cur] += 1
+        name, path = m.groups()
+        own = f"{root}/{b}/zeek-9.0.1/build/"
+        inside = path.startswith(own)
+        if path.startswith(root + "/") and not inside:
+            refuse(f"a library resolved into another build folder: {name} (for {b})")
+            continue
+        if name in BUILD_SONAMES and not inside:
+            refuse(f"a build-tree library resolved outside the build tree: {name} -> {path}")
+            continue
+        if name in RUNNER_SONAMES and inside:
+            refuse(f"a runner library's name resolved inside the build tree: {name} -> {path[len(own):]}")
+            continue
+        try:
+            digest = sha(read(path))
+        except OSError:
+            refuse(f"a library the binaries load cannot be read: {name}")
+            continue
+        if inside:
+            bins.add(f"binary: {b} {digest} {path[len(own):]}")
+        else:
+            libs.add(f"library: {name} {digest}")
+    for (b, binary), n in listed.items():
+        if n == 0:
+            refuse(f"ldd listed no library for {posixpath.basename(binary)} in {b}")
+    if not listed:
+        refuse("ldd was not read for any binary")
+    if msgs:
+        raise Refused("\n".join(msgs))
+    return "".join(x + "\n" for x in sorted(libs) + sorted(bins))
 
 
 # --- the README (D3-b) --------------------------------------------------------
@@ -466,9 +628,15 @@ def post(record, libraries, binaries):
 
 def main(argv):
     try:
-        if len(argv) == 3 and argv[0] == "links":
-            links(argv[1], argv[2])
+        if len(argv) == 4 and argv[0] == "links":
+            links(argv[1], argv[2], argv[3])
             sys.stdout.write("links: ok\n")
+            return 0
+        if len(argv) == 3 and argv[0] == "show":
+            sys.stdout.write(build_data(text(argv[1]), text(argv[2])))
+            return 0
+        if len(argv) == 3 and argv[0] == "loaded":
+            sys.stdout.write(loaded(argv[1], argv[2]))
             return 0
         if len(argv) == 2 and argv[0] == "readme":
             sys.stdout.write(readme(argv[1], os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA")))
