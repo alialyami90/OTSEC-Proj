@@ -1568,8 +1568,25 @@ def check_script(src):
             '  ;;\n') in src
     # The build job's checks run before the tar's hash is written out
     # (D3's conditions 1 and 2; D6's B1).
-    assert ('  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" \\\n'
+    assert ('  python3 -I "$here/hr25_build.py" show "$f/$b/needed.txt" "$f/$b/sonames.txt"\n'
+            '  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" "$f/$b/sonames.txt" \\\n'
             '    || fail ') in src
+    # D7's statement of 2026-12-16 on #823: the soname list is written from
+    # the build tree's own regular files, and the libraries the binaries
+    # load are read whole, by `loaded`, in the record and after unpacking.
+    assert ("list_sonames() {\n  (cd \"$1\" && find . -type f -name '*.so*' | LC_ALL=C sort | while read -r x; do\n"
+            "    readelf -h \"$x\" > /dev/null 2>&1 || continue\n"
+            "    readelf -d \"$x\" 2> /dev/null | sed -n ") in src
+    assert '  list_sonames "$s/build" > "$f/$b/sonames.txt"\n' in src and src.count('"$f/$b/sonames.txt"') == 3
+    # D6's N1 on #985: after each build, and as the fuzzers run, under env -i
+    # (D3's N3).
+    assert ('  ld=$(loaded_libs "$b") || { printf \'%s\\n\' "$ld"; fail "$b: a library the binaries load is refused; '
+            'nothing is uploaded"; }\n') in src
+    assert '(cd "$f/$b/zeek-9.0.1/build" && env -i PATH="$PATH" ldd "$x") || true\n' in src
+    assert '    echo "$ld"\n    echo "glibc source: glibc' in src
+    assert src.count('python3 -I "$here/hr25_build.py" loaded "$f/ldd.txt" "$f"') == 1
+    assert ('  ld=$(loaded_libs "$@") || { printf \'%s\\n\' "$ld"; fail "a library the binaries load is refused; '
+            'nothing is uploaded"; }\n') in src
     assert ('  python3 -I "$here/hr25_build.py" tar-check "$tarf" "$kind" "$work" \\\n'
             '    || fail "the build tar failed its checks; nothing is uploaded"\n'
             '  h=$(sha256sum < "$tarf" | cut -c1-64)\n') in src
@@ -1631,6 +1648,18 @@ SCRIPT_CONTROLS = [
                                '    || fail "the build tar failed its checks; nothing is uploaded"\n',
                                '')),
     ("tar-of-fuzz", ("printf 'fuzz/%s ' \"$b\"; done) fuzz/glibc-src)", "printf 'fuzz/%s ' \"$b\"; done) fuzz)")),
+    # D7's statement of 2026-12-16: no soname list, no build data printed
+    # before the check, the record's libraries not read whole.
+    ("links-without-sonames", (' "$f/$b/needed.txt" "$f/$b/sonames.txt" \\\n    || fail', ' "$f/$b/needed.txt" \\\n    || fail')),
+    ("no-build-data-before-links", ('  python3 -I "$here/hr25_build.py" show "$f/$b/needed.txt" "$f/$b/sonames.txt"\n', "")),
+    ("sonames-from-links-too", ("find . -type f -name '*.so*'", "find . -name '*.so*'")),
+    ("sonames-without-the-elf-check", ('    readelf -h "$x" > /dev/null 2>&1 || continue\n', "")),
+    ("loaded-not-read-after-each-build", ('  ld=$(loaded_libs "$b") || { printf \'%s\\n\' "$ld"; fail "$b: a library the binaries load '
+                                          'is refused; nothing is uploaded"; }\n', "")),
+    ("ldd-in-the-steps-environment", ('env -i PATH="$PATH" ldd "$x"', 'ldd "$x"')),
+    ("record-without-the-libraries", ('    echo "$ld"\n    echo "glibc source: glibc', '    echo "glibc source: glibc')),
+    ("record-libraries-unread", ('  ld=$(loaded_libs "$@") || { printf \'%s\\n\' "$ld"; fail "a library the binaries load is '
+                                 'refused; nothing is uploaded"; }\n', '  ld=$(loaded_libs "$@" || true)\n')),
     # D6's N5 on #823: no df line after pack, or after the hand-over.
     ("no-df-after-pack", ('the build folders and the tar (D6\'s N5).\n  df -h "$work" | tail -1\n',
                           'the build folders and the tar (D6\'s N5).\n')),
@@ -2785,14 +2814,23 @@ build src/CMakeFiles/zeek.dir/a.cc.o: CXX_COMPILER__zeek_Debug {tree}/src/a.cc |
 build auxil/c-ares/CMakeFiles/c-ares.dir/b.c.o: C_COMPILER__c-ares_Debug ../auxil/c-ares/src/lib/b.c
 build src/libzeek_fuzzer_shared.so: CXX_SHARED_LIBRARY_LINKER__zeek_fuzzer_shared_Debug src/CMakeFiles/zeek.dir/a.cc.o | auxil/c-ares/libcares.a /usr/lib/x86_64-linux-gnu/libpcap.so
   LINK_FLAGS = -fsanitize=address,undefined -fprofile-instr-generate
-  LINK_LIBRARIES = auxil/c-ares/libcares.a  /usr/lib/x86_64-linux-gnu/libpcap.so  /usr/lib/x86_64-linux-gnu/libssl.so  /usr/lib/x86_64-linux-gnu/libcrypto.so  -ldl  -lpthread  -lresolv
+  LINK_LIBRARIES = auxil/c-ares/libcares.a  auxil/broker/libbroker/libbroker.so.4  auxil/spicy/lib/libhilti.so  auxil/spicy/lib/libspicy.so  /usr/lib/x86_64-linux-gnu/libpcap.so  /usr/lib/x86_64-linux-gnu/libssl.so  /usr/lib/x86_64-linux-gnu/libcrypto.so  -ldl  -lpthread  -lresolv
   LINK_PATH = -L{tree}/build/auxil
+build auxil/broker/libbroker/libbroker.so.2.8 | auxil/broker/libbroker/libbroker.so.4 auxil/broker/libbroker/libbroker.so: CXX_SHARED_LIBRARY_LINKER__broker_Debug auxil/broker/libbroker/CMakeFiles/broker.dir/b.cc.o
+  LINK_LIBRARIES = auxil/broker/3rdparty/caf/libcaf_core.a  /usr/lib/x86_64-linux-gnu/libssl.so  /usr/lib/x86_64-linux-gnu/libcrypto.so  -lrt
+build auxil/spicy/lib/libhilti.so: CXX_SHARED_LIBRARY_LINKER__hilti_Debug auxil/spicy/hilti/CMakeFiles/hilti.dir/h.cc.o
+  LINK_LIBRARIES = auxil/spicy/3rdparty/libjustrx.a  -lm
+build auxil/spicy/lib/libspicy.so: CXX_SHARED_LIBRARY_LINKER__spicy_Debug auxil/spicy/spicy/CMakeFiles/spicy.dir/s.cc.o | auxil/spicy/lib/libhilti.so
+  LINK_LIBRARIES = auxil/spicy/lib/libhilti.so  auxil/spicy/3rdparty/libfiber.a  -ldl
 build src/fuzzers/zeek-dnp3_tcp-fuzzer: CXX_EXECUTABLE_LINKER__zeek-dnp3_tcp-fuzzer_Debug src/fuzzers/CMakeFiles/t.dir/x.cc.o | src/libzeek_fuzzer_shared.so
   LINK_LIBRARIES = -Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so  -lstdc++
 build src/fuzzers/zeek-dnp3_udp-fuzzer: CXX_EXECUTABLE_LINKER__zeek-dnp3_udp-fuzzer_Debug src/fuzzers/CMakeFiles/u.dir/x.cc.o | src/libzeek_fuzzer_shared.so
   LINK_LIBRARIES = -Wl,-rpath,{tree}/build/src:  src/libzeek_fuzzer_shared.so
 """
 NEEDED = """== ./src/libzeek_fuzzer_shared.so
+ 0x0000000000000001 (NEEDED)             Shared library: [libbroker.so.4]
+ 0x0000000000000001 (NEEDED)             Shared library: [libhilti.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libspicy.so]
  0x0000000000000001 (NEEDED)             Shared library: [libpcap.so.0.8]
  0x0000000000000001 (NEEDED)             Shared library: [libssl.so.3]
  0x0000000000000001 (NEEDED)             Shared library: [libcrypto.so.3]
@@ -2800,18 +2838,25 @@ NEEDED = """== ./src/libzeek_fuzzer_shared.so
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
 == src/fuzzers/zeek-dnp3_tcp-fuzzer
  0x0000000000000001 (NEEDED)             Shared library: [libzeek_fuzzer_shared.so]
+ 0x0000000000000001 (NEEDED)             Shared library: [libbroker.so.4]
  0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
 == src/fuzzers/zeek-dnp3_udp-fuzzer
  0x0000000000000001 (NEEDED)             Shared library: [libzeek_fuzzer_shared.so]
  0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
 """
+# The build tree's shared objects by soname, as hr25_fuzz.sh writes them.
+SONAMES = ("libzeek_fuzzer_shared.so\tsrc/libzeek_fuzzer_shared.so\n"
+           "libbroker.so.4\tauxil/broker/libbroker/libbroker.so.2.8\n"
+           "libhilti.so\tauxil/spicy/lib/libhilti.so\n"
+           "libspicy.so\tauxil/spicy/lib/libspicy.so\n"
+           "libkqueue.so.0\tlibkqueue-build/libkqueue.so.0\n")
 
 
-def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None, refused=None):
+def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None, refused=None, sonames=SONAMES):
     """links on the fixture: with refused None it must pass; otherwise it
-    must refuse in exactly those words, which name what it refused (D6's N4
-    on #823)."""
+    must refuse in exactly those words (one line for each thing refused, in
+    any stage), which name what it refused (D6's N4 on #823)."""
     mod = mod or load(BUILD, "hr25_build_l")
     b = tmp_path / "zeek-9.0.1" / "build"
     b.mkdir(parents=True, exist_ok=True)
@@ -2820,8 +2865,9 @@ def check_links(tmp_path, ninja=NINJA, needed=NEEDED, mod=None, refused=None):
     tree = "/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1"
     (b / "build.ninja").write_text(ninja.replace("{tree}", tree))
     (b / "needed.txt").write_text(needed)
+    (b / "sonames.txt").write_text(sonames)
     try:
-        mod.links(str(b / "build.ninja"), str(b / "needed.txt"), tree)
+        mod.links(str(b / "build.ninja"), str(b / "needed.txt"), str(b / "sonames.txt"), tree)
     except mod.Refused as r:
         assert refused is not None, str(r)
         assert str(r) == refused.replace("{tree}", tree), str(r)
@@ -2894,7 +2940,7 @@ LINK_CHECK_MUTANTS = [
     ("absolute-source-not-read", ('rel = posixpath.relpath(i, tree) if i.startswith("/")',
                                   'rel = i if i.startswith("/")'), "copyleft-compiled-absolute"),
     # D6's N4: a refusal that names nothing.
-    ("refusal-names-nothing", ('"listed runner libraries: " + tok)', '"listed runner libraries")'),
+    ("refusal-names-nothing", ('"listed runner libraries: " + ", ".join(bad))', '"listed runner libraries")'),
      "archive-from-usr-lib"),
 ]
 
@@ -2912,7 +2958,7 @@ def test_links_mutant_fails_its_control(tmp_path, name, edit, case):
     # (c): one added NEEDED entry, named (D6's N4 on #823), or the entries
     # not read.
     ("one-added-entry", ("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n"),
-     "a NEEDED entry is outside the listed runner libraries: libfoo.so.1"),
+     "a NEEDED entry is outside the listed runner libraries: libfoo.so.1 (in zeek-dnp3_tcp-fuzzer)"),
     ("one-binary-not-read", ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n", ""),
      "the NEEDED entries of the three binaries were not read"),
 ], ids=["one-added-entry", "one-binary-not-read"])
@@ -2920,6 +2966,812 @@ def test_needed_control_fails(tmp_path, name, edit, refused):
     check_links(tmp_path, needed=NEEDED.replace(*edit), refused=refused)
     with pytest.raises(AssertionError):
         check_links(tmp_path, needed=NEEDED.replace(*edit))
+
+
+# --- D7's statement of 2026-12-16 on #823: the build tree's shared objects --
+
+def sonames_without(*names):
+    return "".join(x for x in SONAMES.splitlines(True) if x.split("\t")[0] not in names)
+
+
+NOT_IN_TREE = "a NEEDED build-tree library has no file of its soname in the build tree: "
+RUNNER_NAME_IN_TREE = "a file in the build tree carries a runner library's soname: "
+OUTSIDE = "a NEEDED entry is outside the listed runner libraries: "
+def more_needed():
+    """C5's fixture: three names outside the list, over the three binaries
+    (libfoo.so.1 in two, libkrb5.so.3 among them)."""
+    udp = ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n 0x0000000000000001 (NEEDED)             "
+           "Shared library: [libzeek_fuzzer_shared.so]\n")
+    assert NEEDED.count(udp) == 1
+    return (NEEDED.replace("[libpcap.so.0.8]\n", "[libpcap.so.0.8]\n 0x01 (NEEDED)  Shared library: [libbar.so.2]\n")
+            .replace("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n")
+            .replace(udp, udp + " 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n"
+                     " 0x01 (NEEDED)  Shared library: [libkrb5.so.3]\n"))
+
+# The refusals of D1's 7760378573: each refused entry of each binary, in one
+# run (C1 to C5 of D7's change).
+SONAME_CONTROLS = [
+    # C1: Broker NEEDED, and no file in the build tree carries its soname
+    # (a runner's file of the name is not in the tree, so it never counts).
+    ("c1-no-file-for-broker", dict(sonames=sonames_without("libbroker.so.4")), NOT_IN_TREE + "libbroker.so.4"),
+    # C2: the same for Spicy's two.
+    ("c2-no-file-for-hilti-and-spicy", dict(sonames=sonames_without("libhilti.so", "libspicy.so")),
+     NOT_IN_TREE + "libhilti.so\n" + NOT_IN_TREE + "libspicy.so"),
+    ("c2-no-file-for-the-fuzz-library", dict(sonames=sonames_without("libzeek_fuzzer_shared.so")),
+     NOT_IN_TREE + "libzeek_fuzzer_shared.so"),
+    # C3: a file in the build tree that carries a runner library's soname.
+    ("c3-runner-soname-in-the-tree", dict(sonames=SONAMES + "libssl.so.3\tauxil/x/libssl.so.3\n"),
+     RUNNER_NAME_IN_TREE + "libssl.so.3 (auxil/x/libssl.so.3)"),
+    # C4: the runner's library of Broker's name, on a link line.
+    ("c4-runner-broker-on-the-link-line",
+     dict(ninja=("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libbroker.so  -ldl  -lpthread")),
+     LINK_REFUSED + "/usr/lib/x86_64-linux-gnu/libbroker.so"),
+    ("c4-l-broker-on-the-link-line", dict(ninja=("-ldl  -lpthread", "-lbroker  -ldl  -lpthread")),
+     LINK_REFUSED + "-lbroker"),
+    ("c4-runner-hilti-on-the-link-line",
+     dict(ninja=("-ldl  -lpthread", "/usr/lib/x86_64-linux-gnu/libhilti.so  -ldl  -lpthread")),
+     LINK_REFUSED + "/usr/lib/x86_64-linux-gnu/libhilti.so"),
+    # C5: three names outside the list, over the three binaries: each named
+    # once, with the binaries that need it; any other soname is refused,
+    # `libkrb5.so.3` among them.
+    ("c5-every-offender-of-every-binary", dict(needed=more_needed()),
+     OUTSIDE + "libbar.so.2 (in libzeek_fuzzer_shared.so)\n"
+     + OUTSIDE + "libfoo.so.1 (in zeek-dnp3_tcp-fuzzer, zeek-dnp3_udp-fuzzer)\n"
+     + OUTSIDE + "libkrb5.so.3 (in zeek-dnp3_udp-fuzzer)"),
+    # All stages in one run: a copyleft source, a link token, an offender, a
+    # missing file.
+    ("every-stage-in-one-run", dict(
+        ninja=("build auxil/c-ares/CMakeFiles", "build auxil/libunistd/CMakeFiles/u.dir/r.cpp.o: "
+               "CXX_COMPILER__unistd_Debug ../auxil/libunistd/uuid/randutils.cpp\nbuild auxil/c-ares/CMakeFiles"),
+        needed=("[libgcc_s.so.1]\n", "[libgcc_s.so.1]\n 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n"),
+        sonames=sonames_without("libspicy.so")),
+     COMPILE_REFUSED + "auxil/libunistd/uuid/randutils.cpp\n" + OUTSIDE + "libfoo.so.1 (in zeek-dnp3_tcp-fuzzer)\n"
+     + NOT_IN_TREE + "libspicy.so"),
+]
+
+
+def soname_case(kw):
+    out = {}
+    for k, v in kw.items():
+        if k == "ninja":
+            assert NINJA.count(v[0]) == 1, v[0]
+            out[k] = NINJA.replace(*v)
+        elif k == "needed" and isinstance(v, tuple):
+            assert NEEDED.count(v[0]) == 1, v[0]
+            out[k] = NEEDED.replace(*v)
+        else:
+            out[k] = v
+    return out
+
+
+@pytest.mark.parametrize("name,kw,refused", SONAME_CONTROLS, ids=[c[0] for c in SONAME_CONTROLS])
+def test_links_soname_control_fails(tmp_path, name, kw, refused):
+    check_links(tmp_path, refused=refused, **soname_case(kw))
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, **soname_case(kw))
+
+
+def test_links_fixture_has_the_build_trees_shared_objects(tmp_path):
+    mod = load(BUILD, "hr25_build_bs")
+    assert mod.BUILD_SONAMES == {"libzeek_fuzzer_shared.so", "libbroker.so.4", "libhilti.so", "libspicy.so"}
+    assert not mod.BUILD_SONAMES & mod.RUNNER_SONAMES
+    # Their stems are never runner libraries, so no link line names the
+    # runner's file of the same name.
+    assert not {"broker", "hilti", "spicy"} & mod.RUNNER_L
+    check_links(tmp_path, mod=mod)
+
+
+SONAME_MUTANTS = [
+    ("tie-not-read", ("        if n not in so:\n", "        if False:\n"), "c1-no-file-for-broker"),
+    ("tie-not-read-for-spicy", ("        if n not in so:\n", "        if False:\n"), "c2-no-file-for-hilti-and-spicy"),
+    ("runner-soname-in-the-tree-not-read", ("for n in sorted(set(so) & RUNNER_SONAMES):", "for n in []:"),
+     "c3-runner-soname-in-the-tree"),
+    ("broker-listed-as-a-runner-library", ('RUNNER_L = {"c", ', 'RUNNER_L = {"broker", "c", '),
+     "c4-l-broker-on-the-link-line"),
+    ("hilti-path-as-a-runner-library", ('RUNNER_L = {"c", ', 'RUNNER_L = {"hilti", "c", '),
+     "c4-runner-hilti-on-the-link-line"),
+    ("first-offender-only", ("    for n in sorted(off):\n", "    for n in sorted(off)[:1]:\n"),
+     "c5-every-offender-of-every-binary"),
+    ("binaries-not-named", ("(in {', '.join(off[n])})", "(in {len(off[n])})"), "c5-every-offender-of-every-binary"),
+    ("first-stage-only", ('        msgs.append("a compile edge has a source under a copyleft path: " + ", ".join(bad))',
+                          '        raise Refused("a compile edge has a source under a copyleft path: " + ", ".join(bad))'),
+     "every-stage-in-one-run"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", SONAME_MUTANTS, ids=[c[0] for c in SONAME_MUTANTS])
+def test_links_soname_mutant_fails_its_control(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_sm_" + name.replace("-", "_"), edit)
+    _, kw, refused = next(c for c in SONAME_CONTROLS if c[0] == case)
+    check_links(tmp_path / "good", mod=mod)
+    with pytest.raises(AssertionError):
+        check_links(tmp_path / "bad", mod=mod, refused=refused, **soname_case(kw))
+
+
+def test_links_old_list_refuses_the_good_fixture(tmp_path):
+    # The list as it was at c6a3328d refuses Broker, as the run did.
+    mod = load(BUILD, "hr25_build_old", ('BUILD_SONAMES = {"libzeek_fuzzer_shared.so", "libbroker.so.4", "libhilti.so", '
+                                         '"libspicy.so"}', 'BUILD_SONAMES = {"libzeek_fuzzer_shared.so"}'))
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, mod=mod)
+
+
+def test_links_sonames_not_in_their_form_are_refused(tmp_path):
+    mod = load(BUILD, "hr25_build_sf")
+    for bad in ("libbroker.so.4 auxil/x\n", "libbroker.so.4\t/abs/libbroker.so.4\n", "libbroker.so.4\t../x/libbroker.so\n",
+                "lib broker.so\tx/y\n"):
+        with pytest.raises(AssertionError):
+            check_links(tmp_path, mod=mod, sonames=bad)
+        with pytest.raises(mod.Refused, match="not in its form"):
+            mod.read_sonames(bad)
+
+
+def test_show_prints_build_data_in_fixed_words(tmp_path):
+    """D1's 7760378573: before the check, each binary's NEEDED entries and
+    run path and the build tree's shared objects by soname, in fixed words;
+    a value that fails its form is never echoed."""
+    mod = load(BUILD, "hr25_build_show")
+    needed = (NEEDED + "== src/fuzzers/zeek-dnp3_udp-other\n"
+              " 0x000000000000001d (RUNPATH)            Library runpath: [/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/"
+              "zeek-9.0.1/build/src:/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1/build/auxil/broker/libbroker]\n"
+              " 0x000000000000000f (RPATH)              Library rpath: [$ORIGIN/../lib]\n"
+              " 0x000000000000001d (RUNPATH)            Library runpath: [two words here]\n")
+    got = mod.build_data(needed, SONAMES + "libx.so\tbad path\n")
+    want = """build data: libzeek_fuzzer_shared.so
+build data:   NEEDED: libbroker.so.4
+build data:   NEEDED: libhilti.so
+build data:   NEEDED: libspicy.so
+build data:   NEEDED: libpcap.so.0.8
+build data:   NEEDED: libssl.so.3
+build data:   NEEDED: libcrypto.so.3
+build data:   NEEDED: libstdc++.so.6
+build data:   NEEDED: libc.so.6
+build data: zeek-dnp3_tcp-fuzzer
+build data:   NEEDED: libzeek_fuzzer_shared.so
+build data:   NEEDED: libbroker.so.4
+build data:   NEEDED: libgcc_s.so.1
+build data:   NEEDED: libc.so.6
+build data: zeek-dnp3_udp-fuzzer
+build data:   NEEDED: libzeek_fuzzer_shared.so
+build data:   NEEDED: libc.so.6
+build data: zeek-dnp3_udp-other
+build data:   RUNPATH: /home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1/build/src:/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1/build/auxil/broker/libbroker
+build data:   RPATH: $ORIGIN/../lib
+build data:   RUNPATH: (value not in its form)
+build data: soname libzeek_fuzzer_shared.so is src/libzeek_fuzzer_shared.so
+build data: soname libbroker.so.4 is auxil/broker/libbroker/libbroker.so.2.8
+build data: soname libhilti.so is auxil/spicy/lib/libhilti.so
+build data: soname libspicy.so is auxil/spicy/lib/libspicy.so
+build data: soname libkqueue.so.0 is libkqueue-build/libkqueue.so.0
+build data: soname (entry not in its form)
+"""
+    assert got == want, got
+    for secret in ("two words here", "bad path"):
+        assert secret not in got
+    # The CLI prints the same, and nothing else.
+    f = tmp_path / "n.txt"
+    f.write_text(needed)
+    g = tmp_path / "s.txt"
+    g.write_text(SONAMES)
+    proc = subprocess.run([sys.executable, "-I", BUILD, "show", str(f), str(g)], capture_output=True, text=True)
+    assert proc.returncode == 0 and proc.stderr == "" and proc.stdout.startswith("build data: libzeek_fuzzer_shared.so\n")
+
+
+SHOW_MUTANTS = [
+    ("value-echoed", ('                v = m.group(1) if form.fullmatch(m.group(1)) else "(value not in its form)"',
+                      "                v = m.group(1)")),
+    ("soname-entry-echoed", ('(f"{name} is {path}" if ok else "(entry not in its form)")',
+                             '(f"{name} is {path}")')),
+]
+
+
+@pytest.mark.parametrize("name,edit", SHOW_MUTANTS, ids=[c[0] for c in SHOW_MUTANTS])
+def test_show_mutant_fails(name, edit):
+    mod = load(BUILD, "hr25_build_shm_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_show_secrets(mod)
+
+
+def check_show_secrets(mod):
+    needed = " 0x1d (RUNPATH)  Library runpath: [two words here]\n"
+    got = mod.build_data("== a/b\n" + needed, "libx.so\tbad path\n")
+    assert "two words here" not in got and "bad path" not in got, got
+
+
+def test_show_hides_values_that_fail_their_form():
+    check_show_secrets(load(BUILD, "hr25_build_shs"))
+
+
+# C6: the libraries the binaries load, after the build and after unpacking.
+FUZZ = "/home/runner/work/_temp/hr25-fuzz/fuzz"
+OWN = FUZZ + "/c1p/zeek-9.0.1/build/"
+LDD = f"""== c1p ./src/libzeek_fuzzer_shared.so
+\tlinux-vdso.so.1 (0x00007ffc1)
+\tlibbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)
+\tlibhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)
+\tlibspicy.so => {OWN}auxil/spicy/lib/libspicy.so (0x00007f03)
+\tlibpcap.so.0.8 => /lib/x86_64-linux-gnu/libpcap.so.0.8 (0x00007f04)
+\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f05)
+\t/lib64/ld-linux-x86-64.so.2 (0x00007f06)
+== c1p src/fuzzers/zeek-dnp3_tcp-fuzzer
+\tlibzeek_fuzzer_shared.so => {OWN}src/libzeek_fuzzer_shared.so (0x00007f07)
+\tlibbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)
+\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f05)
+"""
+LDD_FILES = {OWN + "auxil/broker/libbroker/libbroker.so.4": b"broker", OWN + "auxil/spicy/lib/libhilti.so": b"hilti",
+             OWN + "auxil/spicy/lib/libspicy.so": b"spicy", OWN + "src/libzeek_fuzzer_shared.so": b"fuzz",
+             "/lib/x86_64-linux-gnu/libpcap.so.0.8": b"pcap", "/lib/x86_64-linux-gnu/libc.so.6": b"libc"}
+
+
+def check_loaded(tmp_path, ldd=LDD, files=LDD_FILES, mod=None, refused=None):
+    """`loaded` on the fixture: with refused None it must pass and print the
+    runner's libraries and the build tree's; otherwise it must refuse in
+    exactly those words."""
+    mod = mod or load(BUILD, "hr25_build_ld")
+    p = tmp_path / "ldd.txt"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(ldd)
+
+    def read(path):
+        if path not in files:
+            raise OSError(path)
+        return files[path]
+    try:
+        out = mod.loaded(str(p), FUZZ, read)
+    except mod.Refused as r:
+        assert refused is not None, str(r)
+        assert str(r) == refused, str(r)
+        return None
+    assert refused is None, "loaded passed"
+    return out
+
+
+def test_loaded_prints_the_runners_libraries_and_the_build_trees(tmp_path):
+    out = check_loaded(tmp_path)
+    want = (f"library: libc.so.6 {h(b'libc')}\nlibrary: libpcap.so.0.8 {h(b'pcap')}\n"
+            f"binary: c1p {h(b'broker')} auxil/broker/libbroker/libbroker.so.4\n"
+            f"binary: c1p {h(b'hilti')} auxil/spicy/lib/libhilti.so\n"
+            f"binary: c1p {h(b'spicy')} auxil/spicy/lib/libspicy.so\n"
+            f"binary: c1p {h(b'fuzz')} src/libzeek_fuzzer_shared.so\n")
+    assert sorted(out.split("\n")) == sorted(want.split("\n")), out
+    # The hash is of the file: another file gives another line.
+    other = check_loaded(tmp_path / "o", files=dict(LDD_FILES, **{OWN + "auxil/broker/libbroker/libbroker.so.4": b"x"}))
+    assert other != out and h(b"x") in other
+
+
+LOADED_CONTROLS = [
+    # C6: Broker's name resolved in the runner's folders, not found, a
+    # runner library's name resolved in the build tree, a file that cannot
+    # be read, a binary with no library listed.
+    ("c6-broker-outside-the-tree", (f"libbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)\n"
+                                    "\tlibhilti.so", "libbroker.so.4 => /usr/lib/x86_64-linux-gnu/libbroker.so.4 (0x00007f01)\n"
+                                    "\tlibhilti.so"),
+     "a build-tree library resolved outside the build tree: libbroker.so.4 -> /usr/lib/x86_64-linux-gnu/libbroker.so.4"),
+    ("c6-not-found", (f"libhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)", "libhilti.so => not found"),
+     "a library the binaries load was not found: libhilti.so (for libzeek_fuzzer_shared.so in c1p)"),
+    ("c6-runner-name-in-the-tree", ("libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f05)\n\t/lib64",
+                                    f"libc.so.6 => {OWN}auxil/x/libc.so.6 (0x00007f05)\n\t/lib64"),
+     "a runner library's name resolved inside the build tree: libc.so.6 -> auxil/x/libc.so.6"),
+    ("c6-another-build-folder", (f"libzeek_fuzzer_shared.so => {OWN}src/", f"libzeek_fuzzer_shared.so => {FUZZ}/c2/zeek-9.0.1/build/src/"),
+     "a library resolved into another build folder: libzeek_fuzzer_shared.so (for c1p)"),
+    ("c6-nothing-listed", ("== c1p src/fuzzers/zeek-dnp3_tcp-fuzzer\n", "== c1p src/fuzzers/zeek-dnp3_udp-fuzzer\n"
+                           "== c1p src/fuzzers/zeek-dnp3_tcp-fuzzer\n"),
+     "ldd listed no library for zeek-dnp3_udp-fuzzer in c1p"),
+]
+
+
+def loaded_case(edit):
+    assert LDD.count(edit[0]) == 1, edit[0]
+    return LDD.replace(*edit)
+
+
+@pytest.mark.parametrize("name,edit,refused", LOADED_CONTROLS, ids=[c[0] for c in LOADED_CONTROLS])
+def test_loaded_control_fails(tmp_path, name, edit, refused):
+    bad = loaded_case(edit)
+    check_loaded(tmp_path, ldd=bad, refused=refused)
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "x", ldd=bad)
+
+
+def test_loaded_refuses_a_file_it_cannot_read(tmp_path):
+    files = {k: v for k, v in LDD_FILES.items() if "libspicy" not in k}
+    check_loaded(tmp_path, files=files, refused="a library the binaries load cannot be read: libspicy.so")
+
+
+LOADED_MUTANTS = [
+    ("outside-the-tree-not-read", ("        if name in BUILD_SONAMES and not inside:\n", "        if False:\n"),
+     "c6-broker-outside-the-tree"),
+    ("not-found-not-read", ("        if nf:\n", "        if False:\n"), "c6-not-found"),
+    ("runner-name-inside-not-read", ("        if name in RUNNER_SONAMES and inside:\n", "        if False:\n"),
+     "c6-runner-name-in-the-tree"),
+    ("other-folder-not-read", ('        if npath.startswith(root + "/") and not inside:\n', "        if False:\n"),
+     "c6-another-build-folder"),
+    ("empty-listing-not-read", ("        if n == 0:\n", "        if False:\n"), "c6-nothing-listed"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", LOADED_MUTANTS, ids=[c[0] for c in LOADED_MUTANTS])
+def test_loaded_mutant_fails_its_control(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_lm2_" + name.replace("-", "_"), edit)
+    _, cedit, refused = next(c for c in LOADED_CONTROLS if c[0] == case)
+    check_loaded(tmp_path / "good", mod=mod)
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "bad", ldd=loaded_case(cedit), mod=mod, refused=refused)
+
+
+def test_loaded_mutant_hash_not_recorded_fails(tmp_path):
+    mod = load(BUILD, "hr25_build_lm3", ('bins.add(f"binary: {b} {digest} {npath[len(own):]}")',
+                                          'bins.add(f"binary: {b} {\'0\' * 64} {npath[len(own):]}")'))
+    with pytest.raises(AssertionError):
+        check_loaded_hashes(mod, tmp_path)
+
+
+def check_loaded_hashes(mod, tmp_path):
+    out = check_loaded(tmp_path, mod=mod)
+    other = check_loaded(tmp_path / "o", mod=mod,
+                         files=dict(LDD_FILES, **{OWN + "auxil/broker/libbroker/libbroker.so.4": b"x"}))
+    assert other != out
+
+
+def test_loaded_hash_is_recorded(tmp_path):
+    check_loaded_hashes(load(BUILD, "hr25_build_lh"), tmp_path)
+
+
+def test_hand_over_after_unpacking_compares_the_build_trees_libraries(tmp_path):
+    """The build tree's libraries are `binary:` lines, so post compares them
+    with the record: another hash, or a library dropped, is a refusal."""
+    mod = load(BUILD, "hr25_build_postlib")
+    lib = f"library: libc.so.6 {'a' * 64}\n"
+    b1 = f"binary: c1p {'b' * 64} ./src/libzeek_fuzzer_shared.so\n"
+    b2 = f"binary: c1p {'c' * 64} auxil/broker/libbroker/libbroker.so.4\n"
+    b3 = f"binary: c1p {'d' * 64} auxil/spicy/lib/libhilti.so\n"
+    rec = tmp_path / "record.txt"
+    rec.write_text(lib + b1 + b2 + b3)
+    for name, binl, want in (("same", b1 + b2 + b3, None),
+                             ("another-hash", b1 + b2.replace("c" * 64, "e" * 64) + b3, "the binaries differ"),
+                             ("dropped", b1 + b3, "the binaries differ")):
+        (tmp_path / "l.txt").write_text(lib)
+        (tmp_path / "b.txt").write_text(binl)
+        if want is None:
+            assert mod.post(str(rec), str(tmp_path / "l.txt"), str(tmp_path / "b.txt")) == 0
+        else:
+            with pytest.raises(mod.Refused, match=want):
+                mod.post(str(rec), str(tmp_path / "l.txt"), str(tmp_path / "b.txt"))
+
+
+def check_unpack_loaded(src, tmp_path):
+    """C6 in the script: when `loaded` refuses, the hand-over file holds its
+    first line, every line is in the job's log, `post` does not run and the
+    step fails; when it passes, its `library:` lines are the libraries file
+    and its `binary:` lines go with the binaries."""
+    for case, body in (("refused", '[ "$3" = loaded ] && { echo "a library the binaries load was not found: '
+                                    'libbroker.so.4 (for x in c1p)"; echo "second"; exit 1; }\n'
+                                    '[ "$3" = post ] && { echo "post ran"; exit 1; }\nexit 0'),
+                       ("passed", '[ "$3" = loaded ] && { echo "library: libc.so.6 aaa"; '
+                                  'echo "binary: c1p bbb auxil/x/libbroker.so.4"; exit 0; }\nexit 0')):
+        t = tmp_path / case
+        t.mkdir()
+        run, work = step_rig(src, t, "exit 0", python3_body=body)
+        for name, tool in (("ldd", 'echo "ldd $*"'), ("df", 'echo "df $*"')):
+            (t / "bin" / name).write_text("#!/bin/sh\n" + tool + "\n", newline="\n")
+            (t / "bin" / name).chmod(0o755)
+        tarf = t / "t.tar"
+        with tarfile.open(tarf, "w") as tf:
+            for b in ("c1p", "c2", "c2a"):
+                info = tarfile.TarInfo(f"fuzz/{b}/sharedlib")
+                info.size = 7
+                tf.addfile(info, io.BytesIO(b"lib.so\n"))
+        want = hashlib.sha256(tarf.read_bytes()).hexdigest()
+        tp = re.sub(r"^([A-Za-z]):/", lambda m: "/" + m.group(1).lower() + "/", tarf.as_posix())
+        rc, out, err = run("unpack", "build", tp, want)
+        hof = work / "fuzz" / "handover-build"
+        ho = hof.read_text().strip() if hof.exists() else None
+        if case == "refused":
+            assert rc != 0 and ho == "a library the binaries load was not found: libbroker.so.4 (for x in c1p)", (ho, out, err)
+            assert "second" in out and "post ran" not in out, out
+        else:
+            assert rc == 0 and ho == "ok", (ho, out, err)
+            assert (work / "fuzz" / "libraries-build.txt").read_text() == "library: libc.so.6 aaa\n"
+            assert "binary: c1p bbb auxil/x/libbroker.so.4" in (work / "fuzz" / "binaries-build.txt").read_text().split("\n")
+
+
+@needs_sh
+def test_script_unpack_reads_the_loaded_libraries(tmp_path):
+    check_unpack_loaded(read(SCRIPT), tmp_path)
+
+
+UNPACK_LOADED_CONTROLS = [
+    ("loaded-refusal-dropped", ('  if [ $r != 0 ]; then\n    printf \'%s\\n\' "$ld"\n'
+                                '    refuse "$(printf \'%s\\n\' "$ld" | head -1)"\n  fi\n', "")),
+    ("build-libraries-not-compared", ("  { binaries $roots; printf '%s\\n' \"$ld\" | grep '^binary:' || true; } > ",
+                                      "  { binaries $roots; } > ")),
+    ("runner-libraries-not-compared", ("  printf '%s\\n' \"$ld\" | grep '^library:' > ", "  : > ")),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", UNPACK_LOADED_CONTROLS, ids=[c[0] for c in UNPACK_LOADED_CONTROLS])
+def test_script_unpack_loaded_control_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_unpack_loaded(src.replace(*edit), tmp_path)
+
+
+# --- D6's B1, B2 and N2 and D3's N1 to N4 on #985 ---------------------------
+
+BROKER_EDGE = NINJA[NINJA.index("build auxil/broker/libbroker/libbroker.so.2.8"):NINJA.index("build auxil/spicy/lib/libhilti.so")]
+SPICY_EDGES = NINJA[NINJA.index("build auxil/spicy/lib/libhilti.so"):NINJA.index("build src/fuzzers/zeek-dnp3_tcp-fuzzer")]
+USR = "/usr/lib/x86_64-linux-gnu/"
+LOST = "a link edge of a build-tree library is missing: "
+TREE = "/home/runner/work/_temp/hr25-fuzz/fuzz/c1p/zeek-9.0.1"
+RUN_PATH = " 0x000000000000001d ({key})            Library {word}: [{value}]\n"
+HILTI_ENTRY = " 0x0000000000000001 (NEEDED)             Shared library: [libhilti.so]\n"
+OUTSIDE_SONAME = "a shared object in the build tree has a soname outside the listed ones: "
+NO_SONAME = "a shared object in the build tree has no soname: "
+GCC_ENTRY = " Shared library: [libgcc_s.so.1]\n"
+RUN_PATH_REFUSED = "a {key} element is empty or relative: "
+
+
+def run_path(key, value):
+    """One readelf -d line of the run path (the test's RUN_PATH is the form)."""
+    return RUN_PATH.format(key=key, word="runpath" if key == "RUNPATH" else "rpath", value=value)
+
+
+UDP_ENTRIES = ("== src/fuzzers/zeek-dnp3_udp-fuzzer\n 0x0000000000000001 (NEEDED)             Shared library: "
+               "[libzeek_fuzzer_shared.so]\n 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n")
+
+# Each fails with its exact refusal, and passes without the fault.
+EDGE_CONTROLS = [
+    # D6's B1: each needed build-tree library's own link edge is read by the
+    # fuzzers' rule, and a missing edge is a refusal.
+    ("b1-archive-on-brokers-edge", dict(ninja=("auxil/broker/3rdparty/caf/libcaf_core.a", USR + "libfoo.a")),
+     LINK_REFUSED + USR + "libfoo.a"),
+    ("b1-archive-on-hiltis-edge", dict(ninja=("auxil/spicy/3rdparty/libjustrx.a", USR + "libfoo.a")),
+     LINK_REFUSED + USR + "libfoo.a"),
+    ("b1-archive-on-spicys-edge", dict(ninja=("auxil/spicy/3rdparty/libfiber.a", USR + "libfoo.a")),
+     LINK_REFUSED + USR + "libfoo.a"),
+    ("b1-latomic-on-brokers-edge", dict(ninja=(USR + "libcrypto.so  -lrt", USR + "libcrypto.so  -latomic  -lrt")),
+     LINK_REFUSED + "-latomic"),
+    ("b1-brokers-edge-missing", dict(ninja=(BROKER_EDGE, "")),
+     LOST + "libbroker.so.4 (auxil/broker/libbroker/libbroker.so.2.8)"),
+    ("b1-brokers-edge-is-not-a-link", dict(ninja=("CXX_SHARED_LIBRARY_LINKER__broker_Debug", "CUSTOM_COMMAND")),
+     LOST + "libbroker.so.4 (auxil/broker/libbroker/libbroker.so.2.8)"),
+    ("b1-hilti-and-spicy-edges-missing", dict(ninja=(SPICY_EDGES, "")),
+     LOST + "libhilti.so (auxil/spicy/lib/libhilti.so), libspicy.so (auxil/spicy/lib/libspicy.so)"),
+    # D6's B2: any other shared object in the tree is refused, and one with
+    # no soname; libkqueue.so.0 may sit there but is refused as NEEDED.
+    ("b2-another-soname", dict(sonames=SONAMES + "libextra.so.9\tauxil/x/libextra.so.9\n"),
+     OUTSIDE_SONAME + "libextra.so.9 (auxil/x/libextra.so.9)"),
+    ("b2-a-copied-krb5", dict(sonames=SONAMES + "libkrb5.so.3\tauxil/x/libkrb5.so.3\n"),
+     OUTSIDE_SONAME + "libkrb5.so.3 (auxil/x/libkrb5.so.3)"),
+    ("b2-no-soname", dict(sonames=SONAMES + "\tauxil/x/libnone.so\n"), NO_SONAME + "auxil/x/libnone.so"),
+    ("b2-kqueue-as-needed", dict(needed=(GCC_ENTRY, GCC_ENTRY + " 0x01 (NEEDED)  Shared library: [libkqueue.so.0]\n")),
+     OUTSIDE + "libkqueue.so.0 (in zeek-dnp3_tcp-fuzzer)"),
+    # D6's N3: an empty NEEDED entry. N2's three: a binary with nothing
+    # listed, an entry before any binary's name.
+    ("n3-empty-needed-entry", dict(needed=(GCC_ENTRY, GCC_ENTRY + " 0x01 (NEEDED)  Shared library: []\n")),
+     OUTSIDE + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    # D6's N5: the edge of an accepted library that no binary names in
+    # NEEDED (it loads through libspicy.so) is read too.
+    ("n5-archive-on-hiltis-edge-when-only-spicy-needs-hilti",
+     dict(needed=(HILTI_ENTRY, ""), ninja=("auxil/spicy/3rdparty/libjustrx.a", USR + "libfoo.a")),
+     LINK_REFUSED + USR + "libfoo.a"),
+    # D3's N5: an empty or relative element of a binary's own run path.
+    ("n5-relative-runpath-element", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", TREE + "/build/src:build/src"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "build/src (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-dot-in-an-rpath", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RPATH", "."))),
+     RUN_PATH_REFUSED.format(key="RPATH") + ". (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-leading-empty-element", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", ":" + TREE + "/build/src"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-doubled-colon", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", TREE + "/build/src::" + TREE + "/build/x"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-empty-run-path", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", ""))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(empty) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n5-run-path-before-any-binary", dict(needed=run_path("RUNPATH", "lib") + NEEDED),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "lib (in no binary)"),
+    ("n5-element-not-in-its-form", dict(needed=(GCC_ENTRY, GCC_ENTRY + run_path("RUNPATH", "two words"))),
+     RUN_PATH_REFUSED.format(key="RUNPATH") + "(not in its form) (in zeek-dnp3_tcp-fuzzer)"),
+    ("n2-binary-without-entries", dict(needed=(UDP_ENTRIES, "== src/fuzzers/zeek-dnp3_udp-fuzzer\n")),
+     "the NEEDED entries of the three binaries were not read"),
+    ("n2-entry-before-any-binary", dict(needed=" 0x01 (NEEDED)  Shared library: [libfoo.so.1]\n" + NEEDED),
+     OUTSIDE + "libfoo.so.1 (in no binary)"),
+]
+
+
+@pytest.mark.parametrize("name,kw,refused", EDGE_CONTROLS, ids=[c[0] for c in EDGE_CONTROLS])
+def test_links_edge_control_fails(tmp_path, name, kw, refused):
+    check_links(tmp_path, refused=refused, **soname_case(kw))
+    with pytest.raises(AssertionError):
+        check_links(tmp_path / "x", **soname_case(kw))
+
+
+EDGE_MUTANTS = [
+    ("edges-of-the-needed-libraries-not-read",
+     ("    wanted = {p: n for n in sorted(BUILD_SONAMES) for p in so.get(n, []) if n not in LINKED}\n", "    wanted = {}\n"),
+     ("b1-archive-on-brokers-edge", "b1-archive-on-hiltis-edge", "b1-archive-on-spicys-edge", "b1-latomic-on-brokers-edge",
+      "b1-brokers-edge-missing", "b1-hilti-and-spicy-edges-missing")),
+    ("edges-of-the-needed-libraries-only", ("for n in sorted(BUILD_SONAMES) for p in so.get(n, [])",
+                                           "for n in sorted(needs) for p in so.get(n, [])"),
+     ("n5-archive-on-hiltis-edge-when-only-spicy-needs-hilti",)),
+    ("missing-edge-not-refused", ("    if lost:\n", "    if False:\n"),
+     ("b1-brokers-edge-missing", "b1-brokers-edge-is-not-a-link", "b1-hilti-and-spicy-edges-missing")),
+    ("any-rule-is-a-link", ('    link_rule = r"C(XX)?_(EXECUTABLE|SHARED_LIBRARY)_LINKER"\n', '    link_rule = r".*"\n'),
+     ("b1-brokers-edge-is-not-a-link",)),
+    ("other-sonames-not-read", ("    for n in sorted(set(so) - RUNNER_SONAMES - BUILD_SONAMES - SHIPPED_NOT_NEEDED - {\"\"}):\n",
+                                "    for n in []:\n"), ("b2-another-soname", "b2-a-copied-krb5")),
+    ("no-soname-not-read", ('    for p in so.get("", []):\n', "    for p in []:\n"), ("b2-no-soname",)),
+    ("kqueue-allowed-as-needed", ("    allowed = RUNNER_SONAMES | BUILD_SONAMES\n",
+                                  "    allowed = RUNNER_SONAMES | BUILD_SONAMES | SHIPPED_NOT_NEEDED\n"), ("b2-kqueue-as-needed",)),
+    ("run-paths-not-read", ("    for b, key, value in read_run_paths(text(needed)):\n", "    for b, key, value in []:\n"),
+     ("n5-relative-runpath-element", "n5-dot-in-an-rpath", "n5-leading-empty-element", "n5-doubled-colon",
+      "n5-empty-run-path", "n5-run-path-before-any-binary", "n5-element-not-in-its-form")),
+    ("every-run-path-is-fine", ('not (e.startswith("/") or', 'not (True or'),
+     ("n5-relative-runpath-element", "n5-dot-in-an-rpath", "n5-leading-empty-element", "n5-doubled-colon",
+      "n5-empty-run-path", "n5-run-path-before-any-binary", "n5-element-not-in-its-form")),
+    ("empty-value-is-no-element", ('    parts = value.split(":")\n', '    parts = value.split(":") if value else []\n'),
+     ("n5-empty-run-path",)),
+    ("empty-needed-entry-skipped", ('\\[([^\\]]*)\\]", x)\n        if m:\n            if cur is None:',
+                                    '\\[([^\\]]+)\\]", x)\n        if m:\n            if cur is None:'),
+     ("n3-empty-needed-entry",)),
+    ("entries-before-any-binary-not-read", ('    for b, names in [("", stray)] + sorted(per.items()):\n',
+                                            "    for b, names in sorted(per.items()):\n"), ("n2-entry-before-any-binary",)),
+    ("binary-without-entries-passes", ("    if len(per) != len(LINKED) or not all(per.values()):\n",
+                                       "    if len(per) != len(LINKED):\n"), ("n2-binary-without-entries",)),
+]
+
+
+@pytest.mark.parametrize("name,edit,cases", EDGE_MUTANTS, ids=[c[0] for c in EDGE_MUTANTS])
+def test_links_edge_mutant_fails_its_controls(tmp_path, name, edit, cases):
+    mod = load(BUILD, "hr25_build_em_" + name.replace("-", "_"), edit)
+    check_links(tmp_path / "good", mod=mod)
+    for case in cases:
+        _, kw, refused = next(c for c in EDGE_CONTROLS if c[0] == case)
+        with pytest.raises(AssertionError):
+            check_links(tmp_path / case, mod=mod, refused=refused, **soname_case(kw))
+
+
+GOOD_RUN_PATHS = (
+    # CMake's build-tree form, `-Wl,-rpath,DIR:DIR:`, with its trailing empty
+    # element; $ORIGIN forms; an absolute path inside the tree and outside it.
+    run_path("RUNPATH", TREE + "/build/src:" + TREE + "/build/auxil/spicy/lib:")
+    + run_path("RPATH", "$ORIGIN:$ORIGIN/../lib:${ORIGIN}/x")
+    + run_path("RUNPATH", "/usr/lib/llvm-18/lib/clang/18/lib/linux:" + TREE + "/build/src"))
+
+
+def good_run_paths():
+    return NEEDED.replace(GCC_ENTRY, GCC_ENTRY + GOOD_RUN_PATHS)
+
+
+def test_links_run_paths_of_a_good_build_pass(tmp_path):
+    """D3's N5: the form CMake writes for a build tree is not refused, nor is
+    an absolute or $ORIGIN element; `show` prints them."""
+    check_links(tmp_path, needed=good_run_paths())
+
+
+RUN_PATH_GOOD_MUTANTS = [
+    ("trailing-empty-element-refused", ('    if len(parts) > 1 and parts[-1] == "":\n', "    if False:\n")),
+    ("origin-refused", ("|ORIGIN)", "|ORIGINX)")),
+    ("absolute-refused", ('not (e.startswith("/") or', 'not (e.startswith("//") or')),
+]
+
+
+@pytest.mark.parametrize("name,edit", RUN_PATH_GOOD_MUTANTS, ids=[c[0] for c in RUN_PATH_GOOD_MUTANTS])
+def test_links_run_path_mutant_refuses_a_good_build(tmp_path, name, edit):
+    mod = load(BUILD, "hr25_build_rp_" + name.replace("-", "_"), edit)
+    with pytest.raises(AssertionError):
+        check_links(tmp_path, needed=good_run_paths(), mod=mod)
+
+
+def test_links_kqueue_is_listed_as_shipped_and_not_needed(tmp_path):
+    """D1's ruling 7761053116 item 2: libkqueue.so.0 in the tree passes, as
+    NEEDED it does not; without it on the list the good fixture is refused."""
+    mod = load(BUILD, "hr25_build_kq")
+    assert mod.SHIPPED_NOT_NEEDED == {"libkqueue.so.0"} and not mod.SHIPPED_NOT_NEEDED & mod.BUILD_SONAMES
+    check_links(tmp_path / "ok", mod=mod)
+    gone = load(BUILD, "hr25_build_kq0", ('SHIPPED_NOT_NEEDED = {"libkqueue.so.0"}', "SHIPPED_NOT_NEEDED = set()"))
+    with pytest.raises(AssertionError):
+        check_links(tmp_path / "gone", mod=gone)
+
+
+def test_libkqueue_licence_is_in_the_manifest():
+    """The licence file of libkqueue.so.0, read from the pinned tarball (D7's
+    statement on #823): it is in every build folder through the manifest."""
+    lines = read(os.path.join(HERE, "hr25-licence-files.sha256")).splitlines()
+    assert "dd05507c97341fd961827155f48761385893302162b15440c538b5342f94d768  auxil/libkqueue/LICENSE" in lines
+
+
+# D3's N1 and N2 on `loaded`, and D6's N2's empty ldd file.
+LDD_FILES[OWN + "auxil/x/libfoo.so.9"] = b"foo"
+LDD_FILES[OWN + "../../x/libbroker.so.4"] = b"broker"
+LDD_FILES2 = [
+    ("n1-path-climbs-out-of-the-tree",
+     (f"libbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)\n\tlibhilti.so",
+      f"libbroker.so.4 => {OWN}../../x/libbroker.so.4 (0x00007f01)\n\tlibhilti.so"),
+     "a library resolved into another build folder: libbroker.so.4 (for c1p)"),
+    ("n2-ldd-line-of_another-form",
+     (f"libhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)",
+      f"libhilti.so => {OWN}auxil/spicy/lib dir/libhilti.so (0x00007f02)"),
+     "an ldd line was not read: libhilti.so (for libzeek_fuzzer_shared.so in c1p)"),
+    # D3's N6: a line that ends in the arrow is not read either.
+    ("n6-ldd-line-ending-in-the-arrow",
+     (f"libhilti.so => {OWN}auxil/spicy/lib/libhilti.so (0x00007f02)", "libhilti.so =>"),
+     "an ldd line was not read: libhilti.so (for libzeek_fuzzer_shared.so in c1p)"),
+    ("b2-library-in-the-tree-not-listed",
+     (f"libspicy.so => {OWN}auxil/spicy/lib/libspicy.so (0x00007f03)\n",
+      f"libspicy.so => {OWN}auxil/spicy/lib/libspicy.so (0x00007f03)\n\tlibfoo.so.9 => {OWN}auxil/x/libfoo.so.9 (0x00007f09)\n"),
+     "a library resolved inside the build tree is not one of the listed ones: libfoo.so.9 -> auxil/x/libfoo.so.9"),
+]
+
+
+@pytest.mark.parametrize("name,edit,refused", LDD_FILES2, ids=[c[0] for c in LDD_FILES2])
+def test_loaded_edge_control_fails(tmp_path, name, edit, refused):
+    bad = loaded_case(edit)
+    check_loaded(tmp_path, ldd=bad, refused=refused)
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "x", ldd=bad)
+
+
+def test_loaded_hashes_the_path_it_classifies(tmp_path):
+    """D3's N6: a path that climbs and returns inside the tree is read, and
+    printed, as its normalised form; the files are known by that form only."""
+    raw = loaded_case((f"libbroker.so.4 => {OWN}auxil/broker/libbroker/libbroker.so.4 (0x00007f01)\n\tlibhilti.so",
+                       f"libbroker.so.4 => {OWN}auxil/broker/libbroker/../libbroker/libbroker.so.4 (0x00007f01)\n\tlibhilti.so"))
+    assert check_loaded(tmp_path / "a", ldd=raw) == check_loaded(tmp_path / "b")
+    mod = load(BUILD, "hr25_build_nr", ("            digest = sha(read(npath))\n", "            digest = sha(read(path))\n"))
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "c", ldd=raw, mod=mod)
+
+
+def test_loaded_refuses_an_empty_ldd_file(tmp_path):
+    check_loaded(tmp_path, ldd="", refused="ldd was not read for any binary")
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "x", ldd="")
+
+
+LDD_MUTANTS2 = [
+    ("path-not-normalised", ("        npath = posixpath.normpath(path)\n", "        npath = path\n"),
+     "n1-path-climbs-out-of-the-tree"),
+    ("other-ldd-lines-skipped", ('            if "=>" in x:\n', "            if False:\n"), "n2-ldd-line-of_another-form"),
+    ("the-arrow-needs-its-spaces", ('            if "=>" in x:\n', '            if " => " in x:\n'),
+     "n6-ldd-line-ending-in-the-arrow"),
+    ("tree-library-not-listed-passes", ("        if inside and name not in BUILD_SONAMES:\n", "        if False:\n"),
+     "b2-library-in-the-tree-not-listed"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", LDD_MUTANTS2, ids=[c[0] for c in LDD_MUTANTS2])
+def test_loaded_edge_mutant_fails_its_control(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_lm4_" + name.replace("-", "_"), edit)
+    _, cedit, refused = next(c for c in LDD_FILES2 if c[0] == case)
+    check_loaded(tmp_path / "good", mod=mod)
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path / "bad", ldd=loaded_case(cedit), mod=mod, refused=refused)
+
+
+def test_loaded_mutant_empty_ldd_file_passes_fails(tmp_path):
+    mod = load(BUILD, "hr25_build_lm5", ("    if not listed:\n", "    if False:\n"))
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path, ldd="", mod=mod, refused="ldd was not read for any binary")
+
+
+def test_loaded_mutant_binary_without_libraries_passes_fails(tmp_path):
+    mod = load(BUILD, "hr25_build_lm6", ("        if n == 0:\n", "        if False:\n"))
+    bad = LDD.replace("== c1p src/fuzzers/zeek-dnp3_tcp-fuzzer\n", "== c1p src/fuzzers/zeek-dnp3_udp-fuzzer\n"
+                      "== c1p src/fuzzers/zeek-dnp3_tcp-fuzzer\n")
+    with pytest.raises(AssertionError):
+        check_loaded(tmp_path, ldd=bad, mod=mod, refused="ldd listed no library for zeek-dnp3_udp-fuzzer in c1p")
+
+
+# The script's two new shell steps, run on stand-ins (D6's N2: the sed line,
+# the reading of every binary of every build).
+
+def shell_function(src, name):
+    m = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", src, re.M | re.S)
+    assert m, name
+    return m.group(0)
+
+
+def run_shell(tmp_path, body, stubs, env=None):
+    bin_ = tmp_path / "bin"
+    bin_.mkdir(parents=True, exist_ok=True)
+    for name, text_ in stubs.items():
+        (bin_ / name).write_text("#!/bin/sh\n" + text_ + "\n", newline="\n")
+        (bin_ / name).chmod(0o755)
+    drv = tmp_path / "driver.sh"
+    drv.write_text(body, newline="\n")
+    run_env = dict(os.environ, PATH=bin_.as_posix() + os.pathsep + os.environ["PATH"], **(env or {}))
+    proc = subprocess.run(["sh", drv.as_posix()], capture_output=True, text=True, env=run_env, timeout=60)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+READELF = 'case $1 in -h) grep -q "^ELF" "$2" ;; -d) grep -v "^ELF" "$2" ;; esac'
+
+
+def check_list_sonames(src, tmp_path):
+    tree = tmp_path / "tree"
+    for rel, body in (
+            ("auxil/broker/libbroker/libbroker.so.2.8",
+             "ELF\n 0x000000000000000e (SONAME)             Library soname: [libbroker.so.4]\n"
+             " 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n"),
+            ("libkqueue-build/libkqueue.so.0", "ELF\n 0x000000000000000e (SONAME)  Library soname: [libkqueue.so.0]\n"),
+            ("x/libnone.so", "ELF\n 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n"),
+            ("x/notelf.so.txt", "text\n")):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text(body, newline="\n")
+    body = shell_function(src, "list_sonames") + f'list_sonames "{tree.as_posix()}"\n'
+    rc, out, err = run_shell(tmp_path, body, {"readelf": READELF})
+    assert rc == 0, err
+    assert out == ("libbroker.so.4\tauxil/broker/libbroker/libbroker.so.2.8\n"
+                   "libkqueue.so.0\tlibkqueue-build/libkqueue.so.0\n\tx/libnone.so\n"), out
+
+
+@needs_sh
+def test_script_list_sonames_reads_soname_and_no_soname_and_only_elf(tmp_path):
+    check_list_sonames(read(SCRIPT), tmp_path)
+
+
+LIST_SONAMES_MUTANTS = [
+    ("reads-needed-for-soname", ("sed -n \"s|.*(SONAME)", "sed -n \"s|.*(NEEDED)")),
+    ("lists-a-file-that-is-not-elf", ('    readelf -h "$x" > /dev/null 2>&1 || continue\n', "")),
+    ("file-without-soname-not-listed", ("""| grep . || printf '\\t%s\\n' "${x#./}\"""", "")),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", LIST_SONAMES_MUTANTS, ids=[c[0] for c in LIST_SONAMES_MUTANTS])
+def test_script_list_sonames_mutant_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_list_sonames(src.replace(*edit), tmp_path)
+
+
+def check_loaded_libs(src, tmp_path):
+    f = tmp_path / "fuzz"
+    for b in ("c1p", "c2", "c2a"):
+        (f / b).mkdir(parents=True)
+        (f / b / "sharedlib").write_text("./src/libzeek_fuzzer_shared.so\n")
+    here = tmp_path / "here"
+    here.mkdir()
+    for b in ("c1p", "c2", "c2a"):
+        (f / b / "zeek-9.0.1" / "build").mkdir(parents=True)
+    body = (shell_function(src, "loaded_libs")
+            + f'f="{f.as_posix()}"\nhere="{here.as_posix()}"\nTARGETS="dnp3_tcp dnp3_udp"\nloaded_libs c1p c2 c2a\n')
+    stubs = {"ldd": 'echo "ldd $1 leak=${HR25_LEAK:-none}"', "python3": "exit 0"}
+    rc, out, err = run_shell(tmp_path, body, stubs, env={"HR25_LEAK": "1"})
+    assert rc == 0, err
+    want = "".join(f"== {b} {x}\nldd {x} leak=none\n" for b in ("c1p", "c2", "c2a")
+                   for x in ("./src/libzeek_fuzzer_shared.so", "src/fuzzers/zeek-dnp3_tcp-fuzzer",
+                             "src/fuzzers/zeek-dnp3_udp-fuzzer"))
+    assert (f / "ldd.txt").read_text() == want, (f / "ldd.txt").read_text()
+
+
+@needs_sh
+def test_script_loaded_libs_reads_every_binary_of_every_build_without_the_steps_environment(tmp_path):
+    check_loaded_libs(read(SCRIPT), tmp_path)
+
+
+LOADED_LIBS_MUTANTS = [
+    ("first-build-only", ('  for b in "$@"; do\n    for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do '
+                          'printf \'src/fuzzers/zeek-%s-fuzzer \' "$t"; done); do\n      echo "== $b $x"',
+                          '  for b in "$1"; do\n    for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do '
+                          'printf \'src/fuzzers/zeek-%s-fuzzer \' "$t"; done); do\n      echo "== $b $x"')),
+    ("shared-library-only", ('    for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf \'src/fuzzers/zeek-%s-fuzzer \' '
+                             '"$t"; done); do\n      echo "== $b $x"', '    for x in "$(cat "$f/$b/sharedlib")"; do\n      echo "== $b $x"')),
+    ("one-target-only", ('$(for t in $TARGETS; do printf \'src/fuzzers/zeek-%s-fuzzer \' "$t"; done); do\n      echo "== $b $x"',
+                         '$(for t in dnp3_tcp; do printf \'src/fuzzers/zeek-%s-fuzzer \' "$t"; done); do\n      echo "== $b $x"')),
+    ("the-steps-environment", ('env -i PATH="$PATH" ldd "$x"', 'ldd "$x"')),
+]
+
+
+@needs_sh
+@pytest.mark.parametrize("name,edit", LOADED_LIBS_MUTANTS, ids=[c[0] for c in LOADED_LIBS_MUTANTS])
+def test_script_loaded_libs_mutant_fails(tmp_path, name, edit):
+    src = read(SCRIPT)
+    assert src.count(edit[0]) == 1, edit[0]
+    with pytest.raises(AssertionError):
+        check_loaded_libs(src.replace(*edit), tmp_path)
 
 
 def test_readme_is_the_template_with_two_fields():

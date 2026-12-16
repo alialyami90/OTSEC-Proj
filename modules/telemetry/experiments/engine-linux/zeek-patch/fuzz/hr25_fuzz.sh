@@ -78,7 +78,11 @@
 # pinned hashes (test_hr25_fuzz.py). The kernel's log is read only for a
 # count, into the private folder (D3's 7669411253). The build tar holds only
 # the build folders and glibc's source, made before any fuzzer runs
-# (hr25_build.py). Every build, campaign and replay runs with no network
+# (hr25_build.py). The build step prints build data, before any fuzzer runs
+# and from pinned inputs only: each binary's NEEDED entries and run path and
+# the build tree's shared objects by soname (hr25_build.py `show`), and the
+# refusals of `links` and `loaded`, each naming the soname, token or path it
+# refused (D6's N4 on #823; D7's statement of 2026-12-16). Every build, campaign and replay runs with no network
 # (`nonet`). Nothing here captures traffic or contacts a device.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -171,17 +175,32 @@ runner_state() {
   echo "package list: sha256 $(sha256sum < "$1" | cut -c1-64) ($(wc -l < "$1") packages)"
 }
 
-# The runner's shared libraries that the builds' binaries load, by soname
-# and SHA-256, the build tree's own left out (D6's L1).
-libraries() {
+# The libraries that the builds' binaries load (D6's L1, extended by D7's
+# statement of 2026-12-16 on #823): `ldd` of each, read whole by
+# hr25_build.py `loaded`, which prints the runner's shared libraries by
+# soname and SHA-256 (`library:`) and the build tree's own by SHA-256 and
+# path (`binary:`), and refuses a library not found, a build-tree soname
+# resolved outside the build tree and a runner soname resolved inside it.
+loaded_libs() {
   for b in "$@"; do
     for x in "$(cat "$f/$b/sharedlib")" $(for t in $TARGETS; do printf 'src/fuzzers/zeek-%s-fuzzer ' "$t"; done); do
-      (cd "$f/$b/zeek-9.0.1/build" && ldd "$x")
+      echo "== $b $x"
+      # As the fuzzers run, under `env -i` (D3's N3 on #985).
+      (cd "$f/$b/zeek-9.0.1/build" && env -i PATH="$PATH" ldd "$x") || true
     done
-  done | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }' | LC_ALL=C sort -u | while read -r so p; do
-    case $p in "$f"/*) continue ;; esac
-    echo "library: $so $(sha256sum < "$p" | cut -c1-64)"
-  done
+  done > "$f/ldd.txt"
+  python3 -I "$here/hr25_build.py" loaded "$f/ldd.txt" "$f"
+}
+
+# The shared objects of the build tree $1: `soname<TAB>path under it` for each
+# regular `*.so*` file that is an ELF file, an empty soname for one that has
+# none (hr25_build.py `links` refuses it, D6's B2 on #985; a non-ELF file is
+# not listed, a symlink has no entry).
+list_sonames() {
+  (cd "$1" && find . -type f -name '*.so*' | LC_ALL=C sort | while read -r x; do
+    readelf -h "$x" > /dev/null 2>&1 || continue
+    readelf -d "$x" 2> /dev/null | sed -n "s|.*(SONAME)[^[]*\[\(.*\)\].*|\1	${x#./}|p" | grep . || printf '\t%s\n' "${x#./}"
+  done)
 }
 
 # Each build's two fuzzers and shared library, by SHA-256.
@@ -258,8 +277,18 @@ build_one() {
     echo "== $x"
     readelf -d "$x"
   done) > "$f/$b/needed.txt"
-  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" \
+  # The build tree's shared objects by soname (the tie of D7's statement).
+  list_sonames "$s/build" > "$f/$b/sonames.txt"
+  # What a refusal would otherwise hide, as fixed public build data before
+  # the check: each binary's NEEDED entries and run path, and the build
+  # tree's shared objects by soname (hr25_build.py `show`; it prints no
+  # value that fails its form, and nothing a fuzzer wrote).
+  python3 -I "$here/hr25_build.py" show "$f/$b/needed.txt" "$f/$b/sonames.txt"
+  python3 -I "$here/hr25_build.py" links "$s/build/build.ninja" "$f/$b/needed.txt" "$f/$b/sonames.txt" \
     || fail "$b: a compile, link or NEEDED line is outside the licence statement's list; nothing is uploaded"
+  # What the binaries load, read after this build (D6's N1 on #985): a
+  # refusal costs one build, not three.
+  ld=$(loaded_libs "$b") || { printf '%s\n' "$ld"; fail "$b: a library the binaries load is refused; nothing is uploaded"; }
   (cd "$s" && sha256sum src/analyzer/protocol/dnp3/DNP3.cc src/analyzer/protocol/dnp3/DNP3.h $(cd "$s" && find build -name 'dnp3_pac.cc' -o -name 'dnp3_pac.h' | sort)) > "$f/$b/generated.sha256"
   find "$s/build" -name '*.o' -type f -delete
   df -h "$work" | tail -1
@@ -289,11 +318,12 @@ record() {
   shift
   dpkg_list > "$f/$rf/packages.txt"
   rec=$f/$rf/record.txt
+  ld=$(loaded_libs "$@") || { printf '%s\n' "$ld"; fail "a library the binaries load is refused; nothing is uploaded"; }
   {
     runner_state "$f/$rf/packages.txt"
     echo "kernel (recorded, not compared): $(uname -r)"
     echo "work: $work"
-    libraries "$@"
+    echo "$ld"
     echo "glibc source: glibc $(dpkg-query -W -f '${source:Version}' libc6-dev)"
     (cd "$f/glibc-src" && for x in *; do echo "glibc source file: $(sha256sum < "$x" | cut -c1-64) $x"; done)
     echo "compiler-rt licence: sha256 $HR25_FUZZ_COMPILER_RT_LICENSE_SHA256 ($HR25_FUZZ_COMPILER_RT_LICENSE_URL)"
@@ -417,8 +447,14 @@ unpack)
   tar -xf "$tarf" -C "$work" --no-same-owner
   rm -f "$tarf"
   # D7's condition 4: the binaries, and the libraries they load here.
-  libraries $roots > "$f/libraries-$kind.txt"
-  binaries $roots > "$f/binaries-$kind.txt"
+  r=0
+  ld=$(loaded_libs $roots) || r=$?
+  if [ $r != 0 ]; then
+    printf '%s\n' "$ld"
+    refuse "$(printf '%s\n' "$ld" | head -1)"
+  fi
+  printf '%s\n' "$ld" | grep '^library:' > "$f/libraries-$kind.txt" || true
+  { binaries $roots; printf '%s\n' "$ld" | grep '^binary:' || true; } > "$f/binaries-$kind.txt"
   r=0
   out=$(python3 -I "$here/hr25_build.py" post "$f/$first/record.txt" "$f/libraries-$kind.txt" "$f/binaries-$kind.txt") || r=$?
   [ $r = 0 ] || refuse "$(printf '%s\n' "$out" | head -1)"
