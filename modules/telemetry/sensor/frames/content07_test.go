@@ -456,6 +456,16 @@ func TestContentSlotUnplaced(t *testing.T) {
 	if v := s.verdict(s.recs()); v != "match" {
 		t.Errorf("B1 (d) a pure ACK of the relay's FIN not captured: %s, want match", v)
 	}
+	// One octet above, on a segment with a data octet that does not start a
+	// line (the rest of "ID" after its "I"): only the ACK-ahead rule sees it.
+	s = newSess(t)
+	s.line([]byte("I"))
+	s.k.snx++
+	s.line([]byte("D\r\n"))
+	s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+	if v := s.verdict(s.recs()); v != "unjudged" {
+		t.Errorf("B1 (b) the node read one octet of the relay's that the stage did not, on the rest of a line: %s, want unjudged", v)
+	}
 }
 
 // nodeAt is the node's address at port p.
