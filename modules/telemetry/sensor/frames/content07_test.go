@@ -29,11 +29,16 @@ type tsess struct {
 }
 
 func newSess(t *testing.T) *tsess {
-	o := newOStage(t, ovlConfig())
-	k := newConn(nodePort, relay, 1000, 7000)
-	s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s := newSessBare(t)
 	s.banner()
 	return s
+}
+
+// newSessBare is a session with no octet read from the relay yet.
+func newSessBare(t *testing.T) *tsess {
+	o := newOStage(t, ovlConfig())
+	k := newConn(nodePort, relay, 1000, 7000)
+	return &tsess{o: o, k: k, us: k.handshake(o, 0)}
 }
 
 // put reads one frame, 1 ms after the last.
@@ -426,14 +431,27 @@ func TestContentSlotUnplaced(t *testing.T) {
 		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
 		return s.recs()
 	})
-	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and the node's ACK of it", func(s *tsess, pw []byte) []pipe3.Record {
+	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and a line that acknowledges it", func(s *tsess, pw []byte) []pipe3.Record {
 		s.login()
-		s.put(s.k.finC())
 		s.k.snx++
+		s.line([]byte("ID\r\n"))
+		s.put(s.k.finC())
 		s.put(s.k.ack())
 		s.o.send(s.us+11_000_000, other())
 		return s.recs()
 	})
+	// A pure ACK of octets the stage did not read carries no line, so it
+	// sets nothing (D1's 7759954832 item 3, C0); it is the data octet that
+	// does.
+	s := newSess(t)
+	s.login()
+	s.put(s.k.finC())
+	s.k.snx++
+	s.put(s.k.ack())
+	s.o.send(s.us+11_000_000, other())
+	if v := s.verdict(s.recs()); v != "match" {
+		t.Errorf("B1 (d) a pure ACK of the relay's FIN not captured: %s, want match", v)
+	}
 }
 
 // nodeAt is the node's address at port p.

@@ -368,7 +368,7 @@ func TestRedactTelnetPAS(t *testing.T) {
 	_, reds = s.srv([]byte("1 Test#new-1\r\n=>"))
 	wantReds(t, "the reply to PAS", reds, np(po4, 16))
 	_, reds = s.cli([]byte("PAS\r\n"))
-	wantReds(t, "a bare PAS", reds)
+	wantReds(t, "a bare PAS, from its third letter on (D2's rule, C2)", reds, np(po4, 5))
 	_, reds = s.srv([]byte("1 Test#old-1\r\n=>"))
 	wantReds(t, "the reply to a bare PAS", reds, np(po4, 16))
 	_, reds = s.cli([]byte("ID\r\n"))

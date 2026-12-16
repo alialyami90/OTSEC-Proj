@@ -185,7 +185,7 @@ type fbVerdict struct {
 
 func fbContent(t *testing.T, c fbCase, fr []fbFrame, cn, sn uint32) fbVerdict {
 	t.Helper()
-	s := newSess(t)
+	s := newSessBare(t)
 	for _, i := range fbCaptured(c) {
 		s.put(fr[i].f)
 	}

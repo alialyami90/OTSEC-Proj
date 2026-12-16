@@ -36,8 +36,10 @@ func TestContentSharedPrompt(t *testing.T) {
 			t.Errorf("after the prompt %q: %s, want match", p, v)
 		}
 	}
-	// No prompt, no slot: the line is in the collector's hash and in the
-	// stage's, and the collector sent no secret, so they match.
+	// An access command whose reply is no prompt the rule knows: the next
+	// line may be the password the relay asked for in words the rule does not
+	// read, so it is not placed and the content is incomplete (D3's section
+	// 3, row C3, and D6's E3 on #974): unjudged, never a false match.
 	k := newConn(nodePort, relay, 1000, 7000)
 	o := newOStageWith(t, cfg)
 	s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
@@ -45,8 +47,8 @@ func TestContentSharedPrompt(t *testing.T) {
 	s.line([]byte("ACC\r\n"))
 	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
-	if v := s.verdict(s.close()); v != "match" {
-		t.Errorf("after a command prompt: %s, want match", v)
+	if v := s.verdict(s.close()); v != "unjudged" {
+		t.Errorf("after a command prompt: %s, want unjudged", v)
 	}
 	// The same prompts, the password line read after the relay's reply (two
 	// capture interfaces read in either order), carrying the ACK of the
@@ -197,8 +199,10 @@ func TestContentLateLine(t *testing.T) {
 		return end
 	})
 
-	// The controls: a line sent after the reply was read is no late line,
-	// down to the octet that ended the prompt, where the ACK equals pendEnd.
+	// A line sent after the reply was read, though it is no late line, is read
+	// after an access command whose prompt was disarmed with no line filling
+	// it: the rule cannot tell it from a prompt it did not know (E3), so it
+	// is unjudged.
 	for _, c := range []struct {
 		name string
 		play func(s *tsess)
@@ -236,8 +240,8 @@ func TestContentLateLine(t *testing.T) {
 	} {
 		s := newSess(t)
 		c.play(s)
-		if v := s.verdict(s.close()); v != "match" {
-			t.Errorf("%s: %s, want match", c.name, v)
+		if v := s.verdict(s.close()); v != "unjudged" {
+			t.Errorf("%s: %s, want unjudged", c.name, v)
 		}
 	}
 }
@@ -341,8 +345,8 @@ func TestContentTypedAhead(t *testing.T) {
 	}
 
 	// A node that read the prompt's text and not the line end after it,
-	// which a capture reads first: the line end may begin the reply, so the
-	// prompt's end is its text, and the run still reads match.
+	// which a capture reads first: the password line is not in step (C1),
+	// so it is not placed and the run reads unjudged.
 	s = newSess(t)
 	s.line([]byte("ACC\r\n"))
 	s.dev([]byte("\r\nPassword: ?"))
@@ -353,7 +357,7 @@ func TestContentTypedAhead(t *testing.T) {
 	s.k.cnx += uint32(len(pw))
 	s.dev([]byte("Level 1\r\n=>"))
 	s.line([]byte("ID\r\n"))
-	if v := s.verdict(s.close()); v != "match" {
-		t.Errorf("a node that read the prompt's text and not its line end: %s, want match", v)
+	if v := s.verdict(s.close()); v != "unjudged" {
+		t.Errorf("a node that read the prompt's text and not its line end: %s, want unjudged (its ACK is below the device octets read, so it is not in step)", v)
 	}
 }
