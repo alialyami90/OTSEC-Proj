@@ -13,8 +13,9 @@
 # D4 (P4-4-C13-08): job `cite`, the measurement of which frames an engine
 # line names, over GT-PCAP (modules/telemetry/experiments/engine-cite).
 # D4 (P4-4-SB-S3b part (2)): in job `replay`, the redactor over GT-PCAP's
-# secret cases, the site build check, its mutants, and the FuzzRedact
-# campaign with its coverage condition (seeds alone, then seeds and finds).
+# secret cases and the site build check; in job `redactor`, its mutants and
+# the FuzzRedact campaign with its coverage condition (seeds alone, then
+# seeds and finds).
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -85,9 +86,10 @@ jobs:
     # 45, not 30: S4 part 1 adds the content path and the first sights
     # to the frame stage's tests and fuzz targets (D4-149 item 8.1). 55, not
     # 45: S3b part (2) adds the redactor's mutants, its fuzz campaign of 3
-    # minutes and the site build check. 60, not 55: the fix round on #974
-    # adds 27 mutants and an HTTP fault space of 47,000 sessions.
-    timeout-minutes: 60
+    # minutes and the site build check. The fix round on #974 took it to 53
+    # of 60 minutes, so the redactor's mutants and its campaign moved to job
+    # `redactor`, and the limit is 55 again.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -530,81 +532,6 @@ jobs:
           Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
           Y-34 FlagFirst kept across a replacement	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: replaced, firstDone: replaced,/
           D2 N1 a command inside SB kept in SB	content.go	s/\t\t\tc\.tst = 1\n\t\t\tc\.device\(b\)\n/\t\t\tc.tst = 3\n/
-          S3b-2 the slot never opens	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case false:/
-          S3b-2 the slot left without its CR LF	redact_flow.go	s/\tr\.cred\(rsTelnet, d, p, sq\)\n\tswitch \{\n\tcase t\.crSeen:/\tif b != 13 \&\& b != 10 {\n\t\tr.cred(rsTelnet, d, p, sq)\n\t}\n\tswitch {\n\tcase t.crSeen:/
-          S3b-2 an ACK above the octets read not seen	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/:/
-          S3b-2 client data before any server data placed	redact_flow.go	s/case !t\.srvSeen \|\| !t\.lineKnown:/case false:/
-          S3b-2 the prompt's end taken from the arming only	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case t.armed:/
-          S3b-2 an access command not remembered	redact_flow.go	s/t\.afterAcc = string\(l\) == \"ACC\" \|\| /t.afterAcc = false \&\& string(l) == \"ACC\" || /
-          S3b-2 no echo after the line end	redact_flow.go	s/\tif t\.echo && !t\.slotOpen \{/\tif false \&\& t.echo \&\& !t.slotOpen {/
-          S3b-2 no echo while the slot is open	redact_flow.go	s/\t\tr\.cred\(rsTelnet, d, p, sq\) \/\/ cover: a server's octets while the slot is open[^\n]*\n/\t\t_ = d\n/
-          S3b-2 the reply to PAS not remembered	redact_flow.go	s/\t\t\tt\.skip, t\.pasLine = true, true/\t\t\tt.skip, t.pasLine = true, false/
-          S3b-2 the reply to PAS not covered	redact_flow.go	s/\t\t\tr\.fail\(rsTelnet\) \/\/ cover: the reply to PAS lists passwords/\t\t\t_ = r/
-          S3b-2 a bare LF ends a line that was not placed	redact_flow.go	s/if data && b == '\\n' && t\.prevCR \{/if data \&\& b == '\\n' {/
-          S3b-2 a copy never in a recorded slot	redact_flow.go	s/\t\tif int32\(seq-r\.from\) >= 0 && int32\(r\.to-seq\) > 0 \{/\t\tif false \&\& int32(seq-r.from) >= 0 \&\& int32(r.to-seq) > 0 {/
-          S3b-2 the PASS argument not covered	redact_flow.go	s/\t\t\tr\.cred\(rsFTP, d, p, sq\)\n\t\t\} else \{\n\t\t\tf\.cst = 3/\t\t\t_ = d\n\t\t} else {\n\t\t\tf.cst = 3/
-          S3b-2 TLS never entered after AUTH	redact_flow.go	s/\t\t\tf\.tls, f\.tlsPending = true, false/\t\t\tf.tlsPending = false/
-          S3b-2 the Basic value not covered	redact_flow.go	s/\t\t\tw\.any = true\n\t\t\tr\.cred\(rsBasic, d, p, sq\)/\t\t\tw.any = true/
-          S3b-2 the cookie values not covered	redact_flow.go	s/\tcase w\.vs == 1:\n\t\tr\.cred\(slot, d, p, sq\)/\tcase w.vs == 1:/
-          S3b-2 the form body not covered	redact_flow.go	s/\t\tr\.cred\(rsForm, d, p, sq\) \/\/ cover: a form body of known length/\t\t_ = d/
-          S3b-2 the next segment of a cut line not covered	redact_flow.go	s/\t\tw\.split = true\n/\t\tw.split = false\n/
-          S3b-2 a form body of unknown length passes	redact_flow.go	s/\t\tr\.fail\(rsForm\) \/\/ cover: a form body of unknown length/\t\t_ = r/
-          S3b-2 a flow evicted at the table's bound	redact_flow.go	s/\t\tif len\(r\.flows\) >= RedactFlows \{\n\t\t\tr\.Counts\.FlowsRefused\+\+\n\t\t\treturn nil\n\t\t\}/\t\tif len(r.flows) >= RedactFlows {\n\t\t\tfor k2 := range r.flows {\n\t\t\t\tdelete(r.flows, k2)\n\t\t\t\tbreak\n\t\t\t}\n\t\t}/
-          S3b-2 the table's bound > for >=	redact_flow.go	s/\tif len\(r\.flows\) >= RedactFlows \{\n\t\tr\.sweep\(\)/\tif len(r.flows) > RedactFlows {\n\t\tr.sweep()/
-          S3b-2 more than MaxRedactions kept as entries	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) > 2*MaxRedactions/
-          S3b-2 the octets after the datagram not read	redact.go	s/\tif !tailOK\(f, r\.end\) \{/\tif false {/
-          S3b-2 a PRP trailer not recognised	redact.go	s/\tif t, ok := findRCT\(f\); ok && t\.end-rctLen >= end \{/\tif t, ok := findRCT(f); false \&\& ok \&\& t.end-rctLen >= end {/
-          S3b-2 Telnet on 502 passes by its port	redact.go	s/case port == 502 && modbusOK\(p\), /case port == 502, /
-          S3b-2 DNP3 function 29 passes	redact.go	s/ \|\| p\[12\] == 29\)/)/
-          S3b-2 a user-defined Modbus code passes	redact.go	s/ \|\| !modbusPublic\(p\[7\]\)//
-          S3b-2 an LLDP vendor TLV passes	redact.go	s/if typ > 8 \{/if typ > 127 {/
-          S3b-2 an IPv4 fragment passes	redact.go	s/if binary\.BigEndian\.Uint16\(b\[6:\]\)&0x3fff != 0 \{/if false {/
-          S3b-2 an EtherType not on the list passes	redact.go	s/\tdefault:\n\t\tr\.cover\(off, len\(f\)\) \/\/ cover: an EtherType[^\n]*\n/\tdefault:\n/
-          S3b-2 the SNMP community not covered	redact.go	s/\t\tr\.mark\(rsSNMP, po\+from, po\+to\)/\t\t_, _ = from, to/
-          S3b-2 the first sight hashed as read	stage.go	s/s\.firstSight\(in\.cfg\.Slot, r\.TimeNS, f, red, wl\)/s.firstSight(in.cfg.Slot, r.TimeNS, f, f[:min(len(f), pipe3.MaxCapturedLen)], wl)/
-          S3b-2 the site build reads a slot off	redactcfg_site.go	s/func \(c \*RedactConfig\) setOff\(slot int\) bool \{ return false \}/func (c *RedactConfig) setOff(slot int) bool { return true }/
-          S3b-2 the prompt rule back to Password: ?	slot.go	s/bytes\.Contains\(s, \[\]byte\(\"pass\"\)\)/bytes.Contains(s, []byte(\"password: ?\"))/
-          S3b-2 the configured prompts left out of the digest	overlap.go	s/\te\.c\.extra = o\.prompts[^\n]*\n//
-          S3b-2 a gap read from the next sequence number	redact_flow.go	s/\tcase diff > 0:/\tcase diff >= 0:/
-          S3b-2 the server octets' ACK bound > for >=	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/ || int32(g.ack-fl.srv.next) >= 0:/
-          S3b-2 the Telnet line bound < for <=	redact_flow.go	s/if len\(t\.sec\) < RedactLine \{/if len(t.sec) <= RedactLine {/
-          S3b-2 the FTP line bound > for >=	redact_flow.go	s/if f\.cl\+\+; f\.cl > RedactLine \{/if f.cl++; f.cl >= RedactLine {/
-          S3b-2 the HTTP line bound > for >=	redact_flow.go	s/if w\.ln\+\+; w\.ln > RedactLine \{/if w.ln++; w.ln >= RedactLine {/
-          S3b-2 the idle bound > for >=	redact_flow.go	s/if r\.maxNS-fl\.last > redactIdleNS \{/if r.maxNS-fl.last >= redactIdleNS {/
-          S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
-          S3b-2 a line typed before the prompt was read takes its slot	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:\n\t\t\tt\.skip = true/\t\tcase false:\n\t\t\tt.skip = true/
-          S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
-          S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case false:/
-          S3b-2 the gap's end bound <= for <	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case t.haveGap \&\& int32(g.ack-t.gapTo) < 0:/
-          S3b-2 B1 a CR does not end a line	redact_flow.go	s/case b == '\\r' \|\| \(b == '\\n' && !t\.prevCR\):/case b == '\\n':/
-          S3b-2 B1 the LF after a CR starts a line	redact_flow.go	s/tail := t\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
-          S3b-2 B1 the LF after a CR clears the PAS reply	redact_flow.go	s/\tif data && !tail \{\n\t\tt\.pas = false/\tif data {\n\t\tt.pas = false/
-          S3b-2 B3 the typed-ahead rule off	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case false:/
-          S3b-2 B3 the typed-ahead bound <= for <	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case t.haveLine \&\& int32(t.cack-t.lineAck) < 0:/
-          S3b-2 B3 a line end's ACK not kept (lineByte)	redact_flow.go	s/\t\tt\.haveLine, t\.lineAck = true, t\.cack\n\t\tif t\.pasLine \{/\t\tt.haveLine = true\n\t\tif t.pasLine {/
-          S3b-2 B3 a line end's ACK not kept (endLine)	redact_flow.go	s/\tt\.haveLine, t\.lineAck = true, t\.cack\n\tif t\.pasLine \{/\tt.haveLine = true\n\tif t.pasLine {/
-          S3b-2 N1 a prompt followed by a line end	slot.go	s/t := bytes\.TrimRight\(tail, " \\r\\n"\)/t := bytes.TrimRight(tail, " ")/
-          S3b-2 B4 the prompt window 64 on both paths	slot.go	s/const promptWindow = 128/const promptWindow = 64/
-          S3b-2 B4 the digest's prompt window 64	content.go	s/if len\(c\.tail\) == promptWindow \{/if len(c.tail) == 64 {/
-          S3b-2 B4 the redactor's prompt window 64	redact_flow.go	s/if len\(t\.tail\) == promptWindow \{/if len(t.tail) == 64 {/
-          S3b-2 B2 a server's body skipped	redact_flow.go	s/\tcase client && !form && !chunk && clen > 0:/\tcase !form \&\& !chunk \&\& clen > 0:/
-          S3b-2 B2 a gap in the client's stream resumes at the line end	redact_flow.go	s/\t\tfl\.web\.cli\.st = hRest\n/\t\tfl.web.cli.skip = true\n/
-          S3b-2 B2 a request with Expect trusts its length	redact_flow.go	s/\tcase client && expect:\n\t\tw\.st = hRest[^\n]*\n//
-          S3b-2 B2 Expect not read	redact_flow.go	s/\tcase kExpect:\n\t\tw\.expect = true\n//
-          S3b-2 B2 a midstream join resumes at the line end	redact_flow.go	s/(func \(fl \*rflow\) midstream\(fromClient bool, seq uint32\) \{\n)\tfl\.gap\(fromClient, seq\)/$1\tif fl.web != nil \&\& fromClient {\n\t\tfl.web.cli.skip = true\n\t\treturn\n\t}\n\tfl.gap(fromClient, seq)/
-          S3b-2 N2 only one scheme's value covered	redact_flow.go	s/\t\tcase w\.vs == 1:\n\t\t\tw\.vs = 2\n/\t\tcase w.vs == 1:\n\t\t\tw.vs = 3\n/
-          S3b-2 N2 an Authorization value of one token passes	redact_flow.go	s/\t\t\tr\.fail\(rsBasic\) \/\/ cover: an Authorization value of one token[^\n]*\n/\t\t\t_ = r\n/
-          S3b-2 B3 the digest has no typed-ahead rule	content.go	s/(func \(c \*content\) ahead\(ea uint32\) bool \{\n)\treturn c\.haveLine && int32\(ea-c\.lineAck\) <= 0/$1\treturn false/
-          S3b-2 B3 the typed-ahead line left out as a credential	content.go	s/\t\t\t\tc\.incomplete = true \/\/ cover: item 8, a client line typed ahead of the relay's reply\n/\t\t\t\tc.slot, c.lineAt, c.scan = slotLine, p, p\n\t\t\t\treturn p\n/
-          S3b-2 B3 the digest's typed-ahead bound <= for <	content.go	s/return c\.haveLine && int32\(ea-c\.lineAck\) <= 0/return c.haveLine \&\& int32(ea-c.lineAck) < 0/
-          S3b-2 B3 the digest keeps no line end's ACK	content.go	s/\t\t\tc\.lstart = true\n\t\t\tc\.haveLine, c\.lineAck = true, ea\n/\t\t\tc.lstart = true\n\t\t\tc.haveLine = true\n/
-          S3b-2 B3 a CR does not end the digest's line	content.go	s/if b == '\\r' \|\| \(b == '\\n' && !c\.prevCR\) \{/if b == '\\n' {/
-          S3b-2 B3 the LF after a CR starts a line in the digest	content.go	s/tail := c\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
-          S3b-2 B3 the slot's line not checked	content.go	s/if \(c\.lstart && c\.ahead\(ea\)\) \|\| int32\(ea-c\.armEnd\) < 0 \{/if false {/
-          S3b-2 B3 the prompt's end not kept	content.go	s/\t\tc\.armEnd = c\.devNext[^\n]*\n//
-          S3b-2 B3 a held line read with the current ACK	content.go	s/\t\tc\.holdSet = true\n/\t\tc.holdSet = false\n/
-          S3b-2 N1 the prompt's end moved by a line end	redact_flow.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tt\.armEnd = sq \+ 1/if true {\n\t\t\tt.armEnd = sq + 1/
-          S3b-2 N1 the digest's prompt end moved by a line end	content.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tc\.armEnd = c\.devNext/if true {\n\t\t\tc.armEnd = c.devNext/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -734,6 +661,143 @@ jobs:
           campaign $f FuzzFirstSight
           go test -count=1 -run '^(FuzzContent|FuzzFirstSight)$' -coverprofile="$RUNNER_TEMP/content.cov" "./$f"
           python3 -I "$cov" "$RUNNER_TEMP/content.cov" "$f/content.go" '// cover: ' "$f/l2.go" '// cover: '
+  # D4 (P4-4-SB-S3b part (2); D1's item 2 of 7757212488 on #974): the
+  # redactor's mutants and its FuzzRedact campaign, moved out of job
+  # `replay`, which the fix round on #974 had taken to 53 of its 60 minutes.
+  # The same pins, permissions and path filter, and the same test pattern.
+  # The redactor's other steps (the secret cases over GT-PCAP, the tagged
+  # switch tests with their check that each ran, the site build check)
+  # stay in `replay`. Constructed inputs only: no network, no capture, no
+  # device. Evidence class: CI-Linux.
+  redactor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Controls, the redactor's mutants that its tests must kill (S3b part (2))
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*|TestRedact.*|FuzzRedact)$'
+          go test ./$d -run "$tests" -count=1
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            git checkout -- "$d/$file"
+          done <<'MUTANTS'
+          S3b-2 the slot never opens	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case false:/
+          S3b-2 the slot left without its CR LF	redact_flow.go	s/\tr\.cred\(rsTelnet, d, p, sq\)\n\tswitch \{\n\tcase t\.crSeen:/\tif b != 13 \&\& b != 10 {\n\t\tr.cred(rsTelnet, d, p, sq)\n\t}\n\tswitch {\n\tcase t.crSeen:/
+          S3b-2 an ACK above the octets read not seen	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/:/
+          S3b-2 client data before any server data placed	redact_flow.go	s/case !t\.srvSeen \|\| !t\.lineKnown:/case false:/
+          S3b-2 the prompt's end taken from the arming only	redact_flow.go	s/case t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/case t.armed:/
+          S3b-2 an access command not remembered	redact_flow.go	s/t\.afterAcc = string\(l\) == \"ACC\" \|\| /t.afterAcc = false \&\& string(l) == \"ACC\" || /
+          S3b-2 no echo after the line end	redact_flow.go	s/\tif t\.echo && !t\.slotOpen \{/\tif false \&\& t.echo \&\& !t.slotOpen {/
+          S3b-2 no echo while the slot is open	redact_flow.go	s/\t\tr\.cred\(rsTelnet, d, p, sq\) \/\/ cover: a server's octets while the slot is open[^\n]*\n/\t\t_ = d\n/
+          S3b-2 the reply to PAS not remembered	redact_flow.go	s/\t\t\tt\.skip, t\.pasLine = true, true/\t\t\tt.skip, t.pasLine = true, false/
+          S3b-2 the reply to PAS not covered	redact_flow.go	s/\t\t\tr\.fail\(rsTelnet\) \/\/ cover: the reply to PAS lists passwords/\t\t\t_ = r/
+          S3b-2 a bare LF ends a line that was not placed	redact_flow.go	s/if data && b == '\\n' && t\.prevCR \{/if data \&\& b == '\\n' {/
+          S3b-2 a copy never in a recorded slot	redact_flow.go	s/\t\tif int32\(seq-r\.from\) >= 0 && int32\(r\.to-seq\) > 0 \{/\t\tif false \&\& int32(seq-r.from) >= 0 \&\& int32(r.to-seq) > 0 {/
+          S3b-2 the PASS argument not covered	redact_flow.go	s/\t\t\tr\.cred\(rsFTP, d, p, sq\)\n\t\t\} else \{\n\t\t\tf\.cst = 3/\t\t\t_ = d\n\t\t} else {\n\t\t\tf.cst = 3/
+          S3b-2 TLS never entered after AUTH	redact_flow.go	s/\t\t\tf\.tls, f\.tlsPending = true, false/\t\t\tf.tlsPending = false/
+          S3b-2 the Basic value not covered	redact_flow.go	s/\t\t\tw\.any = true\n\t\t\tr\.cred\(rsBasic, d, p, sq\)/\t\t\tw.any = true/
+          S3b-2 the cookie values not covered	redact_flow.go	s/\tcase w\.vs == 1:\n\t\tr\.cred\(slot, d, p, sq\)/\tcase w.vs == 1:/
+          S3b-2 the form body not covered	redact_flow.go	s/\t\tr\.cred\(rsForm, d, p, sq\) \/\/ cover: a form body of known length/\t\t_ = d/
+          S3b-2 the next segment of a cut line not covered	redact_flow.go	s/\t\tw\.split = true\n/\t\tw.split = false\n/
+          S3b-2 a form body of unknown length passes	redact_flow.go	s/\t\tr\.fail\(rsForm\) \/\/ cover: a form body of unknown length/\t\t_ = r/
+          S3b-2 a flow evicted at the table's bound	redact_flow.go	s/\t\tif len\(r\.flows\) >= RedactFlows \{\n\t\t\tr\.Counts\.FlowsRefused\+\+\n\t\t\treturn nil\n\t\t\}/\t\tif len(r.flows) >= RedactFlows {\n\t\t\tfor k2 := range r.flows {\n\t\t\t\tdelete(r.flows, k2)\n\t\t\t\tbreak\n\t\t\t}\n\t\t}/
+          S3b-2 the table's bound > for >=	redact_flow.go	s/\tif len\(r\.flows\) >= RedactFlows \{\n\t\tr\.sweep\(\)/\tif len(r.flows) > RedactFlows {\n\t\tr.sweep()/
+          S3b-2 more than MaxRedactions kept as entries	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) > 2*MaxRedactions/
+          S3b-2 the octets after the datagram not read	redact.go	s/\tif !tailOK\(f, r\.end\) \{/\tif false {/
+          S3b-2 a PRP trailer not recognised	redact.go	s/\tif t, ok := findRCT\(f\); ok && t\.end-rctLen >= end \{/\tif t, ok := findRCT(f); false \&\& ok \&\& t.end-rctLen >= end {/
+          S3b-2 Telnet on 502 passes by its port	redact.go	s/case port == 502 && modbusOK\(p\), /case port == 502, /
+          S3b-2 DNP3 function 29 passes	redact.go	s/ \|\| p\[12\] == 29\)/)/
+          S3b-2 a user-defined Modbus code passes	redact.go	s/ \|\| !modbusPublic\(p\[7\]\)//
+          S3b-2 an LLDP vendor TLV passes	redact.go	s/if typ > 8 \{/if typ > 127 {/
+          S3b-2 an IPv4 fragment passes	redact.go	s/if binary\.BigEndian\.Uint16\(b\[6:\]\)&0x3fff != 0 \{/if false {/
+          S3b-2 an EtherType not on the list passes	redact.go	s/\tdefault:\n\t\tr\.cover\(off, len\(f\)\) \/\/ cover: an EtherType[^\n]*\n/\tdefault:\n/
+          S3b-2 the SNMP community not covered	redact.go	s/\t\tr\.mark\(rsSNMP, po\+from, po\+to\)/\t\t_, _ = from, to/
+          S3b-2 the first sight hashed as read	stage.go	s/s\.firstSight\(in\.cfg\.Slot, r\.TimeNS, f, red, wl\)/s.firstSight(in.cfg.Slot, r.TimeNS, f, f[:min(len(f), pipe3.MaxCapturedLen)], wl)/
+          S3b-2 the site build reads a slot off	redactcfg_site.go	s/func \(c \*RedactConfig\) setOff\(slot int\) bool \{ return false \}/func (c *RedactConfig) setOff(slot int) bool { return true }/
+          S3b-2 the prompt rule back to Password: ?	slot.go	s/bytes\.Contains\(s, \[\]byte\(\"pass\"\)\)/bytes.Contains(s, []byte(\"password: ?\"))/
+          S3b-2 the configured prompts left out of the digest	overlap.go	s/\te\.c\.extra = o\.prompts[^\n]*\n//
+          S3b-2 a gap read from the next sequence number	redact_flow.go	s/\tcase diff > 0:/\tcase diff >= 0:/
+          S3b-2 the server octets' ACK bound > for >=	redact_flow.go	s/ \|\| int32\(g\.ack-fl\.srv\.next\) > 0:/ || int32(g.ack-fl.srv.next) >= 0:/
+          S3b-2 the Telnet line bound < for <=	redact_flow.go	s/if len\(t\.sec\) < RedactLine \{/if len(t.sec) <= RedactLine {/
+          S3b-2 the FTP line bound > for >=	redact_flow.go	s/if f\.cl\+\+; f\.cl > RedactLine \{/if f.cl++; f.cl >= RedactLine {/
+          S3b-2 the HTTP line bound > for >=	redact_flow.go	s/if w\.ln\+\+; w\.ln > RedactLine \{/if w.ln++; w.ln >= RedactLine {/
+          S3b-2 the idle bound > for >=	redact_flow.go	s/if r\.maxNS-fl\.last > redactIdleNS \{/if r.maxNS-fl.last >= redactIdleNS {/
+          S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
+          S3b-2 a line typed before the prompt was read takes its slot	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:\n\t\t\tt\.skip = true/\t\tcase false:\n\t\t\tt.skip = true/
+          S3b-2 the typed-before-the-prompt bound < for <=	redact_flow.go	s/\t\tcase t\.armed && int32\(t\.cack-t\.armEnd\) < 0:/\t\tcase t.armed \&\& int32(t.cack-t.armEnd) <= 0:/
+          S3b-2 a client that read no further than the gap is read as usual	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case false:/
+          S3b-2 the gap's end bound <= for <	redact_flow.go	s/case t\.haveGap && int32\(g\.ack-t\.gapTo\) <= 0:/case t.haveGap \&\& int32(g.ack-t.gapTo) < 0:/
+          S3b-2 B1 a CR does not end a line	redact_flow.go	s/case b == '\\r' \|\| \(b == '\\n' && !t\.prevCR\):/case b == '\\n':/
+          S3b-2 B1 the LF after a CR starts a line	redact_flow.go	s/tail := t\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
+          S3b-2 B1 the LF after a CR clears the PAS reply	redact_flow.go	s/\tif data && !tail \{\n\t\tt\.pas = false/\tif data {\n\t\tt.pas = false/
+          S3b-2 B3 the typed-ahead rule off	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case false:/
+          S3b-2 B3 the typed-ahead bound <= for <	redact_flow.go	s/case t\.haveLine && int32\(t\.cack-t\.lineAck\) <= 0:/case t.haveLine \&\& int32(t.cack-t.lineAck) < 0:/
+          S3b-2 B3 a line end's ACK not kept (lineByte)	redact_flow.go	s/\t\tt\.haveLine, t\.lineAck = true, t\.cack\n\t\tif t\.pasLine \{/\t\tt.haveLine = true\n\t\tif t.pasLine {/
+          S3b-2 B3 a line end's ACK not kept (endLine)	redact_flow.go	s/\tt\.haveLine, t\.lineAck = true, t\.cack\n\tif t\.pasLine \{/\tt.haveLine = true\n\tif t.pasLine {/
+          S3b-2 N1 a prompt followed by a line end	slot.go	s/t := bytes\.TrimRight\(tail, " \\r\\n"\)/t := bytes.TrimRight(tail, " ")/
+          S3b-2 B4 the prompt window 64 on both paths	slot.go	s/const promptWindow = 128/const promptWindow = 64/
+          S3b-2 B4 the digest's prompt window 64	content.go	s/if len\(c\.tail\) == promptWindow \{/if len(c.tail) == 64 {/
+          S3b-2 B4 the redactor's prompt window 64	redact_flow.go	s/if len\(t\.tail\) == promptWindow \{/if len(t.tail) == 64 {/
+          S3b-2 B2 a server's body skipped	redact_flow.go	s/\tcase client && !form && !chunk && clen > 0:/\tcase !form \&\& !chunk \&\& clen > 0:/
+          S3b-2 B2 a gap in the client's stream resumes at the line end	redact_flow.go	s/\t\tfl\.web\.cli\.st = hRest\n/\t\tfl.web.cli.skip = true\n/
+          S3b-2 B2 a request with Expect trusts its length	redact_flow.go	s/\tcase client && expect:\n\t\tw\.st = hRest[^\n]*\n//
+          S3b-2 B2 Expect not read	redact_flow.go	s/\tcase kExpect:\n\t\tw\.expect = true\n//
+          S3b-2 B2 a midstream join resumes at the line end	redact_flow.go	s/(func \(fl \*rflow\) midstream\(fromClient bool, seq uint32\) \{\n)\tfl\.gap\(fromClient, seq\)/$1\tif fl.web != nil \&\& fromClient {\n\t\tfl.web.cli.skip = true\n\t\treturn\n\t}\n\tfl.gap(fromClient, seq)/
+          S3b-2 N2 only one scheme's value covered	redact_flow.go	s/\t\tcase w\.vs == 1:\n\t\t\tw\.vs = 2\n/\t\tcase w.vs == 1:\n\t\t\tw.vs = 3\n/
+          S3b-2 N2 an Authorization value of one token passes	redact_flow.go	s/\t\t\tr\.fail\(rsBasic\) \/\/ cover: an Authorization value of one token[^\n]*\n/\t\t\t_ = r\n/
+          S3b-2 B3 the digest has no typed-ahead rule	content.go	s/(func \(c \*content\) ahead\(ea uint32\) bool \{\n)\treturn c\.haveLine && int32\(ea-c\.lineAck\) <= 0/$1\treturn false/
+          S3b-2 B3 the typed-ahead line left out as a credential	content.go	s/\t\t\t\tc\.incomplete = true \/\/ cover: item 8, a client line typed ahead of the relay's reply\n/\t\t\t\tc.slot, c.lineAt, c.scan = slotLine, p, p\n\t\t\t\treturn p\n/
+          S3b-2 B3 the digest's typed-ahead bound <= for <	content.go	s/return c\.haveLine && int32\(ea-c\.lineAck\) <= 0/return c.haveLine \&\& int32(ea-c.lineAck) < 0/
+          S3b-2 B3 the digest keeps no line end's ACK	content.go	s/\t\t\tc\.lstart = true\n\t\t\tc\.haveLine, c\.lineAck = true, ea\n/\t\t\tc.lstart = true\n\t\t\tc.haveLine = true\n/
+          S3b-2 B3 a CR does not end the digest's line	content.go	s/if b == '\\r' \|\| \(b == '\\n' && !c\.prevCR\) \{/if b == '\\n' {/
+          S3b-2 B3 the LF after a CR starts a line in the digest	content.go	s/tail := c\.prevCR && \(b == '\\n' \|\| b == 0\)/tail := false/
+          S3b-2 B3 the slot's line not checked	content.go	s/if \(c\.lstart && c\.ahead\(ea\)\) \|\| int32\(ea-c\.armEnd\) < 0 \{/if false {/
+          S3b-2 B3 the prompt's end not kept	content.go	s/\t\tc\.armEnd = c\.devNext[^\n]*\n//
+          S3b-2 B3 a held line read with the current ACK	content.go	s/\t\tc\.holdSet = true\n/\t\tc.holdSet = false\n/
+          S3b-2 N1 the prompt's end moved by a line end	redact_flow.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tt\.armEnd = sq \+ 1/if true {\n\t\t\tt.armEnd = sq + 1/
+          S3b-2 N1 the digest's prompt end moved by a line end	content.go	s/if !was \|\| \(b != '\\r' && b != '\\n'\) \{\n\t\t\tc\.armEnd = c\.devNext/if true {\n\t\t\tc.armEnd = c.devNext/
+          S3b-2 B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
+          S3b-2 B-1 the digest's rule off	content.go	s/\t\t\tif c\.behind\(ea\) \{/\t\t\tif false {/
+          S3b-2 B-1 the digest's bound <= for <	content.go	s/if int32\(ea-c\.pendEnd\) < 0 \{/if int32(ea-c.pendEnd) <= 0 {/
+          S3b-2 B-1 the digest's bound one lower	content.go	s/if int32\(ea-c\.pendEnd\) < 0 \{/if int32(ea-c.pendEnd) < -1 {/
+          S3b-2 B-1 the digest's bound on unsigned numbers	content.go	s/if int32\(ea-c\.pendEnd\) < 0 \{/if ea < c.pendEnd {/
+          S3b-2 B-1 the digest's lower bound at the prompt's end	content.go	s/if int32\(ea-c\.pendEnd\) < 0 \{/if int32(ea-c.pendEnd) < 0 \&\& int32(ea-c.armEnd) >= 0 {/
+          S3b-2 B-1 the digest's pendEnd kept from the first disarm	content.go	s/\t\t\tc\.pend, c\.pendEnd = true, c\.devNext\n/\t\t\tif !c.pend {\n\t\t\t\tc.pend, c.pendEnd = true, c.devNext\n\t\t\t}\n/
+          S3b-2 B-1 the digest's disarm sets no pend	content.go	s/\t\t\tc\.pend, c\.pendEnd = true, c\.devNext\n/\t\t\tc.pendEnd = c.devNext\n/
+          S3b-2 B-1 the redactor's rule off	redact_flow.go	s/\t\tcase behind:\n/\t\tcase false:\n/
+          S3b-2 B-1 the redactor's bound <= for <	redact_flow.go	s/behind := t\.pend && int32\(t\.cack-t\.pendEnd\) < 0/behind := t.pend \&\& int32(t.cack-t.pendEnd) <= 0/
+          S3b-2 B-1 the redactor's bound on unsigned numbers	redact_flow.go	s/behind := t\.pend && int32\(t\.cack-t\.pendEnd\) < 0/behind := t.pend \&\& t.cack < t.pendEnd/
+          S3b-2 B-1 the redactor's lower bound at the prompt's end	redact_flow.go	s/behind := t\.pend && int32\(t\.cack-t\.pendEnd\) < 0/behind := t.pend \&\& int32(t.cack-t.pendEnd) < 0 \&\& int32(t.cack-t.armEnd) >= 0/
+          S3b-2 B-1 the redactor's pendEnd kept from the first disarm	redact_flow.go	s/\t\t\tt\.pend, t\.pendEnd = true, sq\+1[^\n]*\n/\t\t\tif !t.pend {\n\t\t\t\tt.pend, t.pendEnd = true, sq+1\n\t\t\t}\n/
+          S3b-2 B-1 the redactor's disarm sets no pend	redact_flow.go	s/\t\t\tt\.pend, t\.pendEnd = true, sq\+1[^\n]*\n/\t\t\tt.pendEnd = sq + 1\n/
+          S3b-2 B-1 the window case second	redact_flow.go	s/\t\tcase t\.armed \|\| \(t\.haveP && int32\(t\.cack-t\.lastP\) >= 0 && int32\(t\.lastE-t\.cack\) >= 0\):/\t\tcase !behind \&\& (t.armed || (t.haveP \&\& int32(t.cack-t.lastP) >= 0 \&\& int32(t.lastE-t.cack) >= 0)):/
+          MUTANTS
+      - name: Fuzz, the redaction path, with its coverage condition (S3b part (2))
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          # campaign DIR TARGET: TARGET fuzzed for 3 minutes, and its corpus
+          # (seeds and finds) put where go test replays it.
+          campaign() {
+            go test -run '^$' -fuzz "^$2\$" -fuzztime 3m "./$1"
+            mkdir -p "$1/testdata/fuzz/$2"
+            c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$1/$2"
+            if [ -d "$c" ]; then cp "$c"/* "$1/testdata/fuzz/$2/"; fi
+            echo "$2: $(ls "$1/testdata/fuzz/$2" | wc -l) inputs in the corpus"
+          }
+          f=modules/telemetry/sensor/frames
           # S3b part (2): the redaction path, every line redact.go and
           # redact_flow.go mark "cover:" reached by FuzzRedact's corpus, with
           # a control (a line no input can reach must be reported).
