@@ -406,8 +406,8 @@ func redactSeeds() [][]byte {
 		newSeedB(80).hs().c("POST /l HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 11\r\n\r\npass=Test#1").
 			c("GET /b HTTP/1.1\r\nUser-Agent: some").c("thing\r\n\r\n").c("GET / HTTP/1.1\r\nCookie: session=ab").c("cd12\r\n\r\n").c("GET / HTTP/1.1\r\nAuthor").enc(),
 		newSeedB(80).hs().c("POST /l HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nuser=\r\n").c("more").enc(),
-		newSeedB(80).hs().c("POST /l HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello").c("GET /x HTTP/1.1\r\n Cookie: a=b\r\n\r\n").
-			c("GET /y HTTP/1.1\r\nCookie: tokenonly\r\n\r\n").c("GET /z HTTP/1.1\r\nSet-Cookie: x\r\n\r\n").enc(),
+		newSeedB(80).hs().c("POST /l HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello").c("GET /y HTTP/1.1\r\nCookie: tokenonly\r\n\r\n").
+			c("GET /z HTTP/1.1\r\nSet-Cookie: x\r\n\r\n").c("GET /x HTTP/1.1\r\n Cookie: a=b\r\n\r\n").enc(),
 		newSeedB(80).hs().c("GET /a HTTP/1.1\r\n\r\n").at(1001+100, 7001, "Cookie: session=Test#lost\r\n\r\n").enc(),
 		newSeedB(80).hs().c("GET /" + string(bytes.Repeat([]byte("a"), RedactLine+8)) + " HTTP/1.1\r\n\r\n").c("GET / HTTP/1.1\r\n\r\n").enc(),
 		newSeedB(80).hs().c("POST /l HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: x\r\n\r\npass=1").enc(),
