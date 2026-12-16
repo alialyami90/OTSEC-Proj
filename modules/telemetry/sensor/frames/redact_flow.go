@@ -296,7 +296,8 @@ func (r *Redactor) feed(fl *rflow, fromClient bool, d *rdir, g tseg, from int) {
 // a copy. A client segment that has read device octets this stage has not
 // (C0), and a device segment that answers client octets this stage has not
 // (R3), are not placed: either may answer text the stage never read. A
-// device frame is covered while the rule's cover is set (S4).
+// device segment that answers client octets this stage has not read also sets
+// cd (A11). A device frame is covered while the rule's cover is set (S4).
 func (r *Redactor) feedTelnet(fl *rflow, fromClient bool, d *rdir, g tseg, from int) {
 	t := fl.tel
 	if fromClient {
@@ -317,6 +318,8 @@ func (r *Redactor) feedTelnet(fl *rflow, fromClient bool, d *rdir, g tseg, from 
 	ahead := g.flags&tcpACK == 0 || !fl.cli.have || int32(g.ack-fl.cli.next) > 0
 	if ahead {
 		r.fail(rsTelnet) // cover: it answers client octets this stage has not read (R3)
+		// A11: client data is owed, perhaps the first, so a WILL ECHO in this segment arms (S2)
+		t.cd = true
 	}
 	for i := from; i < len(g.pay); i++ {
 		t.dev(g.pay[i], r.prompts)

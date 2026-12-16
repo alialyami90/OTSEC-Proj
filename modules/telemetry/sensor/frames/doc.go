@@ -167,7 +167,8 @@
 // cannot place a slot it covers that side's whole payload in the frame.
 //
 // The Telnet rule (telrule.go; D3's version 2 on #974, 7760638307, with D1's
-// 7760651975, and its amendment 1, 7764562567), in plain words. A client
+// 7760651975, its amendment 1, 7764562567, and its amendment 2, 7771721683),
+// in plain words. A client
 // line is kept only when the sensor can show that the client typed it after
 // reading the device's text up to its end, after the last line it sent was answered by a device line end (CR,
 // LF, STX or ETX), and that no password prompt is waiting. A line that
@@ -180,7 +181,7 @@
 // prompt is armed is not placed; a password line that is not CR LF, or has an
 // octet outside 0x20 to 0x7E, is not placed; a line that is stored keeps its
 // octets 0x80 to 0xFF, and is not placed from the octet that starts PAS or
-// is a control octet (a NUL included), or a Telnet command from 0xF0 to
+// is a control octet (a NUL included), or a Telnet command from 0xEC to
 // 0xF9 (an erase typed: its letters cannot be trusted). What follows a gap
 // or any client subnegotiation is not placed either. A line that is not
 // placed is covered whole in the redactor, and makes the content incomplete
@@ -190,14 +191,14 @@
 //
 // The amendment's rows, each with its test in redact_v2_test.go and
 // redact_amend_test.go and its mutant in d4-sensor-holder-replay.yml (A1 to
-// A10; telrule.go's table has them in order):
+// A12; telrule.go's table has them in order):
 //   - A WILL ECHO that the device sends while a known prompt is armed makes
 //     the prompt, when it disarms, an unknown one. A device STX or ETX is
 //     kept out of the prompt's line only while the prompt is armed, so that a
 //     framed prompt after a framed prompt has its edge.
 //   - An access command is read from the first three letters of a line,
 //     whether or not it was stored. A line that held a control octet, a
-//     Telnet command from 0xF0 to 0xF9, or was cut by a gap in the client's
+//     Telnet command from 0xEC to 0xF9, or was cut by a gap in the client's
 //     stream, reads as an access command at its end; an access command that
 //     ends while a prompt is armed makes that prompt, when it disarms, an
 //     unknown one. A NUL in a line that is not stored is no letter.
@@ -207,6 +208,13 @@
 //     (the 751 prints its relay and terminal identifiers in it) arms a
 //     prompt that is not one. A gap in the device's stream empties the tail
 //     the rule reads that line from.
+//   - A device segment that acknowledges client octets the stage has not read
+//     sets that client data is owed, so a WILL ECHO in it arms an unknown
+//     prompt even when the capture read the answer before the first line
+//     (A11).
+//   - A line that reads as an access command does not count as one that spent
+//     a prompt for the rule above: its reply may be the password prompt, and
+//     the level prompt still on the screen is the old one (A12).
 //   - On the content path, a segment that has no data octet other than CR,
 //     LF and NUL does not make the digest incomplete when it acknowledges
 //     device octets the stage has not read; a segment above a gap is decoded
@@ -232,21 +240,71 @@
 // (D2's N-b on #974). A client segment that holds no data octet is not
 // counted as having read ahead (C0).
 //
-// This is not a promise that no credential is ever stored. It is open where
-// no passive rule can tell, and the PR for this part and AP-33 name each
-// residual: a known prompt, other device text, then the answer, on a login
-// with neither an access command nor WILL ECHO (R1; after an access command,
-// and after a rejected password, it is closed); forged device text or a
-// forged client line that puts the rule in step (R4); the octets typed before
-// the prompt armed (B3b, B3c, and a whole line that ends before the prompt
-// arrives, T1, which is stored and hashed with no mark); the echo that
-// follows an alarm line inside a covered line's echo (E6a); an unknown
-// prompt after neither WILL ECHO nor an access command, in a language or
-// wording the site has not named; a prompt followed by more than 128 octets
-// on its line, or with control sequences between its letters (M1, M2); and
-// an HTTP login the stage cannot place (D2's N-D2-1 and N-D2-2). The earlier
-// sentence here, that a credential is never shown, was false and is
-// withdrawn (D6's B2 (b) on #974).
+// This is not a promise that no credential is ever stored. In each case
+// below a credential is stored in a client frame, or hashed into a digest
+// that is not marked incomplete, with no mark: no passive rule can tell the
+// line from a command, or the rule does not read what it would need. AP-33
+// gives the sizes. Nothing here is hardware-verified.
+//   - A known prompt, other device text, then the answer, on a login with
+//     neither an access command nor a WILL ECHO after the client's first data
+//     (R1). After an access command, and after a rejected password, it is
+//     closed.
+//   - An unknown prompt (another language or wording) with neither an access
+//     command nor a WILL ECHO after the client's first data. A bare line end
+//     is no client data. With either, only the first attempt is covered: the
+//     second attempt at the same unknown prompt, after a rejection, is stored
+//     (D6's R1 on #974), and its digest is incomplete because the first
+//     attempt's line was not placed.
+//   - A WILL ECHO sent only at connect, or after nothing but a wake, then an
+//     unknown prompt (F1i): the whole credential.
+//   - A password line that ends before its prompt has arrived (T1), and the
+//     octets typed before a prompt armed (B3b, B3c). A script that does not
+//     wait for each reply is exposed; the collector waits.
+//   - Forged or missing text (R4): a device segment never captured, or read
+//     only after a later one; a retransmission or late segment whose first
+//     copy was not captured; one forged client segment whose ACK is above the
+//     device octets read; the echo of a stored line; and a device line that is
+//     exactly a level prompt while the relay waits for a password, at a relay
+//     whose text holds "pass" (BAN6).
+//   - The echo of a covered line with an alarm line inside it (E6a): 5
+//     octets of the echo, on the device side.
+//   - A prompt with more than 128 octets on its line, or a control sequence
+//     between its letters (M1, M2).
+//   - An access command typed in step while text that holds "pass", with no
+//     line end after it, keeps a prompt armed: it takes the slot, and an
+//     unknown prompt after it is read as none. A relay that answers a rejected
+//     password with a line end, or with an alarm and no new prompt: the next
+//     password is stored. PAS 1 <new>, then a relay that asks the new
+//     password at an unknown prompt: stored; the digest is incomplete.
+//   - A mistyped command that carries a password (PSA 1 <new> for PAS 1
+//     <new>) is stored and hashed (D6's R3).
+//   - Other protocols: FTP SITE PSWD; a userinfo in an HTTP request line; a
+//     flow that stops being HTTP after a 101 or a 2xx to CONNECT, which the
+//     reader goes on reading as HTTP; a login in a query string, in a body of
+//     another form or in a custom header; cleartext HTTP/2.
+//   - Wording the rule has not been given: a prompt in a language or wording
+//     the site has not named is unknown to it (the first two cases).
+//
+// Some honest sessions are marked incomplete and have lines covered, with no
+// credential at risk: a relay whose password is disabled (the line after the
+// access command is covered, and a second access command typed at once covers
+// one more, A12); a prompt with no line end before it; a banner whose last
+// line is not a level prompt; an access command typed with a correction; a
+// gap in the client's stream; a client's subnegotiation; a password line that
+// ends in CR NUL or a bare CR (covered whole); and a capture that reads the
+// two directions out of step, which marks most sessions and covers client
+// lines (A11 covers one more where the device's WILL ECHO is read before the
+// wake it answers). The device's reply to a covered line is covered whole
+// frame, a multipart Content-Type of 97 octets or more covers the rest of
+// that connection's client side (H4), and a device text with no CR, LF, STX or
+// ETX costs time for each octet (TestRedactTelnetWorstCost measures it).
+//
+// What H-13 would have to show, and nothing here has: whether a SEL relay
+// frames its prompts in STX and ETX, how it echoes a typed password, what it
+// prints when an unsolicited message arrives at its password prompt, and its
+// reply to an access command when no password is asked. The earlier sentence
+// here, that a credential is never shown, was false and is withdrawn (D6's B2
+// (b) on #974).
 //
 // The redactor's refusal and cover counts (RedactCounts: NotPlaced, Covered,
 // FlowsRefused, LinesOverlong) are not on pipe 3 and are invisible to the

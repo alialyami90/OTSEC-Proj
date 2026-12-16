@@ -811,7 +811,9 @@ jobs:
           S3b-3 A1 a WILL ECHO over an armed prompt forgets the q 2	telrule.go	s/\t\tcase 1:\n\t\t\tt\.under = true \/\/ A1[^\n]*\n//
           S3b-3 A2 an IAC command in a stored line is no cover	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n\t\t\treturn tCover\n//
           S3b-3 A2 an IAC command in a line not placed marks nothing	telrule.go	s/\t\tcase lSkip:\n\t\t\tt\.mark\(\)\n//
-          S3b-3 A2 the commands from 0xF7 are no erase	telrule.go	s/b >= 0xF0 && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF6/
+          S3b-3 A2 the commands from 0xF7 are no erase	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xEC \&\& b <= 0xF6/
+          S3b-3 A2 EOF, SUSP, ABORT and EOR are no erase (R2)	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF9/
+          S3b-3 A2 the range starts above EOF (R2)	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xED \&\& b <= 0xF9/
           S3b-3 A3 STX and ETX after any prompt are kept out of its line	telrule.go	s/&& t\.pe && t\.q == 1 \{/\&\& t.pe {/
           S3b-3 A4a a control octet in a stored line marks nothing	telrule.go	s/\t\tt\.mark\(\) +\/\/ A4a\n//
           S3b-3 A4b a control octet in a line not placed is a letter	telrule.go	s/t\.mark\(\) \/\/ A4b[^\n]*\n/t.letter(b)\n/
@@ -837,6 +839,12 @@ jobs:
           S3b-3 FT 3 an octet outside 0x20 to 0x7E in an FTP line is read	redact_flow.go	s/ \|\| \(\(b < 0x20 \|\| b > 0x7E\) && b != '\\r' && !\(b == '\\n' && cr\)\)//
           S3b-3 C1 la lowered by an old ACK (E10)	telrule.go	s/\tif !t\.hl \|\| int32\(a-t\.la\) > 0 \{\n\t\tt\.la = a\n\t\}/\tt.la = a/
           S3b-3 LS the last line's spent prompt is never cleared	telrule.go	s/\tt\.ls = t\.lq\n/\tt.ls = t.ls || t.lq\n/
+          S3b-3 A11 a device segment that answers unread octets sets no client data	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          S3b-3 A12 a line that reads as an access command spends a prompt for ls	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          S3b-3 A5 a level prompt after a line that spent no prompt is read as a prompt (N-2)	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          S3b-3 A2 an IAC command in a stored line marks nothing (N-2)	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n/\t\tcase lStored:\n\t\t\tt.skipLine()\n/
+          S3b-3 C1 a step needs no ACK above la (E10b)	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          S3b-3 C1 the slot's CR ACK is the LF's (crAck, E10c)	telrule.go	s/\t\ta = t\.crAck\n/\t\ta = t.a\n/
           MUTANTS
       - name: Fuzz, the redaction path, with its coverage condition (S3b part (2))
         run: |

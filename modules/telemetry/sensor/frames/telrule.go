@@ -26,8 +26,9 @@ import "bytes"
 // the redactor, and skipped by the digest (CH-74).
 //
 // The table, with D3's row names, D6's changes to it (7759738526,
-// 7759938998, adopted by D1 in 7759954832) and D3's amendment 1 (7764562567,
-// adopted by D1), as this file codes it:
+// 7759938998, adopted by D1 in 7759954832), D3's amendment 1 (7764562567,
+// adopted by D1) and amendment 2 (the comment on #974 after 7770233382,
+// 7771721683, adopted by D1 in 7771736177), as this file codes it:
 //
 //	S1  a device data octet that makes the last line a prompt arms it (q 1);
 //	    a later octet that is not a space and leaves it disarms it, back to
@@ -40,10 +41,12 @@ import "bytes"
 //	    placed from there (X: the rest of it is skipped, and the content is
 //	    incomplete; the octets before it were stored: B3b's one octet).
 //	S2  IAC WILL ECHO from the device after the client's first data (a bare
-//	    line end is none) arms q 2 when nothing is armed, and sets under
-//	    when a prompt is armed (q 1: the prompt, once it disarms, returns to
-//	    q 2; A1). The decoder sees it inside an unfinished subnegotiation
-//	    too.
+//	    line end is none), or in a device segment that acknowledges client
+//	    octets this stage has not read (A11: those octets may be the first
+//	    data, and the capture read the answer before them), arms q 2 when
+//	    nothing is armed, and sets under when a prompt is armed (q 1: the
+//	    prompt, once it disarms, returns to q 2; A1). The decoder sees it
+//	    inside an unfinished subnegotiation too.
 //	S3  a gap in the device's stream, or a flow joined midstream, arms q 2,
 //	    empties the tail (A6), and resets the device's decoder (E5); a gap
 //	    in the client's resets the client's, and its line reads as an access
@@ -65,9 +68,11 @@ import "bytes"
 //	    step (E2). An empty line that is stored leaves cov as it was (E6c);
 //	C1a q 1 and step: the line is the slot, q is spent;
 //	C1b q 2 and step: not placed, q is spent, unless the line after one that
-//	    spent a prompt (ls) is read when the device's last line is a level
-//	    prompt, "=", "=>", "=>>" or "==>": q is then 0 and the line is C1e
-//	    (A5: a banner that holds "pass" arms a prompt that is not one);
+//	    spent a prompt (ls; a line that reads as an access command spent
+//	    none, A12: its reply may be the prompt) is read when the device's
+//	    last line is a level prompt, "=", "=>", "=>>" or "==>": q is then 0
+//	    and the line is C1e (A5: a banner that holds "pass" arms a prompt
+//	    that is not one);
 //	C1c q armed and not step: not placed, q kept (a line out of step never
 //	    consumes the prompt);
 //	C1d q 0 and not step: not placed;
@@ -76,8 +81,9 @@ import "bytes"
 //	    any case, are PAS, is not placed from there (it puts passwords on its
 //	    line and in the reply). So is a stored line that holds a control
 //	    octet other than a tab, a CR, a LF or a NUL, or the second octet of a
-//	    Telnet command from 0xF0 to 0xF9 (a correction typed: PAX BS S; E4;
-//	    A2), and its letters cannot be trusted: it reads as an access command
+//	    Telnet command from 0xEC to 0xF9 (a correction typed: PAX BS S; E4;
+//	    A2: EOF, SUSP, ABORT and EOR too, D6's R2), and its letters cannot
+//	    be trusted: it reads as an access command
 //	    at its end (A4a, A2). A NUL in a stored line is a control octet; in a
 //	    line that is not stored it is no letter and no mark (A9).
 //	C3  a stored line, or a line not placed (other than the slot), that ends
@@ -85,8 +91,9 @@ import "bytes"
 //	    PAC, AAC, OAC, CAL), arms q 2 when q is 0 (E8: a line typed ahead of
 //	    the one before it, or one that spent an unknown prompt, counts), and
 //	    sets under when q is 1 (A4d). A line that held a control octet or a
-//	    command from 0xF0 to 0xF9, in a line not placed too (A4b, A2), and a
-//	    line after a gap in the client's stream (A4c), read as ACC.
+//	    command from 0xEC to 0xF9, in a line not placed too (A4b, A2), and a
+//	    line after a gap in the client's stream (A4c), read as ACC. Such a
+//	    line spent no prompt for ls (A12).
 //	C4  the slot's octets are covered one by one, through CR LF; an octet
 //	    outside 0x20 to 0x7E, a Telnet command, a CR NUL, a bare CR, and a
 //	    gap are not placed.
@@ -118,11 +125,13 @@ type telRule struct {
 	// device's cover, hl that a client line has ended, crSeen that the
 	// slot's CR was read, and inc that the digest cannot be complete (the content path reads it; the
 	// redactor does not). cd is set once a client line began with a data
-	// octet that is not a line end (S2), dle that the device sent a line
-	// end since the last client line ended (E6), under that a q 1 was
+	// octet that is not a line end (S2) or a device segment acknowledged
+	// client octets the stage had not read (A11), dle that the device sent a
+	// line end since the last client line ended (E6), under that a q 1 was
 	// armed over a q 2, or after a line that spent a q, or over a WILL ECHO
 	// or an access command (E3, E3x, A1, A4d), lq that the line open spent a
-	// q, and ls that the last line ended did.
+	// q (false again at the end of a line that reads as an access command,
+	// A12), and ls that the last line ended did (A12).
 	seen, pe, willpend, cov, hl, prevCR, crSeen, inc, cd, dle, under, lq, ls bool
 }
 
@@ -270,9 +279,10 @@ func (t *telRule) cli(b byte, ack, dn uint32) uint8 {
 		return tCover
 	}
 	// A2: an IAC command that a relay may act on (EC and EL erase letters, BRK,
-	// IP and AO too) is no data, and no letter: a line that holds one is not
-	// read for its letters. The refusals, FB to FE, are a negotiation and stay.
-	if was == 1 && b >= 0xF0 && b <= 0xF9 {
+	// IP and AO too, and EOF, SUSP, ABORT and EOR, 0xEC to 0xEF: D6's R2) is no
+	// data, and no letter: a line that holds one is not read for its letters.
+	// The refusals, FB to FE, are a negotiation and stay.
+	if was == 1 && b >= 0xEC && b <= 0xF9 {
 		switch t.l {
 		case lStored:
 			t.skipLine()
@@ -363,6 +373,7 @@ func (t *telRule) lineEnd(a uint32) {
 // endLine ends a stored, skipped or slot line.
 func (t *telRule) endLine() {
 	if t.l != lSlot && t.mn == 3 && isAccess(t.m) {
+		t.lq = false // A12: its reply may be the prompt, so a level prompt on the screen is the old one
 		switch t.q {
 		case 0:
 			t.q = 2 // cover: an access command arms a prompt the rule may not know (C3)
