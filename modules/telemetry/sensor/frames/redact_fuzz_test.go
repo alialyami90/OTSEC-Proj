@@ -341,7 +341,15 @@ func redactSeeds() [][]byte {
 	login := func() *seedB {
 		return newSeedB(23).hs().s("\r\nTERMINAL SERVER\r\n=").c("ACC\r\n").s("\r\nPassword: ?")
 	}
+	// The prompt lost before the stage, the reply read, and the password line
+	// carrying the ACK where the server's octets resume: no ACK rule shows it
+	// typed ahead, only the gap does (TestRedactTelnetLostPrompt).
+	lost := newSeedB(23).hs().s("\r\nTERMINAL SERVER\r\n=").c("ACC\r\n")
+	lost.k.snx += uint32(len("\r\nPassword: ?"))
+	gapTo := lost.k.snx
+	lost.s("\r\nLevel 1\r\n=>").at(lost.k.cnx, gapTo, pw)
 	seeds := [][]byte{
+		lost.enc(),
 		login().c(pw).s("\r\nLevel 1\r\n=>").c("QUI\r\n").enc(),
 		login().c("T").s("T").c("e").s("e").c("\r").c("\n").s("\r\nLevel 1").enc(),
 		login().c(pw).s("Test#pw-1\r\nLevel 1").s("\r\nTest#").enc(),
