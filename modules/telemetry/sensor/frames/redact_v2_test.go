@@ -376,7 +376,7 @@ func v2Cases() []v2Case {
 		{"L3 the banner split, the level prompt late", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 1\r\n", -1}, {false, "=>", -1}, {true, "QUI\r\n", -1}, {false, "\r\nBye\r\n=", -1}}, nil, "slot", "slot"},
 		{"LS a line that spends no prompt clears ls", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nLevel 1\r\n=>", -1}, {true, "ID\r\n", -1}, {false, "\r\nBYPASS\r\nOK", -1}, {true, "ID\r\n", -1}, {false, "\r\nFID=1\r\n=>", -1}}, nil, "slot", "slot"},
 		{"N1a a CR LF read before the echo it acknowledges", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "\r\n", -1}}, []int{0, 1, 3, 2}, "slot", "slot"},
-		{"N1b the same with a letter in the late segment", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "x\r\n", -1}}, []int{0, 1, 3, 2}, "slot", "inc"},
+		{"N1b the same with a letter in the late segment", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "x\r\n", -1}}, []int{0, 1, 3, 2}, "frame", "inc"},
 		{"N1c FF, then 01 lost, then FC 18 that acknowledges unread text", []v2Item{{false, "\xff\xfd\x18", -1}, {false, "\r\n=>", -1}, {true, "\xff", 3}, {true, "\x01", -1}, {true, "\xfc\x18", 7}}, []int{0, 2, 4, 1}, "-", "inc"},
 	}
 }

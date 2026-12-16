@@ -836,6 +836,7 @@ jobs:
           S3b-3 FT 1 an FTP line that begins with a blank is read	redact_flow.go	s/\(f\.cl == 1 && b == ' '\) \|\| //
           S3b-3 FT 2 a CR that no LF follows is read	redact_flow.go	s/\(cr && b != '\\n'\) \|\| //
           S3b-3 FT 3 an octet outside 0x20 to 0x7E in an FTP line is read	redact_flow.go	s/ \|\| \(\(b < 0x20 \|\| b > 0x7E\) && b != '\\r' && !\(b == '\\n' && cr\)\)//
+          S3b-3 C1 la lowered by an old ACK (E10)	telrule.go	s/\tif !t\.hl \|\| int32\(a-t\.la\) > 0 \{\n\t\tt\.la = a\n\t\}/\tt.la = a/
           S3b-3 LS the last line's spent prompt is never cleared	telrule.go	s/\tt\.ls = t\.lq\n/\tt.ls = t.ls || t.lq\n/
           MUTANTS
       - name: Fuzz, the redaction path, with its coverage condition (S3b part (2))

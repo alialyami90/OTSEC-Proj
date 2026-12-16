@@ -102,8 +102,8 @@ type telRule struct {
 	// promptWindow; it is allocated at the first.
 	tail []byte
 	// la is the ACK of the segment that carried the last line's CR (or the
-	// bare LF), crAck the CR's ACK while a slot is open, and a the ACK of the
-	// client octet being read.
+	// bare LF), never lowered (E10), crAck the CR's ACK while a slot is open,
+	// and a the ACK of the client octet being read.
 	la, crAck, a uint32
 	// sst and cst are the two Telnet decoders.
 	sst, cst uint8
@@ -349,6 +349,17 @@ func (t *telRule) octet(b byte, data bool, dn uint32) (res uint8) {
 	return res
 }
 
+// lineEnd records that a client line ended in a segment with this ACK: an
+// ACK below the last line's does not lower it (E10, which D6's E10 row of
+// TestRedactFormB holds; kept with la, D1's 7763872803, as the reading that
+// fails closed).
+func (t *telRule) lineEnd(a uint32) {
+	if !t.hl || int32(a-t.la) > 0 {
+		t.la = a
+	}
+	t.hl = true
+}
+
 // endLine ends a stored, skipped or slot line.
 func (t *telRule) endLine() {
 	if t.l != lSlot && t.mn == 3 && isAccess(t.m) {
@@ -363,7 +374,7 @@ func (t *telRule) endLine() {
 	if t.crSeen {
 		a = t.crAck
 	}
-	t.la, t.hl = a, true
+	t.lineEnd(a)
 	t.ls = t.lq
 	if !t.crSeen {
 		t.dle = false
