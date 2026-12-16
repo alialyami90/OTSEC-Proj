@@ -159,6 +159,16 @@ func TestRedactHTTPBodies(t *testing.T) {
 	wantReds(t, "the request after one with Expect", reds, np(po4, len(req)))
 	noneOf(t, "the request after one with Expect", out, "Test#Zm9v")
 
+	// A form whose length is not a number: no length is trusted, and the rest
+	// of the direction is covered, the request after it included.
+	s = newRsess(t, RedactConfig{}, 80)
+	s.handshake()
+	s.cli([]byte("POST /l HTTP/1.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: x\r\n\r\n"))
+	req = "GET /y HTTP/1.1\r\nAuthorization: Basic Test#Zm9v\r\n\r\n"
+	out, reds = s.cli([]byte(req))
+	wantReds(t, "the request after a form of unknown length", reds, np(po4, len(req)))
+	noneOf(t, "the request after a form of unknown length", out, "Test#Zm9v")
+
 	// A stream joined midstream.
 	s = newRsess(t, RedactConfig{}, 80)
 	first := "GET / HTTP/1.1\r\nHost: x\r\n\r\n"
