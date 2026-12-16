@@ -740,6 +740,16 @@ func TestContentFailedLogin(t *testing.T) {
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("X-20: %s, want match", v)
 	}
+
+	// A slot line that the flow's close leaves open (no line end yet) is not
+	// a whole slot: the digest is open, never complete.
+	s = newSess(t)
+	s.line([]byte("ACC\r\n"))
+	s.prompt()
+	s.secret([]byte("Test#pw"))
+	if v := s.verdict(s.close()); v != "unjudged" {
+		t.Errorf("X-20, a slot line with no end: %s, want unjudged", v)
+	}
 }
 
 // TestContentSerial: X-21. stage_entry rises by one per tracked entry from
