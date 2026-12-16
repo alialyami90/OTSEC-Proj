@@ -4791,7 +4791,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Waiting (D4-155): as the template.
 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
-- Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on `hr26-reuse-isn-below-old-end` and on (ii-B) only after this reading (D4-166 item 4.2).
+- Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on (ii-B) only after this reading (D4-166 item 4.2, as D4-169 item 2.2 changes it).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
 - Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E merges.
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
@@ -4803,6 +4803,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - on `decoy_reader=decode-as` the reader prints "not the engine's reader (decode-as)", never "no"; it prints a label with no `weird` key apart from `weird=none`;
   - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
   - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
+  - the owed reading of D4-169 item 8.3, and the case D6 builds there;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
 - Acceptance tests: the self-check list; tests on made logs, each with its control:
   - a write one frame late;
@@ -4819,7 +4820,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   Also: the S8 table and the overflow totals are read again, not copied from `RESULTS-24.md` (the decoy case adds rows on the patched build); where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
 - Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
 - Explicit exclusions: labels; the sensor's code; comparing a value or octets, which those "not settled" sessions still need.
-- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on `hr26-reuse-isn-below-old-end`. The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
+- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on (ii-B). The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
 - Scratch files: `d4-hr26hides-*`
 - Waiting (D4-155): as the template.
 
