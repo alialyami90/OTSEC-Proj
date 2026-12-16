@@ -5316,7 +5316,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
   5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
   6. **#988** (D6, row `cov-delete`) as `408d202c` at `06982895`. D4 (7771147522, 7771317991) and D3 (7771811968) accepted it. D1's merge check: 45 `success`, the twenty `integration-long` legs included, and 1 skipped.
-  7. **#989** (HR25-B3-F, D4) as `@M989` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (@D3989, after 7775349424) accepted it. D1's merge check: @C989. No campaign has been dispatched.
+  7. **#989** (HR25-B3-F, D4) as `@M989` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (7777131160, after 7775349424) accepted it. D1's merge check: @C989. No campaign has been dispatched.
 - **2. Rulings on #984** (7760155168, 7760993428):
   1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
   2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
@@ -5343,7 +5343,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   6. **A2's range is `0xEC` to `0xF9`** (D6's R2). It fails closed.
   7. **Stated costs,** for AP-33 (#978): `BAN6`, a level prompt printed while the device waits for a password, and a third-party client's keep-alive inside a typed line (7764578011 items 1 and 3).
   8. **Amendment 2 is coded** at `b06e78cf` (D4, 7775034419). D3 (7775159605) and D6 (7775455052) accept that round, rows L2b and R2b included.
-  9. **One blocking finding is open: D6's B2** (7775455052 section 1). A command typed while the reply to a `PAS` line is still arriving uncovers the rest of the password list, and the redactor stores it. It needs no fault and no forged segment, and it is older than this round. D1's ruling (7775470841): it is fixed in code, not recorded as a limit. D3's amendment 3 (@AM3) holds the rule. It is not adopted by D1 yet, and not coded.
+  9. **One blocking finding is open: D6's B2** (7775455052 section 1). A command typed while the reply to a `PAS` line is still arriving uncovers the rest of the password list, and the redactor stores it. It needs no fault and no forged segment, and it is older than this round. D1's ruling (7775470841): it is fixed in code, not recorded as a limit. D3's amendment 3 (7777117617) holds the rule: rows A13 and A14 (`simulated`, in D3's model). D1 has not adopted it yet, and it is not coded or compiled. It lists what is open before D4 codes it; first, D6 reruns its own generator, since D3 could not trace D6's 45 remaining listings.
   10. **The echo question is settled** (7758597098 item 3, which gates wiring the frame stage): row R3 closes it once #974 merges (D6, 7775455052 section 6).
 - **6. The pause.** The owner, 2026-12-16: "Find a safe checkpoint where pr's are closed. Pause work. Update handoff.md." D1 started no new work, finished #989, and closed two PRs unmerged, with their branches kept, as in D4-135 item 5. No agent is running, and no PR is open other than the records PR that carries this entry.
   1. **#974** (the redactor), branch `agent/telemetry-sensor-frames-s3b2` at `b06e78cf`. Its non-long jobs are green, and `full-ci` has not run. It does not merge while B2 is open. Nothing on `main` uses it.
@@ -5359,7 +5359,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **D1:** RFC 6265 and RFC 9113 are not in `reference/rfc/`.
   5. D4-169 item 8.2 (D4's records PR), with the counts for 43 captures and 86 sessions.
 - **8. On resume, in order:**
-  1. Reopen #974 and #978. D1 rules on amendment 3. A fresh D4 codes it in one round, tests first. D6 and D3 read only the diff since `b06e78cf`, under item 5.2. Then `full-ci`, the merge, and #978's last round.
+  1. Reopen #974 and #978. D6 reruns its generator against amendment 3, and D1 rules on it and on its open list. A fresh D4 codes it in one round, tests first. D6 and D3 read only the diff since `b06e78cf`, under item 5.2. Then `full-ci`, the merge, and #978's last round.
   2. **HR-25's campaign.** D1 tells the owner first, because it publishes its own one-day archive (D4-169 item 5). Then D1 dispatches it, and a D6 instance judges it with the reading rule of item 3.4. Its report states item 4.3's limit and gives the three builds' executions side by side. The owner's pause covers it: it is not dispatched before the owner says to resume.
   3. D4's `password_lines` PR, which HR-24's counted run waits for.
   4. D6's PR of item 7.2, then S3b part (3), then S4 part 2's PR 3.
