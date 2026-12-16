@@ -163,6 +163,9 @@ func (r *Redactor) flowSeg(k fkey, proto uint8, fromClient bool, g tseg) {
 				fl.cli = rdir{next: g.ack, have: true}
 			}
 		default:
+			if len(g.pay) == 0 {
+				return // A10: a segment with no payload and no SYN makes no flow
+			}
 			fl = r.newFlow(k, proto)
 		}
 		if fl == nil {
@@ -316,7 +319,7 @@ func (r *Redactor) feedTelnet(fl *rflow, fromClient bool, d *rdir, g tseg, from 
 		r.fail(rsTelnet) // cover: it answers client octets this stage has not read (R3)
 	}
 	for i := from; i < len(g.pay); i++ {
-		t.dev(g.pay[i], r.prompts, ahead)
+		t.dev(g.pay[i], r.prompts)
 	}
 	if t.cov {
 		r.fail(rsTelnet) // cover: the device's reply to a client line that was not stored (S4)
@@ -397,13 +400,15 @@ type ftpState struct {
 	tls        bool
 	code       []byte
 	sl         int
+	// afterCR is set when the last octet of the client's line was a CR (FT).
+	afterCR bool
 }
 
 func (f *ftpState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 	if f.tls || f.skipC {
 		r.fail(rsFTP) // cover: TLS, or the rest of a line not placed
 		if b == '\n' {
-			f.skipC, f.cst, f.cl, f.verb = false, 0, 0, f.verb[:0]
+			f.skipC, f.cst, f.cl, f.verb, f.afterCR = false, 0, 0, f.verb[:0], false
 		}
 		return
 	}
@@ -412,7 +417,21 @@ func (f *ftpState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 		r.fail(rsFTP)
 		f.skipC = true // cover: an FTP client line past RedactLine
 		if b == '\n' {
-			f.skipC, f.cst, f.cl, f.verb = false, 0, 0, f.verb[:0]
+			f.skipC, f.cst, f.cl, f.verb, f.afterCR = false, 0, 0, f.verb[:0], false
+		}
+		return
+	}
+	// FT: a line that begins with a blank, holds an octet outside 0x20 to 0x7E
+	// other than its CR LF, or holds a CR that no LF follows, is not read for
+	// a verb: a server may read a Telnet command, a tab or a lone CR as a
+	// different line (D6's N5, D2's N-D2-7).
+	cr := f.afterCR
+	f.afterCR = b == '\r'
+	if (f.cl == 1 && b == ' ') || (cr && b != '\n') || ((b < 0x20 || b > 0x7E) && b != '\r' && !(b == '\n' && cr)) {
+		r.fail(rsFTP)
+		f.skipC = true
+		if b == '\n' {
+			f.skipC, f.cst, f.cl, f.verb, f.afterCR = false, 0, 0, f.verb[:0], false
 		}
 		return
 	}
@@ -635,6 +654,10 @@ func (w *webDir) nameByte(r *Redactor, b byte, client bool) {
 		w.st, w.vs, w.tok, w.any = hVal, 0, false, false
 	case (b == ' ' || b == '\t') && w.nlen == 0:
 		r.fail(rsCookie) // cover: a folded line continues a header that may hold a slot
+		if client {
+			w.st = hRest // H1: a client sender does not fold (RFC 9112 section 5.2): the rest of the direction is not placed
+			return
+		}
 		w.skip, w.kind = true, kCookie
 	default:
 		w.nlen++
@@ -700,8 +723,12 @@ func (w *webDir) valByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 	case kCookie, kSet:
 		w.cookieByte(r, d, b, p, sq)
 	case kType, kLen, kTE:
-		if b != '\r' && len(w.val) < 96 {
-			w.val = append(w.val, lower(b))
+		if b != '\r' {
+			if len(w.val) < 96 {
+				w.val = append(w.val, lower(b))
+			} else {
+				w.chunk = true // H4: a value too long to read whole is not read: the rest of the direction is not placed
+			}
 		}
 	}
 }
@@ -746,22 +773,24 @@ func (w *webDir) finishLine() {
 			w.form = true
 		}
 	case kLen:
-		n := int64(0)
-		for i, c := range v {
-			if c < '0' || c > '9' || i > 17 {
-				n = -1 // cover: a content-length that is not a number
-				break
+		// H2: a second length, or one that is empty, holds a non-digit or has
+		// more than 18 digits, is read as no length the sender can be trusted
+		// to have meant: the rest of the direction is not placed.
+		n, bad := int64(0), len(v) == 0 || len(v) > 18 || w.clen >= 0
+		for i := 0; !bad && i < len(v); i++ {
+			if c := v[i]; c < '0' || c > '9' {
+				bad = true
+			} else {
+				n = n*10 + int64(c-'0')
 			}
-			n = n*10 + int64(c-'0')
 		}
-		if len(v) == 0 {
-			n = -1
-		}
-		w.clen = n
-	case kTE:
-		if bytes.Contains(v, []byte("chunked")) {
+		if bad {
 			w.chunk = true
+		} else {
+			w.clen = n
 		}
+	case kTE:
+		w.chunk = true // H3: any transfer coding is read as one that has no length to skip by
 	case kExpect:
 		w.expect = true
 	}

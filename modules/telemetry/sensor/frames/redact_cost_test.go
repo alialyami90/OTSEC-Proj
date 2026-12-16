@@ -26,7 +26,7 @@ func TestRedactTelnetCost(t *testing.T) {
 			tail := tr.tail[:0]
 			tr = telRule{tail: tail}
 			for _, c := range devText {
-				tr.dev(c, nil, false)
+				tr.dev(c, nil)
 			}
 			for _, c := range cliText {
 				tr.cli(c, 7001, 7001)
@@ -80,7 +80,7 @@ func TestRedactTelnetCost(t *testing.T) {
 }
 
 // devOctet is one octet of the device's stream through the rule.
-func devOctet(tr *telRule, b byte, extra [][]byte) { tr.dev(b, extra, false) }
+func devOctet(tr *telRule, b byte, extra [][]byte) { tr.dev(b, extra) }
 
 // TestRedactTelnetWorstCost is D6's N9 on #974: the work for an octet of the
 // text that costs most, measured with no configured prompt and with

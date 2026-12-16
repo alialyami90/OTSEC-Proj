@@ -167,9 +167,9 @@
 // cannot place a slot it covers that side's whole payload in the frame.
 //
 // The Telnet rule (telrule.go; D3's version 2 on #974, 7760638307, with D1's
-// 7760651975), in plain words. A client line is kept only when the sensor can
-// show that the client typed it after reading the device's text up to its
-// end, after the last line it sent was answered by a device line end (CR,
+// 7760651975, and its amendment 1, 7764562567), in plain words. A client
+// line is kept only when the sensor can show that the client typed it after
+// reading the device's text up to its end, after the last line it sent was answered by a device line end (CR,
 // LF, STX or ETX), and that no password prompt is waiting. A line that
 // follows a password prompt the rule knows, in step, is the password: each of
 // its octets is covered as it is read, through its CR LF. A line that follows
@@ -177,14 +177,53 @@
 // client had typed, the last line was an access command, or the device's
 // stream has a gap) is not placed, and so is a prompt that came after one
 // the last line spent. A line out of step, typed ahead, or empty while a
-// prompt is armed is not placed; a password line that is not CR LF, one with
-// an octet outside 0x20 to 0x7E, one that starts PAS or holds a control octet
-// (a NUL included), and what follows a gap or any client subnegotiation are
-// not placed either. A line that is not placed is covered whole in the
-// redactor, and makes the content incomplete in the digest (CH-73 section 3.4
-// item 8); the device's frames are covered from the first octet of such a
-// line until the next line that is kept (an empty line leaves the cover as it
-// was), since the device may echo it.
+// prompt is armed is not placed; a password line that is not CR LF, or has an
+// octet outside 0x20 to 0x7E, is not placed; a line that is stored keeps its
+// octets 0x80 to 0xFF, and is not placed from the octet that starts PAS or
+// is a control octet (a NUL included), or a Telnet command from 0xF0 to
+// 0xF9 (an erase typed: its letters cannot be trusted). What follows a gap
+// or any client subnegotiation is not placed either. A line that is not
+// placed is covered whole in the redactor, and makes the content incomplete
+// in the digest (CH-73 section 3.4 item 8); the device's frames are covered
+// from the first octet of such a line until the next line that is kept (an
+// empty line leaves the cover as it was), since the device may echo it.
+//
+// The amendment's rows, each with its test in redact_v2_test.go and
+// redact_amend_test.go and its mutant in d4-sensor-holder-replay.yml (A1 to
+// A10; telrule.go's table has them in order):
+//   - A WILL ECHO that the device sends while a known prompt is armed makes
+//     the prompt, when it disarms, an unknown one. A device STX or ETX is
+//     kept out of the prompt's line only while the prompt is armed, so that a
+//     framed prompt after a framed prompt has its edge.
+//   - An access command is read from the first three letters of a line,
+//     whether or not it was stored. A line that held a control octet, a
+//     Telnet command from 0xF0 to 0xF9, or was cut by a gap in the client's
+//     stream, reads as an access command at its end; an access command that
+//     ends while a prompt is armed makes that prompt, when it disarms, an
+//     unknown one. A NUL in a line that is not stored is no letter.
+//   - A line that is in step, after one that spent a prompt, with an unknown
+//     prompt armed, is stored when the device's last line is one of SEL's
+//     level prompts ("=", "=>", "=>>", "==>"): a banner that holds "pass"
+//     (the 751 prints its relay and terminal identifiers in it) arms a
+//     prompt that is not one. A gap in the device's stream empties the tail
+//     the rule reads that line from.
+//   - On the content path, a segment that has no data octet other than CR,
+//     LF and NUL does not make the digest incomplete when it acknowledges
+//     device octets the stage has not read; a segment above a gap is decoded
+//     from state 0; a segment toward the device with data and no ACK flag
+//     makes the content incomplete.
+//   - The flow table makes no flow for a segment with no payload and no SYN.
+//   - HTTP: a client header line that begins with a blank, a second or an
+//     unreadable Content-Length, any Transfer-Encoding, and a value of
+//     Content-Type, Content-Length or Transfer-Encoding that is longer than
+//     96 octets send the rest of the client's direction to hRest (covered
+//     whole), as a chunked body does.
+//     FTP: a client line that begins with a blank, holds an octet outside
+//     0x20 to 0x7E other than its CR LF, or holds a CR that no LF follows, is
+//     not placed.
+//
+// The device's FIN is not counted in the device octets read, nor in step, so
+// a client line sent after it is out of step and covered (a limit, A9).
 //
 // Negotiation is not typed text. The relay's negotiation octets raise the
 // client's ACK, so a line sent after reading only negotiation is not typed

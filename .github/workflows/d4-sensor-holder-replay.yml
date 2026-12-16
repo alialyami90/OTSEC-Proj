@@ -756,18 +756,18 @@ jobs:
           S3b-3 S1 a text after a prompt never disarms it (E3c)	telrule.go	s/\tcase !now && b != ' ' && t\.q == 1:/\tcase false:/
           S3b-3 S1 the disarm gives q 2 back (E3a, E3b)	telrule.go	s/\tif t\.under \{\n\t\tt\.q = 2 \/\/ cover: a prompt armed over an unknown one is disarmed\n\t\}\n//
           S3b-3 S1 a prompt over q 2 forgets it (E3a, E3b)	telrule.go	s/\tcase q == 1 && \(t\.q == 2 \|\| t\.ls\):\n\t\tt\.under = true/\tcase q == 1 \&\& (t.q == 2 || t.ls):\n\t\tt.under = false/
-          S3b-3 S1 STX and ETX after a prompt disarm it (E1)	telrule.go	s/if \(b == 0x02 \|\| b == 0x03\) && t\.pe \{/if false {/
-          S3b-3 S2 WILL ECHO arms nothing (B1)	telrule.go	s/if willEcho && t\.cd && t\.q == 0 \{/if false \&\& willEcho \&\& t.cd \&\& t.q == 0 {/
+          S3b-3 S1 STX and ETX after a prompt disarm it (E1)	telrule.go	s/if \(b == 0x02 \|\| b == 0x03\) && t\.pe && t\.q == 1 \{/if false {/
+          S3b-3 S2 WILL ECHO arms nothing (B1)	telrule.go	s/\tif willEcho && t\.cd \{/\tif false \&\& willEcho \&\& t.cd {/
           S3b-3 S2 a line end is client data (a wake)	telrule.go	s/\t\tif !empty \{\n\t\t\tt\.cd = true/\t\tif true {\n\t\t\tt.cd = true/
           S3b-3 S2 a gap in the client's stream is no client data (C5)	telrule.go	s/\tt\.skipLine\(\)\n\tt\.cd = true\n/\tt.skipLine()\n/
-          S3b-3 S3 a gap in the device's stream arms nothing	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n\tt\.arm\(2\)/\tt.sst, t.willpend = 0, false/
+          S3b-3 S3 a gap in the device's stream arms nothing	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n(\tt\.tail[^\n]*\n)\tt\.arm\(2\)/\tt.sst, t.willpend = 0, false\n$1/
           S3b-3 S3 the device's decoder not reset at a gap (E5)	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n//
           S3b-3 S3 a gap in the client's stream leaves its line open	telrule.go	s/func \(t \*telRule\) gapC\(\) \{\n\tt\.skipLine\(\)/func (t *telRule) gapC() {\n\tt.inc = true/
           S3b-3 S4 the device's reply to a line not stored is stored	redact_flow.go	s/\tif t\.cov \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: the device's reply/\tif false {\n\t\tr.fail(rsTelnet) \/\/ cover: the device's reply/
           S3b-3 C0 a client segment that read ahead is placed	redact_flow.go	s/if g\.flags&tcpACK == 0 \|\| !fl\.srv\.have \|\| int32\(g\.ack-fl\.srv\.next\) > 0 \{/if g.flags\&tcpACK == 0 || !fl.srv.have {/
           S3b-3 C0 the bound > for >=	redact_flow.go	s/int32\(g\.ack-fl\.srv\.next\) > 0 \{/int32(g.ack-fl.srv.next) >= 0 {/
           S3b-3 C0 a device segment that answers unread octets is placed (R3)	redact_flow.go	s/\tif ahead \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: it answers/\tif false {\n\t\tr.fail(rsTelnet) \/\/ cover: it answers/
-          S3b-3 C0 a segment with no data octet counts (the digest)	content.go	s/ && c\.t\.hasData\(pay\)//
+          S3b-3 C0 a segment with no data octet counts (the digest)	content.go	s/ && c\.t\.hasData\(pay, contig\)//
           S3b-3 C1 the ACK a line has read is not the device's end	telrule.go	s/step = t\.a == dn && /step = int32(t.a-dn) <= 0 \&\& /
           S3b-3 C1 the ACK above the last line's, >= for >	telrule.go	s/int32\(t\.a-t\.la\) > 0 && t\.dle/int32(t.a-t.la) >= 0 \&\& t.dle/
           S3b-3 C1 no device line end needed since the last line (E6)	telrule.go	s/ && t\.dle\)\)/))/
@@ -782,9 +782,6 @@ jobs:
           S3b-3 E6c an empty stored line clears the cover	telrule.go	s/t\.cov = prevCov/t.cov = false \&\& prevCov/
           S3b-3 E3x a prompt after a spent prompt forgets it (R1d)	telrule.go	s/case q == 1 && \(t\.q == 2 \|\| t\.ls\):/case q == 1 \&\& t.q == 2:/
           S3b-3 C1 the device line end never cleared at a line end (E6)	telrule.go	s/\tif !t\.crSeen \{\n\t\tt\.dle = false\n\t\}\n//
-          S3b-3 C1 the ack above the last line, with the device line end off (E10 with S5 off)	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/true/
-          S3b-3 S4 a device segment that answers unread octets sets no client data, with the device line end off (E7 with S5 off)	telrule.go	s/\tif ahead \{\n\t\tt\.cd = true[^\n]*\n\t\}\n//; s/ && t\.dle\)\)/))/
-          S3b-3 C1 la lowered by an old ACK, with the device line end off (E10)	telrule.go	s/\tif !t\.hl \|\| int32\(a-t\.la\) > 0 \{\n\t\tt\.la = a\n\t\}/\tt.la = a/; s/ && t\.dle\)\)/))/
           S3b-3 C2 PAS not recognised	telrule.go	s/t\.m == \[3\]byte\{'P', 'A', 'S'\}/t.m == [3]byte{'P', 'A', 'X'}/
           S3b-3 C2 PAS only in capitals	telrule.go	s/t\.m\[t\.mn\] = upper\(b\)/t.m[t.mn] = b/
           S3b-3 C2 PAS after a blank but not a tab	telrule.go	s/!\(t\.mn == 0 && \(b == ' ' \|\| b == '\\t'\)\)/!(t.mn == 0 \&\& b == ' ')/
@@ -793,7 +790,7 @@ jobs:
           S3b-3 C2 DEL in a stored line (E4)	telrule.go	s/\tcase \(b < 0x20 && b != '\\t'\) \|\| b == 0x7F:/\tcase b < 0x20 \&\& b != '\\t':/
           S3b-3 C3 CAL is no access command	telrule.go	s/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC", "CAL":/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC":/
           S3b-3 C3 2AC is no access command	telrule.go	s/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC", "CAL":/"ACC", "BAC", "PAC", "AAC", "OAC", "CAL":/
-          S3b-3 C3 a line that was not stored is not read (E8)	telrule.go	s/if t\.l != lSlot && t\.q == 0 && t\.mn == 3/if t.l == lStored \&\& t.q == 0 \&\& t.mn == 3/
+          S3b-3 C3 a line that was not stored is not read (E8)	telrule.go	s/if t\.l != lSlot && t\.mn == 3/if t.l == lStored \&\& t.mn == 3/
           S3b-3 C4 a CR NUL ends the slot as placed	telrule.go	s/\t\tif b == '\\n' \{\n\t\t\tt\.endLine\(\)\n\t\t\treturn res\n\t\t\}/\t\tif true {\n\t\t\tt.endLine()\n\t\t\treturn res\n\t\t}/
           S3b-3 C4 any octet but CR is a slot octet	telrule.go	s/\tcase b >= 0x20 && b <= 0x7E:\n\t\treturn res/\tcase true:\n\t\treturn res/
           S3b-3 C5 a subnegotiation never ended hides the lines after it (E9)	telrule.go	s/\tif was >= 3 \|\| t\.cst >= 3 \{/\tif false \&\& (was >= 3 || t.cst >= 3) {/
@@ -812,6 +809,34 @@ jobs:
           S3b-3 N2 a gap in the client's FTP stream is read as usual	redact_flow.go	s/\t\tfl\.ftp\.skipC = true\n/\t\tfl.ftp.skipC = false\n/
           S3b-3 N2 a cookie token with no = at the line end passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" at the line end/\t\t\t_ = r/
           S3b-3 N2 a cookie token with no = before a ; passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" before a \";\"/\t\t\t_ = r/
+          S3b-3 A1 a WILL ECHO over an armed prompt forgets the q 2	telrule.go	s/\t\tcase 1:\n\t\t\tt\.under = true \/\/ A1[^\n]*\n//
+          S3b-3 A2 an IAC command in a stored line is no cover	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n\t\t\treturn tCover\n//
+          S3b-3 A2 an IAC command in a line not placed marks nothing	telrule.go	s/\t\tcase lSkip:\n\t\t\tt\.mark\(\)\n//
+          S3b-3 A2 the commands from 0xF7 are no erase	telrule.go	s/b >= 0xF0 && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF6/
+          S3b-3 A3 STX and ETX after any prompt are kept out of its line	telrule.go	s/&& t\.pe && t\.q == 1 \{/\&\& t.pe {/
+          S3b-3 A4a a control octet in a stored line marks nothing	telrule.go	s/\t\tt\.mark\(\) +\/\/ A4a\n//
+          S3b-3 A4b a control octet in a line not placed is a letter	telrule.go	s/t\.mark\(\) \/\/ A4b[^\n]*\n/t.letter(b)\n/
+          S3b-3 A4c a gap in the client's stream marks nothing	telrule.go	s/\tt\.mark\(\) \/\/ A4c[^\n]*\n//
+          S3b-3 A4d an access command over an armed prompt forgets the q 2	telrule.go	s/\t\tcase 1:\n\t\t\tt\.under = true \/\/ A4d[^\n]*\n//
+          S3b-3 A5 a level prompt after a spent prompt is read as a prompt	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if false {/
+          S3b-3 A5 the level prompt's STX and ETX are not trimmed	telrule.go	s/bytes\.TrimRight\(tail, " \\r\\n\\x02\\x03"\)/bytes.TrimRight(tail, " \\r\\n")/
+          S3b-3 A6 a gap in the device's stream keeps its tail	telrule.go	s/\tt\.tail, t\.pe = t\.tail\[:0\], false[^\n]*\n//
+          S3b-3 A7 a segment above a gap is decoded from the client's state	telrule.go	s/\tvar st uint8\n\tif contig \{\n\t\tst = t\.cst\n\t\}/\tst := t.cst/
+          S3b-3 A7 a CR, LF or NUL is a data octet	telrule.go	s/ && b != '\\r' && b != '\\n' && b != 0 \{/ {/
+          S3b-3 A8 a segment with data and no ACK flag is read	content.go	s/\tif s\.plen > 0 && s\.flags&tcpACK == 0 \{\n\t\tc\.incomplete = true\n\t\}\n//
+          S3b-3 A9 a NUL in a line not placed marks it	telrule.go	s/\t\t\tcase b != '\\n' && b != 0:\n\t\t\t\tif/\t\t\tcase b != '\\n':\n\t\t\t\tif/
+          S3b-3 A10 a segment with no payload makes a flow	redact_flow.go	s/\t\t\tif len\(g\.pay\) == 0 \{\n\t\t\t\treturn \/\/ A10[^\n]*\n\t\t\t\}\n//
+          S3b-3 H1 a client's folded header line is read	redact_flow.go	s/\t\tif client \{\n\t\t\tw\.st = hRest \/\/ H1[^\n]*\n\t\t\treturn\n\t\t\}\n//
+          S3b-3 H2 an empty length is read	redact_flow.go	s/len\(v\) == 0 \|\| len\(v\) > 18/len(v) > 18/
+          S3b-3 H2 a nineteenth digit is read	redact_flow.go	s/len\(v\) > 18 \|\| w\.clen >= 0/len(v) > 19 || w.clen >= 0/
+          S3b-3 H2 a second length is read	redact_flow.go	s/ \|\| w\.clen >= 0\n/\n/
+          S3b-3 H2 a sign or a list in a length is read	redact_flow.go	s/c < '0' \|\| c > '9'/c > '9'/
+          S3b-3 H3 a coding other than chunked is read	redact_flow.go	s/\t\tw\.chunk = true \/\/ H3[^\n]*\n/\t\tif bytes.Contains(v, []byte("chunked")) {\n\t\t\tw.chunk = true\n\t\t}\n/
+          S3b-3 H4 a value past 96 octets is read	redact_flow.go	s/w\.chunk = true \/\/ H4[^\n]*\n/_ = b\n/
+          S3b-3 FT 1 an FTP line that begins with a blank is read	redact_flow.go	s/\(f\.cl == 1 && b == ' '\) \|\| //
+          S3b-3 FT 2 a CR that no LF follows is read	redact_flow.go	s/\(cr && b != '\\n'\) \|\| //
+          S3b-3 FT 3 an octet outside 0x20 to 0x7E in an FTP line is read	redact_flow.go	s/ \|\| \(\(b < 0x20 \|\| b > 0x7E\) && b != '\\r' && !\(b == '\\n' && cr\)\)//
+          S3b-3 LS the last line's spent prompt is never cleared	telrule.go	s/\tt\.ls = t\.lq\n/\tt.ls = t.ls || t.lq\n/
           MUTANTS
       - name: Fuzz, the redaction path, with its coverage condition (S3b part (2))
         run: |

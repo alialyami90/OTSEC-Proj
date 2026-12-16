@@ -114,15 +114,6 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 		}
 		return
 	}
-	// Before the payload is hashed: an acknowledgement of device octets the
-	// stage has not read means a prompt may lie in them.
-	if s.flags&tcpACK != 0 {
-		c.devAckOf(s.ack, s.pay)
-		c.cur = s.ack
-	}
-	if s.flags&tcpURG != 0 {
-		c.incomplete = true // cover: CH-73 section 3.4 item 2, URG
-	}
 	seq := s.seq
 	if syn {
 		seq++
@@ -131,6 +122,22 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 		}
 	}
 	st := hi + int64(int32(seq-uint32(hi)))
+	// A segment with data and no ACK flag has no acknowledgement to read its
+	// line with: the last one would stand for it (A8).
+	if s.plen > 0 && s.flags&tcpACK == 0 {
+		c.incomplete = true
+	}
+	// Before the payload is hashed: an acknowledgement of device octets the
+	// stage has not read means a prompt may lie in them. The segment is
+	// decoded from the client's state only where it starts at the contiguous
+	// end (A7).
+	if s.flags&tcpACK != 0 {
+		c.devAckOf(s.ack, s.pay, st == c.ce)
+		c.cur = s.ack
+	}
+	if s.flags&tcpURG != 0 {
+		c.incomplete = true // cover: CH-73 section 3.4 item 2, URG
+	}
 	if s.plen > 0 {
 		c.data(st, s.pay)
 	}
@@ -148,7 +155,6 @@ func (c *content) ackOf(a int64) {
 	}
 	if a > end {
 		c.incomplete = true // cover: item 7, the ACK-ahead rule
-		c.t.cd = true       // client data is owed (E7)
 	}
 }
 
@@ -160,12 +166,12 @@ func (c *content) ackOf(a int64) {
 // segment not captured), so the slot cannot be placed. Only a segment that
 // holds a data octet counts: the negotiation's refusals and a pure ACK carry
 // no line (D1's 7759954832 item 3).
-func (c *content) devAckOf(a uint32, pay []byte) {
+func (c *content) devAckOf(a uint32, pay []byte, contig bool) {
 	end := c.devNext
 	if c.devFinSet && c.devFin == c.devNext {
 		end++
 	}
-	if int32(a-end) > 0 && c.t.hasData(pay) {
+	if int32(a-end) > 0 && c.t.hasData(pay, contig) {
 		c.incomplete = true // cover: item 8, a to-device ACK above the device octets read
 	}
 }
@@ -284,7 +290,7 @@ func (c *content) fromDevice(seq uint32, pay []byte) {
 // 3.4 item 8; D3's B1 (a) on #917).
 func (c *content) device(b byte) {
 	q, l := c.t.q, c.t.l
-	c.t.dev(b, c.extra, false)
+	c.t.dev(b, c.extra)
 	if c.top != c.ce && (c.t.q != q || c.t.l != l) {
 		c.incomplete = true // cover: item 8, the rule changes with octets held above a gap
 	}
