@@ -386,7 +386,11 @@ func telDecode(st *uint8, b byte) bool {
 // segment that ended the previous line, which has read no server octet since
 // (typed ahead, D3's B3 on #974: a pipelined login, the lines after the
 // second of a burst; the cost is an empty Enter twice with no reply between);
-// a PAS line, and the server's reply to it; a slot line with an octet outside
+// a line that starts with an ACK below where the octet ended that disarmed a
+// prompt no line had filled, which has not read the reply and may answer the
+// prompt (D3's B-1 on #974: a password line the capture read after the
+// reply; a line inside the prompt's own window is still placed, and the
+// rule has no lower bound); a PAS line, and the server's reply to it; a slot line with an octet outside
 // 0x20 to 0x7E, a bare LF or CR NUL; and a gap. A line ends at a CR, and at
 // a bare LF; the LF or NUL after a CR is that end's second octet. A client
 // that read only the server's echo, or an unknown prompt, are residuals
@@ -398,6 +402,12 @@ type telnetState struct {
 	lineKnown bool
 	armed     bool
 	armEnd    uint32
+	// pend is set when the server's octets disarm a prompt no line has
+	// filled, and pendEnd is where the disarming octet ends: a client line
+	// that starts with an ACK below it has not read the reply, and is not
+	// placed (D3's B-1 on #974).
+	pend      bool
+	pendEnd   uint32
 	pas       bool
 	haveP     bool
 	lastP     uint32
@@ -454,14 +464,22 @@ func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 	}
 	if data && t.lineStart && !t.skip && !t.slotOpen && !tail {
 		t.lineStart = false
+		// A line at or above pendEnd has read the reply that disarmed a prompt
+		// no line had filled, and clears it.
+		behind := t.pend && int32(t.cack-t.pendEnd) < 0
+		if t.pend && !behind {
+			t.pend = false
+		}
 		switch {
 		case t.armed && int32(t.cack-t.armEnd) < 0:
 			t.skip = true // cover: a line typed before its client read the prompt is no slot, and the prompt stays armed for the line that has
 		case t.haveLine && int32(t.cack-t.lineAck) <= 0:
 			t.skip = true // cover: typed ahead, no server octet read since the last line (D3's B3 on #974)
 		case t.armed || (t.haveP && int32(t.cack-t.lastP) >= 0 && int32(t.lastE-t.cack) >= 0):
-			t.armed, t.haveP = false, false // the prompt is used: a later line at the same ACK is no slot
+			t.armed, t.haveP, t.pend = false, false, false // the prompt is used: a later line at the same ACK is no slot
 			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]
+		case behind:
+			t.skip = true // cover: a line that has not read the reply that disarmed a prompt no line filled may answer it, and is not placed (D3's B-1 on #974)
 		case t.afterAcc:
 			t.skip = true // cover: typed ahead after an access command
 		}
@@ -591,6 +609,9 @@ func (t *telnetState) serverByte(r *Redactor, d *rdir, b byte, p int, sq uint32)
 			t.haveP, t.lastP = true, sq+1
 		}
 	case !now && b != ' ':
+		if t.armed {
+			t.pend, t.pendEnd = true, sq+1 // an unfilled prompt disarmed: a later one is the later value
+		}
 		t.armed = false
 	}
 }

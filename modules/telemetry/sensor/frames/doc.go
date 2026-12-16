@@ -164,7 +164,11 @@
 // unredacted bytes (SL-22); the octets the redactor returns, with every slot
 // replaced by 0x2A, are what the ring will hold, and what a layer-2 first
 // sight's SHA-256 is taken over (l2.go). The redactor fails closed: where it
-// cannot place a slot it covers that side's whole payload in the frame.
+// cannot place a slot it covers that side's whole payload in the frame. A
+// Telnet line it does not place ends only at its CR LF, so after a gap or a
+// line not placed a client whose Enter is CR NUL has the rest of its flow
+// covered: the evidence is lost, never a credential shown, and only a flow
+// with no verdict is affected (D3's N-c on #974).
 //
 // The redactor's refusal and cover counts (RedactCounts: NotPlaced, Covered,
 // FlowsRefused, LinesOverlong) are not on pipe 3 and are invisible to the

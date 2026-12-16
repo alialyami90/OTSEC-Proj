@@ -58,6 +58,7 @@ type content struct {
 	prevCR   bool
 	haveLine bool
 	holdSet  bool
+	pend     bool  // a prompt was disarmed with no line filling it: pendEnd below
 	fin      int64 // the end of the node's FIN segment: its sequence number
 
 	// The client's lines outside a slot (CH-73 section 3.4 item 8; D3's B3
@@ -74,7 +75,12 @@ type content struct {
 
 	// The slot (CH-74). armed: a password prompt was read and no line has
 	// filled the slot since; the slot's line starts at or above armAt.
+	// pendEnd (with pend, above) is where the octet that last disarmed a
+	// prompt no line had filled ends: a client line that starts with an ACK
+	// below it has not read what the relay sent after the prompt, so it may
+	// answer the prompt, and it is incomplete (D3's B-1 on #974).
 	armed   bool
+	pendEnd uint32
 	armAt   int64
 	slot    uint8 // slotNone, slotCmd (Telnet commands before the line) or slotLine
 	lineAt  int64 // the slot line's first octet
@@ -265,6 +271,10 @@ func (c *content) hash() {
 				if (c.lstart && c.ahead(ea)) || int32(ea-c.armEnd) < 0 {
 					c.incomplete = true // cover: item 8, the slot's line sent before the relay's reply or its prompt was read
 				}
+				// This prompt is used. A line with an ACK below an earlier
+				// unfilled prompt's pendEnd has one below armEnd too, which
+				// the check above has flagged, so pendEnd needs no check here.
+				c.pend = false
 				c.lstart = false
 				continue
 			}
@@ -304,6 +314,24 @@ func (c *content) ahead(ea uint32) bool {
 	return c.haveLine && int32(ea-c.lineAck) <= 0
 }
 
+// behind reports whether a line that starts now, with ACK ea, has not read
+// the octet that disarmed a prompt no line had filled: it may answer that
+// prompt, whatever the order the capture read the relay's octets and the
+// line in (D3's B-1 on #974; one-sided, with no lower bound, so a second
+// prompt, a reply that arms again and a client that read the prompt's text
+// and not what followed it are all caught). A line at or above pendEnd has
+// read the reply, and clears it.
+func (c *content) behind(ea uint32) bool {
+	if !c.pend {
+		return false
+	}
+	if int32(ea-c.pendEnd) < 0 {
+		return true
+	}
+	c.pend = false
+	return false
+}
+
 // track reads the octets [from, to) outside a slot for the client's lines,
 // as the redactor reads them (redact_flow.go, telnetState.clientByte and
 // lineByte): a line ends at a CR, whatever follows it, and at a bare LF; the
@@ -319,6 +347,9 @@ func (c *content) track(from, to int64, ea uint32) int64 {
 		tail := c.prevCR && (b == '\n' || b == 0)
 		if c.lstart && !tail {
 			c.lstart = false
+			if c.behind(ea) {
+				c.incomplete = true // cover: item 8, a client line that has not read the reply that disarmed a prompt no line filled
+			}
 			if c.ahead(ea) {
 				c.incomplete = true // cover: item 8, a client line typed ahead of the relay's reply
 			}
@@ -473,6 +504,12 @@ func (c *content) devData(b byte) {
 		return
 	}
 	if b != ' ' {
+		if c.armed {
+			// A prompt no line has filled is disarmed: a line that starts
+			// with an ACK below where this octet ends has not read the
+			// reply (behind). A later one is the later value.
+			c.pend, c.pendEnd = true, c.devNext
+		}
 		c.armed = false
 	}
 }
