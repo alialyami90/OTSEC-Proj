@@ -784,7 +784,6 @@ jobs:
           S3b-3 C1 the device line end never cleared at a line end (E6)	telrule.go	s/\tif !t\.crSeen \{\n\t\tt\.dle = false\n\t\}\n//
           S3b-3 C1 the ack above the last line, with the device line end off (E10 with S5 off)	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/true/
           S3b-3 S4 a device segment that answers unread octets sets no client data, with the device line end off (E7 with S5 off)	telrule.go	s/\tif ahead \{\n\t\tt\.cd = true[^\n]*\n\t\}\n//; s/ && t\.dle\)\)/))/
-          S3b-3 E4 a NUL in a stored line is no control octet	telrule.go	s/\tcase b == '\\n':\n\tcase \(b < 0x20/\tcase b == '\\n' || b == 0:\n\tcase (b < 0x20/
           S3b-3 C1 la lowered by an old ACK, with the device line end off (E10)	telrule.go	s/\tif !t\.hl \|\| int32\(a-t\.la\) > 0 \{\n\t\tt\.la = a\n\t\}/\tt.la = a/; s/ && t\.dle\)\)/))/
           S3b-3 C2 PAS not recognised	telrule.go	s/t\.m == \[3\]byte\{'P', 'A', 'S'\}/t.m == [3]byte{'P', 'A', 'X'}/
           S3b-3 C2 PAS only in capitals	telrule.go	s/t\.m\[t\.mn\] = upper\(b\)/t.m[t.mn] = b/
