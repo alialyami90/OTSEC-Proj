@@ -5329,7 +5329,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
 - **4. The smoke is accepted** (D6's 7770755561; D1's 7770774942): all seven conditions of 7671826940 are met. Six campaigns of 900 s gave 0 reports, with every coverage condition met. It shows that the harness works. It is not the campaign, and HR-25 stays open.
   1. **Row `cov-delete` claimed too much:** 8 of the 12 replays reach the remake, not all. #988 corrects it, with section 7 of D6's note. The condition holds on both targets, and the judge's patterns stay (D4, 7771147522).
   2. The minutes stay at 162, 15 and 15: the first smoke's runner was 1.7 times slower than this one.
-  3. **Stated limit:** libFuzzer turned its own leak check off in all six campaigns. A leak after that reads `unknown`, never `pass`. No control shows the check at the end over a whole campaign's heap.
+  3. **Stated limit:** libFuzzer turned its own leak check off in all six campaigns. After that only the check at the process's end is left. A leak it reports reads `unknown`. A leak it misses can leave the campaign reading `pass`, and no control shows that check over a whole campaign's heap (D3, 7771777635). The campaign's report states this beside its verdict, and D3 adds it to HR-25's row.
   4. **Open, owner D4, before HR-25's counted run is read:** why C2A runs about 7 times fewer inputs than C2. The campaign's report gives the three builds' executions side by side.
   5. Brief issued: HR25-B3-F. The smoke branches are deleted.
 - **5. The redactor's Telnet rule, after D4-169 item 6:**
