@@ -5,9 +5,9 @@ D6, 2026-11-15. Brief P4-4-HR25 (`docs/agent-handoffs.md`), deliverable 2: the `
 - **The conditions are two files, and they decide; this note explains them.**
   - `tests/integration/gt_pcap/resync-cases.tsv`: 168 cases, one row each, with the configuration each expectation holds under, and 189 twins (section 3.3). The 56 from `dnp3-resync-udp-insert-valid-middle` on are brief P4-4-HR2325S's deliverable 3 (section 3.5).
   - `tests/integration/gt_pcap/resync-conditions.tsv`: the judge, the values, the false-positive set, the changed expectations, the reruns, the reporting, the fuzz pins, the coverage condition, S5 and the static checks.
-  - `test_resync_conditions.py` pins both by SHA-256 (LF line endings, as Git stores them), and checks the rules in section 10 against them. The cases file's SHA-256 is `5801290f39a6aeb3f44b511ef34d2d18fd2bbe2fcd1ca9b800bd3f041ad1da40`, and the conditions file's is `9e3b8ca006acd1edf1f0d03dff6f6d00483c54a043670d0734861420b348bbaf`.
+  - `test_resync_conditions.py` pins both by SHA-256 (LF line endings, as Git stores them), and checks the rules in section 10 against them. The values are its `CASES_SHA256` and `CONDITIONS_SHA256`, and this note does not repeat them.
 - **Where they are pinned for the run** (row `pin-files`): D4 adds `RESYNC_CASES_SHA256` and `RESYNC_CONDITIONS_SHA256` to `modules/telemetry/experiments/engine-linux/pins.env` in deliverable 3, with the values the test holds. D6 does not edit D4's files. A run with other files is a rehearsal (row `judge-counted`).
-- **Evidence class: `desk`.** Nothing was built, captured or run against any engine. No device or network was contacted, and no session content was read.
+- **Evidence class: `desk`,** except section 7's counts from HR-25's second smoke run, which are `CI-Linux`. For this note, nothing was built, captured or run against any engine. No device or network was contacted, and no session content was read.
 - **Zeek's code** is read from GitHub at the tag `v9.0.1`, by file, with these SHA-256s. The first six match the HR-23 note's table, and `FuzzBuffer.h` matches the HR-25 note's.
 
   | File | SHA-256 | Read for |
@@ -198,20 +198,31 @@ Rows `fuzz-*` and `cov-*`, on the design's section 5.
   - `-max_len` 4,096;
   - `-timeout` 10 s, which is the check on progress;
   - `-rss_limit_mb` 2,048;
-  - LSan on, so that an interpreter not freed on remake is a report;
+  - LSan on, so that an interpreter not freed on remake is a report, within the limit below;
   - `-seed` 20261115;
   - a bad-CRC share of 1 in 8 per CRC;
-  - 30 minutes per target per build.
+  - a sequence share of 1 in 8 (`fuzz-seqshare`): the mutator renumbers each frame without FIR to follow the frame before it on its end, and leaves the mutated number with this probability;
+  - 30 minutes per target per build, on libFuzzer's own clock (`-max_total_time`), which starts after Zeek's set-up and includes the seed pass.
+- **The seed pass's bound.** Every campaign's seed pass ends within 600 s of its fuzzer's start, which leaves at least 1,200 s of mutation. It is not a row: it is `HR25_FUZZ_SEED_PASS_SECONDS` in `hr25_fuzz.env`, on D6's ruling (7669580206 on #823, section 2). A campaign past the bound, or with no INITED line, is counted, and the result is `unknown`. D1 then rules a longer run, as row `fuzz-time` says, never with new seeds.
+- **The limit of the leak check** (D6's 7669580206, section 2, condition 3):
+  - **libFuzzer's check after each input turns itself off after about 1,001 scans.** It did so in all six campaigns of the second smoke run (49767196633, `CI-Linux`, 900 s each). The summary counts those campaigns, with no verdict of its own.
+  - **After that, only ASan's check at the process's end is left.** A leak that it reports leaves no input and has no class across the three builds. So a later leak reads `unknown`, never `pass`, where its input might have read `fail`.
+  - **No control shows the end check over a campaign's heap.** The smoke's `lsan-control` shows it on single seeds only: on the build with the interpreter's delete taken out, it reported on exactly the 8 of 12 replays that reach the remake arm. Whether it finds a leak in the larger heap that a whole campaign leaves is `unknown`.
 - **The seeds.** A seed that does not fit 4,096 octets and 64 chunks is listed as not converted, never cut. The job checks bit 7 against the seeds and the labelled holes before it runs.
-- **The coverage condition is judged on a site map.** D4 commits it with A's patch: each `cov-` site by file, function and line at the patch's SHA-256. D6 reviews it before the run. Without it, the condition is `unknown`.
+- **The coverage condition is judged on a site map.** It is `SITES` in `hr25_judge.py`: each `cov-` site by file, function and line at A's patch's SHA-256. `HR25_FUZZ_SITEMAP_SHA256` in `hr25_fuzz.env` pins it, and D6 reviews it with that pin before the run. With no map, another hash, or lines that do not resolve in the `DNP3.cc` the job compiled, the condition is `unknown`.
 - **Required on both targets:**
-  - each cause's branch, `invariant` and `fragment_limit` excepted, with `budget` included, since F and O are reachable;
+  - each cause's branch, `invariant` and `fragment_limit` excepted, with `transport_seq` included, and `budget` too, since F and O are reachable;
   - the drop function, and both arms of its branch: remake and keep (D6's N6);
-  - the remake of an interpreter that holds an incomplete unit, followed by a parse on that end. Coverage cannot show order, so this is shown by the converted `chunk-crc-open` and `fir-restart` seeds, replayed under ASan;
+  - the remake of an interpreter that holds an incomplete unit, followed by a parse on that end (`cov-delete`). It is judged on the converted `chunk-crc-open` and `fir-restart` seeds, each replayed alone on C2A under ASan with no report:
+    - on each target, at least one of these seeds reaches the remake arm, read from the replays' own profiles;
+    - not every one does: 8 of the 12 replays did in smoke run 49767196633 (`CI-Linux`);
+    - the seeds' names also match the two `other-end-chunk-crc-open` cases, 4 of the 12 replays, whose failed frame is on an end with no fragment in progress. That agrees with the count (`desk`); the run prints sums only, not which replays reached the arm;
+    - coverage shows no order. That the interpreter holds an incomplete unit, and that a parse follows on that end, rest on how the four other cases are built (`desk`);
+  - option (a)'s arms (`cov-seq`): the append, the discard of a link-layer retry inside a fragment and of one after FIN, the `transport_seq` drop, and the check of a retry's control octet inside a fragment, taken both ways;
   - the link-only path, the length 0 to 4 path, both arms of the embedded-header check, and the catch inside the loop.
 - **Required on one target only:** UDP, `truncated`, the reset with a fragment open, and the scan in a datagram; TCP, `gap` from `Undelivered`, and the scan and the embedded check holding octets across chunks.
 - **Must show as not reached:**
-  - the four guards and the `pkt_length <= 0` check;
+  - the four guards, the `pkt_length <= 0` check, and the length check before the copy into `last_seg`;
   - `invariant`;
   - the catches in `DeliverStream` and `DeliverPacket`.
 
