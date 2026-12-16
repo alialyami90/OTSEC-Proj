@@ -31,7 +31,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Open PRs:** the records PR that carries this checkpoint. D4's HR-26 measurement followed as #939, now merged (D4-159 item 1).
 - **#823 merged before its second smoke run** (D4-158 item 1.1): no campaign is dispatched until HR25-B3-F has merged.
 - **New open items:** D4-158 item 5.
-- **Waiting on the owner:** owner items 1, 18, 20, 21, 28, 29 and 30. Item 30 is #823's build artifact, and it gates the smoke run.
+- **Waiting on the owner:** owner items 1, 18, 20, 21, 28 and 29. Item 30 is answered (D4-169 item 5).
 - **Since then (D4-159):** #939, HR-26's measurement, is merged, and HR-26's counts and closing condition are ruled. C13 0.8's proposal is in progress.
 - **Since then (D4-160):** #942, #941 and #943 are merged, and C13 0.8 is approved.
 - **Since then (D4-161):** VID 4095's change is C13's and D4's; the briefs of D4-160 item 5 are issued.
@@ -40,7 +40,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Since then (D4-166):** paused on the owner's word, then resumed (D4-167).
 - **Since then (D4-167):** #972 is merged; S3b part (2) and P4-4-GT-HR26D are in progress.
 - **Since then (D4-168):** #975, #976 and #977 are merged; #974 (the redactor) is in its fix round, and #978 waits for it.
-- **Next, in order:** D4-168 item 7. Open items: D4-168 items 3 and 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **Since then (D4-169):** #980 is merged; owner item 30 is answered, and HR-25's second smoke run is started; #974's Telnet rule is settled and being coded.
+- **Next, in order:** D4-169 item 9. Open items: D4-169 items 4 and 8, D4-168 items 3 and 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).
@@ -343,7 +344,7 @@ What D4-98 leaves with the owner:
 27. **Answered** (D4-152 item 2.1): you said yes on 2026-12-13, and D4's re-diagnosis is posted on #823 (7669337290).
 28. **The portable Go on your PC** (D4-147 item 3.1): `main` needs Go 1.27.5 since #898, and `tools/go` holds 1.27.3, so local Go runs cannot build `main` until you replace it with the official go1.27.5 windows/amd64 archive (its SHA-256 is in `docs/release.md` §1.1). GitHub Actions is the Go test path meanwhile. On 2026-12-12 an agent's local Go run downloaded the 1.27.5 toolchain into the Go module cache under your profile (`toolchain@v0.0.1-go1.27.5.windows-amd64`), outside the project folder, against your PC limits (D4-147 item 4.10). It is left there for you to remove or keep.
 29. **Two items held under D4-112 item 1.3's rule** (D4-147 item 3.2): D1 described them to you directly. Whether to report them to the Zeek project is yours, as items 18 and 20.
-30. **#823's build artifact** (D4-152 item 2.3): the one-day build tar would also publish the project's harness code in compiled form, under `LICENSE.md`. Whether that is acceptable is yours; nothing is uploaded until you answer.
+30. **Answered** (D4-169 item 5): you said yes on 2026-12-16 to one day of public download for HR-25's build archive.
 
 ## Test policy
 
