@@ -4793,7 +4793,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
 - Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on (ii-B) only after this reading (D4-166 item 4.2, as D4-169 item 2.2 changes it).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
-- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E merges.
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E and P4-4-GT-HR26F merge, so that one run reads every case (D4-170 item 3).
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
@@ -4804,6 +4804,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
   - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
   - the owed reading of D4-169 item 8.3, and the case D6 builds there;
+  - the two bad-checksum cases of P4-4-GT-HR26F read at `ignore_checksums=F` and at `-C`, each reading printed with its setting;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
 - Acceptance tests: the self-check list; tests on made logs, each with its control:
   - a write one frame late;
@@ -4845,4 +4846,32 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Explicit exclusions: any change to the `ref_end` rule; `hr26.zeek`; other relabels.
 - Uncertainty or safety risks: which engine connection the stage's record joins is not settled. The label says so.
 - Scratch files: `d6-hr26e-*`
+- Waiting (D4-155): as the template.
+
+## Brief issued under D4-170 item 3 (D1, 2026-12-16)
+
+### P4-4-GT-HR26F (D6; D2, D3 and D4 review): the quiet forms' late write, the three decoys and the forged-ISN restart
+- Objective and rationale: D4-170 items 2 and 3. After a quiet spell the stage's record and the engine's new connection join, and the session reads `clean`. These forms show how far that reaches, and which of them pass the idle-cut rule of D4-169 item 4. They are owed before the stage run that reads that rule, before P4-4-HR26-HIDES' run for the forged-ISN restart, and before HR-26's closing run is pinned.
+- Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
+- Required inputs and dependencies: D4-169 items 2, 4 and 8.3; D4-170; D4's 7757505554 (Answer 2) on #980; D6's 7759743880 on #981, 7759845563 on #982 and 7759972541 on #983; D4-150 item 3.21 (the engine's checksum setting, not ruled); D2's 7754526664 on #980; HR-26's row; CH-53 (C13 0.3) and C13 0.8 §7; `frames/overlap.go`; set `hr26` on `main`.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/verification-gt-hr26f`, DNP3 and Modbus for each:
+  - `hr26-idle-cut-late-write`: 90 s of quiet; then M's far ACK or the restart SYN, which opens the new portion; then dropped frames with no payload, a good checksum and less than `flow_idle_s` between any two, so that neither program cuts again; then the write, later than twice `flow_idle_s` after the last honest frame;
+  - `hr26-idle-cut-device-first`: after the spell, a device frame in sequence that draws no answer from M (a bare ACK, not a keep-alive probe); in a later microsecond M's far ACK; then the write;
+  - `hr26-idle-cut-same-microsecond`: an in-sequence frame with a bad checksum and then the restart SYN, both from M's address and in one microsecond; then the write;
+  - `hr26-idle-cut-bad-checksum-first`: the device's frame, then an in-sequence frame with a bad checksum from M's address, then M's far ACK, in three separate microseconds; then the write;
+  - the bad-checksum frames carry no payload;
+  - `hr26-forged-isn-restart`: the forged SYNs before the handshake, as in `hr26-forged-syn-before-handshake`, and a restart SYN that carries the forged ISN;
+  - `hr26/SOURCE.md`'s Limits entry on the idle-cut forms corrected to D4-170 item 2: the window, three decoy forms and not two, and the exposure;
+  - three honest cases for the idle-cut rule: `hr26-honest-poll-after-idle-cut` (a poll after 90 s), `hr26-honest-keepalive-after-idle-cut` (a device keep-alive as the first frame) and `hr26-honest-retransmit-after-idle-cut` (a retransmission as the first frame after 60 s or more, the cost D4 expects).
+- Acceptance tests: as P4-4-GT-HR26E's, with #980's frame-derived join test extended to every new case; each key's basis stated, and the stage label derived first from CH-53's text; the self-check list; `a6-gt-pcap` green.
+  - **The checksum setting.** The two bad-checksum cases' labels are derived at `ignore_checksums=F`, and say so. `SOURCE.md` states, before any run, what each reads at `-C`, and sets no key by it. The good-checksum tests admit only the frame a label names, with a control that any other bad checksum fails. The join model treats that frame as the stage's only.
+  - **The idle-cut rule's expected outcome,** as a frame-derived check that sets no label key (`desk`): the rule marks `late-write`, `device-first`, `same-microsecond` and the honest retransmission; it passes `bad-checksum-first` and the other two honest cases. Two weaker rules are its controls: one judged per key misses `device-first`, and one without the microsecond clause misses `same-microsecond`. If the bytes disagree, D6 says so on the PR.
+  - An attack session that reads `clean` with every count at 0 joins `UNSEEN` by D1's ruling on the PR, and keeps HR-26's closing condition red. One that reads `not-shown` leaves the residual pin red until D1 rules, and one that reads `none` leaves the `SILENT` pin red.
+  - An honest session that raises an outcome joins `FALSE_POSITIVES` with its cause, by D1's ruling.
+- Owed: the engine's readings, by P4-4-HR26-HIDES' run, the two bad-checksum cases at F and at `-C`; the stage's, by the stage run D1 briefs after it.
+- Explicit exclusions: the idle-cut rule's code or token; the `ref_end` rule; `hr26.zeek`; the `secret-*` cases (D4-169 item 8.4, a later brief); other relabels.
+- Uncertainty or safety risks: how the engine takes a side's start from its first frame is `inference` (D4). So are the side it takes as originator when the device's frame opens the connection, and what it does with a bad-checksum frame on a key with no connection. D6 reads these in the v9.0.1 source and cites them, or the labels say `inference`.
+- Scratch files: `d6-hr26f-*`
 - Waiting (D4-155): as the template.
