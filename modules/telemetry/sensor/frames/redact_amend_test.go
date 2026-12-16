@@ -162,6 +162,7 @@ func TestRedactHTTPUnreadableHeaders(t *testing.T) {
 		{"H2 nineteen digits", "POST /d HTTP/1.1\r\nContent-Type: text/plain\r\nContent-Length: 1234567890123456789\r\n\r\n", "x\r\nContent-Length: 4096\r\n\r\nabc\r\n", ""},
 		{"H3 a coding that is not chunked", "POST /t HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", "5\r\nhello\r\n0\r\n\r\n", ""},
 		{"H4 a type of more than 96 octets", "POST /m HTTP/1.1\r\nContent-Type: " + strings.Repeat("x", 90) + "; " + form + "\r\nContent-Length: 12\r\n\r\n", "pw=Test#form", "Test#form"},
+		{"B4 a form with no length", "POST /f HTTP/1.1\r\nContent-Type: " + form + "\r\n\r\n", "pw=Test#form", "Test#form"},
 	} {
 		s := newRsess(t, RedactConfig{}, 80)
 		s.handshake()
