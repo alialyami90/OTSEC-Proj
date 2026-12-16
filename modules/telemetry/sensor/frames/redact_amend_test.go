@@ -222,3 +222,23 @@ func TestRedactFTPUnreadableLines(t *testing.T) {
 	_, reds = s.cli([]byte("pass Test#3\r\n"))
 	wantReds(t, "FT the line after one that is not placed", reds, cred(po4+5, 6))
 }
+
+// TestRedactSpentUnknownPrompt: the line that spent an unknown prompt clears
+// it. After the reply, which is no level prompt (A5 does not apply), the next
+// line is in step with nothing armed and is stored. It is the control of
+// mutant "C1b the unknown prompt is not spent", which A5 hides from the rows
+// whose reply ends in a level prompt.
+func TestRedactSpentUnknownPrompt(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\n="))
+	_, reds := s.cli([]byte("ACC\r\n"))
+	wantReds(t, "C1b, the access command", reds)
+	s.srv([]byte("\r\nContrasena: ?"))
+	out, reds := s.cli([]byte("Test#pw-1\r\n"))
+	wantReds(t, "C1b, the line after the unknown prompt", reds, np(po4, 11))
+	noneOf(t, "C1b, the line after the unknown prompt", out, "Test#pw-1")
+	s.srv([]byte("\r\nWelcome\r\n"))
+	_, reds = s.cli([]byte("ID\r\n"))
+	wantReds(t, "C1b, the line after the reply", reds)
+}
