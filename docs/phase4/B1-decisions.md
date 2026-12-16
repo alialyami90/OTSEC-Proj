@@ -5234,7 +5234,7 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   7. When part (3) adds a campaign, the fuzz step moves to its own job.
 - **6. Open items:**
   1. **D3:** #978 (AP-33's residuals) is held until #974's fix round settles, with the two additions of 7752317396; SL-3's half of 7664033283's H-13 case; item 3.2 in HR-26's row.
-  2. **D4's records PR** (D4-165 item 4.2) also carries: item 2.1's text; item 5.6's key, in C13 0.9's draft; `ref_end`'s words in §6, as the highest end sent until D1 rules on item 4; §7.1's join sentence; the counts for 26 captures and 52 sessions; and `RESULTS-24.md`'s `weird=none` line.
+  2. **D4's records PR** (D4-165 item 4.2) also carries: item 2.1's text; item 5.6's key, in C13 0.9's draft; `ref_end`'s words in §6, as the highest end sent until D1 rules on item 4; §7.1's join sentence; the counts for 26 captures and 52 sessions *(now 34 and 68: D4-169 item 8.2)*; and `RESULTS-24.md`'s `weird=none` line.
   3. **D7:** `docs/release.md`'s five rows for #974 (7751955906). No release build exists, and nothing yet checks a shipped frame stage for the tag `otsec_redaction_off`.
 - **7. Next, in order:**
   - **Briefs** (`docs/agent-handoffs.md`): P4-4-GT-HR26E is issued. P4-4-HR26-HIDES now waits for it, not only for P4-4-GT-HR26D (D4-167 item 4.2), so that one run reads every form. It also gains the variant of `hr26.zeek` with the 2^20 window removed, which D4 offered and D1 takes (7752079474; 7752096942).
@@ -5265,14 +5265,14 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
 - **4. A rule for the idle cut is proposed, not adopted.** D1's first wording (7753703942 item 3) is withdrawn: D3 found four ways past it. D4's corrected form (7757505554, Answer 2): after an idle cut, every frame at the portion's first microsecond, per side, sets `incomplete` unless it starts at that side's own contiguous end, or one octet below it for a keep-alive, and carries no SYN.
   - The check reads the entry before the frame touches it.
   - It needs a thirteenth `copy_cause`, and so a C13 0.9 change: CH-85's "at most sixteen" becomes seventeen. D4 writes it into 0.9's draft as a proposal.
-  - A run reads it first, with two honest controls: a poll after 90 s, and a device keep-alive as the first frame.
+  - A run of the frame stage reads it first, with two honest controls: a poll after 90 s, and a device keep-alive as the first frame. P4-4-HR26-HIDES reads no stage, so it is not that run: D1 briefs one after that run's results.
   - Its two further decoy forms (device first; same microsecond) are open forms of HR-26, with no case yet.
 - **5. Owner item 30 is answered.** The owner, 2026-12-16: "Ok for hr-25", to D1's question whether HR-25's build archive may be publicly downloadable from the public repository for one day.
   - D1 pushed `c6a3328d` to `smoke/hr25-b3`, equal to `main` at `99e57daf` in every path the run uses (D4-158 item 1.1). The second smoke run is 49719885935. It uploads two one-day archives, the build and its control build of the same harness (#823, 7759433178).
   - The campaign uploads its own one-day archive. D1 tells the owner before it runs, and it waits for HR25-B3-F.
 - **6. The redactor's Telnet rule on #974.** D6 (7758784296) and D2 (7758763454) reviewed the whole PR at `120566fd` and asked for changes: six blocking findings, all taken. Each round had found orders that a list of exceptions misses, so D1 stopped the coding and had the rule settled first (D4-99; 7758798205).
   1. **D3's Form B is adopted** (7759593776, sections 3 and 4; D1's ruling 7759611437). A client line is stored only if the sensor can show that it was typed in step with the device's text, and no prompt is open. Anything else is covered by the redactor, and sets `to_device_content: incomplete`. Evidence: D3's Python model (`simulated`), not D4's Go.
-  2. **Its cost:** the device's replies to covered lines are not stored. D3's model loses no client line on our own sessions, and raises no false `incomplete` there.
+  2. **Its cost:** the device's replies to covered lines are not stored. D3's model loses no client line on our own sessions, and raises no false `incomplete` on an ordinary one (0 of 20,000). QUI sent after a failed step still reads `incomplete`, as today.
   3. **No contract change** (7759611437 item 2). `password_lines` is absent more often.
   4. **An access command arms an unknown prompt.** A relay that asks for no password then gives `incomplete` on the next line, which alerts.
   5. **Settled beside it** (7758798205): commands are read by their first three letters, and `3AC` goes; a `PAS` line sets `incomplete` on the content path (CH-73 §3.4 item 8); a chunked client request covers the rest of that direction; the site build refuses a port line on 21, 23 or 80, and a duplicate; a mutant that no named test kills fails its job.

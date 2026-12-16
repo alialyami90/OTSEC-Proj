@@ -4803,7 +4803,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - on `decoy_reader=decode-as` the reader prints "not the engine's reader (decode-as)", never "no"; it prints a label with no `weird` key apart from `weird=none`;
   - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
   - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
-  - the variant and the owed reading of D4-169 item 8.3, and the idle-cut rule of D4-169 item 4 read beside the stage's present rule, with its two honest controls;
+  - the owed reading and the missing variant of D4-169 item 8.3;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
 - Acceptance tests: the self-check list; tests on made logs, each with its control:
   - a write one frame late;
@@ -4820,7 +4820,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   Also: the S8 table and the overflow totals are read again, not copied from `RESULTS-24.md` (the decoy case adds rows on the patched build); where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
 - Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
 - Explicit exclusions: labels; the sensor's code; comparing a value or octets, which those "not settled" sessions still need.
-- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on `hr26-reuse-isn-below-old-end`. The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
+- Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on (ii-B). The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
 - Scratch files: `d4-hr26hides-*`
 - Waiting (D4-155): as the template.
 
