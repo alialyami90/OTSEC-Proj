@@ -378,5 +378,25 @@ func v2Cases() []v2Case {
 		{"N1a a CR LF read before the echo it acknowledges", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "\r\n", -1}}, []int{0, 1, 3, 2}, "slot", "slot"},
 		{"N1b the same with a letter in the late segment", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "x\r\n", -1}}, []int{0, 1, 3, 2}, "frame", "inc"},
 		{"N1c FF, then 01 lost, then FC 18 that acknowledges unread text", []v2Item{{false, "\xff\xfd\x18", -1}, {false, "\r\n=>", -1}, {true, "\xff", 3}, {true, "\x01", -1}, {true, "\xfc\x18", 7}}, []int{0, 2, 4, 1}, "-", "inc"},
+
+		// D3's amendment 2 (7771721683 on #974, its section 6; D1's ruling
+		// 7771736177), in its order. A11, E10b, A12 and R2 read differently at
+		// be685b91; E10c, A11b, A12c and the two open rows are controls that
+		// hold at both heads.
+		{"A11 WILL ECHO read before the user line (D6's B1)", []v2Item{{false, "\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\xff\xfb\x01", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 2, 1, 3, 4}, "frame", "inc"},
+		{"A11b the same, read in the order sent (a control)", []v2Item{{false, "\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\xff\xfb\x01", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"E10b an alarm inside a typed line, its CR LF read before the alarm (la)", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-1", -1}, {false, "\r\n12/16 ALARM IN1\r\n", -1}, {true, "\r\n", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 1, 3, 2, 4}, "frame", "inc"},
+		{"E10c CR and LF sent apart, the reply between them (crAck)", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r", -1}, {false, "\r\nLevel 1\r\n=>", -1}, {true, "\n", -1}, {true, "ID\r\n", -1}, {false, "\r\nFID=1\r\n=>", -1}}, nil, "slot", "slot"},
+		{"A12 ACC, no password asked, then 2AC, the password typed before its prompt (D6's S1)", []v2Item{{false, "\r\n=>", -1}, {true, "ACC\r\n", -1}, {false, "\r\nLevel 1\r\n=>", -1}, {true, "2AC\r\n", -1}, {false, "\r\n", -1}, {true, "Test#pw-9\r\n", -1}, {false, "Password: ?", -1}}, nil, "frame", "inc"},
+		{"A12c 2AC with a password asked, a banner that holds pass, then ID (a control, S1c)", []v2Item{{false, "\r\n=>", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 1\r\n=>", -1}, {true, "2AC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-2\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 2\r\n=>>", -1}, {true, "ID\r\n", -1}, {false, "\r\nFID=1\r\n=>>", -1}}, nil, "slot", "slot"},
+		{"R1u the second attempt at an unknown prompt after ACC (open)", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nInvalido\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "LEAK 9", "inc"},
+		{"R1uw the same after WILL ECHO (open)", []v2Item{{false, "\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\xff\xfb\x01", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nInvalido\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "LEAK 9", "inc"},
+
+		// D6's R2 on #974, taken by D1 (7771736177 item 2): IAC EOF, SUSP,
+		// ABORT and EOR (0xEC to 0xEF) are in A2's range, so that a relay that
+		// clears its input line on one reads PAS 1 <new> typed after it as
+		// what it is. EE is D6's input; EC is the range's lower end.
+		{"R2 X IAC ABORT PAS 1 (D6's R2)", []v2Item{{false, "\r\n=>>", -1}, {true, "X\xff\xeePAS 1 Test#n2\r\n", -1}, {false, "\r\n=>>", -1}}, nil, "frame", "inc"},
+		{"R2b X IAC EOF PAS 1 (the range's lower end)", []v2Item{{false, "\r\n=>>", -1}, {true, "X\xff\xecPAS 1 Test#n2\r\n", -1}, {false, "\r\n=>>", -1}}, nil, "frame", "inc"},
 	}
 }

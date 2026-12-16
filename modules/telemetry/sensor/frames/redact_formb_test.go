@@ -460,6 +460,17 @@ func fbNamedCases() []fbCase {
 	add(fbCase{name: "E10 a line with an old ACK", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS("\r\n="), fbC("ID\r\n"), fbS("\r\nFID\r\n="), {cli: true, pay: "ID\r\n", adj: 7}, {cli: true, pay: "z\r\n", adj: -1},
 			fbS("\r\nOK\r\n="), fbC(pw9), fbS(fbPrompt)}})
+	// A11: D6's B1 on #974 at be685b91, the WILL ECHO read before the user
+	// line it follows. D3's amendment 2 (7771721683).
+	add(fbCase{name: "A11 WILL ECHO read before the user line", inc: true, tokens: []string{"Test#pw-9"}, order: []int{0, 2, 1, 3, 4},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("eng\r\n"), fbS("\xff\xfb\x01"), fbS("\r\nContrasena: ?"), fbC(pw9)}})
+	// E10b: the CR LF of a typed line read before the alarm it acknowledges
+	// (la). The first password's line is a slot and the second is not placed.
+	add(fbCase{name: "E10b an alarm inside a typed line, its CR LF read before the alarm", inc: true, tokens: []string{"Test#pw-1", "Test#pw-9"}, order: []int{0, 1, 3, 2, 4},
+		steps: []fbStep{fbS(fbPrompt), fbC("Test#pw-1"), fbS("\r\n12/16 ALARM IN1\r\n"), fbC("\r\n"), fbC(pw9)}})
+	// A12: D6's S1, an access command that spent a stale prompt.
+	add(fbCase{name: "A12 ACC with no password asked, then 2AC, the password before its prompt", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\n=>"), fbC("ACC\r\n"), fbS(fbReply), fbC("2AC\r\n"), fbS("\r\n"), fbC(pw9), fbS("Password: ?")}})
 	// E6: the reply to a covered line has not ended, and a line typed ahead
 	// of it is not in step.
 	add(fbCase{name: "E6 no device line end since the last line", inc: true, tokens: []string{"Test#pw-9"},

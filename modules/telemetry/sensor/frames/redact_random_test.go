@@ -270,6 +270,14 @@ func fbDescribe(c fbCase) string {
 // typed with a correction (D6's N6 and F4 on #974). It fails at 120566fd (the list of rules), where
 // a relay's echo, a PAS line that is not "PAS ", a line cut across frames or
 // a prompt read late leave a credential octet in a stored stream.
+//
+// Then 600 sessions of the shape that the generator lacked, which hid D6's
+// B1 at be685b91 (D3's amendment 2, A11): WILL ECHO in a segment of its own,
+// no access command, an unknown prompt, and a capture whose two interfaces
+// are out of step (one segment read one or two places late, the ACKs true),
+// with 0 to 2 faults besides. It fails at be685b91, where the redactor stores
+// the password of a session in which the WILL ECHO is read before the user
+// line.
 func TestRedactRandomSessions(t *testing.T) {
 	g := newFbGen(1)
 	failed := 0
@@ -284,6 +292,61 @@ func TestRedactRandomSessions(t *testing.T) {
 			t.Errorf("%s: %s\n%s", c.name, strings.Join(msgs, "; "), fbDescribe(c))
 		}
 	}
+	w := newFbGen(3)
+	failed = 0
+	for n := 0; n < 600 && failed < 4; n++ {
+		c := w.willSession(n % 2)
+		w.faults(&c, (n/2)%3)
+		w.skew(&c)
+		c.name = fmt.Sprintf("WILL ECHO session %d, %s, %d faults, out of step", n, c.name, (n/2)%3)
+		msgs, _ := fbCheck(t, c)
+		fr, _, _ := fbBuild(c)
+		if msgs = append(msgs, fbPositions(t, c, fr)...); len(msgs) > 0 {
+			failed++
+			t.Errorf("%s: %s\n%s", c.name, strings.Join(msgs, "; "), fbDescribe(c))
+		}
+	}
+}
+
+// willSession draws a session that session() does not: the user line, then
+// IAC WILL ECHO in a segment of its own (form 1 with a line end before it),
+// no access command, an unknown prompt in the next segment, and the password.
+func (g *fbGen) willSession(form int) fbCase {
+	tok := g.tok("w")
+	pw := tok + g.pick(fbEnds)
+	echo := g.rng.IntN(4)
+	c := fbCase{name: "WILL ECHO of its own", tokens: []string{tok}, secretLine: pw}
+	st := []fbStep{fbS("\r\nUsuario: ")}
+	st = append(st, g.typeLine("Op#user\r\n", g.rng.IntN(3))...)
+	prompt := g.pick(fbUnknown)
+	if form == 1 {
+		st = append(st, fbS("\r\n\xff\xfb\x01"), fbS(strings.TrimPrefix(prompt, "\r\n")))
+	} else {
+		st = append(st, fbS("\xff\xfb\x01"), fbS(prompt))
+	}
+	if g.rng.IntN(2) == 0 {
+		st = append(st, fbC("\xff\xfd\x01"))
+	}
+	st = append(st, g.typeLine(pw, echo)...)
+	st = append(st, fbS(fbReply))
+	c.steps = st
+	return c
+}
+
+// skew reads one segment of c one or two places later than the order it is
+// read in: two capture interfaces out of step. It moves a segment of either
+// side, and the ACKs stay true.
+func (g *fbGen) skew(c *fbCase) {
+	n := len(c.order)
+	i, k := g.rng.IntN(n), 1+g.rng.IntN(2)
+	if i+k >= n {
+		k = n - 1 - i
+	}
+	if k <= 0 {
+		return
+	}
+	v := c.order[i]
+	c.order = slices.Insert(slices.Delete(c.order, i, i+1), i+k, v)
 }
 
 // own draws a session of the shape of our collector's (D2's section 1 on
