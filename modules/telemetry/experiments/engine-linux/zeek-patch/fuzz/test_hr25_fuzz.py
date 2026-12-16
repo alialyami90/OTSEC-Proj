@@ -21,6 +21,7 @@ import io
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -49,7 +50,6 @@ SCRIPT = os.path.join(HERE, "hr25_fuzz.sh")
 ENVF = os.path.join(HERE, "hr25_fuzz.env")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz.yml")
 SMOKE = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz-smoke.yml")
-REUSE = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz-smoke-reuse.yml")
 CXX = next((c for c in ("c++", "clang++", "g++") if shutil.which(c)), None)
 
 
@@ -1891,92 +1891,23 @@ def test_smoke_workflow_control_fails(name, edit):
         check_layout(wf, smoke=True)
 
 
-# --- The smoke's fuzz job against run 49740815328's archives (D1's 7764929020) ---
+# --- The record's pin lines ------------------------------------------------
 
-REUSE_RUN = "49740815328"
-# What that run's build jobs printed ("build tar: sha256 ...", jobs 153228796154
-# and 153228796276); the archives expire on 2026-12-17.
-REUSE_BUILD_SHA = "492663ae5ba05e8b7af3a0288b66d1ca82c977c6e106c459036e5b50cce0beaf"
-REUSE_LEAK_SHA = "49079c4514d348104aea22c4e8bb834b58f7b49ce004d87706a56d0d69097b72"
-
-
-def code_of(wf):
-    return re.sub(r"^#.*\n", "", wf, flags=re.M)
-
-
-def reuse_job_from(smoke_wf):
-    """The smoke's `fuzz` job as the reuse workflow has it: no `needs`, the
-    job's token `actions: read` besides `contents: read`, no credential kept
-    by checkout, the two downloads naming the run and carrying the token, and
-    the two hashes as literals; nothing else."""
-    body = smoke_wf.split("\njobs:\n", 1)[1]
-    fz = body[body.index("  fuzz:\n"):]
-    subs = [("  fuzz:\n    needs: [build, build-leak]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 250\n    steps:\n",
-             "  fuzz:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 250\n    permissions:\n      actions: read\n"
-             "      contents: read\n    steps:\n"),
-            ("      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
-             "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n"
-             "          persist-credentials: false\n"),
-            ("TAR_SHA256: ${{ needs.build.outputs.sha256 }}", f"TAR_SHA256: {REUSE_BUILD_SHA}"),
-            ("TAR_SHA256: ${{ needs.build-leak.outputs.sha256 }}", f"TAR_SHA256: {REUSE_LEAK_SHA}")]
-    for art in ("hr25-build", "hr25-build-leak"):
-        subs.append((f"          name: {art}\n          path: ${{{{ runner.temp }}}}/hr25-download\n",
-                     f"          name: {art}\n          path: ${{{{ runner.temp }}}}/hr25-download\n"
-                     f"          github-token: ${{{{ github.token }}}}\n          run-id: {REUSE_RUN}\n"))
-    for old, new_ in subs:
-        assert fz.count(old) == 1, old
-        fz = fz.replace(old, new_)
-    return fz
-
-
-def check_reuse(wf, smoke_wf):
-    code = code_of(wf)
-    assert re.search(r"^on:\n  push:\n    branches:\n      - smoke/hr25-b3-reuse\npermissions:\n  contents: read\nenv:\n", code, re.M)
-    for word in ("workflow_dispatch", "pull_request", "schedule:", "inputs:", "workflow_run", "tags:", "branches-ignore",
-                 "secrets.", "GITHUB_TOKEN", "actions/cache", "upload-artifact", "outputs:", "needs:", "repository:",
-                 "pattern:", "merge-multiple", "write"):
-        assert word not in code, word
-    # The token: `actions: read` at the job's level only, once, and read by
-    # the two downloads only.
-    assert code.count("permissions:") == 2 and code.count("actions: read") == 1
-    assert code.count("${{ github.token }}") == 2 and code.count("github-token: ${{ github.token }}\n") == 2
-    assert code.count(f"run-id: {REUSE_RUN}\n") == 2
-    assert re.search(r"^    permissions:\n      actions: read\n      contents: read\n    steps:", code, re.M)
-    assert re.findall(r"TAR_SHA256: (\S+)", code) == [REUSE_BUILD_SHA, REUSE_LEAK_SHA]
-    assert set(jobs_of(code)) == {"fuzz"}
-    # Every step of the smoke's fuzz job, as it is, except the listed changes.
-    assert code.split("\njobs:\n", 1)[1] == reuse_job_from(code_of(smoke_wf))
-    uses = re.findall(r"uses: (\S+)", code)
-    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses
-    assert {u.split("@")[0] for u in uses} == {"actions/checkout", "actions/download-artifact"}
-    assert DOWNLOAD in code
-    assert [mode_of(s) for s in steps_of(jobs_of(code)["fuzz"]) if mode_of(s)] == [
-        "unpack", "unpack", "seeds", "bit7-control", "campaign", "campaign", "replay", "coverage", "lsan-control", "summary"]
-
-
-def test_reuse_workflow_is_the_smokes_fuzz_job_on_run_49740815328s_archives():
-    check_reuse(read(REUSE), read(SMOKE))
-
-
-def test_reuse_workflow_job_fits_its_minutes():
-    wf = read(REUSE)
-    low = required_minutes(env_file(), wf, smoke=True)["fuzz"]
-    assert low <= job_timeout(wf, "fuzz") <= 340
-
-
-# The seven lines that run 49740815328's build job printed in its record
-# ("tarball:" to "coverage flags:", job 153228796154, CI-Linux), which that
-# run's tar holds. `unpack` checks this checkout's own against them, so the
-# archives are used only while the pins on this branch are those of the build.
-# Removed with the reuse workflow (HR25-B3-F).
-OLD_RECORD_PINS = """tarball: sha256 fbee2eb5ee6ebd64ef0db830fbb9fa1d702d58807643c719e8338a59329197f2 (build.sh verify: signature by subkey E9690B2B7D8AC1A19F921C4AC68B494DF56ACC7E)
-option (i)'s patch: sha256 493ddbdc3c0024c429593fca393f67ceb6acb3b724ac21f3371c39f2e7ec9410 (C2 and C2A)
-A's patch: sha256 bf8fc9e8a4a5dfcce88cde8bb9cc70d03eb79c00c731e6a8840213811c359455 (C2A only)
-harness patch: sha256 a89536e3affda62ec9d370eebeb9bdfa1eb24c222d1baa782a0fba4b31d7fdbd (all three)
-mutator: sha256 228440c8ece46bf2cdc30212d6e66ba14aeaa826f089269a2f6eb5d474edcf0b, bad-CRC share 0.125, sequence share p 0.125 (all three)
-sanitizers: address,undefined,fuzzer-no-link, UB checks bool,builtin,bounds,enum,float-cast-overflow,float-divide-by-zero,integer-divide-by-zero,nonnull-attribute,null,pointer-overflow,return,returns-nonnull-attribute,shift,signed-integer-overflow,unreachable,vla-bound,vptr,object-size, -fno-sanitize-recover for them; checked on the compile lines of binpac's runtime and DNP3.cc in each build
-coverage flags: -fprofile-instr-generate -fcoverage-mapping (all three)
-"""
+def pin_lines_expected():
+    """The seven lines `pin_lines` writes into the record and `pre` checks
+    against it, from build.env's and hr25_fuzz.env's own values."""
+    v = {}
+    for f in (os.path.join(HERE, "..", "build.env"), ENVF):
+        v.update({k: x.strip('"') for k, x in re.findall(r"^([A-Z0-9_]+)=(.*)$", read(f), re.M)})
+    return (f"tarball: sha256 {v['ZEEK_TARBALL_SHA256']} (build.sh verify: signature by subkey {v['ZEEK_SIGNING_SUBKEY_FPR']})\n"
+            f"option (i)'s patch: sha256 {v['HR23_PATCH_SHA256']} (C2 and C2A)\n"
+            f"A's patch: sha256 {v['HR25_PATCH_SHA256']} (C2A only)\n"
+            f"harness patch: sha256 {v['HR25_FUZZ_HARNESS_SHA256']} (all three)\n"
+            f"mutator: sha256 {v['HR25_FUZZ_MUTATOR_SHA256']}, bad-CRC share {v['HR25_FUZZ_BADCRC']}, "
+            f"sequence share p {v['HR25_FUZZ_SEQ_P']} (all three)\n"
+            f"sanitizers: {v['HR25_FUZZ_SANITIZERS']}, UB checks {v['HR25_FUZZ_UB_CHECKS']}, -fno-sanitize-recover for them; "
+            "checked on the compile lines of binpac's runtime and DNP3.cc in each build\n"
+            f"coverage flags: {v['HR25_FUZZ_COVERAGE_FLAGS']} (all three)\n")
 
 
 def check_pin_lines(src, tmp_path):
@@ -1984,47 +1915,7 @@ def check_pin_lines(src, tmp_path):
             + shell_function(src, "pin_lines") + "pin_lines\n")
     rc, out, err = run_shell(tmp_path, body, {})
     assert rc == 0, err
-    assert out == OLD_RECORD_PINS, out
-
-
-REUSE_CONTROLS = [
-    ("actions-write", ("      actions: read\n", "      actions: write\n")),
-    ("actions-at-the-top", ("permissions:\n  contents: read\nenv:", "permissions:\n  contents: read\n  actions: read\nenv:")),
-    ("contents-write", ("      contents: read\n    steps:", "      contents: write\n    steps:")),
-    ("the-token-in-a-run-step", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ github.token }}\n'
-                                                                   '        run: sh "$FUZZ" replay ')),
-    ("a-secret", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ secrets.K }}\n        run: sh "$FUZZ" replay ')),
-    ("checkout-keeps-the-credential", ("          persist-credentials: false\n", "")),
-    ("another-run", ("          run-id: " + REUSE_RUN + "\n          name: x", "")),
-    ("a-hash-not-pinned", ("TAR_SHA256: " + REUSE_BUILD_SHA, "TAR_SHA256: ${{ needs.build.outputs.sha256 }}")),
-    ("a-hash-of-63-digits", ("TAR_SHA256: " + REUSE_LEAK_SHA, "TAR_SHA256: " + REUSE_LEAK_SHA[:63])),
-    ("the-smokes-branch", ("      - smoke/hr25-b3-reuse\n", "      - smoke/hr25-b3\n")),
-    ("pull-request", ("on:\n  push:\n", "on:\n  pull_request:\n  push:\n")),
-    ("an-upload", ("      - name: Summary (smoke)\n", f"      - uses: {UPLOAD} # v7.0.2\n        with:\n          name: x\n"
-                                                        "          path: ${{ runner.temp }}/hr25-fuzz/summary.md\n" + UP_TAIL +
-                                                        "      - name: Summary (smoke)\n")),
-    ("a-need", ("    runs-on: ubuntu-24.04\n    timeout-minutes: 250\n", "    needs: x\n    runs-on: ubuntu-24.04\n    timeout-minutes: 250\n")),
-    ("action-by-tag", (DOWNLOAD + " # v8.0.2\n        with:\n          name: hr25-build\n",
-                       "actions/download-artifact@v8\n        with:\n          name: hr25-build\n")),
-    ("a-step-changed", ("HR25_FUZZ_SECONDS=900/'", "HR25_FUZZ_SECONDS=120/'")),
-    ("a-download-lost", ("      - uses: " + DOWNLOAD + " # v8.0.2\n        with:\n          name: hr25-build-leak\n"
-                         "          path: ${{ runner.temp }}/hr25-download\n          github-token: ${{ github.token }}\n"
-                         "          run-id: " + REUSE_RUN + "\n", "")),
-]
-
-
-@pytest.mark.parametrize("name,edit", REUSE_CONTROLS, ids=[c[0] for c in REUSE_CONTROLS])
-def test_reuse_workflow_control_fails(name, edit):
-    wf = read(REUSE)
-    old, new_ = edit
-    if name == "another-run":
-        old, new_ = "          run-id: " + REUSE_RUN + "\n", "          run-id: 1\n"
-        wf = wf.replace(old, new_, 1)
-    else:
-        assert wf.count(old) >= 1, old
-        wf = wf.replace(old, new_, 1)
-    with pytest.raises(AssertionError):
-        check_reuse(wf, read(SMOKE))
+    assert out == pin_lines_expected(), out
 
 
 # --- The pads and each job's time ------------------------------------------
@@ -2734,6 +2625,87 @@ def test_owners_rule_names_a_multi_arch_package_with_its_arch(tmp_path):
     assert (tmp_path / "o").read_text() == "libc6:amd64\n"
 
 
+def owners_run(mod, tmp_path, lists, strict, resolve, raw=None):
+    """owner_names of MOD on a dpkg info folder made of LISTS ({package:
+    [lines]}) and RAW ({file name: bytes}); returns the names written."""
+    info = tmp_path / "info"
+    info.mkdir(parents=True)
+    for p, files in lists.items():
+        (info / f"{p}.list").write_text("".join(x + "\n" for x in files))
+    for n, data in (raw or {}).items():
+        (info / n).write_bytes(data)
+    paths = tmp_path / "paths.txt"
+    paths.write_text("".join(f"strict\t{x}\n" for x in strict))
+    mod.owner_names(str(paths), str(info), str(tmp_path / "names.txt"), resolve=resolve)
+    return (tmp_path / "names.txt").read_text().split()
+
+
+def resolve_like_a_runner(p):
+    """A runner's `realpath` for a tree where /opt/d is a link to /usr/lib/x
+    and a link named libq.so.1 points at libq.so.1.3; `..` is folded."""
+    p = posixpath.normpath(p)
+    if p == "/opt/d" or p.startswith("/opt/d/"):
+        p = "/usr/lib/x" + p[len("/opt/d"):]
+    return p + ".3" if p.endswith("/libq.so.1") else p
+
+
+# N3 (D6 on #987): each path is reached through one resolved form only, and
+# N2: a `/usr/lib` path whose list holds it under `/lib`. (lists, path, resolve, package)
+RESOLVED_CASES = {
+    "a-links-target-listed-alone": ({"libq": ["/usr/lib/x/libq.so.1.3"]}, "/usr/lib/x/libq.so.1", resolve_like_a_runner),
+    "a-links-name-under-its-real-folder": ({"libq": ["/usr/lib/x/libq.so.1"]}, "/opt/d/libq.so.1", resolve_like_a_runner),
+    "dot-dot-in-the-path": ({"libq": ["/usr/lib/llvm-18/lib/libclang-cpp.so.18.1"]},
+                            "/usr/lib/llvm-18/bin/../lib/libclang-cpp.so.18.1", resolve_like_a_runner),
+    "a-list-written-with-lib-for-a-usr-lib-path": ({"libq": ["/lib/x86_64-linux-gnu/libs.so.1"]},
+                                                   "/usr/lib/x86_64-linux-gnu/libs.so.1", lambda p: p),
+}
+
+
+@pytest.mark.parametrize("name", list(RESOLVED_CASES))
+def test_owners_reach_a_path_through_its_resolved_forms(tmp_path, name):
+    lists, path, res = RESOLVED_CASES[name]
+    assert owners_run(load(BUILD, "hr25_build_ol"), tmp_path, lists, [path], res) == ["libq"]
+
+
+def test_owners_survive_a_dpkg_list_that_is_not_utf8(tmp_path):
+    """One dpkg list with a byte that is not UTF-8 (a file name in some
+    package) does not stop the rule, nor hide another list's lines (N2)."""
+    names = owners_run(load(BUILD, "hr25_build_onu0"), tmp_path, {"libc6": ["/usr/lib/x86_64-linux-gnu/libc.so.6"]},
+                       ["/usr/lib/x86_64-linux-gnu/libc.so.6"], lambda p: p,
+                       raw={"odd.list": b"/usr/share/odd-\xff\xfe-name\n/usr/share/odd/x\n"})
+    assert names == ["libc6"], names
+
+
+_CALC = "    out = [path, posixpath.join(resolve(d), b), resolve(path)]\n"
+RESOLVED_FORM_MUTANTS = [
+    ("only-the-given-form", (_CALC, "    out = [path]\n"), "a-links-target-listed-alone"),
+    ("the-fully-resolved-form-dropped", (_CALC, "    out = [path, posixpath.join(resolve(d), b)]\n"), "a-links-target-listed-alone"),
+    ("the-resolved-folder-form-dropped", (_CALC, "    out = [path, resolve(path)]\n"), "a-links-name-under-its-real-folder"),
+    ("the-given-form-only-for-dot-dot", (_CALC, "    out = [path]\n"), "dot-dot-in-the-path"),
+    ("the-lib-form-of-a-usr-path-dropped", ('    return out + [c[len("/usr"):] for c in out if c.startswith("/usr/") and c[len("/usr"):].startswith(ALIASED)]',
+                                            "    return out"), "a-list-written-with-lib-for-a-usr-lib-path"),
+]
+
+
+@pytest.mark.parametrize("name,edit,case", RESOLVED_FORM_MUTANTS, ids=[c[0] for c in RESOLVED_FORM_MUTANTS])
+def test_owners_resolved_forms_control_fails(tmp_path, name, edit, case):
+    mod = load(BUILD, "hr25_build_orm", edit)
+    lists, path, res = RESOLVED_CASES[case]
+    with pytest.raises(mod.Refused, match="no package owns a file the run reads"):
+        owners_run(mod, tmp_path, lists, [path], res)
+
+
+def test_owners_non_utf8_control_fails(tmp_path):
+    mod = load(BUILD, "hr25_build_onu", (r'        for line in text(os.path.join(info, fn), "surrogateescape").split("\n"):',
+                                          r'        for line in text(os.path.join(info, fn)).split("\n"):'))
+    info = tmp_path / "info"
+    info.mkdir()
+    (info / "odd.list").write_bytes(b"/usr/share/odd-\xff-name\n")
+    (tmp_path / "p").write_text("strict\t/usr/bin/x\n")
+    with pytest.raises(UnicodeDecodeError):
+        mod.owner_names(str(tmp_path / "p"), str(info), str(tmp_path / "o"), resolve=lambda p: p)
+
+
 OWNERS_MUTANTS = [
     ("strict-unowned-passes", ("        if not o:\n            b = posixpath.basename(p)", "        if False:\n            b = posixpath.basename(p)")),
     ("merged-usr-not-tried", ("    if path.startswith(ALIASED):\n", "    if False:\n")),
@@ -2807,7 +2779,9 @@ def test_packages_check_control_fails(tmp_path, name, edit):
 
 # --- The host a job runs on: recorded, not compared ----------------------------
 
-def check_host_state(src, tmp_path):
+def check_host_state(src, tmp_path, sudo='[ "$1" = -n ] || exit 2\nshift\nexec "$@"'):
+    """The two ASLR files are root-only on a real host (N1, D6 on #987): they
+    are read through `sudo -n cat`, and read `unavailable` when that fails."""
     root = tmp_path / "root"
     for p, v in (("proc/sys/kernel/randomize_va_space", "2\n"), ("proc/sys/vm/mmap_rnd_bits", "32\n"),
                  ("proc/sys/vm/max_map_count", "1048576\n"), ("proc/sys/kernel/yama/ptrace_scope", "1\n"),
@@ -2817,12 +2791,14 @@ def check_host_state(src, tmp_path):
         (root / p).parent.mkdir(parents=True, exist_ok=True)
         (root / p).write_text(v)
     body = shell_function(src, "host_state") + f'host_state "{root.as_posix()}"\n'
-    rc, out, err = run_shell(tmp_path, body, {"uname": "echo 7.0.0-1020-azure", "nproc": "echo 4"})
+    rc, out, err = run_shell(tmp_path, body, {"uname": "echo 7.0.0-1020-azure", "nproc": "echo 4", "sudo": sudo})
     assert rc == 0, err
     lines = out.split("\n")
     assert lines[0] == "kernel (recorded, not compared): 7.0.0-1020-azure", out
-    assert lines[1] == ("kernel settings (recorded, not compared): randomize_va_space 2, mmap_rnd_bits 32, mmap_rnd_compat_bits "
-                        "unavailable, ptrace_scope 1, transparent_hugepage madvise, max_map_count 1048576, overcommit_memory unavailable"), out
+    rnd = "32" if "exec" in sudo else "unavailable"
+    assert lines[1] == ("kernel settings (recorded, not compared): randomize_va_space 2, mmap_rnd_bits " + rnd +
+                        ", mmap_rnd_compat_bits unavailable, ptrace_scope 1, transparent_hugepage madvise, "
+                        "max_map_count 1048576, overcommit_memory unavailable"), out
     flags = hashlib.sha256(b"avx2\nfpu\nsse\n").hexdigest()  # sorted, one per line, the trailing space dropped
     assert lines[2] == (f"cpu (recorded, not compared): model AMD EPYC 7763 64-Core Processor, flags sha256 {flags}, cpus 4, "
                         "memory 16379000 kB"), out
@@ -2833,11 +2809,19 @@ def test_script_host_state_records_the_hosts_settings(tmp_path):
     check_host_state(read(SCRIPT), tmp_path)
 
 
+@needs_sh
+def test_script_host_state_reads_the_root_only_files_through_sudo_or_says_unavailable(tmp_path):
+    # The files here are readable by anyone; a failing `sudo -n` must still
+    # give `unavailable`, so a plain read of them would show.
+    check_host_state(read(SCRIPT), tmp_path, sudo="exit 1")
+
+
 HOST_STATE_MUTANTS = [
+    ("the-aslr-files-read-without-sudo", ('sudo -n cat "$hr$1"', 'cat "$hr$1"')),
     ("thp-not-the-bracketed-word", ("sed -n 's/.*\\[\\(.*\\)\\].*/\\1/p'", "sed -n 's/^\\(.*\\) .*/\\1/p'")),
     ("flags-not-sorted", ("LC_ALL=C sort | sha256sum", "sha256sum")),
     ("ptrace-scope-not-read", ("ptrace_scope $(hv /proc/sys/kernel/yama/ptrace_scope), ", "")),
-    ("mmap-rnd-bits-not-read", ("mmap_rnd_bits $(hv /proc/sys/vm/mmap_rnd_bits), ", "")),
+    ("mmap-rnd-bits-not-read", ("mmap_rnd_bits $(hs /proc/sys/vm/mmap_rnd_bits), ", "")),
     ("cpu-model-not-read", ("model $( { sed -n 's/^model name", "model $( { sed -n 's/^vendor name")),
 ]
 
@@ -2847,8 +2831,10 @@ HOST_STATE_MUTANTS = [
 def test_script_host_state_control_fails(tmp_path, name, edit):
     src = read(SCRIPT)
     assert src.count(edit[0]) == 1, edit[0]
+    # A plain read of the two root-only files shows only when `sudo -n` fails.
+    sudo = "exit 1" if name == "the-aslr-files-read-without-sudo" else None
     with pytest.raises(AssertionError):
-        check_host_state(src.replace(*edit), tmp_path)
+        check_host_state(src.replace(*edit), tmp_path, **({"sudo": sudo} if sudo else {}))
 
 
 def check_toolchain_paths(src, tmp_path):
@@ -2897,7 +2883,7 @@ def test_script_toolchain_paths_control_fails(tmp_path, name, edit):
 
 
 @needs_sh
-def test_script_pin_lines_are_those_of_the_archives_record(tmp_path):
+def test_script_pin_lines_are_the_checkouts_pins(tmp_path):
     check_pin_lines(read(SCRIPT), tmp_path)
 
 

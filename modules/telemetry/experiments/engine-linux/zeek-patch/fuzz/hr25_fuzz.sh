@@ -205,8 +205,10 @@ pin_lines() {
 host_state() {
   hr=${1:-}
   hv() { { cat "$hr$1" 2> /dev/null || echo unavailable; } | head -1 | tr -cd 'A-Za-z0-9 ._()@:/-' ; }
+  # The kernel creates the two ASLR files readable by root only (mode 0600).
+  hs() { { sudo -n cat "$hr$1" 2> /dev/null || echo unavailable; } | head -1 | tr -cd 'A-Za-z0-9 ._()@:/-' ; }
   echo "kernel (recorded, not compared): $(uname -r)"
-  echo "kernel settings (recorded, not compared): randomize_va_space $(hv /proc/sys/kernel/randomize_va_space), mmap_rnd_bits $(hv /proc/sys/vm/mmap_rnd_bits), mmap_rnd_compat_bits $(hv /proc/sys/vm/mmap_rnd_compat_bits), ptrace_scope $(hv /proc/sys/kernel/yama/ptrace_scope), transparent_hugepage $( { sed -n 's/.*\[\(.*\)\].*/\1/p' "$hr/sys/kernel/mm/transparent_hugepage/enabled" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'a-z'), max_map_count $(hv /proc/sys/vm/max_map_count), overcommit_memory $(hv /proc/sys/vm/overcommit_memory)"
+  echo "kernel settings (recorded, not compared): randomize_va_space $(hv /proc/sys/kernel/randomize_va_space), mmap_rnd_bits $(hs /proc/sys/vm/mmap_rnd_bits), mmap_rnd_compat_bits $(hs /proc/sys/vm/mmap_rnd_compat_bits), ptrace_scope $(hv /proc/sys/kernel/yama/ptrace_scope), transparent_hugepage $( { sed -n 's/.*\[\(.*\)\].*/\1/p' "$hr/sys/kernel/mm/transparent_hugepage/enabled" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'a-z'), max_map_count $(hv /proc/sys/vm/max_map_count), overcommit_memory $(hv /proc/sys/vm/overcommit_memory)"
   echo "cpu (recorded, not compared): model $( { sed -n 's/^model name[[:space:]]*: //p' "$hr/proc/cpuinfo" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'A-Za-z0-9 ._()@-'), flags sha256 $( { sed -n 's/^flags[[:space:]]*: //p' "$hr/proc/cpuinfo" 2> /dev/null | head -1 | tr ' ' '\n' | grep . | LC_ALL=C sort | sha256sum | cut -c1-64; } ), cpus $(nproc 2> /dev/null || echo unavailable), memory $( { sed -n 's/^MemTotal:[[:space:]]*//p' "$hr/proc/meminfo" 2> /dev/null | head -1 | grep . || echo unavailable; } | tr -cd 'A-Za-z0-9 ')"
 }
 

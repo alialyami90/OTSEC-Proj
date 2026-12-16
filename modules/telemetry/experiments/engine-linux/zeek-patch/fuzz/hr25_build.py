@@ -169,8 +169,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def text(path):
-    with open(path, encoding="utf-8") as fh:
+def text(path, errors="strict"):
+    with open(path, encoding="utf-8", errors=errors) as fh:
         return fh.read().replace("\r\n", "\n")
 
 
@@ -757,13 +757,15 @@ def relevant_diff(build_list, here_list, names, here_must_hold=True):
 
 def candidates(path, resolve):
     """The forms of a path that a dpkg file list may hold it under: as given,
-    under /usr when its first folder is merged into /usr, with its folder
+    under /usr when its first folder is merged into /usr (and a /usr form
+    also without it, for a list written the older way), with its folder
     resolved, and fully resolved."""
     d, b = posixpath.split(path)
     out = [path, posixpath.join(resolve(d), b), resolve(path)]
     if path.startswith(ALIASED):
         out.append("/usr" + path)
-    return [c.replace("\\", "/") for c in out]
+    out = [c.replace("\\", "/") for c in out]
+    return out + [c[len("/usr"):] for c in out if c.startswith("/usr/") and c[len("/usr"):].startswith(ALIASED)]
 
 
 def owner_names(paths, info, out, exclude=None, resolve=os.path.realpath):
@@ -791,7 +793,9 @@ def owner_names(paths, info, out, exclude=None, resolve=os.path.realpath):
         pkg = fn[:-len(".list")]
         if not re.fullmatch(NAME_FORM, pkg):
             continue
-        for line in text(os.path.join(info, fn)).split("\n"):
+        # A file name that is not UTF-8 is not a refusal: the bytes are kept
+        # as they are and match no wanted path.
+        for line in text(os.path.join(info, fn), "surrogateescape").split("\n"):
             if line in want:
                 held.setdefault(line, set()).add(pkg)
 
