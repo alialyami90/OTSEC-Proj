@@ -243,3 +243,32 @@ func TestRedactSpentUnknownPrompt(t *testing.T) {
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "C1b, the line after the reply", reds)
 }
+
+// TestTelRuleHasData: A7. A segment is decoded from the client's decoder
+// state only where it begins at the contiguous end; above a gap it starts at
+// state 0, since the octets before it are not known. CR, LF and NUL are no
+// data octet. The content path's rows (N1a to N1c) end incomplete by other
+// ways as well, so this is the mutants' direct control.
+func TestTelRuleHasData(t *testing.T) {
+	var tr telRule
+	tr.cst = 1 // the last client octet read was IAC
+	pay := []byte{0xFC, 0x18}
+	if tr.hasData(pay, true) {
+		t.Error("A7: FC 18 after an IAC at the contiguous end is a refusal, no data")
+	}
+	if !tr.hasData(pay, false) {
+		t.Error("A7: FC 18 above a gap starts at state 0, where FC is data")
+	}
+	if tr.cst != 1 {
+		t.Errorf("A7: hasData moved the decoder to %d", tr.cst)
+	}
+	tr.cst = 0
+	for _, c := range []struct {
+		pay  string
+		want bool
+	}{{"\r\n\x00", false}, {"\r\x00\n", false}, {"\r\nx", true}, {"\x00a", true}, {"\xff\xfb\x18", false}} {
+		if got := tr.hasData([]byte(c.pay), true); got != c.want {
+			t.Errorf("A7: hasData(%q) = %v, want %v", c.pay, got, c.want)
+		}
+	}
+}
