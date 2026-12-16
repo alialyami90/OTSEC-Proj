@@ -107,4 +107,4 @@ GT-PCAP is the labelled capture set for V-M6 and R6.1 to R6.5. The plan is `docs
 
 ## The hr26 set: HR-26's cases (D1's ruling 7674853861 on #930, item 5)
 
-`hr26/` holds the SHA-256s and the builder's labels of the 32 captures that `tests/integration/gt_pcap/kinds_hr26.py` writes, as a MORE kind of `kinds.py`, six of them the cases C13 0.8 names (brief P4-4-GT-HR26C) two the drifting-`ref_end` forms (brief P4-4-GT-HR26D) and the last six the forms that switch (ii) off or tell the proposed `ref_end` rules apart (brief P4-4-GT-HR26E). They are for D4's measurement of HR-26's counts and for the counted run that closes HR-26. `hr26/SOURCE.md` describes them.
+`hr26/` holds the SHA-256s and the builder's labels of the 34 captures that `tests/integration/gt_pcap/kinds_hr26.py` writes, as a MORE kind of `kinds.py`, six of them the cases C13 0.8 names (brief P4-4-GT-HR26C), two the drifting-`ref_end` forms (brief P4-4-GT-HR26D) and the last eight the forms that switch (ii) off or tell the proposed `ref_end` rules apart (brief P4-4-GT-HR26E). They are for D4's measurement of HR-26's counts and for the counted run that closes HR-26. `hr26/SOURCE.md` describes them.

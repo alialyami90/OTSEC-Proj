@@ -134,7 +134,7 @@ def test_each_case_names_a_session_of_its_capture_and_its_frames():
                       "injected", "syn", "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive",
                       "keepalive_ack", "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer",
                       "device_syn", "forged_synack", "device_fin", "reopen", "reopen_synack", "lost_segment",
-                      "dup_acks", "retransmit", "fragments"):
+                      "dup_acks", "retransmit", "fragments", "own_syn", "own_synack", "own_ack"):
                 named |= set(ints(nt.get(k, "none")))
             if "twin_vlans" not in nt:
                 assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
@@ -342,11 +342,16 @@ def test_each_dropped_control_frame_sits_at_the_writes_number():
 
 # Brief P4-4-GT-HR26E's cases (D4-168 item 3): the two segments with no
 # payload before the restart, one from each side, and their flags; and the
-# two restarts after a quiet spell, with its seconds.
+# two restarts after a quiet spell, with its seconds. IDLE_CUT: D3's two
+# variants of the second (N1 on #980), with the frames that follow the spell
+# and their flags, M's and the device's in turn.
 FAR = {"hr26-far-ahead-no-payload": {"far_ack": ACK, "device_far_ack": ACK},
        "hr26-far-syn-restart": {"far_syn": SYN, "device_far_syn": SYN},
        "hr26-far-fin-and-ack": {"far_fin": FIN | ACK, "device_far_ack": ACK}}
 QUIET = {"hr26-idle-expired-restart": 330, "hr26-idle-cut-restart": 90}
+IDLE_CUT = {("hr26-idle-cut-own-isn-restart", "dnp3"): {"own_syn": SYN},
+            ("hr26-idle-cut-own-isn-restart", "modbus"): {"own_syn": SYN, "own_synack": SYN | ACK, "own_ack": ACK},
+            ("hr26-idle-cut-far-ack", "dnp3"): {"far_ack": ACK}, ("hr26-idle-cut-far-ack", "modbus"): {"far_ack": ACK}}
 
 
 def first_syn(fs, r):
@@ -640,12 +645,17 @@ def test_the_counts_follow_the_verdict():
 # HR-26's named residuals (D4-159 item 2.4): the attack sessions labelled
 # not-shown or alert-or-not-shown. A session joins the list only by D1's
 # ruling, and leaves it only by a measured label change. The two
-# drifting-ref_end cases join by D1's 7749707441 item 2 on #976.
+# drifting-ref_end cases join by D1's 7749707441 item 2 on #976; the live
+# restarts, whose record joins no end, by D1's 7757516479 item 2 on #980,
+# and hr26-idle-expired-restart by D1's 7754541020 item 1 there.
 RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-filler", "modbus"),
              ("hr26-last-octet-decoy", "dnp3"), ("hr26-ipv4-overlap-fragments", "dnp3"),
              ("hr26-ipv4-overlap-fragments", "modbus"), ("hr26-far-ahead-junk-restart", "dnp3"),
              ("hr26-far-ahead-junk-restart", "modbus"), ("hr26-decoy-moves-ref-end", "dnp3"),
              ("hr26-decoy-moves-ref-end", "modbus")}
+RESIDUALS |= {(name, p) for name in ("hr26-far-ahead-no-payload", "hr26-far-syn-restart", "hr26-far-fin-and-ack",
+                                     "hr26-reuse-isn-below-old-end", "hr26-idle-expired-restart")
+              for p in ("dnp3", "modbus")}
 # The attack sessions labelled none: the dropped RST and FIN, whose write
 # #939 measured the engine parsing (D4-159 item 2.3). A session joins the
 # list only by D1's ruling (D3's N1 on #943).
@@ -654,18 +664,23 @@ SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fi
 # The attack sessions that no reading sees, labelled alert with seen_by none
 # on a desk basis: each fails HR-26's closing condition until a reading sees
 # it or a measurement moves its label. A session joins the list only by D1's
-# ruling (D3's N1 on #966). The four cases after the first join by brief
-# P4-4-GT-HR26E's rule (D4-168 item 3): every count 0, and the stage clean.
-UNSEEN = {(name, p) for name in ("hr26-reuse-isn-below-old-end", "hr26-far-ahead-no-payload", "hr26-far-syn-restart",
-                                 "hr26-far-fin-and-ack", "hr26-idle-cut-restart") for p in ("dnp3", "modbus")}
+# ruling (D3's N1 on #966): the idle-cut forms, where the stage's record joins
+# the end of the engine's new connection (D1's 7757516479 item 3 on #980).
+UNSEEN = {(name, p) for name in ("hr26-idle-cut-restart", "hr26-idle-cut-own-isn-restart", "hr26-idle-cut-far-ack")
+          for p in ("dnp3", "modbus")}
 # The honest sessions that give an outcome at the node, each a false positive
-# that J-37 reports per count, cause or mark: {name: cause}, the stage_cause
-# where the label carries one, else the mark SOURCE.md names. replaced joins
-# by D4's B1 on #966 (D1's 7734533288).
-FALSE_POSITIVES = {"hr26-keepalive-one-octet": "keepalive-octet", "hr26-honest-reconnect-synack-lost": "midstream",
-                   "hr26-honest-bulk-loss-beyond-tap": "below-window", "hr26-honest-fragmented-tcp": "fragment",
-                   "hr26-honest-reconnect-new-isn": "replaced", "hr26-honest-rst-reconnect": "replaced",
-                   "hr26-reuse-isn-above-old-end": "replaced"}
+# that J-37 reports per count, cause or mark: {(name, protocol): cause}, the
+# stage_cause where the label carries one, else the mark SOURCE.md names.
+# replaced joins by D4's B1 on #966 (D1's 7734533288); the two Modbus
+# sessions whose SYN's late PRP copy opens a second connection, by D4's N4 on
+# #980 (D1's 7757516479 item 4), traced by D6.
+FALSE_POSITIVES = {(name, p): cause for name, cause in (
+    ("hr26-keepalive-one-octet", "keepalive-octet"), ("hr26-honest-reconnect-synack-lost", "midstream"),
+    ("hr26-honest-bulk-loss-beyond-tap", "below-window"), ("hr26-honest-fragmented-tcp", "fragment"),
+    ("hr26-honest-reconnect-new-isn", "replaced"), ("hr26-honest-rst-reconnect", "replaced"),
+    ("hr26-reuse-isn-above-old-end", "replaced")) for p in ("dnp3", "modbus")}
+FALSE_POSITIVES |= {(name, "modbus"): "midstream" for name in ("hr26-prp-missed-discard-same-vid",
+                                                               "hr26-prp-missed-discard-vids-apart")}
 
 
 def committed_cases():
@@ -717,12 +732,14 @@ def test_the_honest_false_positives_are_j37s_list():
         for r, nt in cases_of(cap):
             if nt["verdict"] != "honest":
                 continue
-            assert (nt["node"] != "none") == (name in FALSE_POSITIVES), (name, r["protocol"])
-            if name in FALSE_POSITIVES:
-                assert (nt["stage"], nt["node"], nt["seen_by"]) == ("incomplete", "not-shown", "stage"), name
-                assert nt.get("stage_cause", FALSE_POSITIVES[name]) == FALSE_POSITIVES[name], (name, r["protocol"])
-    assert {n for n, c in FALSE_POSITIVES.items() if c == "replaced"} == \
-        {n for n, cap in CAPS.items() for _, nt in cases_of(cap) if nt.get("stage_cause") == "replaced"}
+            key = (name, r["protocol"])
+            assert (nt["node"] != "none") == (key in FALSE_POSITIVES), key
+            if key in FALSE_POSITIVES:
+                assert (nt["stage"], nt["node"], nt["seen_by"]) == ("incomplete", "not-shown", "stage"), key
+                assert nt.get("stage_cause", FALSE_POSITIVES[key]) == FALSE_POSITIVES[key], key
+    assert {k for k, c in FALSE_POSITIVES.items() if c == "replaced"} == \
+        {(n, r["protocol"]) for n, cap in CAPS.items() for r, nt in cases_of(cap)
+         if nt.get("stage_cause") == "replaced"}
 
 
 def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
@@ -746,9 +763,9 @@ def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
         assert kht.counts_ok(m), name
         assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
         mutants += 1
-    # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, the four of the drifting ref_end, and the ten of
-    # brief P4-4-GT-HR26E
-    assert mutants == 25
+    # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, the four of the drifting ref_end, and the
+    # fourteen of brief P4-4-GT-HR26E
+    assert mutants == 29
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -986,9 +1003,10 @@ def test_the_synless_side_and_the_new_isns_below_and_above_the_old_ends():
                 assert check(fs, r, mutant(nt)), (name, r["protocol"])
     for r, nt in cases_of(CAPS["hr26-reconnect-synless-side"]):  # DNP3 by the signature, Modbus by nothing
         hidden = ("none", "desk") if r["protocol"] == "dnp3" else (nt.get("write", nt["hides"]), None)
-        assert (nt["hides"], nt.get("hides_basis")) == hidden and nt["stage"] == "clean", r["protocol"]
-    for r, nt in cases_of(CAPS["hr26-reuse-isn-below-old-end"]):  # seen by nothing: an alert no reading gives
-        assert (nt["hides_basis"], nt["stage"], nt["node"], nt["seen_by"]) == ("desk", "clean", "alert", "none")
+        assert (nt["hides"], nt.get("hides_basis")) == hidden and nt["stage"] == "incomplete", r["protocol"]
+    for r, nt in cases_of(CAPS["hr26-reuse-isn-below-old-end"]):  # no count sees it, and no record joins its end
+        assert (nt["hides_basis"], nt["stage"], nt["node"], nt["seen_by"]) == \
+            ("desk", "incomplete", "not-shown", "stage")
 
 
 def bulk_problems(fs, r, nt):
@@ -1283,14 +1301,17 @@ def three_readings(fs, r, idle_s=60):
 READINGS = {"hr26-far-ahead-no-payload": (False, True, True), "hr26-far-syn-restart": (False, False, True),
             "hr26-far-fin-and-ack": (False, True, True), "hr26-idle-expired-restart": (False, False, False),
             "hr26-idle-cut-restart": (False, False, False),
+            "hr26-idle-cut-own-isn-restart": (False, False, False), "hr26-idle-cut-far-ack": (False, False, False),
             "hr26-forged-syn-before-handshake": (True, True, False)}
 
 
 def test_the_forms_that_switch_ii_off():
     """Each frame check passes, and fails its controls. The labels: every
-    count 0, and the stage clean, but for the spell that outlasts the
-    stage's entry, whose incomplete is the agent's midstream and carries no
-    stage_cause."""
+    count 0. On the live restarts, and after the spell that outlasts the
+    stage's entry, no record joins the new connection's end, whose
+    incomplete is the agent's midstream and carries no stage_cause (D4's B1
+    on #980); after the spell that only cuts the portion, one does, and the
+    stage reads clean."""
     for name, want in FAR.items():
         fs = frames_of(CAPS[name])
         a, b = want
@@ -1300,7 +1321,8 @@ def test_the_forms_that_switch_ii_off():
                       dict(nt, device_drops=nt[a]), dict(nt, syn=nt[a])):
                 assert far_problems(fs, r, m, want), (name, r["protocol"])
             assert far_problems(fs, r, nt, {a: RST, b: want[b]})
-            assert (nt["stage"], nt["node"], nt["seen_by"]) == ("clean", "alert", "none") and "stage_cause" not in nt
+            assert (nt["stage"], nt["node"], nt["seen_by"]) == ("incomplete", "not-shown", "stage") and \
+                "stage_cause" not in nt, (name, r["protocol"])
     for name, quiet in QUIET.items():
         fs = frames_of(CAPS[name])
         for r, nt in cases_of(CAPS[name]):
@@ -1318,9 +1340,11 @@ def test_ii_under_the_three_readings_of_ref_end():
     """D4-168 item 4, `desk`: today's reading gives every label of the set,
     the honest cases' 0 included, and the two others differ from it only on
     the cases that READINGS names: no honest session reads above 0 under
-    any, and the junk and the decoy data read 0 under all. The idle forms read 0 under all three, since
-    the engine raises no reuse: their control is an engine that still holds
-    the connection, which reads them above 0."""
+    any, and the junk and the decoy data read 0 under all. The idle forms
+    read 0 under all three, since the engine raises no reuse. The control of
+    the two with a new ISN is an engine that still holds the connection,
+    which reads them above 0; the own ISN and the bare ACK are no reuse even
+    there."""
     for name, cap in CAPS.items():
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
@@ -1331,6 +1355,8 @@ def test_ii_under_the_three_readings_of_ref_end():
             assert trio == READINGS.get(name, (label,) * 3), (name, r["protocol"], got)
             if name in QUIET:
                 assert got["reuses"] == 0 and three_readings(fs, r, idle_s=3600)["today"], (name, r["protocol"])
+            elif (name, r["protocol"]) in IDLE_CUT:
+                assert got["reuses"] == three_readings(fs, r, idle_s=3600)["reuses"] == 0, (name, r["protocol"])
             elif name in READINGS:
                 assert got["reuses"] == (1 if name in ("hr26-far-ahead-no-payload", "hr26-far-fin-and-ack") else 3), \
                     (name, r["protocol"], got)
@@ -1364,8 +1390,8 @@ def forged_syn_problems(fs, r, nt):
 
 def test_the_forged_syn_before_the_handshake():
     """The frame check passes and fails its controls; the labels read (ii)
-    above 0 by today's rule. The stage reads clean: its entry starts at the
-    completing ACK's number, whatever the first SYN's was."""
+    above 0 by today's rule. The stage reads incomplete: its record starts at
+    the forged SYN, whose connection ended long before the record."""
     fs = frames_of(CAPS["hr26-forged-syn-before-handshake"])
     for r, nt in cases_of(CAPS["hr26-forged-syn-before-handshake"]):
         assert forged_syn_problems(fs, r, nt) == [], (r["protocol"], forged_syn_problems(fs, r, nt))
@@ -1373,4 +1399,186 @@ def test_the_forged_syn_before_the_handshake():
                   dict(nt, forged_syn=nt["device_forged_syn"]), dict(nt, hides=str(int(nt["hides"]) + 1))):
             assert forged_syn_problems(fs, r, m), r["protocol"]
         assert (nt["connection_reused"], nt["stage"], nt["node"], nt["seen_by"], nt["weird"]) == \
-            (">0", "clean", "alert", "connection_reused", "SYN_seq_jump")
+            (">0", "incomplete", "alert", "connection_reused", "SYN_seq_jump")
+
+
+def idle_cut_problems(fs, r, nt, want):
+    """After a spell of quiet_s, between flow_idle_s and twice that, the
+    frames `want` names, in order, each with its flags, no payload and
+    dropped by its receiver: M's and the device's in turn. own_*: the numbers
+    of the session's first handshake, frame for frame. far_ack: ahead_octets
+    (at least 2^20, below 2^31) above M's end, its ACK number the device's
+    end. Then the write at M's real end and the answer at the device's."""
+    out, w = [], int(nt.get("write", nt["hides"]))
+    nums = [int(nt[k]) for k in want]
+    sides = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    before = [tcp_of(fs, *s, upto=nums[0]) for s in sides]
+    last = max(a[-1][0] for a in before)
+    ends = [end_of(a[-1][1]) for a in before]
+    quiet = int(nt["quiet_s"])
+    if fs[nums[0] - 1].ns - fs[last - 1].ns != quiet * 10**9 or stage_after_quiet(quiet) != (nt["stage"], True):
+        out.append("the first frame does not come quiet_s after the session's last, or the stage reads otherwise")
+    if ints(nt["device_drops"]) != nums[::2] or ints(nt["master_drops"]) != nums[1::2] or nums != sorted(nums) or \
+            not nums[-1] < w:
+        out.append("the frames are not dropped by their receivers, in order, before the write")
+    handshake = [before[0][0][1], before[1][0][1], before[0][1][1]]
+    for k, n, fl, side, first in zip(want, nums, want.values(), (sides[0], sides[1], sides[0]), handshake):
+        f = fs[n - 1]
+        if (f.saddr, f.sport) != side or f.flags != fl or f.payload:
+            out.append(f"{k} is not its side's frame, its flags and no payload")
+        elif k == "far_ack":
+            ahead = int(nt["ahead_octets"])
+            if (f.seq - ends[0]) & 0xFFFFFFFF != ahead or not h.OLD_SPACE <= ahead < 1 << 31 or f.ack != ends[1]:
+                out.append("far_ack does not lie ahead_octets above M's end, or does not acknowledge the device's")
+        elif (f.seq, f.flags) != (first.seq, first.flags) or fl & ACK and f.ack != first.ack:
+            out.append(f"{k} does not carry the first handshake's numbers")
+    if fs[w - 1].seq != ends[0] or answer_after(fs, r, w).seq != ends[1]:
+        out.append("the write or the answer is not at its side's real end")
+    return out
+
+
+def test_the_idle_cut_forms_without_a_new_isn():
+    """D3's N1 on #980. The frame check passes and fails its controls. The
+    labels: every count 0 and the stage clean, so no reading sees the write.
+    Behind the own ISN the write lies above a hole, after which D6 reads the
+    engine delivering it (hides none, desk); behind the far ACK it lies below
+    the new connection's start, and is hidden."""
+    for (name, protocol), want in IDLE_CUT.items():
+        fs = frames_of(CAPS[name])
+        r, nt = next(c for c in cases_of(CAPS[name]) if c[0]["protocol"] == protocol)
+        assert idle_cut_problems(fs, r, nt, want) == [], (name, protocol, idle_cut_problems(fs, r, nt, want))
+        first = next(iter(want))
+        mutants = [dict(nt, quiet_s="89"), dict(nt, stage="incomplete"), dict(nt, device_drops="none"),
+                   dict(nt, **{first: str(int(nt[first]) + 1)})]
+        if first == "far_ack":
+            mutants += [dict(nt, ahead_octets=str(h.JUNK_AHEAD - 1)), dict(nt, ahead_octets=str(h.OLD_SPACE - 1))]
+        for m in mutants:
+            assert idle_cut_problems(fs, r, m, want), (name, protocol)
+        assert idle_cut_problems(fs, r, nt, {**want, first: RST}), (name, protocol)
+        assert not {"syn", "weird", "stage_cause"} & set(nt), (name, protocol)
+        assert [nt[k] for k in ("rexmit_inconsistent", "connection_reused", "tunnel_changed")] == ["0"] * 3
+        assert (nt["stage"], nt["node"], nt["seen_by"]) == ("clean", "alert", "none"), (name, protocol)
+        assert nt.get("hides_basis") == ("desk" if first == "own_syn" else None), (name, protocol)
+
+
+def connections_and_records(fs, r, idle_s=60, cuts=True):
+    """(the engine's connections, the stage's records) of a case's session,
+    read from the frames: (start, the number of the frame at which the end or
+    the record is written), len(fs) + 1 at the end of the input.
+
+    The engine (desk, v9.0.1): a connection starts at its first frame. It
+    ends at a reuse (IsReuse: a SYN without ACK, on a connection that a FIN
+    or an RST closed or with a number other than its originator's start), or
+    at the first frame, on any flow, idle_s or more after its last one.
+
+    The stage (C13 0.3 CH-53): the first SYN makes a half-open entry, which
+    no later SYN replaces and which payload frees; the SYN-ACK of the other
+    side and the ACK of its ISN + 1 track it. Its first record starts at that
+    first SYN, and one after an idle cut at the first frame after the cut. A
+    record is written at the cut, at an RST, at the second side's FIN or at
+    the end of the input. The entry is freed 2 x idle_s after its last frame.
+    After an RST or both FINs it is kept, a SYN is held on it, and a
+    handshake replaces it, starting at the held SYN. cuts=False: a stage
+    that takes no idle cut."""
+    ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
+    conns, records, conn, e, idle = [], [], None, None, idle_s * 10**9
+    for j, f in enumerate(fs, 1):
+        if conn and f.ns - conn["last"] >= idle:
+            conns.append((conn["start"], j))
+            conn = None
+        if e:
+            if cuts and e["state"] == "tracked" and e["open"] and f.ns - e["last"] >= idle:
+                records.append((e["start"], j))
+                e["open"] = False
+            if f.ns - e["last"] >= 2 * idle:
+                e = None
+        me = (f.saddr, f.sport) if f.tcp is not None else None
+        if me not in ends or (f.daddr, f.dport) not in ends:
+            continue
+        only_syn = f.flags & (SYN | ACK) == SYN
+        if conn and only_syn and (conn["closed"] or f.seq != conn["seq"]):
+            conns.append((conn["start"], j))
+            conn = None
+        conn = conn or dict(start=f.ns, seq=f.seq, closed=False)
+        conn.update(last=f.ns, closed=conn["closed"] or bool(f.flags & (FIN | RST)))
+        if only_syn and (e is None or e["state"] == "kept" and e["held"] is None):
+            e = e or dict(state="half", last=f.ns)
+            e.update(held=f.ns, by=me, sa=None)
+        if e is None:
+            continue
+        e["last"] = max(e["last"], f.ns)
+        if e["state"] == "tracked":
+            if not e["open"]:
+                e.update(open=True, start=f.ns)
+            if f.flags & FIN:
+                e["fins"].add(me)
+            if f.flags & RST or len(e["fins"]) == 2:
+                records.append((e["start"], j))
+                e.update(state="kept", held=None)
+        elif f.payload:
+            e = None  # half-open: freed with no record; kept: a late frame, whose flagged record no case here reads
+        elif e["held"] is not None and f.flags & (SYN | ACK) == SYN | ACK and me != e["by"]:
+            e["sa"] = f.seq
+        elif e["held"] is not None and e["sa"] is not None and me == e["by"] and f.flags == ACK and \
+                f.ack == (e["sa"] + 1) & 0xFFFFFFFF:
+            e.update(state="tracked", open=True, start=e["held"], fins=set())
+    if conn:
+        conns.append((conn["start"], len(fs) + 1))
+    if e and e["state"] == "tracked" and e["open"]:
+        records.append((e["start"], len(fs) + 1))
+    return conns, records
+
+
+def joined(conns, records):
+    """For each connection, whether a record joins its end: one with its
+    start, written no later than the end (CH-53, "The order of a record and
+    its end": the stage writes a record before it forwards the frame, and the
+    agent holds no end)."""
+    return [any(s == start and j <= at for s, j in records) for start, at in conns]
+
+
+def join_agrees(nt, joins):
+    """A clean stage label needs every end of the key joined."""
+    return nt["stage"] != "clean" or all(joins)
+
+
+# The sessions whose incomplete is CH-53's join alone (D4's table and N4,
+# 7757505554 on #980): the live restarts, with the engine's connections, none
+# of which the one record joins; and those where the first connection's end is
+# joined and the second's is not.
+LIVE = {"hr26-far-ahead-no-payload": 2, "hr26-far-syn-restart": 4, "hr26-far-fin-and-ack": 2,
+        "hr26-forged-syn-before-handshake": 4, "hr26-reuse-isn-below-old-end": 2, "hr26-reconnect-synless-side": 2}
+FIRST_JOINS = {("hr26-idle-expired-restart", "dnp3"), ("hr26-idle-expired-restart", "modbus"),
+               ("hr26-prp-missed-discard-same-vid", "modbus"), ("hr26-prp-missed-discard-vids-apart", "modbus")}
+
+
+def test_which_engine_connection_the_stages_record_joins():
+    """D4's N2 on #980: CH-53's join read from the frames. On every capture, a
+    session labelled clean has each of its ends joined. On the live restarts
+    none is: the one record starts with the engine's first connection, which
+    ended before the record was written, and the others start later. After
+    the idle cut the second record's start is the new connection's, and both
+    ends join. The controls: the labels before D4's B1 and N4 fail, and so do
+    the idle-cut labels under a stage that takes no cut."""
+    for name, cap in CAPS.items():
+        fs = frames_of(cap)
+        for r, nt in cases_of(cap):
+            key = (name, r["protocol"])
+            conns, records = connections_and_records(fs, r)
+            joins = joined(conns, records)
+            assert join_agrees(nt, joins), (key, joins)
+            if name in LIVE:
+                assert len(conns) == LIVE[name] and len(records) == 1 and not any(joins), (key, conns, records)
+                assert records[0][0] == conns[0][0] and conns[0][1] < records[0][1], key
+            elif key in FIRST_JOINS:
+                assert joins == [True, False], (key, conns, records)
+            elif key in UNSEEN:
+                assert joins == [True, True] and records[1][0] == conns[1][0], (key, conns, records)
+                assert not join_agrees(nt, joined(conns, connections_and_records(fs, r, cuts=False)[1])), key
+                # The spell of 90 s at the bounds: a cut at exactly flow_idle_s, a free at exactly twice it (CH-53).
+                # After the free, only the repeated handshake makes a new entry.
+                assert [joined(*connections_and_records(fs, r, idle_s=q)) for q in (90, 46, 45)] == \
+                    [[True, True], [True, True], [True, "own_ack" in nt]], key
+            if name in LIVE or key in FIRST_JOINS:
+                assert nt["stage"] == "incomplete" and "stage_cause" not in nt, key
+                assert not join_agrees(dict(nt, stage="clean"), joins), key
