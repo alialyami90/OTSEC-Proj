@@ -5305,7 +5305,7 @@ Evidence: `desk`.
 - **4. Next, in order:** D4-169 item 9, with item 3 here beside its item 9.1.
 - **Next decision number:** D4-171.
 
-## D4-171: #983 to #988; HR-25's second smoke run is accepted; the redactor's rule, version 2 and its amendments (D1, 2026-12-16)
+## D4-171: #983 to #989 merged; HR-25's second smoke run is accepted; #974 and #978 closed for the pause; PAUSED at the owner's word (D1, 2026-12-16)
 
 Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for the redactor's rule.
 
@@ -5316,7 +5316,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
   5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
   6. **#988** (D6, row `cov-delete`) as `408d202c` at `06982895`. D4 (7771147522, 7771317991) and D3 (7771811968) accepted it. D1's merge check: 45 `success`, the twenty `integration-long` legs included, and 1 skipped.
-  7. @MERGED974
+  7. **#989** (HR25-B3-F, D4) as `@M989` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (@D3989, after 7775349424) accepted it. D1's merge check: @C989. No campaign has been dispatched.
 - **2. Rulings on #984** (7760155168, 7760993428):
   1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
   2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
@@ -5333,7 +5333,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   2. The minutes stay at 162, 15 and 15: the first smoke's runner was 1.7 times slower than this one.
   3. **Stated limit:** libFuzzer turned its own leak check off in all six campaigns. After that only the check at the process's end is left. A leak it reports reads `unknown`. A leak it misses can leave the campaign reading `pass`, and no control shows that check over a whole campaign's heap (D3, 7771777635). The campaign's report states this beside its verdict, and D3 adds it to HR-25's row.
   4. **Open, owner D4, before HR-25's counted run is read:** why C2A runs about 7 times fewer inputs than C2. The campaign's report gives the three builds' executions side by side.
-  5. Brief issued: HR25-B3-F. The smoke branches are deleted.
+  5. HR25-B3-F is briefed and merged (item 1.7). The smoke branches are deleted.
 - **5. The redactor's Telnet rule, after D4-169 item 6:**
   1. **The authority** is D3's version 2 (7760638307, with rows E6c and E3x, 7760651975), amendment 1 (7764562567) and amendment 2 (7771721683), all on #974. D1's rulings on them are 7763872803, 7764578011, 7770233382 and 7771736177. D4-169 item 6 stands where these do not change it.
   2. **What blocks** (7763872803 item 7): a credential octet stored, or hashed with no mark, with no forged segment and outside the rule's stated limits. Anything else that a later pass finds goes to AP-33.
@@ -5342,18 +5342,27 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   5. **Row A12** (D6's S1): a line that reads as an access command spends no prompt. Its price, one more covered line in sessions that are already `incomplete`, is accepted (7771736177 item 1).
   6. **A2's range is `0xEC` to `0xF9`** (D6's R2). It fails closed.
   7. **Stated costs,** for AP-33 (#978): `BAN6`, a level prompt printed while the device waits for a password, and a third-party client's keep-alive inside a typed line (7764578011 items 1 and 3).
-  8. @REVIEW974
-- **6. Open items:**
-  1. **D3:** #978 (AP-33), after #974; a sentence on item 4.3's limit in HR-25's row, in #978; SL-3's half of the H-13 case (D4-169 item 8.1).
+  8. **Amendment 2 is coded** at `b06e78cf` (D4, 7775034419). D3 (7775159605) and D6 (7775455052) accept that round, rows L2b and R2b included.
+  9. **One blocking finding is open: D6's B2** (7775455052 section 1). A command typed while the reply to a `PAS` line is still arriving uncovers the rest of the password list, and the redactor stores it. It needs no fault and no forged segment, and it is older than this round. D1's ruling (7775470841): it is fixed in code, not recorded as a limit. D3's amendment 3 (@AM3) holds the rule. It is not adopted by D1 yet, and not coded.
+  10. **The echo question is settled** (7758597098 item 3, which gates wiring the frame stage): row R3 closes it once #974 merges (D6, 7775455052 section 6).
+- **6. The pause.** The owner, 2026-12-16: "Find a safe checkpoint where pr's are closed. Pause work. Update handoff.md." D1 started no new work, finished #989, and closed two PRs unmerged, with their branches kept, as in D4-135 item 5. No agent is running, and no PR is open other than the records PR that carries this entry.
+  1. **#974** (the redactor), branch `agent/telemetry-sensor-frames-s3b2` at `b06e78cf`. Its non-long jobs are green, and `full-ci` has not run. It does not merge while B2 is open. Nothing on `main` uses it.
+  2. **#978** (AP-33), branch `agent/security-ap33-redactor` at `28e5c2b1`. It waits for #974's final code. Its last round (D3) takes:
+     - D6's 7775455052 section 6: (d) and (g) are closed by R3; dropping (b)(ii) to (v) was right, and (iii)'s sentence stays; (f) is out of date;
+     - D3's 7775159605 section 4, and amendment 3's limits;
+     - the audit's notes: the hostile-text cost of 0.2 to 0.8 µs an octet is `inference`, and the measured worst is D4's 1,525.4 ns (`CI-Linux`, 7775034419); how a relay echoes is `unknown`, by D4-169 item 6.7, and no role is reading manuals for it; a known prompt in a position the rule rejects is a missed slot (7752317396); D4-169 item 6.1 is cited; the PR body is stale;
+     - HR-25's sentence names run 49767196633 (`CI-Linux`) and carries item 4.3's limit.
+- **7. Open items:**
+  1. **D3:** SL-3's half of the H-13 case (D4-169 item 8.1).
   2. **D6's `secret-*` PR** (D4-169 item 8.4) also carries a digest check in `TestRedactSecret`, which checks none today, and H-13's wording (D2, 7763654063 section 5).
-  3. **D7:** `docs/release.md`'s rows for #974, with a release check for the tag `otsec_redaction_off`.
+  3. **D7:** `docs/release.md`'s rows for #974, with a release check for the tag `otsec_redaction_off`, after #974. The check of the action pins is due on 2026-12-22 (D4-127 item 5).
   4. **D1:** RFC 6265 and RFC 9113 are not in `reference/rfc/`.
   5. D4-169 item 8.2 (D4's records PR), with the counts for 43 captures and 86 sessions.
-- **7. Next, in order:**
-  1. #974, then #978.
-  2. HR25-B3-F, then D1 tells the owner, then HR-25's campaign.
+- **8. On resume, in order:**
+  1. Reopen #974 and #978. D1 rules on amendment 3. A fresh D4 codes it in one round, tests first. D6 and D3 read only the diff since `b06e78cf`, under item 5.2. Then `full-ci`, the merge, and #978's last round.
+  2. **HR-25's campaign.** D1 tells the owner first, because it publishes its own one-day archive (D4-169 item 5). Then D1 dispatches it, and a D6 instance judges it with the reading rule of item 3.4. Its report states item 4.3's limit and gives the three builds' executions side by side. The owner's pause covers it: it is not dispatched before the owner says to resume.
   3. D4's `password_lines` PR, which HR-24's counted run waits for.
-  4. D6's PR of item 6.2, then S3b part (3), then S4 part 2's PR 3.
+  4. D6's PR of item 7.2, then S3b part (3), then S4 part 2's PR 3.
   5. P4-4-HR26-HIDES and its run, after D4's reading that D4-169 item 8.3 names.
   6. The rest of D4-165 item 4.
 - **Next decision number:** D4-172.

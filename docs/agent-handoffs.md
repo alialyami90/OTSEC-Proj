@@ -4878,6 +4878,8 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 
 ## Brief issued under D4-171 item 4 (D1, 2026-12-16)
 
+Done: merged as #989 (D4-171 item 1.7).
+
 ### HR25-B3-F (D4; D6 and D3 review): the campaign's values, and the smoke workflow removed
 - Objective and rationale: D4-158 item 1.1 and D4-171 item 4. The second smoke run met all seven conditions, so the campaign's constants now rest on two measured runs, and the smoke workflow has no further use.
 - Owner, and the reviewers: D4. A D6 instance and D3 review together.
