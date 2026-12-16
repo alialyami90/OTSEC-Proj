@@ -394,7 +394,11 @@ func TestContentSlotUnplaced(t *testing.T) {
 		s.put(badSum(s.seg(s.k.cnx+100, tcpACK, []byte{'X'})))
 		s.prompt()
 		s.secret(pw)
-		return s.close()
+		// The flow ends with a bare RST: a FIN the relay acknowledges would
+		// carry an ACK above the octets lost, which makes the digest
+		// incomplete by itself (item 7) and hides the rule under test.
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
 	})
 	slotUnplaced(t, "B1 (b) the password segment read before the prompt", func(s *tsess, pw []byte) []pipe3.Record {
 		s.line([]byte("ACC\r\n"))
