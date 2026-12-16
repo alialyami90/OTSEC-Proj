@@ -148,6 +148,7 @@ func (c *content) ackOf(a int64) {
 	}
 	if a > end {
 		c.incomplete = true // cover: item 7, the ACK-ahead rule
+		c.t.cd = true       // client data is owed (E7)
 	}
 }
 
@@ -283,7 +284,7 @@ func (c *content) fromDevice(seq uint32, pay []byte) {
 // 3.4 item 8; D3's B1 (a) on #917).
 func (c *content) device(b byte) {
 	q, l := c.t.q, c.t.l
-	c.t.dev(b, c.extra, false, c.devNext)
+	c.t.dev(b, c.extra, false)
 	if c.top != c.ce && (c.t.q != q || c.t.l != l) {
 		c.incomplete = true // cover: item 8, the rule changes with octets held above a gap
 	}

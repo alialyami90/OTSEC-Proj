@@ -22,7 +22,7 @@ func TestRedactTelnetCost(t *testing.T) {
 			tail := tr.tail[:0]
 			tr = telRule{tail: tail}
 			for _, c := range devText {
-				tr.dev(c, nil, false, 0)
+				tr.dev(c, nil, false)
 			}
 			for _, c := range cliText {
 				tr.cli(c, 7001, 7001)
