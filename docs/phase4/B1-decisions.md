@@ -5330,9 +5330,9 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   1. Run 49719885935 was refused on a library name; #985 answers it (7760378573, 7761053116). `libkqueue.so.0` is shipped and not needed.
   2. Run 49740815328 built both archives. Its fuzz part was refused twice, because GitHub serves one image from two hosts with different host packages. #987 compares only the packages that a run reads (7764929020).
   3. The fuzz part is run 49767196633, which read the same archives and published nothing (7766236317).
-  4. **Reading rule, for the smoke and the campaign:** one package at two versions in the printed difference means that the result is not counted until D6 rules.
+  4. **Reading rule, for the smoke and the campaign:** one package at two versions in the printed difference means that the result is not counted until D6 rules. The same holds for a swept count or a host line that is unexplained (D6, 7766212773).
   5. The two archives expire on 2026-12-17 at 07:43Z and 08:49Z. D1 told the owner when each became public.
-- **4. The smoke is accepted** (D6's 7770755561; D1's 7770774942): all seven conditions of 7671826940 are met. Six campaigns of 900 s gave 0 reports, with every coverage condition met. It shows that the harness works. It is not the campaign, and HR-25 stays open.
+- **4. The smoke is accepted** (D6's 7770755561; D1's 7770774942): all seven conditions of 7671826940 are met. Six campaigns of 900 s gave 0 reports, with every coverage condition met (printed as met; not judged at 900 s). It shows that the harness works. It is not the campaign, and HR-25 stays open.
   1. **Row `cov-delete` claimed too much:** 8 of the 12 replays reach the remake, not all. #988 corrects it, with section 7 of D6's note. The condition holds on both targets, and the judge's patterns stay (D4, 7771147522).
   2. The minutes stay at 162, 15 and 15: the first smoke's runner was 1.7 times slower than this one.
   3. **Stated limit:** libFuzzer turned its own leak check off in all six campaigns. After that only the check at the process's end is left. A leak it reports reads `unknown`. A leak it misses can leave the campaign reading `pass`, and no control shows that check over a whole campaign's heap (D3, 7771777635). The campaign's report states this beside its verdict, and D3 adds it to HR-25's row.
@@ -5363,10 +5363,10 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **D1:** RFC 6265 and RFC 9113 are not in `reference/rfc/`.
   5. D4-169 item 8.2 (D4's records PR), with the counts for 43 captures and 86 sessions.
 - **8. On resume, in order:**
-  1. Reopen #974 and #978. D6 reruns its generator against amendment 3, and D1 rules on it and on its open list. A fresh D4 codes it in one round, tests first. D6 and D3 read only the diff since `b06e78cf`, under item 5.2. Then `full-ci`, the merge, and #978's last round.
+  1. D1 reads `main`'s runs at `582b0b25` (#989's merge), which were still in progress when this was written. Then D1 reopens #974 and #978. D6 reruns its generator against amendment 3, and D1 rules on it and on its open list. A fresh D4 codes it in one round, tests first. D6 and D3 read only the diff since `b06e78cf`, under item 5.2. Then `full-ci`, the merge, and #978's last round.
   2. **HR-25's campaign.** D1 tells the owner first, because it publishes its own one-day archive (D4-169 item 5). Then D1 dispatches it, and a D6 instance judges it with the reading rule of item 3.4. Its report states item 4.3's limit and gives the three builds' executions side by side. The owner's pause covers it: it is not dispatched before the owner says to resume.
   3. D4's `password_lines` PR, which HR-24's counted run waits for.
   4. D6's PR of item 7.2, then S3b part (3), then S4 part 2's PR 3.
-  5. P4-4-HR26-HIDES and its run, after D4's reading that D4-169 item 8.3 names.
+  5. D4's records PR (item 7.5), then P4-4-HR26-HIDES and its run, after D4's reading that D4-169 item 8.3 names.
   6. The rest of D4-165 item 4.
 - **Next decision number:** D4-172.

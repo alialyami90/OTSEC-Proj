@@ -30,7 +30,7 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Merged since D4-170:** #983 to #989 (D4-171 item 1).
 - **Closed unmerged, branches kept, to reopen on resume:** #974 (the redactor, at `b06e78cf`) and #978 (AP-33, at `28e5c2b1`). **#974 must not merge as it stands:** D6's B2 is open (D4-171 item 5.9).
 - **HR-25:** the second smoke run is accepted. The campaign has not run. D1 tells the owner before it starts (D4-171 item 8.2).
-- **On resume, in order:** D4-171 item 8. Open items: D4-171 items 2, 4.4 and 7, D4-169 items 4 and 8, D4-168 item 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **On resume, in order:** D4-171 item 8. Open items: D4-171 items 1.8, 2, 4.4 and 7, D4-169 items 4 and 8, D4-168 item 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 - **Dated:** D7's check of the action pins is due on 2026-12-22.
 - **Waiting on the owner:** owner items 1, 18, 20, 21, 28 and 29. None of them blocks the resume.
 - **Local only:** agents' scratch folders and worktrees under the session's temp folder may be cleared. D3's and D6's Python models of the Telnet rule are only there; the rule itself is in the comments that D4-171 item 5 names, and a lost model is written again from them.
