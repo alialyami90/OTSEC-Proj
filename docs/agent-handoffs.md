@@ -4791,7 +4791,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 - Waiting (D4-155): as the template.
 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
-- Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on `hr26-reuse-isn-below-old-end` and on (ii-B) only after this reading (D4-166 item 4.2).
+- Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on (ii-B) only after this reading (D4-166 item 4.2, as D4-169 item 2.2 changes it).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
 - Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E merges.
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
