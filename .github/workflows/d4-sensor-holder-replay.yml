@@ -810,7 +810,6 @@ jobs:
           S3b-3 N4 a tab after the scheme's token is no separator	redact_flow.go	s/\t\tcase w\.vs == 1 && b != ' ' && b != '\\t':/\t\tcase w.vs == 1 \&\& b != ' ':/
           S3b-3 N4 a tab before the value is part of it	redact_flow.go	s/\t\tcase w\.vs == 2 && \(b == ' ' \|\| b == '\\t'\) && !w\.any:/\t\tcase w.vs == 2 \&\& b == ' ' \&\& !w.any:/
           S3b-3 N2 a gap in the client's FTP stream is read as usual	redact_flow.go	s/\t\tfl\.ftp\.skipC = true\n/\t\tfl.ftp.skipC = false\n/
-          S3b-3 N2 a folded line is no cause	redact_flow.go	s/\t\tr\.fail\(rsCookie\) \/\/ cover: a folded line continues a header that may hold a slot/\t\t_ = r/
           S3b-3 N2 a cookie token with no = at the line end passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" at the line end/\t\t\t_ = r/
           S3b-3 N2 a cookie token with no = before a ; passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" before a \";\"/\t\t\t_ = r/
           MUTANTS

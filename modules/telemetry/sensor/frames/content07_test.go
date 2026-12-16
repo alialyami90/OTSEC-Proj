@@ -447,6 +447,18 @@ func TestContentSlotUnplaced(t *testing.T) {
 		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
 		return s.recs()
 	})
+	// With no access command typed, the rule has no prompt armed, so the
+	// password line is in step and stored; only the gap that the relay's next
+	// segment shows makes the digest incomplete (the device's gap rule, S3).
+	slotUnplaced(t, "B1 (c) the relay's prompt not captured, no access command", func(s *tsess, pw []byte) []pipe3.Record {
+		read := s.k.snx
+		s.k.snx += uint32(len("\r\nPassword: ?"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, read, tcpACK|0x08, pw))
+		s.k.cnx += uint32(len(pw))
+		s.dev([]byte("\r\n=>"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
+	})
 	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and a line that acknowledges it", func(s *tsess, pw []byte) []pipe3.Record {
 		s.login()
 		s.k.snx++
