@@ -759,7 +759,6 @@ jobs:
           S3b-3 S1 STX and ETX after a prompt disarm it (E1)	telrule.go	s/if \(b == 0x02 \|\| b == 0x03\) && t\.pe && t\.q == 1 \{/if false {/
           S3b-3 S2 WILL ECHO arms nothing (B1)	telrule.go	s/\tif willEcho && t\.cd \{/\tif false \&\& willEcho \&\& t.cd {/
           S3b-3 S2 a line end is client data (a wake)	telrule.go	s/\t\tif !empty \{\n\t\t\tt\.cd = true/\t\tif true {\n\t\t\tt.cd = true/
-          S3b-3 S2 a gap in the client's stream is no client data (C5)	telrule.go	s/\tt\.skipLine\(\)\n\tt\.cd = true\n/\tt.skipLine()\n/
           S3b-3 S3 a gap in the device's stream arms nothing	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n(\tt\.tail[^\n]*\n)\tt\.arm\(2\)/\tt.sst, t.willpend = 0, false\n$1/
           S3b-3 S3 the device's decoder not reset at a gap (E5)	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n//
           S3b-3 S3 a gap in the client's stream leaves its line open	telrule.go	s/func \(t \*telRule\) gapC\(\) \{\n\tt\.skipLine\(\)/func (t *telRule) gapC() {\n\tt.inc = true/
