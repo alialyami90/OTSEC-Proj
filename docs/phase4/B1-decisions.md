@@ -5259,7 +5259,7 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   3. *(The window is corrected by D4-170 item 2.)* **What nothing sees: the idle-cut forms,** `hr26-idle-cut-restart`, `hr26-idle-cut-own-isn-restart` and `hr26-idle-cut-far-ack`, six sessions (`UNSEEN`). After a quiet spell of `flow_idle_s` or more, and less than twice that, the stage's next portion starts with the engine's new connection, so the record joins and reads `clean`.
   4. **The Modbus sessions of `hr26-prp-missed-discard-same-vid` and `hr26-prp-missed-discard-vids-apart` are false positives,** cause `midstream` (D4's N4, traced by D6). J-37 reports them.
 - **3. Corrections to D4-168:**
-  1. **Item 3.3** holds only from twice `flow_idle_s`. Between one and two, the form is item 2.3's here.
+  1. *(Corrected by D4-170 item 2.)* **Item 3.3** holds only from twice `flow_idle_s`. Between one and two, the form is item 2.3's here.
   2. **Items 3.1 and 3.2:** "reads `clean`" is the stage's record alone. The session reads `not-shown` (item 2.1).
   3. **Item 4:** under item 2.1's reading, no restart on a live entry is silent under any of the three `ref_end` readings. The choice decides whether such a session alerts or reads `not-shown`. Neither proposal makes both `hr26-far-syn-restart` and `hr26-forged-syn-before-handshake` alert: D1's does not raise the first, and D6's loses the second (`desk`). No reading is adopted before the run.
 - **4. A rule for the idle cut is proposed, not adopted.** D1's first wording (7753703942 item 3) is withdrawn: D3 found four ways past it. D4's corrected form (7757505554, Answer 2; its token's text and 7757516479 item 6 word it too narrowly, D6's B1 on #981): after an idle cut, each side's first frame, and every other frame of that side in the same microsecond, sets `incomplete` unless it starts at that side's own contiguous end, or one octet below it for a keep-alive, and carries no SYN.
@@ -5300,6 +5300,7 @@ Evidence: `desk`.
   1. **#981** (D1's records, D4-169) as `2d1e178e` at `63373b04`. D6 accepted it (7759756843).
   2. **#982** (D3, HR-26's row) as `959ead04` at `05dd2b32`. D6 accepted it (7759874066).
 - **2. D4-169 items 2.3 and 3.1 are corrected** (D6's B1 on #982, 7759845563; D1's 7759851509). Only the first frame after the idle cut has to fall between one and two `flow_idle_s`. Frames that the device drops then keep the stage's entry alive, so the write can follow at any later time, and the session still reads `clean`. A compromised master makes the quiet spell itself, so the exposure is not only a site fact.
-- **3. Brief issued: P4-4-GT-HR26F** (D6), for `hr26-idle-cut-late-write`, D4-169 item 4's three decoy forms and its two honest controls, and item 8.3's forged-ISN restart. It runs beside #974.
+- **3. Brief issued: P4-4-GT-HR26F** (D6), for `hr26-idle-cut-late-write`, D4-169 item 4's three decoy forms and its two honest controls, and item 8.3's forged-ISN restart. It runs beside #974, and merges before P4-4-HR26-HIDES' run.
+- D4-169 item 8.1's HR-26 row is done (#982).
 - **4. Next, in order:** D4-169 item 9, with item 3 here beside its item 9.1.
 - **Next decision number:** D4-171.

@@ -4793,7 +4793,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
 - Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on (ii-B) only after this reading (D4-166 item 4.2, as D4-169 item 2.2 changes it).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
-- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E merges.
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E and P4-4-GT-HR26F merge, so that one run reads every case (D4-170 item 3).
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
@@ -4861,6 +4861,7 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - `hr26-idle-cut-same-microsecond`: an in-sequence frame with a bad checksum and the restart SYN in one microsecond, then the write;
   - `hr26-idle-cut-bad-checksum-first`: the device's frame, an in-sequence frame from M with a bad checksum, then M's far ACK, then the write;
   - `hr26-forged-isn-restart`: the forged SYNs before the handshake, as in `hr26-forged-syn-before-handshake`, and a restart SYN that carries the forged ISN;
+  - `hr26/SOURCE.md`'s Limits entry on the idle-cut forms corrected to D4-170 item 2: the window, three decoy forms and not two, and the exposure;
   - two honest controls for the idle-cut rule: `hr26-honest-poll-after-idle-cut` (a poll after 90 s) and `hr26-honest-keepalive-after-idle-cut` (a device keep-alive as the first frame).
 - Acceptance tests: as P4-4-GT-HR26E's, with #980's frame-derived join test extended to every new case; each key's basis stated, and the stage label derived first from CH-53's text; `SOURCE.md` states for each case whether the idle-cut rule would mark it, as `desk`, and sets no key by it; the self-check list; `a6-gt-pcap` green.
   - An attack session that reads `clean` with every count at 0 joins `UNSEEN` by D1's ruling on the PR. One that reads `not-shown` leaves the residual pin red until D1 rules.
