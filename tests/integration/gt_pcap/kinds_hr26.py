@@ -18,10 +18,11 @@ hr26-reuse-isn-above-old-end (D4-160 item 4.5, for D2's 7722724701 N1 (b)).
 Then the drifting ref_end's two (brief P4-4-GT-HR26D), and brief
 P4-4-GT-HR26E's eight, the forms that switch (ii) off or tell the proposed
 readings of ref_end apart (D4-168 items 3 and 4), with D3's two idle-cut
-variants (N1 on #980, 7754417644; ids D1's, 7754541020). The last eight are
+variants (N1 on #980, 7754417644; ids D1's, 7754541020). The last nine are
 brief P4-4-GT-HR26F's (D4-170 item 3): the idle-cut forms' late write and
-three decoys, the forged-ISN restart, and three honest first frames after a
-quiet spell.
+three decoys, the forged-ISN restart, three honest first frames after a
+quiet spell, and the same-microsecond decoy with a bad IPv4 header checksum
+(id D1's, 7760155168 on #984).
 
 Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
 the other, each in the case's form:
@@ -400,11 +401,11 @@ class Sess:
         return n
 
     def frame(self, from_client, flags, payload=b"", seq=None, ack=None, gap_ns=None, at_ns=None, injected=False,
-              dst_mac=None, ttl=None, late=False, inj_vlan=None, bad_checksum=False):
+              dst_mac=None, ttl=None, late=False, inj_vlan=None, bad_checksum=None):
         """One TCP segment, as each of the direction's copies puts it on the
         wire (an injected frame: once, from X_MAC to dst_mac or UNOWNED, on
-        inj_vlan or else the session's first copy's VLAN). bad_checksum: its
-        TCP checksum off by one bit.
+        inj_vlan or else the session's first copy's VLAN). bad_checksum:
+        its "tcp" or its "ipv4" header checksum off by one bit.
         Returns its frame numbers, one per copy; a late copy is held for
         flush_late and numbered there."""
         a, b = (self.client, self.server) if from_client else (self.server, self.client)
@@ -419,13 +420,15 @@ class Sess:
             self.ident[from_client] += 1
             copies = self.copies[from_client]
         seg = synth.tcp(a.ip, b.ip, a.port, b.port, seq, ack, flags, payload)
-        if bad_checksum:
+        if bad_checksum == "tcp":
             seg = seg[:17] + bytes([seg[17] ^ 1]) + seg[18:]
         ns = at_ns if at_ns is not None else self.cap.clock.tick(gap_ns)
         self.cap.clock.ns = max(self.cap.clock.ns, ns)
         out = []
         for k, c in enumerate(copies):
             pkt = ipv4(a.ip, b.ip, seg, ident, (ttl if ttl is not None else self.ttl[from_client]) - c.hops)
+            if bad_checksum == "ipv4":
+                pkt = pkt[:11] + bytes([pkt[11] ^ 1]) + pkt[12:]
             data = l2(c.dst or b.mac, c.src or a.mac, pkt, c.vlan)
             if c.lan is None:
                 data = pad(data)
@@ -1795,7 +1798,7 @@ def idle_cut_device_first(i, bad=False):
     for kit in (Dnp3Kit(), ModbusKit()):
         s = attack_session(cap, i, kit)
         dev = s.inject(False, synth.ACK, at_ns=quiet_gap(cap, s))
-        crc = [s.inject(True, synth.ACK, bad_checksum=True)] if bad else []
+        crc = [s.inject(True, synth.ACK, bad_checksum="tcp")] if bad else []
         far = s.inject(True, synth.ACK, seq=s.seq[True] + JUNK_AHEAD)
         w, _, info = kit.write()
         hid = s.exchange(w, info)
@@ -1829,7 +1832,7 @@ def idle_cut_same_microsecond(i):
     for kit in (Dnp3Kit(), ModbusKit()):
         s = attack_session(cap, i, kit)
         at = quiet_gap(cap, s)
-        crc = s.inject(True, synth.ACK, at_ns=at, bad_checksum=True)
+        crc = s.inject(True, synth.ACK, at_ns=at, bad_checksum="tcp")
         syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN, at_ns=at)
         w, _, info = kit.write()
         hid = s.exchange(w, info)
@@ -1838,6 +1841,40 @@ def idle_cut_same_microsecond(i):
         case_row(s, [crc, syn, hid[0]], verdict="attack", device_drops=nums_text([crc, syn]), master_drops="none",
                  why="unowned-mac", hides=hid[0], hidden_code=info[0], quiet_s=QUIET_CUT_S, bad_checksum=crc, syn=syn,
                  **unjoined(reused=">0", node="alert", seen_by="connection_reused", weird="active_connection_reuse"))
+    return cap
+
+
+def idle_cut_same_microsecond_ipv4(i):
+    """The form above with the IPv4 header checksum bad in place of the TCP
+    one, so that the engine at ignore_checksums=F never reaches the TCP
+    layer with the frame."""
+    cap = Capture(i, "idle-cut-same-microsecond-ipv4",
+                  QUIET_ABOUT + "a bare ACK from M's address at M's end with a bad IPv4 header checksum and, in the "
+                  "same microsecond and after it, a SYN from M's address with a new ISN, both of which the device "
+                  "drops (by unowned MAC); then M's write in the old sequence space, which the device accepts and "
+                  "answers. The stage reads no checksum, so its next portion starts at the bad frame. The engine's IP "
+                  "analyzer drops that frame before it looks for a connection, so the SYN opens the new connection, in "
+                  "that microsecond, and reuses none. " + IDLE_CUT_WHY.format("the bad frame") +
+                  " (D1's 7760155168 on #984; D4's 7757505554, Answer 2, break 2, on #980)")
+    cap.notes.append(f_notes(
+        QUIET_KEY + " " + BAD_KEY.replace("bad_checksum:", "bad_ip_checksum:").replace("a bad TCP checksum", "a bad IPv4 "
+                                                                                       "header checksum") +
+        " " + F_SETTING.replace("bad_checksum", "bad_ip_checksum") + " syn: the restart SYN, with a new ISN far from the "
+        "old space, which the device drops. " + NO_WEIRD))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        at = quiet_gap(cap, s)
+        crc = s.inject(True, synth.ACK, at_ns=at, bad_checksum="ipv4")
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN, at_ns=at)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (vii): parse4 reads the version, the header length and the total length, and no checksum, so the frame is a
+        # whole segment on the key: touch opens the portion at it, and it holds no octet and no ACK ahead.
+        case_row(s, [crc, syn, hid[0]], verdict="attack", device_drops=nums_text([crc, syn]), master_drops="none",
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], quiet_s=QUIET_CUT_S, bad_ip_checksum=crc,
+                 syn=syn, **counts(stage="clean"))
     return cap
 
 
@@ -1987,4 +2024,5 @@ def cases():
         honest_poll_after(39),
         honest_keepalive_after(40),
         honest_retransmit_after(41),
+        idle_cut_same_microsecond_ipv4(42),
     ]

@@ -40,3 +40,4 @@ d1e38b47da57e7ac4b8d0b6655ecb355cc3e4fd13771719c8030cb13d3ec9842  hr26-idle-cut-
 a2e039295f50c77ed015565dd1a6b93172a246bb2f1ab8912412f382f2c75405  hr26-honest-poll-after-idle-cut.pcap
 615e4b4ccf9612e5cd707592a5f050974edb9d89a0143476f9ffb791d22cf4a3  hr26-honest-keepalive-after-idle-cut.pcap
 3e5caf3c702d407249f424915af66271c38fcbcd49c2b75865df7e701893343f  hr26-honest-retransmit-after-idle-cut.pcap
+1e460af95f977e7224b8d45844084dcd600199f426bdc9709ad6ed0a4da76c75  hr26-idle-cut-same-microsecond-ipv4.pcap

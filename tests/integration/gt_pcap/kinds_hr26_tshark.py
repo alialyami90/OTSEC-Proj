@@ -9,8 +9,8 @@ from the builder: the unowned MAC, router R and the stage's window are read
 from the frames or from C13.
 
 - every frame: each IPv4 checksum is Good, and each TCP checksum of a frame
-  that is no IPv4 fragment, but that of the one frame a case names
-  bad_checksum, which is Bad; every frame is in a flow, a fragment without
+  that is no IPv4 fragment, but the TCP one of the frame a case names
+  bad_checksum, and the IPv4 one of bad_ip_checksum, which are Bad; every frame is in a flow, a fragment without
   ports taking the key of its datagram's first fragment (the whole capture
   is read with ip.defragment off where the label's header says so);
 - `flow`: as kinds_idx_tshark.py reads it: the frames of its key (l4, the
@@ -97,8 +97,8 @@ NAMED = ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler
          "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive", "keepalive_ack",
          "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer", "device_syn", "forged_synack",
          "device_fin", "reopen", "reopen_synack", "lost_segment", "dup_acks", "retransmit", "fragments",
-         "own_syn", "own_synack", "own_ack", "device_first", "bad_checksum", "keepers", "first_after", "first_reply",
-         "lost_copies")
+         "own_syn", "own_synack", "own_ack", "device_first", "bad_checksum", "bad_ip_checksum", "keepers",
+         "first_after", "first_reply", "lost_copies")
 
 
 def ints(v):
@@ -155,13 +155,15 @@ def check(cap, d, log):
     def fail(r, msg):
         bad.append(f"{cap.name}: {r['kind']} {r['frames'][:40]}: {msg}")
 
-    crc = {n for r in rows if r["kind"] == "case" for n in ints(kt.note(r).get("bad_checksum"))}
+    crc = {name: {n for r in rows if r["kind"] == "case" for n in ints(kt.note(r).get(key))}
+           for name, key in (("ip.checksum.status", "bad_ip_checksum"), ("tcp.checksum.status", "bad_checksum"))}
     for i, p in enumerate(whole, 1):
-        if i in crc and not set(p.shows("tcp.checksum.status")) & {"0", "Bad"}:
-            bad.append(f"{cap.name}: frame {i}: bad_checksum, but its TCP checksum reads "
-                       f"{p.shows('tcp.checksum.status')}")
         for name in ("ip.checksum.status", "tcp.checksum.status", "udp.checksum.status"):
-            if name != "ip.checksum.status" and (fragment(p) or i in crc):
+            if i in crc.get(name, ()):
+                if not set(p.shows(name)) & {"0", "Bad"}:
+                    bad.append(f"{cap.name}: frame {i}: a label names its checksum bad, and {name} reads {p.shows(name)}")
+                continue
+            if name != "ip.checksum.status" and fragment(p):
                 continue
             for s in p.shows(name):
                 if s not in ("1", "Good"):
@@ -621,7 +623,7 @@ def forged_syns(r, nt, pk, session, client, server, hides, got, fail):
 OWN = ["own_syn", "own_synack", "own_ack"]
 # The frames after a quiet spell, by key and in order.
 SPELLS = (["syn"], ["far_ack"], ["own_syn"], OWN, ["far_ack", "keepers"], ["device_first", "far_ack"],
-          ["bad_checksum", "syn"], ["device_first", "bad_checksum", "far_ack"])
+          ["bad_checksum", "syn"], ["bad_ip_checksum", "syn"], ["device_first", "bad_checksum", "far_ack"])
 
 
 def quiet(r, nt, pk, session, client, server, hides, got, fail):
@@ -634,14 +636,14 @@ def quiet(r, nt, pk, session, client, server, hides, got, fail):
     where they are named: the flags and numbers of the session's first
     frames. far_ack: no payload, ahead_octets above the master's end, at
     least 2^20 and below 2^31, its ACK number the device's end. device_first,
-    bad_checksum and keepers: a bare ACK at its side's end, its ACK number
-    the peer's. The bad_checksum frame and a SYN after it share a
+    bad_checksum, bad_ip_checksum and keepers: a bare ACK at its side's end, its ACK number
+    the peer's. A frame with a bad checksum and a SYN after it share a
     microsecond, and any other two lie in two. With keepers, less than
     FLOW_IDLE_S lies between any two frames up to the write, which comes
     late_s after far_ack, more than 2 x FLOW_IDLE_S. They are the
     only dropped frames, the write is at the master's end and the answer at
     the device's."""
-    order = ["device_first", "bad_checksum", "syn", "far_ack", "keepers"] + OWN
+    order = ["device_first", "bad_checksum", "bad_ip_checksum", "syn", "far_ack", "keepers"] + OWN
     keys = [k for k in order if k in nt]
     named, q = [(k, n) for k in keys for n in ints(nt[k])], int(nt["quiet_s"])
     nums = [n for _, n in named]
@@ -651,14 +653,14 @@ def quiet(r, nt, pk, session, client, server, hides, got, fail):
         fail(r, f"{keys} are no frames after a quiet spell")
         return
     theirs = [n for k, n in named if k in ("device_first", "own_synack")]
-    reused = keys == ["bad_checksum", "syn"]
+    reused, shared = keys == ["bad_checksum", "syn"], keys[1:] == ["syn"]
     gap = kt.epoch_ns(pk(nums[0])) - kt.epoch_ns(pk(before[-1]))
     if gap != q * 10**9 or ints(nt["device_drops"]) != [n for n in nums if n not in theirs] or \
             ints(nt["master_drops"]) != theirs or q < FLOW_IDLE_S or ("weird" in nt) != reused or \
             nt["stage"] != ("clean" if q < 2 * FLOW_IDLE_S and not reused else "incomplete"):
         fail(r, f"{keys[0]} comes {gap} ns after the session's last frame, and the stage's label is {nt['stage']}")
     us = [kt.epoch_ns(pk(n)) // 1000 for n in nums]
-    if nums != sorted(nums) or any((a == b) != reused or a > b for a, b in zip(us, us[1:])):
+    if nums != sorted(nums) or any((a == b) != shared or a > b for a, b in zip(us, us[1:])):
         fail(r, f"frames {nums} lie in the microseconds {us}")
     ends = [end(pk(m[-1])) for m in sent]
     answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]),
@@ -679,7 +681,7 @@ def quiet(r, nt, pk, session, client, server, hides, got, fail):
             if not 2**20 <= ahead < 2**31 or \
                     numbers(pk(n)) != (client, ACK, 0, (ends[0] + ahead) % 2**32, ends[1]):
                 fail(r, f"far_ack {n} is no bare ACK ahead_octets {ahead} above the master's end {ends[0]}")
-        elif k in ("bad_checksum", "keepers") and numbers(pk(n)) != (client, ACK, 0, ends[0], ends[1]) or \
+        elif k in ("bad_checksum", "bad_ip_checksum", "keepers") and numbers(pk(n)) != (client, ACK, 0, ends[0], ends[1]) or \
                 k == "device_first" and numbers(pk(n)) != (server, ACK, 0, ends[1], ends[0]):
             fail(r, f"{k} {n} is no bare ACK at its side's end")
     if "keepers" in keys or "late_s" in nt:
@@ -1179,4 +1181,12 @@ CONTROLS = [
      "first_after=9;first_form=keepalive;first_reply=8"),
     ("hr26", "hr26-honest-retransmit-after-idle-cut", "case", "quiet_s=64", "quiet_s=63"),
     ("hr26", "hr26-honest-retransmit-after-idle-cut", "case", "lost_copies=8,", "lost_copies="),
+    # The same microsecond with a bad IPv4 header checksum (D1's 7760155168):
+    # the two frames swapped, the bad checksum named as the TCP one, and the
+    # stage and (ii) read as with a bad TCP checksum.
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case", "bad_ip_checksum=8;syn=9", "bad_ip_checksum=9;syn=8"),
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case", "bad_ip_checksum=8", "bad_checksum=8"),
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case",
+     "connection_reused=0;tunnel_changed=0;stage=clean;node=alert;seen_by=none",
+     "connection_reused=>0;tunnel_changed=0;stage=incomplete;node=alert;seen_by=connection_reused"),
 ]

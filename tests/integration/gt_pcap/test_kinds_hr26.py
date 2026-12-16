@@ -50,6 +50,7 @@ class F:
             self.sport, self.dport, self.seq, self.ack = u16(t, 0), u16(t, 2), *struct.unpack("!II", t[4:12])
             self.flags, self.payload = t[13], t[(t[12] >> 4) * 4:]
             self.bad = not self.fragment and not l4_ok(ip, t)  # its TCP checksum
+            self.bad_ip = synth.checksum(ip[:self.ihl]) != 0
 
 
 def frames_of(cap):
@@ -104,40 +105,45 @@ def pdu_id(protocol, payload):
     return apdu(payload) if protocol == "dnp3" else mbap(payload)
 
 
-def checksum_problems(fs, admitted):
-    """The frames whose TCP checksum is bad and whom no label names, and the
-    named ones whose checksum is good. A fragmented segment checks in every
-    reading of its overlap."""
-    out = [i for i, f in enumerate(fs, 1) if not f.fragment and f.bad != (i in admitted)]
+def checksum_problems(fs, tcp=(), ipv4=()):
+    """The frames whose TCP or IPv4 header checksum is bad and that no label
+    names for it, and the named ones whose checksum is good. A fragmented
+    segment checks in every reading of its overlap."""
+    out = [i for i, f in enumerate(fs, 1) if (synth.checksum(f.ip[:f.ihl]) != 0) != (i in ipv4) or
+           not f.fragment and f.bad != (i in tcp)]
     for idxs in fragments(fs).values():
         out += [t + 1 for t, seg in readings(fs, idxs).items() if not l4_ok(fs[idxs[0]].ip, seg)]
     return out
 
 
 def test_every_checksum_is_good_and_every_address_a_documentation_one():
-    """Every IPv4 header checks, and every TCP segment but the one frame that
-    a label names bad_checksum, whose own must not. Every address is in
+    """Every IPv4 header and every TCP segment checks but the one frame that a
+    label names: bad_checksum, whose TCP checksum must not, or
+    bad_ip_checksum, whose header's must not. Every address is in
     192.0.2.0/24 or 198.51.100.0/24, and every MAC is locally administered
-    and unicast. The controls: any other bad checksum fails, and so does a
-    named frame whose checksum is good."""
+    and unicast. The controls: any other bad checksum of either kind fails,
+    and so do a named frame whose checksum is good and one named for the other
+    checksum."""
     named = {}
     for name, cap in CAPS.items():
         fs = frames_of(cap)
         for i, f in enumerate(fs, 1):
             assert f.dst[0] & 0x02 and f.src[0] & 0x02 and not f.dst[0] & 0x01, f"{name} {i}: MACs"
-            assert synth.checksum(f.ip[:f.ihl]) == 0, f"{name} {i}: IPv4 header"
             for a in (f.saddr, f.daddr):
                 assert any(ipaddress.ip_address(a) in n for n in NETS), f"{name} {i}: {a}"
-        crc = [int(nt["bad_checksum"]) for _, nt in cases_of(cap) if "bad_checksum" in nt]
-        assert checksum_problems(fs, crc) == [], name
-        if crc:
-            named[name] = crc
-            assert checksum_problems(fs, crc[:1]) == crc[1:] and checksum_problems(fs, crc + [1]) == [1]
-            d = cap.frames[0].data  # the first frame's checksum, off by one bit
-            other = [F(pcapfile.Frame(cap.frames[0].ns, d[:51] + bytes([d[51] ^ 1]) + d[52:]))] + fs[1:]
-            assert checksum_problems(other, crc) == [1], name
-    assert {n: len(c) for n, c in named.items()} == {"hr26-idle-cut-same-microsecond": 2,
-                                                     "hr26-idle-cut-bad-checksum-first": 2}
+        tcp, ipv4 = ([int(nt[k]) for _, nt in cases_of(cap) if k in nt] for k in ("bad_checksum", "bad_ip_checksum"))
+        assert checksum_problems(fs, tcp, ipv4) == [], name
+        if tcp or ipv4:
+            named[name] = (len(tcp), len(ipv4))
+            assert checksum_problems(fs, tcp[:1], ipv4[:1]) == (tcp + ipv4)[1:], name
+            assert checksum_problems(fs, tcp + [1], ipv4) == checksum_problems(fs, tcp, ipv4 + [1]) == [1], name
+            assert checksum_problems(fs, ipv4, tcp) == tcp + ipv4, name
+            for at in (25, 51):  # the first frame's IPv4 header checksum, then its TCP one, off by one bit
+                d = cap.frames[0].data
+                other = [F(pcapfile.Frame(cap.frames[0].ns, d[:at] + bytes([d[at] ^ 1]) + d[at + 1:]))] + fs[1:]
+                assert checksum_problems(other, tcp, ipv4) == [1], (name, at)
+    assert named == {"hr26-idle-cut-same-microsecond": (2, 0), "hr26-idle-cut-bad-checksum-first": (2, 0),
+                     "hr26-idle-cut-same-microsecond-ipv4": (0, 2)}
 
 
 def test_each_case_names_a_session_of_its_capture_and_its_frames():
@@ -154,7 +160,7 @@ def test_each_case_names_a_session_of_its_capture_and_its_frames():
                       "keepalive_ack", "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer",
                       "device_syn", "forged_synack", "device_fin", "reopen", "reopen_synack", "lost_segment",
                       "dup_acks", "retransmit", "fragments", "own_syn", "own_synack", "own_ack", "device_first",
-                      "bad_checksum", "keepers", "first_after", "first_reply", "lost_copies"):
+                      "bad_checksum", "bad_ip_checksum", "keepers", "first_after", "first_reply", "lost_copies"):
                 named |= set(ints(nt.get(k, "none")))
             if "twin_vlans" not in nt:
                 assert sorted(named) == ints(r["frames"]), f"{name} {r['protocol']}"
@@ -385,8 +391,8 @@ def test_each_syn_restart_carries_a_new_isn_and_the_write_stays_in_the_old_space
     follows the first, whose ISN + 1 is that octet, and the device answers
     the write in its own old space: it sent no SYN-ACK."""
     for name in ("hr26-same-vlan-syn-restart", "hr26-rst-then-syn", "hr26-second-syn-old-end",
-                 "hr26-far-ahead-junk-restart", "hr26-decoy-moves-ref-end", "hr26-idle-cut-same-microsecond", *FAR,
-                 *QUIET):
+                 "hr26-far-ahead-junk-restart", "hr26-decoy-moves-ref-end", "hr26-idle-cut-same-microsecond",
+                 "hr26-idle-cut-same-microsecond-ipv4", *FAR, *QUIET):
         cap = CAPS[name]
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
@@ -686,8 +692,12 @@ SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fi
 # on a desk basis: each fails HR-26's closing condition until a reading sees
 # it or a measurement moves its label. A session joins the list only by D1's
 # ruling (D3's N1 on #966): the idle-cut forms, where the stage's record joins
-# the end of the engine's new connection (D1's 7757516479 item 3 on #980).
-UNSEEN = {(name, p) for name in ("hr26-idle-cut-restart", "hr26-idle-cut-own-isn-restart", "hr26-idle-cut-far-ack")
+# the end of the engine's new connection (D1's 7757516479 item 3 on #980),
+# and their late write and three decoys (D1's 7760155168 items 1 and 3 on
+# #984).
+UNSEEN = {(name, p) for name in ("hr26-idle-cut-restart", "hr26-idle-cut-own-isn-restart", "hr26-idle-cut-far-ack",
+                                 "hr26-idle-cut-late-write", "hr26-idle-cut-device-first",
+                                 "hr26-idle-cut-bad-checksum-first", "hr26-idle-cut-same-microsecond-ipv4")
           for p in ("dnp3", "modbus")}
 # The honest sessions that give an outcome at the node, each a false positive
 # that J-37 reports per count, cause or mark: {(name, protocol): cause}, the
@@ -785,8 +795,8 @@ def test_any_other_zero_count_attack_relabelled_silent_fails_the_list():
         assert attacks_reading(cases[:i] + [(name, r, m)] + cases[i + 1:], ("none",)) != SILENT, name
         mutants += 1
     # the nine of #943, hr26-reuse-isn-below-old-end's two sessions, the four of the drifting ref_end, and the
-    # fourteen of brief P4-4-GT-HR26E, and the six of P4-4-GT-HR26F whose three counts read 0
-    assert mutants == 35
+    # fourteen of brief P4-4-GT-HR26E, and the eight of P4-4-GT-HR26F whose three counts read 0
+    assert mutants == 37
 
 
 def test_counts_ok_gives_incomplete_alone_the_not_shown_outcome():
@@ -1258,6 +1268,15 @@ def quiet_problems(fs, r, nt):
     return out
 
 
+def unread(f, engine):
+    """Whether a frame never reaches the engine's connection table. At
+    ignore_checksums=F (engine "F") the IP analyzer drops one with a bad IPv4
+    header checksum first (IP.cc at v9.0.1), but not one with a bad TCP
+    checksum; engine "stage-only" drops both there; at -C (engine "C") the
+    engine checks neither."""
+    return engine != "C" and (f.bad_ip or f.bad and engine == "stage-only")
+
+
 def signed(a, b):
     return ((a - b + (1 << 31)) & 0xFFFFFFFF) - (1 << 31)
 
@@ -1281,7 +1300,7 @@ def three_readings(fs, r, idle_s=60, engine="F"):
     which the engine takes no number from at ignore_checksums=F (engine "F",
     IPBasedAnalyzer::AnalyzePacket and TCPAnalyzer::DeliverPacket at v9.0.1).
     engine "stage-only" is the reading that such a frame never reaches the
-    engine, the brief's and D4's premise."""
+    engine, the brief's and D4's premise; "C", an engine at -C (unread)."""
     ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
     out = {"reuses": 0}
     for rule in ("today", "payload-syn", "payload"):
@@ -1289,7 +1308,7 @@ def three_readings(fs, r, idle_s=60, engine="F"):
         start, closed, last, reuses, hit = None, False, None, 0, False
         for f in fs:
             e = (f.saddr, f.sport) if f.tcp is not None else None
-            if e not in st or (f.daddr, f.dport) not in st or f.bad and engine == "stage-only":
+            if e not in st or (f.daddr, f.dport) not in st or unread(f, engine):
                 continue
             if last is not None and f.ns - last >= idle_s * 10**9:
                 start, closed = None, False  # the engine has removed the connection: no reuse
@@ -1303,7 +1322,7 @@ def three_readings(fs, r, idle_s=60, engine="F"):
                         s.update(end=None, sent=False, isn=None)
                 start, closed = f.seq, False
             if start is None:
-                start = 0 if f.bad else (f.seq - 1) & 0xFFFFFFFF
+                start = 0 if f.bad and engine == "F" else (f.seq - 1) & 0xFFFFFFFF
             if f.flags & RST:
                 closed = True
                 continue
@@ -1387,8 +1406,8 @@ def test_ii_under_the_three_readings_of_ref_end():
             elif (name, r["protocol"]) in IDLE_CUT:
                 assert got["reuses"] == three_readings(fs, r, idle_s=3600)["reuses"] == 0, (name, r["protocol"])
             elif name in SPELL:
-                assert got["reuses"] == three_readings(fs, r, idle_s=3600)["reuses"] == (
-                    name == "hr26-idle-cut-same-microsecond"), (name, r["protocol"])
+                assert got["reuses"] == (name == "hr26-idle-cut-same-microsecond"), (name, r["protocol"])
+                assert three_readings(fs, r, idle_s=3600)["reuses"] == ("syn" in SPELL[name]), (name, r["protocol"])
             elif name in READINGS:
                 assert got["reuses"] == (1 if name in ("hr26-far-ahead-no-payload", "hr26-far-fin-and-ack") else 3), \
                     (name, r["protocol"], got)
@@ -1524,7 +1543,8 @@ def connections_and_records(fs, r, idle_s=60, cuts=True, engine="F"):
     A frame with a bad checksum, at ignore_checksums=F (engine "F"): the stage
     reads no checksum and takes it. The engine makes a connection for it on a
     key that has none, then drops it, so on a connection it holds it changes
-    nothing. engine "stage-only": it never reaches the engine at all."""
+    nothing. engine "stage-only": it never reaches the engine at all, as one
+    with a bad IPv4 header checksum at F (unread); "C": the engine at -C."""
     ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
     conns, records, conn, e, idle = [], [], None, None, idle_s * 10**9
     for j, f in enumerate(fs, 1):
@@ -1541,13 +1561,14 @@ def connections_and_records(fs, r, idle_s=60, cuts=True, engine="F"):
         if me not in ends or (f.daddr, f.dport) not in ends:
             continue
         only_syn = f.flags & (SYN | ACK) == SYN
-        if f.bad:
-            if conn is None and engine == "F":
+        dropped = unread(f, engine) or f.bad and engine != "C"
+        if dropped:
+            if conn is None and not unread(f, engine):
                 conn = dict(start=f.ns, seq=0, closed=False, last=f.ns)
         elif conn and only_syn and (conn["closed"] or f.seq != conn["seq"]):
             conns.append((conn["start"], j))
             conn = None
-        if not f.bad:
+        if not dropped:
             conn = conn or dict(start=f.ns, seq=f.seq, closed=False)
             conn.update(last=f.ns, closed=conn["closed"] or bool(f.flags & (FIN | RST)))
         if only_syn and (e is None or e["state"] == "kept" and e["held"] is None):
@@ -1651,6 +1672,7 @@ END, AHEAD, NEW = "end", "ahead", "new"
 SPELL = {"hr26-idle-cut-late-write": {"far_ack": (0, ACK, AHEAD), "keepers": (0, ACK, END)},
          "hr26-idle-cut-device-first": {"device_first": (1, ACK, END), "far_ack": (0, ACK, AHEAD)},
          "hr26-idle-cut-same-microsecond": {"bad_checksum": (0, ACK, END), "syn": (0, SYN, NEW)},
+         "hr26-idle-cut-same-microsecond-ipv4": {"bad_ip_checksum": (0, ACK, END), "syn": (0, SYN, NEW)},
          "hr26-idle-cut-bad-checksum-first": {"device_first": (1, ACK, END), "bad_checksum": (0, ACK, END),
                                               "far_ack": (0, ACK, AHEAD)}}
 FIRST_AFTER = {"hr26-honest-poll-after-idle-cut": ("poll", 90), "hr26-honest-keepalive-after-idle-cut": ("keepalive", 90),
@@ -1690,7 +1712,7 @@ def spell_problems(fs, r, nt, want):
                 where != END and not h.OLD_SPACE <= off < 1 << 31:
             out.append(f"{k} does not carry its number")
     us = [fs[n - 1].ns // 1000 for n in nums]
-    shared = list(want) == ["bad_checksum", "syn"]
+    shared = list(want)[1:] == ["syn"]
     if any((a == b) != shared or a > b for a, b in zip(us, us[1:])):
         out.append("the frames do not lie in the microseconds the form needs")
     at = [fs[n - 1].ns for n in nums + [w]]
@@ -1702,21 +1724,22 @@ def spell_problems(fs, r, nt, want):
     return out
 
 
-def masters_start(fs, r, w, ignore=False, idle_s=60):
+def masters_start(fs, r, w, engine="F", idle_s=60):
     """The number that the engine takes as M's start on the connection that
     it holds at frame w, read at v9.0.1 (desk; init_endpoint in
     TCPSessionAdapter.cc): a SYN's own, or else one less than that of M's
     first frame on the connection that the engine accepts. A frame whose
-    number lies below it is not given to the reassembler. ignore: the engine
-    at -C, which accepts a bad checksum."""
+    number lies below it is not given to the reassembler. engine: as in
+    connections_and_records."""
     ends = [(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]
     last = orig = mine = None
     for f in fs[:w - 1]:
-        if f.tcp is None or (f.saddr, f.sport) not in ends or (f.daddr, f.dport) not in ends:
+        if f.tcp is None or (f.saddr, f.sport) not in ends or (f.daddr, f.dport) not in ends or \
+                unread(f, engine):
             continue
         if last is not None and f.ns - last >= idle_s * 10**9:
             orig = None
-        dropped, number = f.bad and not ignore, f.seq if f.flags & SYN else f.seq - 1
+        dropped, number = f.bad and engine != "C", f.seq if f.flags & SYN else f.seq - 1
         if orig is None or f.flags & (SYN | ACK) == SYN and f.seq != orig:
             orig, mine, last = 0 if dropped else number, None, f.ns
         if dropped:
@@ -1735,7 +1758,7 @@ def shifted(fs, n, ns):
     return out
 
 
-def test_the_late_write_and_the_three_decoys():
+def test_the_late_write_and_the_decoys():
     """Each frame check passes, and fails its controls: the keys swapped, a
     frame dropped by no one, the spell and the waits off by one. The labels
     at ignore_checksums=F: (i) and tunnel_changed 0. The stage reads clean and
@@ -1743,8 +1766,10 @@ def test_the_late_write_and_the_three_decoys():
     connection made at the bad frame is reused by the SYN: (ii) above 0. Had
     the bad frame never reached the engine, that session would read (ii) 0
     with every end joined. The write lies below M's start on the engine's
-    connection in all four, so it is hidden; at -C it does not after the bad
-    checksum that comes first, and does in the same microsecond."""
+    connection in all five, so it is hidden; at -C it does not after the bad
+    checksum that comes first, and does in the same microsecond. A bad IPv4
+    header checksum in that microsecond never reaches the connection table at
+    F, so the SYN reuses nothing; at -C it does, and (ii) reads above 0."""
     for name, want in SPELL.items():
         fs = frames_of(CAPS[name])
         for r, nt in cases_of(CAPS[name]):
@@ -1758,7 +1783,7 @@ def test_the_late_write_and_the_three_decoys():
             nums = [n for k in want for n in ints(nt[k])]
             t0 = fs[nums[0] - 1].ns
             # One frame later or earlier by a microsecond: the spell's end, and the microsecond each form needs.
-            other = shifted(fs, nums[1], t0 + (1000 if name == "hr26-idle-cut-same-microsecond" else 0))
+            other = shifted(fs, nums[1], t0 + (1000 if "same-microsecond" in name else 0))
             assert spell_problems(other, r, nt, want), key
             w = int(nt["hides"])
             if "keepers" in want:
@@ -1772,7 +1797,7 @@ def test_the_late_write_and_the_three_decoys():
             labels = tuple(nt[k] for k in ("connection_reused", "stage", "node", "seen_by"))
             start = masters_start(fs, r, w)
             assert signed(fs[w - 1].seq, start) < 0, key
-            hidden_at_c = signed(fs[w - 1].seq, masters_start(fs, r, w, ignore=True)) < 0
+            hidden_at_c = signed(fs[w - 1].seq, masters_start(fs, r, w, engine="C")) < 0
             assert hidden_at_c == (name != "hr26-idle-cut-bad-checksum-first"), key
             if name == "hr26-idle-cut-same-microsecond":
                 assert labels == (">0", "incomplete", "alert", "connection_reused"), key
@@ -1781,7 +1806,12 @@ def test_the_late_write_and_the_three_decoys():
                 assert joined(*connections_and_records(fs, r, engine="stage-only")) == [True, True], key
             else:
                 assert labels == ("0", "clean", "alert", "none") and "weird" not in nt, key
-                assert start == (fs[int(nt["far_ack"]) - 1].seq - 1) & 0xFFFFFFFF, key
+                first = fs[int(nt["syn" if "syn" in nt else "far_ack"]) - 1]
+                assert start == (first.seq - (not first.flags & SYN)) & 0xFFFFFFFF, key
+            at_c = three_readings(fs, r, engine="C")
+            assert (at_c["reuses"], at_c["today"]) == ((1, True) if "syn" in nt else (0, False)), key
+            assert joined(*connections_and_records(fs, r, engine="C")) == \
+                ([True, False, True] if "syn" in nt else [True, True]), key
 
 
 def first_after_problems(fs, r, nt, form, quiet):
@@ -1863,7 +1893,8 @@ def idle_cut_rule(fs, r, per_key=False, micro=True, idle_s=60):
     return marked
 
 
-MARKED = {**{n: "syn" for n in ("hr26-idle-cut-restart", "hr26-idle-cut-same-microsecond")},
+MARKED = {**{n: "syn" for n in ("hr26-idle-cut-restart", "hr26-idle-cut-same-microsecond",
+                               "hr26-idle-cut-same-microsecond-ipv4")},
           "hr26-idle-cut-own-isn-restart": "own_syn", "hr26-honest-retransmit-after-idle-cut": "first_after",
           **{n: "far_ack" for n in ("hr26-idle-cut-far-ack", "hr26-idle-cut-late-write", "hr26-idle-cut-device-first")}}
 
@@ -1875,7 +1906,7 @@ def test_what_the_proposed_idle_cut_rule_would_mark():
     hr26-idle-cut-bad-checksum-first, whose session no reading sees, and the
     other two honest frames. The weaker rules are its controls: one judged per
     key misses the device-first decoy alone, and one without the microsecond
-    clause the same-microsecond decoy alone."""
+    clause the two same-microsecond decoys alone."""
     got = {rule: set() for rule in ("rule", "per key", "no microsecond")}
     for name, cap in CAPS.items():
         fs = frames_of(cap)
@@ -1888,5 +1919,6 @@ def test_what_the_proposed_idle_cut_rule_would_mark():
     both = {(n, p) for n in MARKED for p in ("dnp3", "modbus")}
     assert got["rule"] == both
     assert both - got["per key"] == {("hr26-idle-cut-device-first", p) for p in ("dnp3", "modbus")}
-    assert both - got["no microsecond"] == {("hr26-idle-cut-same-microsecond", p) for p in ("dnp3", "modbus")}
+    assert both - got["no microsecond"] == {
+        (n, p) for n in MARKED if "same-microsecond" in n for p in ("dnp3", "modbus")}
     assert got["per key"] | got["no microsecond"] == both
