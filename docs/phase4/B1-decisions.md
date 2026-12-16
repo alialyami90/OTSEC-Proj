@@ -5299,8 +5299,8 @@ Evidence: `desk`.
 - **1. Merged:**
   1. **#981** (D1's records, D4-169) as `2d1e178e` at `63373b04`. D6 accepted it (7759756843).
   2. **#982** (D3, HR-26's row) as `959ead04` at `05dd2b32`. D6 accepted it (7759874066).
-- **2. D4-169 items 2.3 and 3.1 are corrected** (D6's B1 on #982, 7759845563; D1's 7759851509). Only the first frame after the idle cut has to fall between one and two `flow_idle_s`. Frames that the device drops then keep the stage's entry alive, so the write can follow at any later time, and the session still reads `clean`. A compromised master makes the quiet spell itself, so the exposure is not only a site fact.
-- **3. Brief issued: P4-4-GT-HR26F** (D6), for `hr26-idle-cut-late-write`, D4-169 item 4's three decoy forms and its two honest controls, and item 8.3's forged-ISN restart. It runs beside #974, and merges before P4-4-HR26-HIDES' run.
+- **2. D4-169 items 2.3 and 3.1 are corrected** (D6's B1 on #982, 7759845563; D1's 7759851509). Only the first frame after the idle cut has to fall between one and two `flow_idle_s`. Frames that the device drops, less than `flow_idle_s` apart, then keep the stage's entry alive, so the write can follow at any later time, and the session still reads `clean` (`desk` for the stage, `inference` for the engine). D4-169 item 3.1's "from twice `flow_idle_s`" so holds only for a session with no frame at all until then. A compromised master makes the quiet spell itself, so the exposure is not only a site fact.
+- **3. Brief issued: P4-4-GT-HR26F** (D6), for `hr26-idle-cut-late-write`, D4-169 item 4's three decoy forms, three honest cases, and item 8.3's forged-ISN restart. Two of the decoys exist only at `ignore_checksums=F`, so they also bear on D4-150 item 3.21 (D6's B1 on #983, 7759972541). It runs beside #974, and merges before P4-4-HR26-HIDES' run.
 - D4-169 item 8.1's HR-26 row is done (#982).
 - **4. Next, in order:** D4-169 item 9, with item 3 here beside its item 9.1.
 - **Next decision number:** D4-171.
