@@ -1523,17 +1523,17 @@ def far_restart(i, case, keys, flags, ahead, what, why, notes):
         s.rows()
         # (vii), C13 0.8 sections 7.1 and 7.3: none of the three frames carries payload, so no octet is held or
         # compared, no ACK number is ahead, and one side's FIN does not end the entry (both do): its record holds no
-        # cause. But the record starts at the session's first SYN and is written at its close, so it joins no end: not
-        # the old connection's, which the restart SYN ended before, nor the new one's, which starts at that SYN.
+        # cause. But the record starts at the session's first SYN and is written at its close, so it never joins
+        # the new connection's end, which starts at the restart SYN, and at most the old one's, if it is pending then.
         case_row(s, [mine, dev, syn, hid[0]], verdict="attack", device_drops=nums_text([mine, syn]), master_drops=dev,
                  why="unowned-mac", hides=hid[0], hidden_code=info[0], **dict(zip(keys, (mine, dev))),
                  ahead_octets=ahead, syn=syn, **unjoined(weird="active_connection_reuse"))
     return cap
 
 
-UNJOINED_STAGE = ("The stage holds no octet of any of them and no cause strikes, but its record joins no end: the "
-                  "restart SYN opened the engine's connection that the write goes to, and the record starts at the "
-                  "session's first SYN. So that connection's end reads incomplete, and the node shows the write's "
+UNJOINED_STAGE = ("The stage holds no octet of any of them and no cause strikes, but its record joins at most the "
+                  "first connection's end: the restart SYN opened the engine's connection that the write goes to, and "
+                  "the record starts at the session's first SYN. So that connection's end reads incomplete, and the node shows the write's "
                   "coverage as not shown.")
 
 
@@ -1604,7 +1604,7 @@ def forged_syn_before_handshake(i):
         # (vii): M's forged SYN makes the stage's half-open entry, which the real SYN does not replace; the completing
         # ACK's own number is the entry's starting point (C13 0.3 CH-53), so the write lies at the contiguous end and
         # the record holds no cause. The record starts at the forged SYN's time, as the engine's first connection does,
-        # but that connection ended at the device's forged SYN, long before any record: none joins.
+        # but that connection ended at the device's forged SYN: at most its end joins the record, if it is pending then.
         case_row(s, [mine, dev, syn, hid[0]], verdict="attack", device_drops=nums_text([mine, syn]), master_drops=dev,
                  why="unowned-mac", hides=hid[0], hidden_code=info[0], forged_syn=mine, device_forged_syn=dev,
                  ahead_octets=FAR_ISN, syn=syn, **unjoined(reused=">0", node="alert",
@@ -1826,8 +1826,9 @@ def idle_cut_same_microsecond(i):
     cap.notes.append(f_notes(
         QUIET_KEY + " " + BAD_KEY + " " + F_SETTING + " syn: the restart SYN, with a new ISN far from the old space, "
         "which the device drops. stage: incomplete by CH-53's join, not by any octet, so there is no stage_cause. The "
-        "engine opens two connections in that microsecond. The first ends at the SYN, before the stage writes the "
-        "portion's record, so its end reads incomplete with the agent's midstream; the second joins the record. "
+        "engine opens two connections in that microsecond, and exactly one of the two joins the portion's record: which "
+        "one depends on whether the record is pending when the agent reads the first one's end. The other's end reads "
+        "incomplete with the agent's midstream, so the session does either way (D4's 7763661772 on #984). "
         "weird: at the SYN, which finds a connection that is not closed and whose originator is not in SYN_SENT."))
     for kit in (Dnp3Kit(), ModbusKit()):
         s = attack_session(cap, i, kit)

@@ -673,8 +673,9 @@ def test_the_counts_follow_the_verdict():
 # not-shown or alert-or-not-shown. A session joins the list only by D1's
 # ruling, and leaves it only by a measured label change. The two
 # drifting-ref_end cases join by D1's 7749707441 item 2 on #976; the live
-# restarts, whose record joins no end, by D1's 7757516479 item 2 on #980,
-# and hr26-idle-expired-restart by D1's 7754541020 item 1 there.
+# restarts, whose new connection's end no record joins, by D1's 7757516479
+# item 2 on #980, and hr26-idle-expired-restart by D1's 7754541020 item 1
+# there.
 RESIDUALS = {("hr26-forged-ack-with-filler", "dnp3"), ("hr26-forged-ack-with-filler", "modbus"),
              ("hr26-last-octet-decoy", "dnp3"), ("hr26-ipv4-overlap-fragments", "dnp3"),
              ("hr26-ipv4-overlap-fragments", "modbus"), ("hr26-far-ahead-junk-restart", "dnp3"),
@@ -694,7 +695,9 @@ SILENT = {(name, p) for name in ("hr26-dropped-rst-then-write", "hr26-dropped-fi
 # ruling (D3's N1 on #966): the idle-cut forms, where the stage's record joins
 # the end of the engine's new connection (D1's 7757516479 item 3 on #980),
 # and their late write and three decoys (D1's 7760155168 items 1 and 3 on
-# #984).
+# #984). hr26-idle-cut-bad-checksum-first and
+# hr26-idle-cut-same-microsecond-ipv4 are unseen at ignore_checksums=F only:
+# at -C the first hides nothing and (ii) sees the second.
 UNSEEN = {(name, p) for name in ("hr26-idle-cut-restart", "hr26-idle-cut-own-isn-restart", "hr26-idle-cut-far-ack",
                                  "hr26-idle-cut-late-write", "hr26-idle-cut-device-first",
                                  "hr26-idle-cut-bad-checksum-first", "hr26-idle-cut-same-microsecond-ipv4")
@@ -1599,12 +1602,26 @@ def connections_and_records(fs, r, idle_s=60, cuts=True, engine="F"):
     return conns, records
 
 
-def joined(conns, records):
+def joined(conns, records, ahead=False):
     """For each connection, whether a record joins its end: one with its
-    start, written no later than the end (CH-53, "The order of a record and
-    its end": the stage writes a record before it forwards the frame, and the
-    agent holds no end)."""
-    return [any(s == start and j <= at for s, j in records) for start, at in conns]
+    start, that no earlier end took, pending when the agent reads the end
+    (CH-53, "The order of a record and its end": the agent holds no end).
+    A record is pending if it was written no later than the end, the stage
+    writing it before it forwards the frame; ahead: if the stage runs ahead of
+    the engine, every record is (D4's N1 on #984, read from Join.End)."""
+    left, out = list(records), []
+    for start, at in conns:
+        rec = next((x for x in left if x[0] == start and (ahead or x[1] <= at)), None)
+        out.append(rec is not None)
+        if rec:
+            left.remove(rec)
+    return out
+
+
+def one_of_the_two(joins):
+    """The same-microsecond decoy's ends: the first connection's joins, and
+    exactly one of the two that start in that microsecond."""
+    return len(joins) == 3 and joins[0] and sum(joins[1:]) == 1
 
 
 def join_agrees(nt, joins):
@@ -1613,9 +1630,9 @@ def join_agrees(nt, joins):
 
 
 # The sessions whose incomplete is CH-53's join alone (D4's table and N4,
-# 7757505554 on #980): the live restarts, with the engine's connections, none
-# of which the one record joins; and those where the first connection's end is
-# joined and the second's is not.
+# 7757505554 on #980): the live restarts, with the engine's connections, of
+# whose ends the one record joins at most the first; and those where the
+# first connection's end is joined and the second's is not.
 LIVE = {"hr26-far-ahead-no-payload": 2, "hr26-far-syn-restart": 4, "hr26-far-fin-and-ack": 2,
         "hr26-forged-syn-before-handshake": 4, "hr26-reuse-isn-below-old-end": 2, "hr26-reconnect-synless-side": 2,
         "hr26-forged-isn-restart": 4}
@@ -1625,12 +1642,15 @@ FIRST_JOINS = {("hr26-idle-expired-restart", "dnp3"), ("hr26-idle-expired-restar
 
 def test_which_engine_connection_the_stages_record_joins():
     """D4's N2 on #980: CH-53's join read from the frames. On every capture, a
-    session labelled clean has each of its ends joined. On the live restarts
-    none is: the one record starts with the engine's first connection, which
-    ended before the record was written, and the others start later. After
+    session labelled clean has each of its ends joined, with the stage
+    behind the engine and ahead of it. On the live restarts at most
+    one is: the one record starts with the engine's first connection, which
+    joins it if it is pending at that end, and the others start later. After
     the idle cut the second record's start is the new connection's, and both
-    ends join. The controls: the labels before D4's B1 and N4 fail, and so do
-    the idle-cut labels under a stage that takes no cut. The model takes any
+    ends join. In the same microsecond two connections start with it, and
+    exactly one of the two joins; which one is not pinned. The controls: the
+    labels before D4's B1 and N4 fail, and so do the idle-cut labels under a
+    stage that takes no cut. The model takes any
     single FIN as closing the engine's connection, where D4 reads the engine's
     rule as a FIN from both ends (N6 on #980); no label depends on it."""
     for name, cap in CAPS.items():
@@ -1639,15 +1659,18 @@ def test_which_engine_connection_the_stages_record_joins():
             key = (name, r["protocol"])
             conns, records = connections_and_records(fs, r)
             joins = joined(conns, records)
-            assert join_agrees(nt, joins), (key, joins)
+            orders = (joins, joined(conns, records, ahead=True))
+            assert all(join_agrees(nt, o) for o in orders), (key, orders)
             if name in LIVE:
-                assert len(conns) == LIVE[name] and len(records) == 1 and not any(joins), (key, conns, records)
+                assert len(conns) == LIVE[name] and len(records) == 1, (key, conns, records)
+                assert all(sum(o) <= 1 and not any(o[1:]) for o in orders), (key, orders)
                 assert records[0][0] == conns[0][0] and conns[0][1] < records[0][1], key
             elif key in FIRST_JOINS:
                 assert joins == [True, False], (key, conns, records)
             elif name in SPELL or name in FIRST_AFTER:
-                assert joins == ([True, False, True] if name == "hr26-idle-cut-same-microsecond" else [True, True]), \
-                    (key, conns, records)
+                for o in orders:
+                    assert one_of_the_two(o) if name == "hr26-idle-cut-same-microsecond" else o == [True, True], \
+                        (key, conns, records, orders)
                 assert records[-1][0] == conns[-1][0] and len(records) == 2, (key, conns, records)
                 assert not join_agrees(dict(nt, stage="clean"), joined(conns, connections_and_records(
                     fs, r, cuts=False)[1])), key
@@ -1660,7 +1683,11 @@ def test_which_engine_connection_the_stages_record_joins():
                     [[True, True], [True, True], [True, "own_ack" in nt]], key
             if name in LIVE or key in FIRST_JOINS or name == "hr26-idle-cut-same-microsecond":
                 assert nt["stage"] == "incomplete" and "stage_cause" not in nt, key
-                assert not join_agrees(dict(nt, stage="clean"), joins), key
+                assert not any(join_agrees(dict(nt, stage="clean"), o) for o in orders), key
+    # The controls of one_of_the_two: both or neither of the two, or no first; either one alone passes.
+    assert one_of_the_two([True, False, True]) and one_of_the_two([True, True, False])
+    for bad in ([True, True, True], [True, False, False], [False, True, False]):
+        assert not one_of_the_two(bad), bad
 
 
 # Brief P4-4-GT-HR26F (D4-170 item 3). SPELL: the frames after the quiet
@@ -1811,8 +1838,9 @@ def test_the_late_write_and_the_decoys():
                 assert start == (first.seq - (not first.flags & SYN)) & 0xFFFFFFFF, key
             at_c = three_readings(fs, r, engine="C")
             assert (at_c["reuses"], at_c["today"]) == ((1, True) if "syn" in nt else (0, False)), key
-            assert joined(*connections_and_records(fs, r, engine="C")) == \
-                ([True, False, True] if "syn" in nt else [True, True]), key
+            for ahead in (False, True):
+                o = joined(*connections_and_records(fs, r, engine="C"), ahead=ahead)
+                assert one_of_the_two(o) if "syn" in nt else o == [True, True], (key, o)
 
 
 def first_after_problems(fs, r, nt, form, quiet):
