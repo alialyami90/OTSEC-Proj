@@ -3,9 +3,9 @@
 (hr25_seeds.py), the bit-7 check, the coverage judge and site map, the
 summary and its verdicts, the campaigns' counts and lsan-control
 (hr25_judge.py), the build tar and its hand-over (hr25_build.py), the script
-and the workflows' two jobs (hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml,
-its smoke and the smoke's fuzz job on an earlier run's archives), each job's time, the settings against the fuzz- rows, and
-HR-23's fuzz files left as on `main`.
+and the workflow's two jobs (hr25_fuzz.sh, d4-zeek-dnp3-hr25-fuzz.yml), each
+job's time, the settings against the fuzz- rows, and HR-23's fuzz files left
+as on `main`.
 
 Each rule has a control: a named mutation, built here, that the rule's own
 check must reject (`test_*_control_*`). The mutator is compiled with the
@@ -49,7 +49,6 @@ JUDGE = os.path.join(HERE, "hr25_judge.py")
 SCRIPT = os.path.join(HERE, "hr25_fuzz.sh")
 ENVF = os.path.join(HERE, "hr25_fuzz.env")
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz.yml")
-SMOKE = os.path.join(ROOT, ".github", "workflows", "d4-zeek-dnp3-hr25-fuzz-smoke.yml")
 CXX = next((c for c in ("c++", "clang++", "g++") if shutil.which(c)), None)
 
 
@@ -477,8 +476,9 @@ def test_bit7_check_passes_zeek_like_seeds(tmp_path):
 
 def test_gap_flag_control_reading_bit_1_fails_on_zeek_like_seeds(tmp_path, capsys):
     # T12's control: a harness whose gap mask is bit 1 flags Zeek's
-    # responder chunks, and the job's check refuses it. The smoke run runs
-    # the same control on Zeek's own corpus (hr25_fuzz.sh bit7-control).
+    # responder chunks, and the job's check refuses it. The script's
+    # bit7-control mode runs the same control on Zeek's own corpus; the
+    # second smoke run (49767196633) ran it, and no workflow runs it now.
     zeek_like_seeds(tmp_path / "s")
     bit1 = tmp_path / "bit1.patch"
     bit1.write_text(read(HARNESS).replace("rval.gap = begin[0] & 0x80;", "rval.gap = begin[0] & 0x02;"))
@@ -490,7 +490,7 @@ def test_gap_flag_control_reading_bit_1_fails_on_zeek_like_seeds(tmp_path, capsy
 
 
 def check_bit7_control(judge, tmp_path, capsys):
-    """D6's N3 on #823: the smoke run's bit-1 control passes only when its
+    """D6's N3 on #823: the bit7-control mode's bit-1 control passes only when its
     refusals include inputs from Zeek's corpus, counted on their own."""
     zeek_like_seeds(tmp_path / "s")
     bit1 = tmp_path / "bit1.patch"
@@ -1538,7 +1538,7 @@ def check_script(src):
     # campaign refuses to run without it.
     assert '"$here/hr25-fuzz-harness.patch" \\\n    || fail "the bit-7 check failed; no campaign runs"' in src
     assert '[ "$(cat "$f/bit7" 2> /dev/null)" = ok ] || fail' in src
-    # The smoke run's bit-1 control passes only through the judge's own mode,
+    # The bit7-control mode's bit-1 control passes only through the judge's own mode,
     # which needs refusals from Zeek's corpus (D6's N3 on #823).
     assert ('  python3 -I "$here/hr25_judge.py" bit7-control "$f/bit7-control" "$f/seeds" "$f/caps/resync" '
             '"$f/bit1-harness.patch" \\\n    || fail "bit7-control: ') in src
@@ -1699,17 +1699,12 @@ def mode_of(step):
     return m.group(1) if m else None
 
 
-def check_layout(wf, smoke=False):
+def check_layout(wf):
     """D1's ruling 7669590487 on #823, option C, with D3's conditions 1 to 5
     on 7669411253, D7's pins and record conditions on 7669368152, and D6's
     L1 to L3 on 7669580206: the build jobs, the fuzz job and the hand-over."""
-    if smoke:
-        assert re.search(r"^on:\n  push:\n    branches:\n      - smoke/hr25-b3\npermissions:", wf, re.M)
-        for trigger in ("workflow_dispatch", "tags:", "branches-ignore"):
-            assert trigger not in wf, trigger
-    else:
-        assert re.search(r"^on:\n  workflow_dispatch:\npermissions:", wf, re.M)
-        assert "push:" not in wf
+    assert re.search(r"^on:\n  workflow_dispatch:\npermissions:", wf, re.M)
+    assert "push:" not in wf
     for word in ("pull_request", "schedule:", "inputs:", "workflow_run", "secrets.", "GITHUB_TOKEN", "github-token",
                  "actions/cache", "private", "run-id", "repository:", "pattern:", "merge-multiple"):
         assert word not in wf, word
@@ -1720,8 +1715,6 @@ def check_layout(wf, smoke=False):
                                                "actions/download-artifact"}
     jobs = jobs_of(wf)
     builds = {"build": ("build", "hr25-build")}
-    if smoke:
-        builds["build-leak"] = ("build-leak", "hr25-build-leak")
     assert set(jobs) == set(builds) | {"fuzz"}, set(jobs)
     install = None
     for name, job in jobs.items():
@@ -1746,7 +1739,7 @@ def check_layout(wf, smoke=False):
         assert "download-artifact" not in job, name
     fz = jobs["fuzz"]
     assert "\n    outputs:" not in fz and "upload-artifact" not in fz
-    assert re.search(r"^    needs: " + (r"\[build, build-leak\]" if smoke else "build") + "$", fz, re.M)
+    assert re.search(r"^    needs: build$", fz, re.M)
     st = steps_of(fz)
     downs = [s for s in st if "download-artifact" in s]
     # D3's condition 4: by exact name, with nothing else but its path.
@@ -1754,8 +1747,7 @@ def check_layout(wf, smoke=False):
                                   f"          path: ${{{{ runner.temp }}}}/hr25-download\n"
                                   for _, art in builds.values()], downs
     modes = [mode_of(s) for s in st if mode_of(s)]
-    want = ["unpack"] * len(builds) + ["seeds"] + (["bit7-control"] if smoke else []) + [
-        "campaign", "campaign", "replay", "coverage"] + (["lsan-control"] if smoke else []) + ["summary"]
+    want = ["unpack"] * len(builds) + ["seeds", "campaign", "campaign", "replay", "coverage", "summary"]
     assert modes == want, modes
     # Exactly one job holds both campaign steps and the rest.
     assert fz.count('campaign "$RUNNER_TEMP/hr25-fuzz" ') == 2 and wf.count('campaign "$RUNNER_TEMP/hr25-fuzz" ') == 2
@@ -1767,22 +1759,15 @@ def check_layout(wf, smoke=False):
     first_unpack = next(k for k, s in enumerate(st) if mode_of(s) == "unpack")
     assert all(st.index(d) < first_unpack for d in downs)
     for (name, (mode, art)), s in zip(builds.items(), [s for s in st if mode_of(s) == "unpack"]):
-        kind = "build" if name == "build" else "leak"
+        kind = "build"
         assert (f"TAR_SHA256: ${{{{ needs.{name}.outputs.sha256 }}}}\n" in s and
                 f'unpack "$RUNNER_TEMP/hr25-fuzz" {kind} "$RUNNER_TEMP/hr25-download/{art}.tar" "$TAR_SHA256"' in s), s
     assert "        if: ${{ !cancelled() }}\n" in st[-1]
-    if smoke:
-        assert "sed -i 's/^HR25_FUZZ_SECONDS=1800$/HR25_FUZZ_SECONDS=900/' \"$FUZZ_ENV\"" in fz
-        assert "HR25_FUZZ_SECONDS" not in jobs["build"] + jobs["build-leak"]
     assert "hr25-fuzz" in wf and "fuzz/fuzz.sh" not in wf
 
 
 def test_workflow_two_jobs_and_the_hand_over():
     check_layout(read(WORKFLOW))
-
-
-def test_smoke_workflow_two_build_jobs_and_the_hand_over():
-    check_layout(read(SMOKE), smoke=True)
 
 
 UP_TAIL = "          retention-days: 1\n          if-no-files-found: error\n"
@@ -1850,47 +1835,6 @@ def test_workflow_control_fails(name, edit):
         check_layout(wf.replace(*edit))
 
 
-SMOKE_CONTROLS = [
-    ("pr-branch", ("      - smoke/hr25-b3\n", "      - agent/telemetry-hr25-b3\n")),
-    ("any-branch", ("    branches:\n      - smoke/hr25-b3\n", "")),
-    ("pull-request", ("on:\n  push:\n", "on:\n  pull_request:\n  push:\n")),
-    ("dispatch", ("on:\n  push:\n", "on:\n  workflow_dispatch:\n  push:\n")),
-    ("contents-write", ("  contents: read\n", "  contents: write\n")),
-    ("a-secret", ('        run: sh "$FUZZ" replay ', '        env:\n          K: ${{ secrets.K }}\n'
-                                                     '        run: sh "$FUZZ" replay ')),
-    ("action-by-tag", (DOWNLOAD + " # v8.0.2\n        with:\n          name: hr25-build-leak",
-                       "actions/download-artifact@v8\n        with:\n          name: hr25-build-leak")),
-    ("a-job-per-target", ("      - name: dnp3_udp, smoke\n",
-                          "  udp:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: dnp3_udp, smoke\n")),
-    ("log-printed", ("        run: sh \"$FUZZ\" lsan-control ", "        run: cat \"$RUNNER_TEMP/hr25-fuzz/fuzz/private/x\"; sh "
-                                                                "\"$FUZZ\" lsan-control ")),
-    # D3's condition 1: the leak build job runs another mode.
-    ("leak-job-runs-seeds", ("        run: sh \"$FUZZ\" build-leak \"$RUNNER_TEMP/hr25-fuzz\"\n",
-                             "        run: sh \"$FUZZ\" build-leak \"$RUNNER_TEMP/hr25-fuzz\"\n"
-                             "      - run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n")),
-    ("leak-upload-another-path", ("          path: ${{ runner.temp }}/hr25-fuzz/hr25-build-leak.tar\n",
-                                  "          path: ${{ runner.temp }}/hr25-fuzz/fuzz\n")),
-    # D3's Q3: lsan-control between the padded steps, as at 68871aed.
-    ("lsan-control-between-pads", ("      - name: Smoke only - the fuzz-lsan control's replays, compared replay by "
-                                   "replay, counts only\n        run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n", "")),
-    ("smoke-at-120", ("HR25_FUZZ_SECONDS=900/' \"$FUZZ_ENV\"", "HR25_FUZZ_SECONDS=120/' \"$FUZZ_ENV\"")),
-    ("fuzz-needs-one-build", ("    needs: [build, build-leak]\n", "    needs: build\n")),
-]
-
-
-@pytest.mark.parametrize("name,edit", SMOKE_CONTROLS, ids=[c[0] for c in SMOKE_CONTROLS])
-def test_smoke_workflow_control_fails(name, edit):
-    wf = read(SMOKE)
-    assert wf.count(edit[0]) == 1, edit[0]
-    wf = wf.replace(*edit)
-    if name == "lsan-control-between-pads":
-        wf = wf.replace("      - name: Coverage of C2A's final corpus",
-                        "      - name: Smoke only - lsan\n        run: sh \"$FUZZ\" lsan-control \"$RUNNER_TEMP/hr25-fuzz\"\n"
-                        "      - name: Coverage of C2A's final corpus")
-    with pytest.raises(AssertionError):
-        check_layout(wf, smoke=True)
-
-
 # --- The record's pin lines ------------------------------------------------
 
 def pin_lines_expected():
@@ -1924,22 +1868,17 @@ def job_timeout(wf, job):
     return int(re.search(r"^    timeout-minutes: (\d+)$", jobs_of(wf)[job], re.M).group(1))
 
 
-def required_minutes(env, wf, smoke=False):
+def required_minutes(env, wf):
     """Each job's lower bound on its timeout-minutes (D6's build condition per
     job, 7669580206): 1.25 times a build job's minutes; and the fuzz job's
     campaigns, pads, set-up and 20 more."""
     v = {k: int(x) for k, x in env.items() if x.isdigit()}
-    secs = int(re.search(r"HR25_FUZZ_SECONDS=(\d+)/' \"\$FUZZ_ENV\"", wf).group(1)) if smoke else v["HR25_FUZZ_SECONDS"]
-    out = {"build": 1.25 * (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_PACK_MINUTES"]),
-           "fuzz": (2 * (secs + v["HR25_FUZZ_PAD_SECONDS"]) + v["HR25_FUZZ_REPLAY_PAD_SECONDS"]
-                    + v["HR25_FUZZ_COVERAGE_PAD_SECONDS"]) / 60 + v["HR25_FUZZ_SETUP_MINUTES"] + 20
-           + (v["HR25_FUZZ_SMOKE_ONLY_MINUTES"] if smoke else 0)}
-    if smoke:
-        out["build-leak"] = 1.25 * (v["HR25_FUZZ_LEAK_BUILD_MINUTES"] + v["HR25_FUZZ_PACK_MINUTES"])
-    return out
+    return {"build": 1.25 * (v["HR25_FUZZ_BUILD_MINUTES"] + v["HR25_FUZZ_PACK_MINUTES"]),
+            "fuzz": (2 * (v["HR25_FUZZ_SECONDS"] + v["HR25_FUZZ_PAD_SECONDS"]) + v["HR25_FUZZ_REPLAY_PAD_SECONDS"]
+                     + v["HR25_FUZZ_COVERAGE_PAD_SECONDS"]) / 60 + v["HR25_FUZZ_SETUP_MINUTES"] + 20}
 
 
-def check_time(env, wf, smoke=False):
+def check_time(env, wf):
     """Each pad exceeds what the runs in its step can take (HR-23's rule),
     and each job's minutes fit its own timeout-minutes, which is at most
     340."""
@@ -1962,10 +1901,10 @@ def check_time(env, wf, smoke=False):
     for pad, bound in ((v["HR25_FUZZ_REPLAY_PAD_SECONDS"], replays * (v["HR25_FUZZ_RUN_LIMIT"] + kill) + 2 * 2 * tool),
                        (v["HR25_FUZZ_COVERAGE_PAD_SECONDS"], 2 * (v["HR25_FUZZ_COVERAGE_LIMIT"] + kill + 3 * tool))):
         assert pad > bound and pad - bound >= margin, (pad, bound, margin)
-    # The build condition: the three builds at least as smoke run
-    # 46253557550 measured them.
-    assert v["HR25_FUZZ_BUILD_MINUTES"] >= 162 and v["HR25_FUZZ_LEAK_BUILD_MINUTES"] >= 54
-    need = required_minutes(env, wf, smoke)
+    # The build condition: the three builds at least as the slower of the two
+    # smoke runs measured them (46253557550: 161.9 minutes).
+    assert v["HR25_FUZZ_BUILD_MINUTES"] >= 162
+    need = required_minutes(env, wf)
     for job, low in need.items():
         limit = job_timeout(wf, job)
         assert low <= limit <= 340, (job, low, limit)
@@ -1974,10 +1913,6 @@ def check_time(env, wf, smoke=False):
 
 def test_pads_and_each_job_fit_their_minutes():
     check_time(env_file(), read(WORKFLOW))
-
-
-def test_smoke_pads_and_each_job_fit_their_minutes():
-    check_time(env_file(), read(SMOKE), smoke=True)
 
 
 TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
@@ -1991,7 +1926,7 @@ TIME_CONTROLS = [("pad-below-the-overrun", "HR25_FUZZ_PAD_SECONDS", "40"),
                  ("no-margin", "HR25_FUZZ_PAD_MARGIN_SECONDS", "0"),
                  ("replay-pad-for-two-builds", "HR25_FUZZ_REPLAY_PAD_SECONDS", "1260"),
                  ("coverage-pad-short", "HR25_FUZZ_COVERAGE_PAD_SECONDS", "600"),
-                 # Below smoke run 46253557550's three builds.
+                 # Below the slower smoke run's (46253557550) three builds.
                  ("builds-at-161", "HR25_FUZZ_BUILD_MINUTES", "161"),
                  ("builds-as-estimated-at-68871aed", "HR25_FUZZ_BUILD_MINUTES", "134")]
 
@@ -2008,16 +1943,15 @@ def set_timeout(wf, job, minutes):
     return wf.replace(jobs[job], new)
 
 
-@pytest.mark.parametrize("smoke,job", [(False, "build"), (False, "fuzz"), (True, "build"), (True, "build-leak"),
-                                       (True, "fuzz")])
-def test_time_control_one_minute_short_or_over_340_fails(smoke, job):
+@pytest.mark.parametrize("job", ["build", "fuzz"])
+def test_time_control_one_minute_short_or_over_340_fails(job):
     # D6's control: each job's timeout-minutes one minute below what its
     # condition needs, and one above 340, fails.
-    wf = read(SMOKE if smoke else WORKFLOW)
-    low = required_minutes(env_file(), wf, smoke)[job]
+    wf = read(WORKFLOW)
+    low = required_minutes(env_file(), wf)[job]
     for minutes in (math.ceil(low) - 1, 341):
         with pytest.raises(AssertionError):
-            check_time(env_file(), set_timeout(wf, job, minutes), smoke)
+            check_time(env_file(), set_timeout(wf, job, minutes))
 
 
 # --- The script's steps, run with stand-in tools ---------------------------
@@ -3112,7 +3046,7 @@ def test_summary_oom_control_fails(tmp_path):
 
 def check_handover(judge, f):
     """D6's L1 to L3 on #823: a hand-over refused, or not run, reads
-    `unknown`, stated; so does the smoke's leak build's."""
+    `unknown`, stated; so does the leak build's (the smoke runs' second build)."""
     for name, build, leak, line in (("refused", "the tar was refused on its hash", None, "refused; no campaign ran."),
                                     ("missing", None, None, "did not run; no campaign ran."),
                                     ("leak", "ok", "the leak build's runner differs from the build job's",

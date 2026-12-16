@@ -24,8 +24,8 @@ that flow, by end and length. Writes F/bit7 (`ok` or `failed`), prints one
 line of counts, the inputs refused from Zeek's corpus among them, and exits
 1 on a failure, which stops the job.
 
-`bit7-control F SEEDS RESYNC HARNESS` (the smoke run's control, design 5,
-T12): the same check with a harness that reads another bit; exits 0 only
+`bit7-control F SEEDS RESYNC HARNESS` (the second smoke run's control, design 5,
+T12; no workflow runs it now): the same check with a harness that reads another bit; exits 0 only
 when it refuses and some of the inputs it refuses are from Zeek's corpus,
 so that the refusal is shown on Zeek's seeds and not only on the
 dnp3-resync-* inputs whose labels no longer match (D6's N3 on #823).
@@ -64,7 +64,7 @@ cov-left (fragment_limit) is stated, never counted.
 
 `summary F` prints the run's result as Markdown. The verdict:
 - `unknown` when the build's hand-over was refused or did not run
-  (F/handover-build, and in the smoke F/handover-leak, not `ok`; D6's L1 to
+  (F/handover-build, and in the smoke runs F/handover-leak, not `ok`; D6's L1 to
   L3 on #823), or when the bit-7 check failed or did not run (no campaign
   ran, item (g));
 - `fail` when a report is against A (it reproduces on C2A and not on C2,
@@ -115,8 +115,8 @@ libFuzzer turned off its leak check after each input (it does so after
 1,001 scans; ASan's check at the process's end still runs), counted with no
 verdict of its own and never netted out.
 
-`lsan-control F DNP3CC PATCHSHA` (the smoke's fuzz-lsan control, D6's
-ruling on #823 section 2, D1's ruling 7669590487 item 6): reads
+`lsan-control F DNP3CC PATCHSHA` (the smoke runs' fuzz-lsan control, which no
+workflow runs now; D6's ruling on #823 section 2, D1's ruling 7669590487 item 6): reads
 F/private/lsan.tsv (target, replay, and the exit codes on C2A, on the leak
 build under HR-25's options, with libFuzzer's leak check off and ASan's on,
 and under detect_leaks=0) and each replay's lcov of C2A
@@ -130,9 +130,11 @@ when there are 2 x HR25_FUZZ_DELETE_SEEDS replays, a = b = 0, t = 0, both
 mismatches of the third leg are 0, none reported under detect_leaks=0, none
 unknown and the site map resolves at its pin. The outcomes, stated before
 the run (D6): if R = 12 and P < 12, LSan missed a leaked interpreter, and
-fuzz-lsan's claim is weaker, settled in comments before merge; if R < 12
-with a = b = 0, row cov-delete's words "which do exactly that" are wrong for
-12 - R replays, and the row's text is corrected in the PR, by whom D1 says.
+fuzz-lsan's claim is weaker; if R < 12 with a = b = 0, not every replay
+reaches the remake arm. The second smoke run (49767196633, CI-Linux) gave
+R = 8 of 12, P = 8 and a = b = 0, so row cov-delete's earlier words, which
+said that each of these seeds does exactly that, were wrong for 4 replays;
+#988 corrected the row, and the judge's patterns are unchanged.
 
 `flags NINJA SANITIZERS UBCHECKS`: fuzz_judge.py's check, unchanged.
 
@@ -561,7 +563,7 @@ def coverage(f, dnp3cc, patch_sha):
     return 0
 
 
-# --- the smoke's fuzz-lsan control -----------------------------------------
+# --- the smoke runs' fuzz-lsan control (no workflow runs it now) -----------
 
 def lsan_control(f, dnp3cc, patch_sha):
     with open(dnp3cc, encoding="utf-8") as fh:
