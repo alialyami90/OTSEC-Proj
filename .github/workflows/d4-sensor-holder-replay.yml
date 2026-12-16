@@ -765,7 +765,7 @@ jobs:
           S3b-3 S4 the device's reply to a line not stored is stored	redact_flow.go	s/\tif t\.cov \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: the device's reply/\tif false {\n\t\tr.fail(rsTelnet) \/\/ cover: the device's reply/
           S3b-3 C0 a client segment that read ahead is placed	redact_flow.go	s/if g\.flags&tcpACK == 0 \|\| !fl\.srv\.have \|\| int32\(g\.ack-fl\.srv\.next\) > 0 \{/if g.flags\&tcpACK == 0 || !fl.srv.have {/
           S3b-3 C0 the bound > for >=	redact_flow.go	s/int32\(g\.ack-fl\.srv\.next\) > 0 \{/int32(g.ack-fl.srv.next) >= 0 {/
-          S3b-3 C0 a device segment that answers unread octets is placed (R3)	redact_flow.go	s/\tif ahead \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: it answers/\tif false {\n\t\tr.fail(rsTelnet) \/\/ cover: it answers/
+          S3b-3 C0 a device segment that answers unread octets is placed (R3)	redact_flow.go	s/\tif ahead \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: it answers/\tif false \&\& ahead {\n\t\tr.fail(rsTelnet) \/\/ cover: it answers/
           S3b-3 C0 a segment with no data octet counts (the digest)	content.go	s/ && c\.t\.hasData\(pay, contig\)//
           S3b-3 C1 the ACK a line has read is not the device's end	telrule.go	s/step = t\.a == dn && /step = int32(t.a-dn) <= 0 \&\& /
           S3b-3 C1 the ACK above the last line's, >= for >	telrule.go	s/int32\(t\.a-t\.la\) > 0 && t\.dle/int32(t.a-t.la) >= 0 \&\& t.dle/
