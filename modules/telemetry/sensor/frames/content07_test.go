@@ -31,7 +31,9 @@ type tsess struct {
 func newSess(t *testing.T) *tsess {
 	o := newOStage(t, ovlConfig())
 	k := newConn(nodePort, relay, 1000, 7000)
-	return &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s.banner()
+	return s
 }
 
 // put reads one frame, 1 ms after the last.
@@ -65,6 +67,10 @@ func (s *tsess) dev(b []byte) {
 	s.put(tcpSeg(s.k.s, s.k.c, s.k.snx, s.k.cnx, tcpACK|0x08, b))
 	s.k.snx += uint32(len(b))
 }
+
+// banner is the relay's first octets, read before the node's first line: a
+// line sent before any is typed ahead (D3's section 3, row C1).
+func (s *tsess) banner() { s.dev([]byte("\r\nTERMINAL SERVER\r\n=")) }
 
 func (s *tsess) prompt() { s.dev([]byte("\r\nPassword: ?")) }
 
@@ -598,6 +604,7 @@ func TestContentBenign(t *testing.T) {
 		o := newPRPOStage(t, ovlConfig(), c.entries)
 		k := newConn(nodePort, relay, 1000, 7000)
 		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.banner()
 		s.login()
 		s.line([]byte("ID\r\n"))
 		s.put(s.k.finC())

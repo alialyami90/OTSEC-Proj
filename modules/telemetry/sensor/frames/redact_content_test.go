@@ -26,6 +26,7 @@ func TestContentSharedPrompt(t *testing.T) {
 		k := newConn(nodePort, relay, 1000, 7000)
 		o := newOStageWith(t, cfg)
 		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.banner()
 		s.line([]byte("ACC\r\n"))
 		s.dev([]byte(p))
 		s.secret([]byte("Test#pw-1\r\n"))
@@ -40,6 +41,7 @@ func TestContentSharedPrompt(t *testing.T) {
 	k := newConn(nodePort, relay, 1000, 7000)
 	o := newOStageWith(t, cfg)
 	s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s.banner()
 	s.line([]byte("ACC\r\n"))
 	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
@@ -55,6 +57,7 @@ func TestContentSharedPrompt(t *testing.T) {
 		k := newConn(nodePort, relay, 1000, 7000)
 		o := newOStageWith(t, cfg)
 		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.banner()
 		s.line([]byte("ACC\r\n"))
 		s.dev([]byte(p))
 		text := s.k.snx - uint32(len(p)-len(strings.TrimRight(p, "\r\n")))
@@ -78,7 +81,9 @@ func (s *tsess) lateSecret(ack uint32, pw []byte) {
 func newSessAt(t *testing.T, sisn uint32) *tsess {
 	o := newOStage(t, ovlConfig())
 	k := newConn(nodePort, relay, 1000, sisn)
-	return &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+	s.banner()
+	return s
 }
 
 // TestContentLateLine: D3's B-1 on #974 (CH-73 section 3.4 item 8). A

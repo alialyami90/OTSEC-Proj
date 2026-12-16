@@ -316,7 +316,7 @@ func (r *Redactor) feedTelnet(fl *rflow, fromClient bool, d *rdir, g tseg, from 
 		r.fail(rsTelnet) // cover: it answers client octets this stage has not read (R3)
 	}
 	for i := from; i < len(g.pay); i++ {
-		t.dev(g.pay[i], r.prompts, ahead)
+		t.dev(g.pay[i], r.prompts, ahead, g.seq+uint32(i)+1)
 	}
 	if t.cov {
 		r.fail(rsTelnet) // cover: the device's reply to a client line that was not stored (S4)

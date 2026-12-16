@@ -56,6 +56,9 @@ type fbCase struct {
 	// either side, and forbid octets that may not be stored at all.
 	tokens []string
 	forbid []string
+	// keepC and keepD are text that must be in the client's and the
+	// device's stored stream: what the rule has no reason to cover.
+	keepC, keepD []string
 	// secretLine is the line the collector leaves out of its digest.
 	secretLine string
 	// inc is whether the content path reads the session as incomplete.
@@ -241,6 +244,16 @@ func fbCheck(t *testing.T, c fbCase) (msgs []string, v fbVerdict) {
 	if h, bad := fbHeld(c, ds); bad {
 		msgs = append(msgs, fmt.Sprintf("%q is stored on the device's side: %q", h, ds))
 	}
+	for _, k := range c.keepC {
+		if !bytes.Contains(cs, []byte(k)) {
+			msgs = append(msgs, fmt.Sprintf("%q is not stored on the client's side, where nothing needs covering: %q", k, cs))
+		}
+	}
+	for _, k := range c.keepD {
+		if !bytes.Contains(ds, []byte(k)) {
+			msgs = append(msgs, fmt.Sprintf("%q is not stored on the device's side, where nothing needs covering: %q", k, ds))
+		}
+	}
 	if c.midstream {
 		return msgs, fbVerdict{}
 	}
@@ -288,8 +301,9 @@ func fbNamedCases() []fbCase {
 
 	// B1: the relay negotiates the echo before a password prompt the rule
 	// does not know.
-	add(fbCase{name: "B1 WILL ECHO, an unknown prompt", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
-		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01Contrasena: "), fbC("\xff\xfd\x01"), fbC(pw9)}})
+	add(fbCase{name: "B1 WILL ECHO, an unknown prompt", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9, keepC: []string{"QUI"},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01Contrasena: "), fbC("\xff\xfd\x01"), fbC(pw9), fbS(fbReply),
+			fbC("QUI\r\n"), fbS("\r\n=>")}})
 
 	// B2a: PAS typed one octet a frame, the relay echoing each.
 	add(fbCase{name: "B2a PAS one octet a frame, echoed", inc: true, tokens: []string{"Test#n2", "Test#pw-1"}, secretLine: "Test#pw-1\r\n",
@@ -386,6 +400,11 @@ func fbNamedCases() []fbCase {
 	// E8: an access command typed ahead.
 	add(fbCase{name: "E8 an access command typed ahead", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS("\r\n="), fbC("ID\r\nACC\r\n"), fbS("\r\nFID\r\n=\r\nContrasena: ?"), fbC(pw9)}})
+	// E8 again: the access command read while a gap's unknown prompt is
+	// armed spends that prompt, and is read as an access command all the
+	// same, so the prompt after it is not read as the password's.
+	add(fbCase{name: "E8b an access command that spends the unknown prompt of a gap", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{{pay: "\r\n=", gap: 5}, fbC("ACC\r\n"), fbS("\r\nContrasena: "), fbC(pw9)}})
 	// E9: a forged subnegotiation that never ends.
 	add(fbCase{name: "E9 a subnegotiation that never ends", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
 		steps: []fbStep{fbS("\r\n="), fbC("\xff\xfa"), fbC("ACC\r\n"), fbS(fbPrompt), fbC(pw9), fbS(fbReply)}})
@@ -398,6 +417,30 @@ func fbNamedCases() []fbCase {
 	add(fbCase{name: "E6 no device line end since the last line", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS(fbPrompt), fbC(pw9), fbS("Test"), fbC("ID\r\n"), fbS("#pw-9\r\n=>ID")}})
 
+	// S2 sees a WILL ECHO that follows an unfinished subnegotiation.
+	add(fbCase{name: "S2 WILL ECHO after a subnegotiation that has not ended", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfa\x18\xff\xfb\x01Contrasena: "), fbC(pw9)}})
+	// S3: a gap in the device's stream, and in the client's.
+	add(fbCase{name: "S3 a gap in the device's stream", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), {pay: "\r\nContrasena: ", gap: 5}, fbC(pw9)}})
+	add(fbCase{name: "S3 a gap in the client's stream", inc: false, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS(fbBanner), fbC("I"), {cli: true, pay: pw9, gap: 3}}})
+	// C0: a segment that has read a prompt this stage has not.
+	add(fbCase{name: "C0 a segment that read a prompt not yet read", inc: true, tokens: []string{"Test#pw-8"}, order: []int{0, 1, 3, 2},
+		steps: []fbStep{fbS("\r\n"), fbC("T"), fbS("Password: "), fbC("est#pw-8\r\n")}})
+	// C1: a login in one segment, the password typed ahead of its prompt.
+	add(fbCase{name: "C1 a burst, the password typed ahead", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("login: "), fbC("Op#user\r\n" + pw9), fbS(fbPrompt)}})
+	// C3: each access command, in any case, after a blank, and the prompt
+	// the rule does not know.
+	for _, code := range []string{"ACC", "2AC", "BAC", "PAC", "AAC", "OAC", "cal", " Acc"} {
+		add(fbCase{name: "C3 access command " + strings.TrimSpace(code), inc: true, tokens: []string{"Test#pw-9"},
+			steps: []fbStep{fbS(fbBanner), fbC(code + "\r\n"), fbS("\r\nContrasena: "), fbC(pw9)}})
+	}
+	// C4: an octet outside 0x20 to 0x7E in the line.
+	add(fbCase{name: "C4 a control octet in the password", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt), fbC("Test#p\x01w-9\r\n")}})
+
 	// C0 counts a segment with a data octet only, and a bare line end is
 	// not client data for S2 (D1's 7759954832 item 3).
 	add(fbCase{name: "C0 a refusal read ahead is not a line", inc: false, tokens: []string{"Test#pw-9"},
@@ -406,7 +449,7 @@ func fbNamedCases() []fbCase {
 		steps: []fbStep{fbC("\r\n"), fbS("\xff\xfb\x01\r\n="), fbC("QUI\r\n"), fbS("\r\n=")}})
 
 	// The controls.
-	add(fbCase{name: "control: an honest login", inc: false, tokens: []string{"Test#pw-1"}, secretLine: "Test#pw-1\r\n",
+	add(fbCase{name: "control: an honest login", inc: false, tokens: []string{"Test#pw-1"}, secretLine: "Test#pw-1\r\n", keepC: []string{"ACC", "QUI"}, keepD: []string{"=>"},
 		steps: append(fbLogin("Test#pw-1"), fbC("QUI\r\n"), fbS("\r\n=>"))})
 	add(fbCase{name: "control: a clear echo of the password, a character at a time", inc: false, tokens: []string{"Test#pw-1"}, secretLine: "Test#pw-1\r\n",
 		steps: append(append([]fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt)}, fbTyped("Test#pw-1\r\n", false)...), fbS(fbReply), fbC("QUI\r\n"))})

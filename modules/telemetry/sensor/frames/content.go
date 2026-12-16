@@ -283,7 +283,7 @@ func (c *content) fromDevice(seq uint32, pay []byte) {
 // 3.4 item 8; D3's B1 (a) on #917).
 func (c *content) device(b byte) {
 	q, l := c.t.q, c.t.l
-	c.t.dev(b, c.extra, false)
+	c.t.dev(b, c.extra, false, c.devNext)
 	if c.top != c.ce && (c.t.q != q || c.t.l != l) {
 		c.incomplete = true // cover: item 8, the rule changes with octets held above a gap
 	}

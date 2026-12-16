@@ -49,8 +49,8 @@ package frames
 //	    not placed.
 //	C1  at a client line's first data octet, step is decided and cov is set.
 //	    Step is the ACK equal to the device octets read and, after an
-//	    earlier line, above that line's ACK, with a device line end read
-//	    since (E6);
+//	    earlier line, above that line's ACK, with a device line end beyond
+//	    that ACK (E6);
 //	C1x an empty line (its first data octet is its end) with q armed is not
 //	    placed and leaves q (E2);
 //	C1a q 1 and step: the line is the slot, q is spent;
@@ -63,14 +63,14 @@ package frames
 //	    any case, are PAS, or that holds a control octet other than a tab, a
 //	    CR, a LF or a NUL (a correction typed: PAX BS S; E4), is not placed
 //	    from there (it puts passwords on its line and in the reply).
-//	C3  a stored line, or a line not placed that was out of step with q 0,
-//	    that ends and whose first three letters are an access command (ACC,
-//	    2AC, BAC, PAC, AAC, OAC, CAL), with q 0, arms q 2: the password
-//	    prompt may not be one the rule knows (E8: a line typed ahead of the
-//	    one before it counts).
+//	C3  a stored line, or a line not placed (other than the slot and what
+//	    follows a gap), that ends and whose first three letters are an access
+//	    command (ACC, 2AC, BAC, PAC, AAC, OAC, CAL), with q 0, arms q 2: the
+//	    password prompt may not be one the rule knows (E8: a line typed ahead
+//	    of the one before it, or one that spent an unknown prompt, counts).
 //	C4  the slot's octets are covered one by one, through CR LF; an octet
-//	    outside 0x20 to 0x7E, a Telnet command, a CR with nothing before it,
-//	    a CR NUL, a bare CR, and a gap are not placed.
+//	    outside 0x20 to 0x7E, a Telnet command, a CR NUL, a bare CR, and a
+//	    gap are not placed.
 //	C5  client octets inside a Telnet subnegotiation are not placed (E9).
 //	E   a line ends at a CR, whatever follows it, or at a bare LF; the LF or
 //	    NUL after a CR is that end's second octet. The ACK that ends a line
@@ -82,7 +82,7 @@ type telRule struct {
 	// la is the ACK of the segment that carried the last line's CR (or the
 	// bare LF), never lowered (E10), crAck the CR's ACK while a slot is
 	// open, and a the ACK of the client octet being read.
-	la, crAck, a uint32
+	la, crAck, a, de uint32
 	// sst and cst are the two Telnet decoders.
 	sst, cst uint8
 	q, l     uint8
@@ -94,13 +94,12 @@ type telRule struct {
 	// of promptEnds over tail (D6's N3: one call for each octet), willpend
 	// is set when the device's last Telnet command was a WILL, cov is the
 	// device's cover, hl that a client line has ended, crSeen that the
-	// slot's CR was read, slotAny that the slot has an octet, and inc that
-	// the digest cannot be complete (the content path reads it; the
+	// slot's CR was read, and inc that the digest cannot be complete (the content path reads it; the
 	// redactor does not). cd is set once the client sent a data octet that
-	// is not a line end (S2), de that the device sent a line end since the
-	// client's last line ended (E6), and under that a q 1 was armed over a
+	// is not a line end (S2), de the end of the device's last line end
+	// (hasDE says there was one; E6), and under that a q 1 was armed over a
 	// q 2 (E3).
-	seen, pe, willpend, cov, hl, prevCR, crSeen, slotAny, inc, cd, de, under bool
+	seen, pe, willpend, cov, hl, prevCR, crSeen, inc, cd, hasDE, under bool
 }
 
 // The values of telRule.l, the client's line.
@@ -165,9 +164,10 @@ func (t *telRule) gapS() {
 
 // dev reads one octet of the device's stream: the prompt arms (S1), and a
 // WILL ECHO arms after the client's first data (S2). extra are the
-// configured prompts, and ahead says that the segment answers client octets
-// the stage has not read (E7).
-func (t *telRule) dev(b byte, extra [][]byte, ahead bool) {
+// configured prompts, ahead says that the segment answers client octets the
+// stage has not read (E7), and end is where the octet ends in the device's
+// stream.
+func (t *telRule) dev(b byte, extra [][]byte, ahead bool, end uint32) {
 	willEcho := t.sst == 2 && t.willpend && b == 1
 	data := telDecode(&t.sst, b)
 	if t.sst == 2 {
@@ -184,7 +184,7 @@ func (t *telRule) dev(b byte, extra [][]byte, ahead bool) {
 		return // cover: a frame's STX or ETX after a prompt (E1)
 	}
 	if b == '\r' || b == '\n' {
-		t.de = true
+		t.de, t.hasDE = end, true
 	}
 	if t.tail == nil {
 		t.tail = make([]byte, 0, promptWindow)
@@ -243,7 +243,7 @@ func (t *telRule) octet(b byte, data bool, dn uint32) (res uint8) {
 		}
 		var step bool
 		if t.seen {
-			step = t.a == dn && (!t.hl || (int32(t.a-t.la) > 0 && t.de))
+			step = t.a == dn && (!t.hl || (int32(t.a-t.la) > 0 && t.hasDE && int32(t.de-t.la) > 0))
 		} else {
 			step = b == '\r' || b == '\n'
 		}
@@ -251,11 +251,11 @@ func (t *telRule) octet(b byte, data bool, dn uint32) (res uint8) {
 		t.m, t.mn = [3]byte{}, 0
 		switch {
 		case t.q == 1 && step:
-			t.l, t.q, t.under, t.slotAny, t.crSeen = lSlot, 0, false, false, false
+			t.l, t.q, t.under, t.crSeen = lSlot, 0, false, false
 		case t.q == 2 && step:
-			t.l, t.q, t.under, t.inc, t.mn = lSkip, 0, false, true, 3 // cover: a line after a prompt the rule does not know
+			t.l, t.q, t.under, t.inc = lSkip, 0, false, true // cover: a line after a prompt the rule does not know
 		case t.q != 0:
-			t.l, t.inc, t.mn = lSkip, true, 3 // cover: a line out of step with a prompt armed
+			t.l, t.inc = lSkip, true // cover: a line out of step with a prompt armed
 		case !step:
 			t.l, t.inc = lSkip, true // cover: a line out of step
 		default:
@@ -289,7 +289,7 @@ func (t *telRule) lineEnd(a uint32) {
 	if !t.hl || int32(a-t.la) > 0 {
 		t.la = a
 	}
-	t.hl, t.de = true, false
+	t.hl = true
 }
 
 // endLine ends a stored, skipped or slot line.
@@ -352,7 +352,7 @@ func (t *telRule) lineByte(b byte) uint8 {
 func (t *telRule) slotByte(b byte, data bool, dn uint32) uint8 {
 	res := uint8(tSlot)
 	if t.crSeen {
-		if data && b == '\n' {
+		if b == '\n' {
 			t.endLine()
 			return res
 		}
@@ -362,16 +362,12 @@ func (t *telRule) slotByte(b byte, data bool, dn uint32) uint8 {
 		return res | tCover | t.octet(b, data, dn)
 	}
 	switch {
-	case data && b == '\r' && t.slotAny:
-		t.crSeen, t.crAck = true, t.a
+	case b == '\r':
+		t.crSeen, t.crAck = true, t.a // the slot's first octet is never a CR: an empty line is E2's
 		return res
-	case data && b >= 0x20 && b <= 0x7E:
-		t.slotAny = true
+	case b >= 0x20 && b <= 0x7E:
 		return res
 	}
 	t.inc, t.l, t.mn = true, lSkip, 3 // cover: a slot line that is not placed
-	if data && b == '\r' {
-		t.endLine()
-	}
 	return res | tCover
 }

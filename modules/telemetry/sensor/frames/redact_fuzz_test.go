@@ -352,6 +352,13 @@ func (b *seedB) enc() []byte {
 	return out
 }
 
+// afterLoss makes n octets of the client's stream lost before the stage, so
+// that the next segment of the server answers octets this stage never read.
+func afterLoss(b *seedB, n uint32) *seedB {
+	b.k.cnx += n
+	return b
+}
+
 // redactSeeds are the corpus: a run for each form the unit tests and the
 // coverage condition need, and a session with each fault.
 func redactSeeds() [][]byte {
@@ -418,6 +425,20 @@ func redactSeeds() [][]byte {
 		newSeedB(23).hs().s("login: ").c("Test#user\r\nTest#pw-2\r\n").enc(),
 		newSeedB(23).hs().s("login: ").c("Test#user\r").s("Password:\r\n").c("Test#pw-1\r\n").enc(),
 		newSeedB(23).hs().s("login: ").c("Test#user\r\x00").s("Password: ").c("Test#pw-1\r\x00").enc(),
+		// D3's Form B with D6's E1 to E10 (telrule.go): a prompt that arms in
+		// an open line, one armed over an unknown prompt and disarmed, a
+		// WILL ECHO after the client's data, a prompt framed in STX and ETX,
+		// a subnegotiation that never ends, an empty line after a prompt, a
+		// control octet in a stored line, and a device segment that answers
+		// a client segment lost.
+		newSeedB(23).hs().s("\r\n").c("T").s("Password: ").c("est#pw-8\r\n").enc(),
+		newSeedB(23).hs().s("\r\nTERMINAL SERVER\r\n=").c("ACC\r\n").s("\r\nLast password change\r\nContrasena: ").c(pw).enc(),
+		newSeedB(23).hs().s("\r\nUsuario: ").c("Op#user\r\n").s("\r\n\xff\xfb\x01Contrasena: ").c(pw).enc(),
+		newSeedB(23).hs().s("\x02\r\n=\x03").c("ACC\r\n").s("\x02\r\nPassword: ?\x03").c(pw).enc(),
+		newSeedB(23).hs().c("\xff\xfa").c("ACC\r\n").enc(),
+		newSeedB(23).hs().s("\r\nPassword: ?").c("\r\n").s("\r\n").c(pw).enc(),
+		newSeedB(23).hs().s("\r\n=").c("ID\x08\r\n").enc(),
+		afterLoss(login(), 5).s("\r\nLevel 1").enc(),
 		newSeedB(80).hs().c("GET / HTTP/1.1\r\nAuthorization: Test#tok\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Bearer Test#tok\r\n\r\n").enc(),
 		newSeedB(80).hs().c("POST /u HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 50\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Basic Test#tok\r\n\r\n").enc(),
 		newSeedB(80).hs().c("POST /u HTTP/1.1\r\nContent-Length: 60\r\n\r\naaaaa").at(1001+80, 7001, "bbbb").c("GET / HTTP/1.1\r\nAuthorization: Basic Test#tok\r\n\r\n").enc(),

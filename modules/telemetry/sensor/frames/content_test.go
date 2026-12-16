@@ -22,6 +22,11 @@ func telnetRun(t *testing.T, lines ...[]byte) []item {
 	o.send(2, tcpSeg(node, relay, 1001, 7001, tcpACK, nil))
 	seq, rseq := uint32(1001), uint32(7001)
 	us := int64(10)
+	// The relay's banner, read before the node's first line.
+	b := []byte("\r\nTERMINAL SERVER\r\n=")
+	o.send(us, tcpSeg(relay, node, rseq, seq, tcpACK, b))
+	rseq += uint32(len(b))
+	us++
 	for i, l := range lines {
 		if i == 1 {
 			p := []byte("\r\nPassword: ?")

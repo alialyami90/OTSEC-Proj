@@ -25,7 +25,9 @@ func TestRedactTelnetLineEnds(t *testing.T) {
 			s.srv([]byte("login: "))
 			_, reds := s.cli([]byte("Test#user" + end))
 			wantReds(t, what+", the username line", reds)
-			s.srv([]byte("Password: "))
+			// A line after an earlier one is in step only after a device
+			// line end (E6), so the prompt begins on a new line.
+			s.srv([]byte("\r\nPassword: "))
 			pl := "Test#pw-1" + pwEnd
 			out, reds := s.cli([]byte(pl))
 			if pwEnd == "\r\n" {
@@ -112,7 +114,9 @@ func TestRedactPromptLineEnd(t *testing.T) {
 	}
 	s := login(t, RedactConfig{}, "\r\nLast password change: today\r\n=>")
 	_, reds := s.cli([]byte("ID\r\n"))
-	wantReds(t, "after a banner that mentions a password", reds)
+	// After an access command a prompt the rule does not know covers the
+	// next line (D3's section 3, row C3); a prompt it knows would too.
+	wantReds(t, "after a banner that mentions a password", reds, np(po4, 4))
 }
 
 // TestRedactHTTPBodies: B2. No body length is trusted where it can be
@@ -236,7 +240,8 @@ func TestRedactTelnetAfterAcc(t *testing.T) {
 	start := s.k.snx
 	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
 	_, reds := s.cliAt(s.k.cnx, start, []byte("ACC\r\n"))
-	wantReds(t, "the access command", reds)
+	// Its ACK is below the banner's end: not in step, not placed (C1).
+	wantReds(t, "the access command", reds, np(po4, 5))
 	out, reds := s.cliAt(s.k.cnx+5, s.k.snx, []byte("Test#pw-6\r\n"))
 	wantReds(t, "the line after it, with a higher ACK", reds, np(po4, 11))
 	noneOf(t, "the line after it, with a higher ACK", out, "Test#pw-6")
@@ -304,7 +309,9 @@ func TestRedactTelnetUnfilledPrompt(t *testing.T) {
 	s := login(t, RedactConfig{}, prompt)
 	seq, end := s.k.cnx, s.k.snx
 	s.srv([]byte(reply))
-	late("the ACK is the prompt's end", s, seq, end, cred(po4, 11))
+	// Form B: the reply was read first, so the line's ACK is below the device
+	// octets read and it is not in step (D3's section 3, row C1).
+	late("the ACK is the prompt's end", s, seq, end, np(po4, 11))
 
 	s = login(t, RedactConfig{}, prompt)
 	seq, end = s.k.cnx, s.k.snx
@@ -316,14 +323,14 @@ func TestRedactTelnetUnfilledPrompt(t *testing.T) {
 	s.srv([]byte("\r\n="))
 	ended := s.k.snx
 	s.srv([]byte(">"))
-	late("the ACK is the last line end of the window", s, seq, ended-1, cred(po4, 11))
+	late("the ACK is the last line end of the window", s, seq, ended-1, np(po4, 11))
 
 	// Spaces after the prompt, the reply in two segments.
 	for _, c := range []struct {
 		what string
 		back uint32
 		want Redaction
-	}{{"one space unread", 1, np(po4, 11)}, {"the spaces read", 0, cred(po4, 11)}} {
+	}{{"one space unread", 1, np(po4, 11)}, {"the spaces read", 0, np(po4, 11)}} {
 		s = login(t, RedactConfig{}, "\r\nPassword:")
 		s.srv([]byte("  "))
 		seq, end = s.k.cnx, s.k.snx
@@ -377,7 +384,7 @@ func TestRedactTelnetUnfilledPrompt(t *testing.T) {
 	s = login(t, RedactConfig{}, prompt)
 	s.srv([]byte("\r\n=>"))
 	_, reds := s.cli([]byte("ID\r\n"))
-	wantReds(t, "a line after the reply", reds)
+	wantReds(t, "a line after the reply", reds, np(po4, 4)) // a prompt the rule did not know (E3)
 
 	s = login(t, RedactConfig{}, prompt)
 	seq = s.k.cnx
@@ -385,7 +392,7 @@ func TestRedactTelnetUnfilledPrompt(t *testing.T) {
 	ended = s.k.snx
 	s.srv([]byte(">"))
 	_, reds = s.cliAt(seq, ended, []byte("ID\r\n"))
-	wantReds(t, "an ACK equal to the end of the octet that ended the prompt", reds)
+	wantReds(t, "an ACK equal to the end of the octet that ended the prompt", reds, np(po4, 4))
 
 	// D1's order (7757416543): a line that has read the reply, then the late
 	// password line: the first sets the ACK the typed-ahead rule compares
@@ -394,6 +401,6 @@ func TestRedactTelnetUnfilledPrompt(t *testing.T) {
 	seq, end = s.k.cnx, s.k.snx
 	s.srv([]byte("\r\n=>"))
 	_, reds = s.cliAt(seq, s.k.snx, []byte("EVIL\r\n"))
-	wantReds(t, "a line that has read the reply", reds)
+	wantReds(t, "a line that has read the reply", reds, np(po4, 6))
 	late("then the late password line", s, seq+6, end, np(po4, 11))
 }

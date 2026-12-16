@@ -164,11 +164,44 @@
 // unredacted bytes (SL-22); the octets the redactor returns, with every slot
 // replaced by 0x2A, are what the ring will hold, and what a layer-2 first
 // sight's SHA-256 is taken over (l2.go). The redactor fails closed: where it
-// cannot place a slot it covers that side's whole payload in the frame. A
-// Telnet line it does not place ends only at its CR LF, so after a gap or a
-// line not placed a client whose Enter is CR NUL has the rest of its flow
-// covered: the evidence is lost, never a credential shown, and only a flow
-// with no verdict is affected (D3's N-c on #974).
+// cannot place a slot it covers that side's whole payload in the frame.
+//
+// The Telnet rule (telrule.go; D3's Form B on #974, with D6's E1 to E10), in
+// plain words. A client line is kept only when the sensor can show that the
+// client typed it after reading the device's text up to its end, after the
+// last line it sent was answered, and that no password prompt is waiting. A
+// line that follows a password prompt the rule knows, in step, is the
+// password: each of its octets is covered as it is read, through its CR LF.
+// A line that follows a prompt the rule does not know (the device offered to
+// echo after the client had typed, the last line was an access command, or
+// the device's stream has a gap) is not placed. So is a line out of step, a
+// line typed ahead, a password line that is not CR LF, one with an octet
+// outside 0x20 to 0x7E, one that starts PAS or holds a control octet, and
+// what follows a gap or a subnegotiation that never ends. A line that is not
+// placed is covered whole in the redactor, and makes the content incomplete
+// in the digest (CH-73 section 3.4 item 8); the device's frames are covered
+// from the first octet of such a line until the next line that is kept,
+// since the device may echo it.
+//
+// Negotiation is not typed text. The relay's negotiation octets raise the
+// client's ACK, so a line sent after reading only negotiation is not typed
+// ahead; the collector's refusals (IAC WONT or DONT, in segments of their
+// own) are in its sent_digest, are hashed by the stage, and are never lines
+// (D2's N-b on #974). A client segment that holds no data octet is not
+// counted as having read ahead (C0).
+//
+// This is not a promise that no credential is ever stored. It is open where
+// no passive rule can tell, and the PR for this part and AP-33 name each
+// residual: a known prompt, other device text, then the answer, on a login
+// with neither an access command nor WILL ECHO (R1; after an access command
+// it is closed); forged device text or a forged client line that puts the
+// rule in step (R4); the octets typed before the prompt armed, of a line
+// that began in step (B3b, B3c: the rest of that line is not stored); an
+// unknown prompt after neither WILL ECHO nor an access command, in a
+// language or wording the site has not named; a prompt followed by more than
+// 128 octets on its line; and an HTTP login the stage cannot place (D2's
+// N-D2-1 and N-D2-2). The earlier sentence here, that a credential is never
+// shown, was false and is withdrawn (D6's B2 (b) on #974).
 //
 // The redactor's refusal and cover counts (RedactCounts: NotPlaced, Covered,
 // FlowsRefused, LinesOverlong) are not on pipe 3 and are invisible to the

@@ -128,7 +128,9 @@ func TestRedactTelnetPlaced(t *testing.T) {
 	naws := []byte{255, 250, 31, 0, 80, 0, 24, 255, 240}
 	s = login(t, RedactConfig{}, prompt)
 	_, reds = s.cli(append(slices.Clone(naws), "Test#pw-2\r\n"...))
-	wantReds(t, "a window-size subnegotiation before the line", reds, cred(po4+len(naws), 11))
+	// A client octet inside a subnegotiation is not placed (E9): the frame
+	// is covered whole, the line in it included.
+	wantReds(t, "a window-size subnegotiation before the line", reds, np(po4, len(naws)+11))
 
 	// The prompt forms.
 	for _, p := range []string{"\r\nPasscode: ", "\r\nNew PW: ?", "\r\nOld Password:   ?", "\r\nENTER PWD>", "\r\nContrasena:",
@@ -139,11 +141,13 @@ func TestRedactTelnetPlaced(t *testing.T) {
 		wantReds(t, fmt.Sprintf("prompt %q", p), reds, cred(po4, 11))
 	}
 	// A line that is not a prompt arms nothing: a lone "pw" in a word, and
-	// the last line the command prompt.
+	// the last line the command prompt. After an access command the rule
+	// does not know what the relay asks, so the next line is not placed
+	// (D3's section 3, row C3; D6's E3 on #974).
 	for _, p := range []string{"\r\nspwx: ", "\r\n=>"} {
 		s = login(t, RedactConfig{}, p)
 		_, reds = s.cli([]byte("ID\r\n"))
-		wantReds(t, fmt.Sprintf("after %q", p), reds)
+		wantReds(t, fmt.Sprintf("after %q", p), reds, np(po4, 4))
 	}
 }
 
@@ -157,22 +161,22 @@ func TestRedactTelnetFrames(t *testing.T) {
 		_, reds := s.cli([]byte{c})
 		wantReds(t, "one octet of the line", reds, cred(po4, 1))
 		_, reds = s.srv([]byte{c})
-		wantReds(t, "the echo of it", reds, cred(po4, 1))
+		wantReds(t, "the echo of it", reds, np(po4, 1)) // the device's frame is covered whole while the slot's cover stands (S4)
 	}
 	_, reds := s.cli([]byte("\r"))
 	wantReds(t, "the CR", reds, cred(po4, 1))
 	_, reds = s.cli([]byte("\n"))
 	wantReds(t, "the LF", reds, cred(po4, 1))
 	_, reds = s.srv([]byte("\r\nLevel 1\r\n=>"))
-	wantReds(t, "the reply, which is not an echo", reds)
+	wantReds(t, "the reply, whole, until a line is stored (S4)", reds, np(po4, 13))
 
 	s = login(t, RedactConfig{}, prompt)
 	s.cli([]byte("Test#pw-4\r\n"))
 	out, reds := s.srv([]byte("Test#pw-4\r\nLevel 1"))
-	wantReds(t, "a whole-line echo after the line end", reds, cred(po4, 9))
+	wantReds(t, "a whole-line echo after the line end", reds, np(po4, 18))
 	noneOf(t, "the echo", out, "Test#pw-4")
 	_, reds = s.srv([]byte("\r\nTest#"))
-	wantReds(t, "text after the echo that begins like the secret", reds)
+	wantReds(t, "text after the echo that begins like the secret", reds, np(po4, 7))
 }
 
 // TestRedactTelnetNotPlaced: each form of a line that cannot be placed
@@ -185,7 +189,6 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 		{"an escaped 0xFF in the line", "Test#pw\xff\xff\r\n"},
 		{"a control octet in the line", "Test#\x01pw\r\n"},
 		{"a bare LF", "Test#pw\n"},
-		{"an empty line", "\r\n"},
 		{"CR NUL", "Test#pw\r\x00"},
 	} {
 		s := login(t, RedactConfig{}, prompt)
@@ -233,7 +236,17 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	s.srv([]byte(prompt))
 	s.srv([]byte("\r\nLevel 1\r\n=>"))
 	_, reds = s.cli([]byte("QUI\r\n"))
-	wantReds(t, "the line after the reply", reds)
+	// The access command's prompt is spent by the line typed ahead, and the
+	// prompt that came after it is answered by a reply: what the rule
+	// cannot tell from a prompt it did not know covers the next line, whole
+	// (E3, D3's section 3; evidence lost, no credential shown).
+	wantReds(t, "the line after the reply", reds, np(po4, 5))
+
+	// An empty line with a prompt armed is not placed and spends nothing
+	// (E2).
+	s = login(t, RedactConfig{}, prompt)
+	_, reds = s.cli([]byte("\r\n"))
+	wantReds(t, "an empty line with a prompt armed", reds)
 
 	// Before any server data: a password sent before its prompt.
 	s = newRsess(t, RedactConfig{}, 23)
@@ -247,7 +260,7 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	wantReds(t, "a midstream join", reds, np(po4, 11))
 	s.srv([]byte("\r\nLevel 1\r\n=>"))
 	_, reds = s.cli([]byte("QUI\r\n"))
-	wantReds(t, "the line after the midstream join's first reply", reds)
+	wantReds(t, "the line after the midstream join's first reply", reds, np(po4, 5)) // a gap in the device's stream arms a prompt the rule does not know (S3)
 
 	// A client that has not read the prompt: its ACK is below the prompt's
 	// end. And one that has read server octets the stage has not.
@@ -282,7 +295,9 @@ func TestRedactTelnetReadOrder(t *testing.T) {
 	seq, ack := s.k.cnx, s.k.snx
 	s.srv([]byte("\r\nLevel 1\r\n=>"))
 	out, reds := s.cliAt(seq, ack, []byte("Test#pw-e\r\n"))
-	wantReds(t, "the password line read after the reply", reds, cred(po4, 11))
+	// Its ACK is below the device octets read, so it is not in step and not
+	// placed: covered whole, nothing stored (D3's section 3, row C1).
+	wantReds(t, "the password line read after the reply", reds, np(po4, 11))
 	noneOf(t, "the password line read after the reply", out, "Test#pw-e")
 }
 
@@ -771,17 +786,17 @@ func TestRedactStageHash(t *testing.T) {
 }
 
 // TestRedactLineBound: a line of RedactLine octets is read whole and one of
-// RedactLine+1 is covered to its line end and counted (Q4), in each of the
-// three readers. A Telnet slot line is counted without its CR LF, the others
-// with it.
+// RedactLine+1 is covered to its line end and counted (Q4), in FTP and in
+// HTTP. A Telnet slot line is covered octet by octet to its end whatever
+// its length, and keeps no buffer, so it is not counted (S3b part 2).
 func TestRedactLineBound(t *testing.T) {
 	for _, n := range []int{RedactLine, RedactLine + 1} {
 		want := uint64(n - RedactLine)
 
 		s := login(t, RedactConfig{}, prompt)
 		_, reds := s.cli([]byte(strings.Repeat("p", n) + "\r\n"))
-		if got := s.r.Counts.LinesOverlong; got != want {
-			t.Errorf("Telnet, a slot line of %d octets: %d counted, want %d", n, got, want)
+		if got := s.r.Counts.LinesOverlong; got != 0 {
+			t.Errorf("Telnet, a slot line of %d octets: %d counted, want none", n, got)
 		}
 		wantReds(t, "Telnet, a long slot line", reds, cred(po4, n+2))
 
