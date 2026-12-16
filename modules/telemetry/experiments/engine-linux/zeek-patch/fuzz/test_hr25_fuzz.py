@@ -1773,6 +1773,7 @@ def test_workflow_two_jobs_and_the_hand_over():
 UP_TAIL = "          retention-days: 1\n          if-no-files-found: error\n"
 WORKFLOW_CONTROLS = [
     ("push-trigger", ("on:\n  workflow_dispatch:\n", "on:\n  workflow_dispatch:\n  push:\n")),
+    ("fuzz-needs-no-build", ("    needs: build\n", "")),
     ("an-input", ("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n      t:\n        type: string\n")),
     ("contents-write", ("  contents: read\n", "  contents: write\n")),
     ("action-by-tag", (UPLOAD, "actions/upload-artifact@v7")),

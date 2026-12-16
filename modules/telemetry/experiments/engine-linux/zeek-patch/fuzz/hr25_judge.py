@@ -113,7 +113,10 @@ still counts toward the verdict. No other printed line is read from an
 INITED line or an `inited` file. And campaigns in which
 libFuzzer turned off its leak check after each input (it does so after
 1,001 scans; ASan's check at the process's end still runs), counted with no
-verdict of its own and never netted out.
+verdict of its own and never netted out. A leak that ASan's end check reports
+leaves no input and reads `unknown`; one it does not report leaves the verdict
+unaffected, so after this a `pass` says nothing about a leak of the remade
+interpreter (docs/phase4/D6-hr25-resync-conditions.md, section 7).
 
 `lsan-control F DNP3CC PATCHSHA` (the smoke runs' fuzz-lsan control, which no
 workflow runs now; D6's ruling on #823 section 2, D1's ruling 7669590487 item 6): reads
@@ -132,7 +135,8 @@ unknown and the site map resolves at its pin. The outcomes, stated before
 the run (D6): if R = 12 and P < 12, LSan missed a leaked interpreter, and
 fuzz-lsan's claim is weaker; if R < 12 with a = b = 0, not every replay
 reaches the remake arm. The second smoke run (49767196633, CI-Linux) gave
-R = 8 of 12, P = 8 and a = b = 0, so row cov-delete's earlier words, which
+R = 8 of 12, P = 8 and a = b = 0, on single seeds only; no control shows the
+end check over a campaign's heap (section 7). So row cov-delete's earlier words, which
 said that each of these seeds does exactly that, were wrong for 4 replays;
 #988 corrected the row, and the judge's patterns are unchanged.
 

@@ -7,9 +7,10 @@
 #
 # Two jobs (D1's ruling 7669590487 on #823, option C): the build job runs
 # `build` and nothing else, and uploads the one tar it makes; the fuzz job
-# runs `unpack` and the modes after it. The smoke runs' second build job (runs
-# 49740815328 and 49767196633; its workflow is removed, HR25-B3-F) ran
-# `build-leak` and nothing else; no workflow runs that mode now.
+# runs `unpack` and the modes after it. The first smoke run's second build job
+# (run 49740815328; its workflow is removed, HR25-B3-F) ran `build-leak` and
+# nothing else; the second smoke run (49767196633) had one job, `fuzz`, and ran
+# no build. No workflow runs that mode now.
 #
 # Usage: hr25_fuzz.sh build WORK   checks every input (build.sh verify, then
 #                                  hr25_fuzz.env's pins), fetches glibc's
