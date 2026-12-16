@@ -1685,8 +1685,8 @@ def idle_cut_own_isn(i):
         s.close()
         s.rows()
         # By the engine's source at v9.0.1, as in hr26-reuse-isn-below-old-end: the write lies above a hole, which the
-        # device's ACK has TCP_Reassembler::Undelivered report as a gap before it delivers the write. So the engine
-        # parses the write, by D6's desk reading (SOURCE.md's Limits).
+        # device's ACK has TCP_Reassembler::Undelivered report as a gap before it delivers the write (D6's
+        # desk reading; SOURCE.md's Limits). Nobody has read whether the analyzers parse it after the gap.
         case_row(s, [*own, hid[0]], verdict="attack", device_drops=nums_text(own[::2]),
                  master_drops=nums_text(own[1:2]), why="unowned-mac", hides="none", write=hid[0], write_code=info[0],
                  hides_basis="desk", quiet_s=QUIET_CUT_S, **dict(zip(("own_syn", "own_synack", "own_ack"), own)),

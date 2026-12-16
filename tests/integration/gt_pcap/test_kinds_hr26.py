@@ -1559,7 +1559,9 @@ def test_which_engine_connection_the_stages_record_joins():
     ended before the record was written, and the others start later. After
     the idle cut the second record's start is the new connection's, and both
     ends join. The controls: the labels before D4's B1 and N4 fail, and so do
-    the idle-cut labels under a stage that takes no cut."""
+    the idle-cut labels under a stage that takes no cut. The model takes any
+    single FIN as closing the engine's connection, where D4 reads the engine's
+    rule as a FIN from both ends (N6 on #980); no label depends on it."""
     for name, cap in CAPS.items():
         fs = frames_of(cap)
         for r, nt in cases_of(cap):
