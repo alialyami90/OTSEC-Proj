@@ -272,3 +272,19 @@ func TestTelRuleHasData(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactNulInSkippedLine: A9. A NUL in a line that is not placed is no
+// letter and no control mark (the relay's NUL is padding): "I", NUL, "D" are
+// the letters I and D and arm nothing, so the next line is stored. It is the
+// control of the mutant that makes the NUL a mark, which the access-command
+// row (AC, NUL, C) cannot tell from a letter.
+func TestRedactNulInSkippedLine(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\n="))
+	_, reds := s.cli([]byte("ID\r\nI\x00D\r\n"))
+	wantReds(t, "A9, a second line in the segment of the first", reds, np(po4, 9))
+	s.srv([]byte("\r\nOK\r\n="))
+	_, reds = s.cli([]byte("ID\r\n"))
+	wantReds(t, "A9, the next line", reds)
+}
