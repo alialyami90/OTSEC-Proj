@@ -39,7 +39,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Since then (D4-165):** #969 and #970 are merged, and the 24-capture rerun is ruled.
 - **Since then (D4-166):** paused on the owner's word, then resumed (D4-167).
 - **Since then (D4-167):** #972 is merged; S3b part (2) and P4-4-GT-HR26D are in progress.
-- **Next, in order:** D4-167 item 6. Open items: D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **Since then (D4-168):** #975, #976 and #977 are merged; #974 (the redactor) is in its fix round, and #978 waits for it.
+- **Next, in order:** D4-168 item 7. Open items: D4-168 items 3 and 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).

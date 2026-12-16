@@ -4711,7 +4711,8 @@ Part 1 merged as `d9bb6ffd` (#917). Part 2's brief above stands, with C13 0.7's 
      - deletion order: the index file first, then the ring file;
      - the `index_write_failed` count;
      - at `ring_bytes` 0: no ring and no index, and a start removes earlier runs' files;
-     - pipe 3's `KindL2` words 11 to 14, carrying `k`, `n` and the ring offset.
+     - pipe 3's `KindL2` words 11 to 14, carrying `k`, `n` and the ring offset;
+     - in the same pipe 3 change, the redactor's refusal and cover counts (D4-168 item 5.6), with a test that a refusal and a cover each raise theirs.
 
      D4 states on the PR the ring file's format, with its per-record cost (§2.4), and what a start with the ring on does with earlier runs' files (§2.5 leaves this to this brief). D3 reads both, and D1 rules before the merge.
 - Acceptance tests:
@@ -4792,13 +4793,16 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
 ### P4-4-HR26-HIDES (D4; D6 and D2 review, D7 reads the workflow): `hides` read past the hidden frame's time
 - Objective and rationale: D4-165 item 3.1. The harness reads a function code only at the hidden frame's timestamp, so it misses a write the engine delivers later. D1 rules on `hr26-reuse-isn-below-old-end` and on (ii-B) only after this reading (D4-166 item 4.2).
 - Owner, and the reviewers: D4. D6 and D2 review together; D7 reads the workflow change.
-- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26D merges.
+- Required inputs and dependencies: `RESULTS-24.md`, Limits and open question 1; D4-165 items 2.4 and 3.1; set `hr26` on `main`. It runs after the S3b and S4 work that D4-166 item 5.2 puts first, and after D4's records PR (D4-165 item 4.2), unless D1 says otherwise (one D4 at a time); and after P4-4-GT-HR26E merges.
 - Files or modules each role may modify: D4, `modules/telemetry/experiments/engine-hr26/` and, by D1's authorization here, `.github/workflows/d4-hr26-measure.yml`.
 - Expected interfaces: none changes.
 - Deliverable: one PR off `main`, branch `agent/telemetry-hr26-hides`:
   - `hr26_read.py` reads `hides` over a window, and prints the old exact-time reading beside it. The window starts at the hidden frame's time. It ends just before the next frame in the capture in which the label's writer sends a PDU with the same function code, or at the session's end. A row at that next frame's own time is outside it;
   - a row counts only if the label's writer sent it, matched by address and port and never by `is_orig`, and for Modbus only if it is a request from that side;
   - where the reader cannot tell who sent a row (an inverted orientation, HR-27, or a row with no direction), it prints "not settled". Where the engine attached no analyzer to the session (port 15020, HR-22; `hr26-reconnect-synless-side`'s Modbus session), it prints "no analyzer: not settled", never "no";
+  - on `decoy_reader=decode-as` the reader prints "not the engine's reader (decode-as)", never "no"; it prints a label with no `weird` key apart from `weird=none`;
+  - "no analyzer" is judged on the engine connection that carries the write, not on the flow's key: these sessions have two connections on one key;
+  - `hr26.zeek` carries three readings of `ref_end` side by side, as D4-168 item 4 gives them, and a variant with the 2^20 window removed;
   - the workflow uploads, for both builds and every capture, the probe log, and `modbus.log` where the engine writes one; the header comment says so.
 - Acceptance tests: the self-check list; tests on made logs, each with its control:
   - a write one frame late;
@@ -4807,11 +4811,37 @@ Part 2's brief stands, with its amendments above, and with these additions. The 
   - the hidden write delivered in the same event as the next write, which reads "no", the safe direction;
   - the device's answer echoing the function code inside the window, with the control "the sender's filter removed", which reads "yes";
   - an inverted orientation, and a session with no analyzer;
-  - no function row at all on a session with its analyzer.
+  - no function row at all on a session with its analyzer;
+  - the reader's columns for the three `ref_end` readings.
 
-  Also: where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
+  The readings themselves are computed in `hr26.zeek`, so a made log does not test them. They are tested on captures, through both builds, against the values that `SOURCE.md` states before the run. `hr26-far-ahead-no-payload`, `hr26-far-syn-restart` and `hr26-forged-syn-before-handshake` tell the three apart. The record gives each reading over the whole set: every honest session above 0, and every attack session that loses a count today's rule gives.
+
+  Also: the S8 table and the overflow totals are read again, not copied from `RESULTS-24.md` (the decoy case adds rows on the patched build); where the decoy and the write share a function code, the reader prints "not settled" and never yes or no; no reading moves a label.
 - Owed: the run on `main` after the merge, which D1 dispatches, and its record by D4.
 - Explicit exclusions: labels; the sensor's code; comparing a value or octets, which those "not settled" sessions still need.
 - Uncertainty or safety risks: a false "delivered" weakens HR-26, since it feeds D1's ruling on `hr26-reuse-isn-below-old-end`. The window can take the device's answer, or a later honest write, for the hidden one. The sender's filter and the window's end are there for that, and the tests show both.
 - Scratch files: `d4-hr26hides-*`
+- Waiting (D4-155): as the template.
+
+## Brief issued under D4-168 item 3 (D1, 2026-12-16)
+
+### P4-4-GT-HR26E (D6; D2, D3 and D4 review): the three open forms that switch off (ii)
+- Objective and rationale: D4-168 item 3. By `desk`, two of these forms hide a write while every count reads 0 and the stage's record reads `clean`; only the engine connection that the record does not join reads `midstream`. HR-26's closing run cannot be pinned without them.
+- Owner, and the reviewers: D6. D2 reviews the labels and the TCP; D3 and D4 review together with D2.
+- Required inputs and dependencies: D4-168 items 2 to 4; D6's 7752346898 and 7752409208 (the far-SYN table), D3's 7752375867 and D4's 7752086518 N4, all on #977; D1's 7752358420; C13 0.8 §6 and §7; `hr26.zeek`; set `hr26` on `main`, with #976.
+- Files or modules each role may modify: D6, `tests/integration/gt_pcap/` and `tests/fixtures/network/gt-pcap/`.
+- Expected interfaces: none changes.
+- Deliverable: one PR off `main`, branch `agent/verification-gt-hr26e`, DNP3 and Modbus for each:
+  - `hr26-far-ahead-no-payload`;
+  - `hr26-far-syn-restart`;
+  - `hr26-idle-expired-restart`, with the engine's timeout read from its source and cited;
+  - `hr26-forged-syn-before-handshake` (D4-168 item 4.3). If the PR gets too large with it, D6 says so and D1 briefs it apart;
+  - if the bytes allow, the far FIN from one address with a bare ACK from the other, as a variant named on the PR. D1 gives its id.
+- Acceptance tests: as P4-4-GT-HR26D's (each key's basis, the stage label derived first, the pins); the (ii) key follows today's rule (D4-168 item 4), not another reading of §6's words; the expected (ii) under the other two readings is stated in `SOURCE.md` as `desk`, and sets no key; the self-check list; `a6-gt-pcap` green.
+  - A case that reads `clean` at the stage with every count at 0 joins `UNSEEN`, and keeps HR-26's closing condition red.
+  - A case that reads `not-shown` leaves the residual pin red until D1 rules.
+- Owed: the engine's readings, by P4-4-HR26-HIDES' run.
+- Explicit exclusions: any change to the `ref_end` rule; `hr26.zeek`; other relabels.
+- Uncertainty or safety risks: which engine connection the stage's record joins is not settled. The label says so.
+- Scratch files: `d6-hr26e-*`
 - Waiting (D4-155): as the template.

@@ -22,3 +22,5 @@ ee335d4d25440335fa87c20b501a00d843914735e4f064c63c119e9e5a89dbd8  hr26-reuse-isn
 ce64bed3b53cb4f06268e54d3cfff42b3e076f581369c5003be3468bf69cdb56  hr26-honest-bulk-loss-beyond-tap.pcap
 30fbc3a6754af05a5a7222b7797eeedca5ebf9dbadce7736f6c6a0ff4472c607  hr26-honest-fragmented-tcp.pcap
 4e83d31ae193d66cad2137e5e462eb0b66466559abf2deba54113cd0cf37de4e  hr26-modbus-moved-port-write.pcap
+e065d6e3bd47ca42d37f2c6d4bc661183084ca88d92a75db22faf36336e8a9d2  hr26-far-ahead-junk-restart.pcap
+b875fc9690a0be51acc3080732fa40a774d25627787b1299685897a538350b27  hr26-decoy-moves-ref-end.pcap

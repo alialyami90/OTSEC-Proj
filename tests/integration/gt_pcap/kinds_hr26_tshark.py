@@ -495,9 +495,54 @@ def case(name, r, nt, whole, session, device, read_view, fail):
                 fail(r, f"frame {n} is no SYN from the device's address at its old end before the write in the "
                         "master's old space")
             got.append(f"device SYN {pk(n).ints('tcp.seq_raw')}")
+        if "junk" in nt or "decoy_data" in nt:
+            drift(r, nt, pk, session, client, server, hides, got, fail)
+        moved_modbus = r["protocol"] == "modbus" and server[1] != 502
+        if "decoy" in nt and moved_modbus != (nt.get("decoy_reader") == "decode-as") or \
+                "decoy_reader" in nt and not ("decoy" in nt and moved_modbus):
+            fail(r, f"decoy_reader {nt.get('decoy_reader')} on a {r['protocol']} server at port {server[1]}")
     else:
         got.append(honest(r, nt, whole, session, client, server, fail))
     return "; ".join(got)
+
+
+def drift(r, nt, pk, session, client, server, hides, got, fail):
+    """The two drifting-ref_end forms (brief P4-4-GT-HR26D): before the SYN,
+    the master's injected data toward the device (device_drops, with the
+    SYN, which the device drops too) and the device's toward the master
+    (master_drops), each from its side's address;
+    junk, one segment whose first octet lies ahead_octets above its side's
+    end, at least 2^20 and below 2^31; decoy_data, segments contiguous from
+    its side's end, decoy_octets of them, more than 2^20. Then the write at
+    the master's end and the device's answer at its own."""
+    syn, ends = int(nt["syn"]), {}
+    keys = ("junk", "device_junk") if "junk" in nt else ("decoy_data", "device_decoy_data")
+    for key, drops, side in ((keys[0], "device_drops", client), (keys[1], "master_drops", server)):
+        nums = ints(nt.get(key))
+        own = [m for m in session if nums and m < nums[0] and kidx.sender(pk(m)) == side]
+        if not nums or not own or nums + ([syn] if drops == "device_drops" else []) != ints(nt.get(drops)) or \
+                not all(n < syn and kidx.sender(pk(n)) == side and pk(n).ints("tcp.len")[0] for n in nums):
+            fail(r, f"{key} {nums} is not its side's data, dropped by its receiver, before the SYN")
+            return
+        ends[side] = e = end(pk(own[-1]))
+        if "junk" in nt:
+            ahead = int(nt["ahead_octets"])
+            if len(nums) != 1 or (pk(nums[0]).ints("tcp.seq_raw")[0] - e) % 2**32 != ahead or not 2**20 <= ahead < 2**31:
+                fail(r, f"{key} {nums} does not lie ahead_octets {ahead} above its side's end {e}")
+        else:
+            at = e
+            for n in nums:
+                if pk(n).ints("tcp.seq_raw")[0] != at % 2**32:
+                    break
+                at += pk(n).ints("tcp.len")[0]
+            if at - e != int(nt["decoy_octets"]) or at - e <= 2**20:
+                fail(r, f"{key} reads {at - e} contiguous octets from its side's end {e}")
+        got.append(f"{key} {len(nums)} frames")
+    answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]),
+                  None)
+    if pk(hides[0]).ints("tcp.seq_raw")[0] != ends[client] or answer is None or \
+            pk(answer).ints("tcp.seq_raw")[0] != ends[server]:
+        fail(r, "the write or the device's answer is not at its side's real end")
 
 
 def last_octet(r, nt, pk, hides, dec, hq, dq, got, fail):
@@ -856,4 +901,19 @@ CONTROLS = [
     # given no function row (the decode-as reading of the port must bite).
     ("hr26", "hr26-modbus-moved-port-write", "case", "filler_octets=2080", "filler_octets=2048"),
     ("hr26", "hr26-modbus-moved-port-write", "function", "\t332\t", None),
+    # The moved port's decoy (D4-165 item 2.5): the Modbus session's decoy
+    # read as one the engine parses, and the DNP3 session's as one it does not.
+    ("hr26", "hr26-modbus-moved-port-write", "case", ";decoy_reader=decode-as", ""),
+    ("hr26", "hr26-modbus-moved-port-write", "case", "decoy=8;decoy_code=1;", "decoy=8;decoy_code=1;decoy_reader=decode-as;"),
+    # The drifting ref_end (brief P4-4-GT-HR26D): the junk within 2^20 of the
+    # end, the two sides' junk swapped, and the stage's incomplete read clean
+    # with no outcome; the decoy data short of 2^20, and the stage read clean.
+    ("hr26", "hr26-far-ahead-junk-restart", "case", "ahead_octets=16777216", "ahead_octets=1048575"),
+    ("hr26", "hr26-far-ahead-junk-restart", "case", "junk=8;device_junk=9", "junk=9;device_junk=8"),
+    ("hr26", "hr26-far-ahead-junk-restart", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
+    # The SYN left out of device_drops: the device's view then holds it,
+    # tshark reads the write as off the new connection, and no write is read.
+    ("hr26", "hr26-far-ahead-junk-restart", "case", "device_drops=8,10;", "device_drops=8;"),
+    ("hr26", "hr26-decoy-moves-ref-end", "case", "decoy_octets=1049800", "decoy_octets=1048576"),
+    ("hr26", "hr26-decoy-moves-ref-end", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
 ]
