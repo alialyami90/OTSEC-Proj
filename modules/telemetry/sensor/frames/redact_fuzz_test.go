@@ -174,8 +174,10 @@ type faultSeg struct {
 }
 
 // faultRun plays a script through one redactor, each segment with the
-// fault the next operation chooses, and holds every frame to the leak
-// property: no four octets of the token survive.
+// fault the next operation chooses, and holds each side's stored stream to
+// the leak property: no four octets of the token survive in the octets the
+// redactor returned for that side, frame after frame (D6's N1 on #974: a
+// check inside one frame cannot fail on a segment of one octet).
 func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faultSeg) {
 	next := func() byte {
 		if len(ops) == 0 {
@@ -188,18 +190,30 @@ func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faul
 	k := newConn(nodePort, netip.AddrPortFrom(relayA, port), 1000, 7000)
 	r := NewRedactor(RedactConfig{})
 	ns := int64(0)
-	deliver := func(f []byte) {
+	var stored [2][]byte
+	deliver := func(client bool, f []byte) {
 		ns += 1_000_000
 		out, reds := r.Frame(f, len(f), ns)
 		checkRedacted(t, f, len(f), out, reds)
-		for i := 0; i+4 <= len(token); i++ {
-			if bytes.Contains(out, []byte(token[i:i+4])) {
-				t.Fatalf("%q of the token survives in %q", token[i:i+4], out)
-			}
+		side := 1
+		if client {
+			side = 0
+		}
+		if len(out) > po4 {
+			stored[side] = append(stored[side], out[po4:]...)
 		}
 	}
-	for _, f := range [][]byte{k.syn(), k.synAck(), k.ack()} {
-		deliver(f)
+	defer func() {
+		for side, b := range stored {
+			for i := 0; i+4 <= len(token); i++ {
+				if bytes.Contains(b, []byte(token[i:i+4])) {
+					t.Fatalf("%q of the token survives in the stored stream of side %d: %q", token[i:i+4], side, b)
+				}
+			}
+		}
+	}()
+	for i, f := range [][]byte{k.syn(), k.synAck(), k.ack()} {
+		deliver(i != 1, f)
 	}
 	// mk builds the frame of the next octets of a stream, in its true
 	// order: a fault changes only what this stage reads.
@@ -213,7 +227,11 @@ func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faul
 		k.snx += uint32(len(pl))
 		return f
 	}
-	var held [][]byte
+	type heldFrame struct {
+		client bool
+		f      []byte
+	}
+	var held []heldFrame
 	for _, sg := range script {
 		op := next()
 		var fs [][]byte
@@ -231,7 +249,7 @@ func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faul
 				fs = append(fs, mk(sg.client, sg.pl[n:]))
 			}
 		case 4: // read after the segment that follows it
-			held = append(held, mk(sg.client, sg.pl))
+			held = append(held, heldFrame{sg.client, mk(sg.client, sg.pl)})
 		case 5: // one octet to a frame
 			for i := range sg.pl {
 				fs = append(fs, mk(sg.client, sg.pl[i:i+1]))
@@ -240,17 +258,17 @@ func faultRun(t *testing.T, port uint16, token string, ops []byte, script []faul
 			fs = [][]byte{mk(sg.client, sg.pl)}
 		}
 		for _, f := range fs {
-			deliver(f)
+			deliver(sg.client, f)
 		}
 		if op&7 != 4 {
-			for _, f := range held {
-				deliver(f)
+			for _, h := range held {
+				deliver(h.client, h.f)
 			}
 			held = nil
 		}
 	}
-	for _, f := range held {
-		deliver(f)
+	for _, h := range held {
+		deliver(h.client, h.f)
 	}
 }
 
