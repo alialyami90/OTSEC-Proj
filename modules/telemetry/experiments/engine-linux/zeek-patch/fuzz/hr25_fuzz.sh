@@ -7,8 +7,10 @@
 #
 # Two jobs (D1's ruling 7669590487 on #823, option C): the build job runs
 # `build` and nothing else, and uploads the one tar it makes; the fuzz job
-# runs `unpack` and the modes after it. The smoke's second build job runs
-# `build-leak` and nothing else.
+# runs `unpack` and the modes after it. The first smoke run's second build job
+# (run 49740815328; its workflow is removed, HR25-B3-F) ran `build-leak` and
+# nothing else; the second smoke run (49767196633) had one job, `fuzz`, and ran
+# no build. No workflow runs that mode now.
 #
 # Usage: hr25_fuzz.sh build WORK   checks every input (build.sh verify, then
 #                                  hr25_fuzz.env's pins), fetches glibc's
@@ -21,8 +23,9 @@
 #                                  tar, WORK/hr25-build.tar, whose SHA-256 it
 #                                  writes to GITHUB_OUTPUT
 #        hr25_fuzz.sh unpack WORK KIND TAR SHA256
-#                                  checks TAR (KIND build, or leak in the
-#                                  smoke) against SHA256, its member list,
+#                                  checks TAR (KIND build, or leak, which
+#                                  only the removed smoke workflow used)
+#                                  against SHA256, its member list,
 #                                  its path, the record's sources and
 #                                  settings against this checkout's, and the
 #                                  record's runner against this one's (the
@@ -52,8 +55,9 @@
 #                                  HR25_FUZZ_COVERAGE_PAD_SECONDS after it
 #                                  began
 #        hr25_fuzz.sh summary WORK prints the summary: the verdict and counts
-#   The smoke run's acceptance tests only (the PR's smoke workflow, never the
-#   campaign's):
+#   The smoke runs' acceptance tests only (runs 49740815328 and 49767196633;
+#   the smoke workflow is removed and the campaign never runs them; no
+#   workflow runs these three modes now, and they are kept as measured):
 #        hr25_fuzz.sh build-leak WORK
 #                                  builds the fuzz-lsan control (C2A with
 #                                  the interpreter's delete on remake left
