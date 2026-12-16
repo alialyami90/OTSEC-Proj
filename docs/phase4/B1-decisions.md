@@ -5316,11 +5316,11 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
   5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
   6. **#988** (D6, row `cov-delete`) as `408d202c` at `06982895`. D4 (7771147522, 7771317991) and D3 (7771811968) accepted it. D1's merge check: 45 `success`, the twenty `integration-long` legs included, and 1 skipped.
-  7. **#989** (HR25-B3-F, D4) as `@M989` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (7777131160, after 7775349424) accepted it. D1's merge check: @C989. No campaign has been dispatched.
+  7. **#989** (HR25-B3-F, D4) as `582b0b25` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (7777131160, after 7775349424) accepted it. D1's merge check: 33 `success`, the twenty `integration-long` legs included, and 1 skipped. No campaign has been dispatched.
   8. **`main` after #988:** `ci-long` run 49811125670 failed in two legs, and neither reads a path that #988 changed.
      - `test_slice_framing_e2e.py`: a package server refused a download (403) before any test ran.
      - `test_slice_rsyslog_interruptions_e2e.py`: its precondition failed. The run's second interruption, the node, was not mid-burst. In D4-135 item 2.7 it was the first. **Owner D6**, with D4-135 item 7.1.4: the cause is timing by `inference`.
-     - D1 reran the two legs once: @RERUN.
+     - D1 reran the two legs once: both pass (jobs 153577577091 and 153577577318).
 - **2. Rulings on #984** (7760155168, 7760993428):
   1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
   2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
