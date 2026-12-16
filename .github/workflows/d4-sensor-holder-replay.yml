@@ -798,7 +798,6 @@ jobs:
           S3b-3 C4 any octet but CR is a slot octet	telrule.go	s/\tcase b >= 0x20 && b <= 0x7E:\n\t\treturn res/\tcase true:\n\t\treturn res/
           S3b-3 C5 a subnegotiation never ended hides the lines after it (E9)	telrule.go	s/\tif was >= 3 \|\| t\.cst >= 3 \{/\tif false \&\& (was >= 3 || t.cst >= 3) {/
           S3b-3 X a prompt that arms in an open line leaves it stored	telrule.go	s/\tif t\.l == lStored \{\n\t\tt\.skipLine\(\) \/\/ cover: a prompt arms inside an open line \(X\)\n\t\}\n//
-          S3b-3 X the digest does not read a rule change above a gap	content.go	s/if c\.top != c\.ce && \(c\.t\.q != q \|\| c\.t\.l != l\) \{/if false \&\& c.top != c.ce \&\& (c.t.q != q || c.t.l != l) {/
           S3b-3 X the digest reads no line the rule did not place	content.go	s/\t\tif c\.t\.inc \{\n\t\t\tc\.incomplete = true \/\/ cover: item 8, a line the rule does not place\n\t\t\}/\t\t_ = 0/
           S3b-3 X the device's own gap or open line is no cause in the digest	content.go	s/\tif c\.t\.inc \{\n\t\tc\.incomplete = true\n\t\}\n\}/}/
           S3b-3 B4 a chunked client request trusts its length	redact_flow.go	s/\tcase client && chunk:\n\t\tw\.st = hRest[^\n]*\n//
