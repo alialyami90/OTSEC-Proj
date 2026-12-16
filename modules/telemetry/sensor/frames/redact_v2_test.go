@@ -165,14 +165,28 @@ func v2Redactor(t *testing.T, segs []v2Seg) string {
 }
 
 // v2Content plays the capture through the content path and classifies the
-// last record against the client stream.
-func v2Content(t *testing.T, segs []v2Seg, cn, sn uint32, joined []byte) string {
+// last record against the client stream. With fin the flow is closed by the
+// node's FIN, which the relay acknowledges; without it the capture ends
+// where the segments do, so that a digest that is open reads open and not
+// incomplete (D3's N3 on #974).
+//
+// A digest that is complete is "slot" when it is the client's stream less
+// every credential line the collector leaves out, "ok" when it is the whole
+// stream and the stream holds none, and "LEAK" when it is the stream less
+// some of those lines, or less a line that is no credential, and a
+// credential octet is still in it (R4's decoy takes the slot).
+func v2Content(t *testing.T, segs []v2Seg, cn, sn uint32, joined []byte, fin bool) string {
 	s := newSessBare(t)
 	for _, g := range segs {
 		s.put(g.f)
 	}
 	s.k.cnx, s.k.snx = cn, sn
-	rs := s.close()
+	var rs []pipe3.Record
+	if fin {
+		rs = s.close()
+	} else {
+		rs = s.recs()
+	}
 	if len(rs) == 0 {
 		return "no record"
 	}
@@ -184,18 +198,35 @@ func v2Content(t *testing.T, segs []v2Seg, cn, sn uint32, joined []byte) string 
 		return "open"
 	}
 	d := digestOfRec(r)
-	less, placed := joined, false
-	if at := v2Secret.FindIndex(joined); at != nil {
-		less, placed = append(append([]byte{}, joined[:at[0]]...), joined[at[1]:]...), true
-	}
-	switch {
-	case placed && d == sha256.Sum256(less):
-		return "slot"
-	case d == sha256.Sum256(joined):
-		if v2Has(joined) {
+	secrets := v2Secret.FindAllIndex(joined, -1)
+	for mask := 1<<len(secrets) - 1; mask >= 0; mask-- {
+		rest := joined
+		for i := len(secrets) - 1; i >= 0; i-- {
+			if mask&(1<<i) != 0 {
+				rest = append(append([]byte{}, rest[:secrets[i][0]]...), rest[secrets[i][1]:]...)
+			}
+		}
+		if d != sha256.Sum256(rest) {
+			continue
+		}
+		switch {
+		case len(secrets) > 0 && mask == 1<<len(secrets)-1:
+			return "slot"
+		case v2Has(rest):
 			return "LEAK"
 		}
 		return "ok"
+	}
+	// R4: a line that is no credential was left out, and a credential is in.
+	if v2Has(joined) {
+		for _, ln := range bytes.SplitAfter(joined, []byte("\n")) {
+			if len(ln) == 0 || v2Has(ln) {
+				continue
+			}
+			if rest := bytes.Replace(joined, ln, nil, 1); d == sha256.Sum256(rest) && v2Has(rest) {
+				return "LEAK"
+			}
+		}
 	}
 	return "digest of neither stream"
 }
@@ -209,7 +240,10 @@ func v2Has(b []byte) bool {
 	return false
 }
 
-// TestRedactV2Table: D3's section 6, every input, both paths.
+// TestRedactV2Table: D3's section 6 and its amendment 1, every input, both
+// paths, each held to the result in the table exactly (D3's N3 and D1's
+// ruling on #974: no one-way acceptance). G1 and the slot that the close
+// leaves open are in TestRedactV2Open, which ends the capture with no FIN.
 func TestRedactV2Table(t *testing.T) {
 	for _, c := range v2Cases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -217,24 +251,34 @@ func TestRedactV2Table(t *testing.T) {
 			if got := v2Redactor(t, segs); got != c.red {
 				t.Errorf("the redactor: %s, want %s", got, c.red)
 			}
-			got := v2Content(t, segs, cn, sn, joined)
+			got := v2Content(t, segs, cn, sn, joined, true)
 			want := c.cont
 			if len(want) > 4 && want[:4] == "LEAK" {
 				want = "LEAK"
 			}
-			// The harness closes the flow with a FIN that the relay
-			// acknowledges, and an ACK above the octets that were lost
-			// makes the digest incomplete (item 7): an open digest reads
-			// incomplete at the close. A leak is a complete digest that
-			// is the client's stream less one line or none: any complete
-			// result holds it (R4's decoy takes the slot first).
-			if want == "open" && got == "inc" {
-				got = "open"
-			}
-			if want == "LEAK" && (got == "slot" || got == "digest of neither stream") {
-				got = "LEAK"
-			}
 			if got != want {
+				t.Errorf("the content path: %s, want %s", got, c.cont)
+			}
+		})
+	}
+}
+
+// TestRedactV2Open: the two inputs whose digest is open. The capture ends
+// where its segments do: a FIN that the relay acknowledges would set item 7
+// of CH-73 section 3.4 and read the digest incomplete (D3's N3 on #974).
+//   - G1: a client segment is lost, then the password line.
+//   - the slot line that the close leaves open: no CR LF yet.
+func TestRedactV2Open(t *testing.T) {
+	for _, c := range []v2Case{
+		{"G1 client segment lost before the password line", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "xx", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 2}, "frame", "open"},
+		{"a slot line open at the close", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw", -1}}, nil, "slot", "open"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			segs, cn, sn, joined := v2Build(c)
+			if got := v2Redactor(t, segs); got != c.red {
+				t.Errorf("the redactor: %s, want %s", got, c.red)
+			}
+			if got := v2Content(t, segs, cn, sn, joined, false); got != c.cont {
 				t.Errorf("the content path: %s, want %s", got, c.cont)
 			}
 		})
@@ -292,7 +336,6 @@ func v2Cases() []v2Case {
 		{"typed before the prompt, 6 octets", []v2Item{{false, "\x0d\x0a", -1}, {true, "T", -1}, {true, "e", -1}, {true, "s", -1}, {true, "t", -1}, {true, "#", -1}, {true, "p", -1}, {false, "Password: ", -1}, {true, "w-9\x0d\x0a", -1}}, nil, "LEAK 6", "inc"},
 		{"PASSWORD 1 x inline", []v2Item{{false, "\x0d\x0a=>", -1}, {true, "PASSWORD 1 Test#n2\x0d\x0a", -1}, {false, "\x0d\x0aSet\x0d\x0a=>>", -1}}, nil, "frame", "inc"},
 		{"pas leading blank", []v2Item{{false, "\x0d\x0a=>", -1}, {true, " pas 2 Test#n2\x0d\x0a", -1}, {false, "\x0d\x0aSet\x0d\x0a=>>", -1}}, nil, "frame", "inc"},
-		{"G1 client segment lost before the password line", []v2Item{{false, "\x0d\x0aPassword: ?", -1}, {true, "xx", -1}, {true, "Test#pw-9\x0d\x0a", -1}}, []int{0, 2}, "frame", "open"},
 		{"ctl honest login", []v2Item{{false, "\x0d\x0a=>", -1}, {true, "ACC\x0d\x0a", -1}, {false, "\x0d\x0aPassword: ?", -1}, {true, "Test#pw-1\x0d\x0a", -1}, {false, "\x0d\x0a\x0d\x0aLevel 1\x0d\x0a=>", -1}, {true, "ID\x0d\x0a", -1}, {false, "\x0d\x0aFID=1\x0d\x0a=>", -1}}, nil, "slot", "slot"},
 		{"ctl clear echo", []v2Item{{false, "\x0d\x0a=>", -1}, {true, "ACC\x0d\x0a", -1}, {false, "ACC\x0d\x0a\x0d\x0aPassword: ?", -1}, {true, "Test#pw-1\x0d\x0a", -1}, {false, "Test#pw-1\x0d\x0a\x0d\x0aLevel 1\x0d\x0a=>", -1}, {true, "ID\x0d\x0a", -1}, {false, "ID\x0d\x0aFID=1\x0d\x0a=>", -1}}, nil, "slot", "slot"},
 		{"ctl refusals+wake+ID", []v2Item{{false, "\xff\xfd\x18", -1}, {true, "\xff\xfc\x18", -1}, {true, "\x0d\x0a", 3}, {false, "\x0d\x0a=>", -1}, {true, "ID\x0d\x0a", -1}, {false, "\x0d\x0aFID=1\x0d\x0a=>", -1}}, nil, "-", "ok"},
@@ -300,5 +343,40 @@ func v2Cases() []v2Case {
 		{"ctl ACC, no password asked", []v2Item{{false, "\x0d\x0a=>", -1}, {true, "ACC\x0d\x0a", -1}, {false, "\x0d\x0aLevel 1\x0d\x0a=>", -1}, {true, "ID\x0d\x0a", -1}, {false, "\x0d\x0aFID=1\x0d\x0a=>", -1}}, nil, "-", "inc"},
 		{"ctl empty Enter at a prompt, reprompt", []v2Item{{false, "\x0d\x0aPassword: ?", -1}, {true, "\x0d\x0a", -1}, {false, "\x0d\x0aPassword: ?", -1}, {true, "Test#pw-9\x0d\x0a", -1}, {false, "\x0d\x0a=>", -1}}, nil, "slot", "inc"},
 		{"ctl PAS list after a covered login", []v2Item{{false, "\x0d\x0a=>", -1}, {true, "PAS\x0d\x0a", -1}, {false, "\x0d\x0a1:Test#n2\x0d\x0a=>>", -1}, {true, "QUI\x0d\x0a", -1}, {false, "\x0d\x0aBye\x0d\x0a=>", -1}}, nil, "-", "inc"},
+
+		// D3's amendment 1 (7764562567 on #974), its section 8, in its order.
+		// Some of these read as the table says only with the amendment's rows
+		// in; the others (a control, N1a, N1c, A9, LS, L2) hold at both heads.
+		{"F1 WILL ECHO while a known prompt is armed", []v2Item{{false, "\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\r\nLast password change 2026\r\n\xff\xfb\x01Contrasena: ", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F1b the same, WILL ECHO in a segment of its own", []v2Item{{false, "\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\r\nLast password change 2026\r\n", -1}, {false, "\xff\xfb\x01", -1}, {false, "Contrasena: ", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F1h honest: WILL ECHO right after the prompt", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?\xff\xfb\x01", -1}, {true, "\xff\xfe\x01", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nLevel 1\r\n=>", -1}, {true, "QUI\r\n", -1}, {false, "\r\nBye\r\n=", -1}}, nil, "slot", "slot"},
+		{"F1i WILL ECHO at connect, then an unknown prompt (open)", []v2Item{{false, "\xff\xfb\x01\r\nUsuario: ", -1}, {true, "eng\r\n", -1}, {false, "\r\nContrasena: ", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "LEAK 9", "LEAK 9"},
+		{"F2a PAX IAC EC S 1 pw", []v2Item{{false, "\r\n=>>", -1}, {true, "PAX\xff\xf7S 1 Test#n2\r\n", -1}, {false, "\r\n=>>", -1}}, nil, "frame", "inc"},
+		{"F2b bare PAX IAC EC S, the listing", []v2Item{{false, "\r\n=>>", -1}, {true, "PAX\xff\xf7S\r\n", -1}, {false, "\r\n1:Test#n2\r\n=>>", -1}}, nil, "-", "inc"},
+		{"F2c AX IAC EC CC, then the login", []v2Item{{false, "\r\n=", -1}, {true, "AX\xff\xf7CC\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F2d PA IAC NOP S (a control)", []v2Item{{false, "\r\n=>>", -1}, {true, "PA\xff\xf1S 1 Test#n2\r\n", -1}, {false, "\r\n=>>", -1}}, nil, "frame", "inc"},
+		{"F2e PA IAC DO 1 S (a control)", []v2Item{{false, "\r\n=>>", -1}, {true, "PA\xff\xfd\x01S 1 Test#n2\r\n", -1}, {false, "\r\n=>>", -1}}, nil, "frame", "inc"},
+		{"F2f IAC EC in an out-of-step line, ACC, over an armed 1", []v2Item{{false, "\r\n=", -1}, {true, "ID\r\n", -1}, {false, "\r\nOUT := BYPASS", -1}, {true, "AX\xff\xf7CC\r\n", 3}, {false, "\r\n=\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F3a framed prompts, no CR LF, a retry", []v2Item{{false, "\x02User: \x03", -1}, {true, "eng\r\n", -1}, {false, "\x02Password: \x03", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\x02Password: \x03", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "slot", "slot"},
+		{"F3b framed prompts after ACC", []v2Item{{false, "\x02=\x03", -1}, {true, "ACC\r\n", -1}, {false, "\x02Password: \x03", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\x02Password: \x03", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "slot", "slot"},
+		{"F3c unframed prompts, no line end, a retry (a control)", []v2Item{{false, "Password: ", -1}, {true, "Test#pw-1\r\n", -1}, {false, "Password: ", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F4a AX BS CC, then the login", []v2Item{{false, "\r\n=", -1}, {true, "AX\x08CC\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F4b A lost, then CC", []v2Item{{false, "\r\n=", -1}, {true, "A", -1}, {true, "CC\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 2, 3, 4}, "frame", "inc"},
+		{"F4b2 A and CC swapped", []v2Item{{false, "\r\n=", -1}, {true, "A", -1}, {true, "CC\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 2, 1, 3, 4}, "frame", "inc"},
+		{"F4c ACC out of step over an armed 1", []v2Item{{false, "\r\n=", -1}, {true, "ID\r\n", -1}, {false, "\r\nOUT := BYPASS", -1}, {true, "ACC\r\n", 3}, {false, "\r\n=\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F4d AX BS CC out of step over an armed 1", []v2Item{{false, "\r\n=", -1}, {true, "ID\r\n", -1}, {false, "\r\nOUT := BYPASS", -1}, {true, "AX\x08CC\r\n", 3}, {false, "\r\n=\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"F4h ACC with a leading blank and in lower case (a control)", []v2Item{{false, "\r\n=", -1}, {true, " acc\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"A9 NUL in a line that is not stored is no letter", []v2Item{{false, "\r\n=", -1}, {true, "ID\r\nAC\x00C\r\n", -1}, {false, "\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"BAN1 a banner that holds pass, then QUI", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 1\r\n=>", -1}, {true, "QUI\r\n", -1}, {false, "\r\nBye\r\n=", -1}}, nil, "slot", "slot"},
+		{"BAN2 reject text that holds password, a retry, the banner, ID", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nInvalid password\r\nPassword: ?", -1}, {true, "Test#pw-2\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 1\r\n=>", -1}, {true, "ID\r\n", -1}, {false, "\r\nFID=1\r\n=>", -1}}, nil, "slot", "slot"},
+		{"BAN4 the banner framed in STX and ETX", []v2Item{{false, "\x02=\x03", -1}, {true, "ACC\r\n", -1}, {false, "\x02\r\nPassword: ?\x03", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\x02\r\nBYPASS BAY 1\r\nLevel 1\r\n=>\x03", -1}, {true, "QUI\r\n", -1}, {false, "\x02\r\nBye\r\n=\x03", -1}}, nil, "slot", "slot"},
+		{"BAN6 a level line after an alarm, then the answer (R4)", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nInvalid Access Level\r\nPassword: ?", -1}, {false, "\r\n12/16 ALARM IN101\r\n=>", -1}, {true, "Test#pw-2\r\n", -1}}, nil, "LEAK 9", "LEAK 9"},
+		{"BAN7 ID and ACC typed together, a level line in the reply (a control)", []v2Item{{false, "\r\n=", -1}, {true, "ID\r\nACC\r\n", -1}, {false, "\r\nFID\r\n=\r\nContrasena: ?", -1}, {true, "Test#pw-9\r\n", -1}}, nil, "frame", "inc"},
+		{"L2 a frame's end read late, a stale level prompt in the tail", []v2Item{{false, "\x02\r\n=\x03", -1}, {false, "\x02\r\nLOST\r\n\x03", -1}, {false, "\x02\r\n=\x03", -1}, {true, "ACC\r\n", -1}, {false, "\x02\r\nContrasena: ?", -1}, {false, "\x03", -1}, {true, "Test#pw-9\r\n", -1}}, []int{0, 2, 3, 5, 4, 6}, "frame", "inc"},
+		{"L3 the banner split, the level prompt late", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nBYPASS BAY 1\r\nLevel 1\r\n", -1}, {false, "=>", -1}, {true, "QUI\r\n", -1}, {false, "\r\nBye\r\n=", -1}}, nil, "slot", "slot"},
+		{"LS a line that spends no prompt clears ls", []v2Item{{false, "\r\n=", -1}, {true, "ACC\r\n", -1}, {false, "\r\nPassword: ?", -1}, {true, "Test#pw-1\r\n", -1}, {false, "\r\nLevel 1\r\n=>", -1}, {true, "ID\r\n", -1}, {false, "\r\nBYPASS\r\nOK", -1}, {true, "ID\r\n", -1}, {false, "\r\nFID=1\r\n=>", -1}}, nil, "slot", "slot"},
+		{"N1a a CR LF read before the echo it acknowledges", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "\r\n", -1}}, []int{0, 1, 3, 2}, "slot", "slot"},
+		{"N1b the same with a letter in the late segment", []v2Item{{false, "\r\nPassword: ?", -1}, {true, "Test#pw-9", -1}, {false, "*********", -1}, {true, "x\r\n", -1}}, []int{0, 1, 3, 2}, "slot", "inc"},
+		{"N1c FF, then 01 lost, then FC 18 that acknowledges unread text", []v2Item{{false, "\xff\xfd\x18", -1}, {false, "\r\n=>", -1}, {true, "\xff", 3}, {true, "\x01", -1}, {true, "\xfc\x18", 7}}, []int{0, 2, 4, 1}, "-", "inc"},
 	}
 }

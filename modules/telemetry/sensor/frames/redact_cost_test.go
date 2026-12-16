@@ -1,6 +1,8 @@
 package frames
 
 import (
+	"bytes"
+	"fmt"
 	"net/netip"
 	"runtime"
 	"testing"
@@ -9,7 +11,9 @@ import (
 
 // TestRedactTelnetCost is D6's N3 on #974: the Telnet rule's work for each
 // octet, measured and logged, and the redactor's memory at its bound of
-// RedactFlows Telnet flows. The bounds asserted are generous: the figures,
+// RedactFlows Telnet flows. Its text is short lines, which the prompt rule
+// reads in a few octets each, so its figure is not a bound (D6's N9):
+// TestRedactTelnetWorstCost is the bound. The bounds asserted are generous: the figures,
 // in the job's log, are the evidence (CI-Linux; a figure on another machine
 // is another figure). The content path's memory is TestContentBounds (X-14).
 func TestRedactTelnetCost(t *testing.T) {
@@ -73,4 +77,43 @@ func TestRedactTelnetCost(t *testing.T) {
 		t.Errorf("N3: %d octets of heap at %d flows, above 16 MiB", held, flows)
 	}
 	runtime.KeepAlive(rd)
+}
+
+// devOctet is one octet of the device's stream through the rule.
+func devOctet(tr *telRule, b byte, extra [][]byte) { tr.dev(b, extra, false) }
+
+// TestRedactTelnetWorstCost is D6's N9 on #974: the work for an octet of the
+// text that costs most, measured with no configured prompt and with
+// MaxRedactPrompts, and logged for both. The text is device text with no CR,
+// LF, STX or ETX, so that the last line is the whole tail, the 128-octet
+// window shifts at every octet, and the prompt rule reads all of it: three
+// searches, the pw token loop, and each configured prompt, with no match to
+// end one early. A sender that can write that text to the device's stream
+// loses the stage sight of what follows and leaks nothing, and costs it no
+// more than this (the figures are CI-Linux, in the job's log). The bound
+// asserted is generous.
+func TestRedactTelnetWorstCost(t *testing.T) {
+	unit := []byte("pw pas pa pw  px pws p ")
+	text := bytes.Repeat(unit, 4096/len(unit)+1)
+	for _, n := range []int{0, MaxRedactPrompts} {
+		var extra [][]byte
+		for i := range n {
+			extra = append(extra, []byte(fmt.Sprintf("prompt line %02d, no match in the text", i)))
+		}
+		r := testing.Benchmark(func(b *testing.B) {
+			var tr telRule
+			for i := 0; i < b.N; i++ {
+				tail := tr.tail[:0]
+				tr = telRule{tail: tail}
+				for _, c := range text {
+					devOctet(&tr, c, extra)
+				}
+			}
+		})
+		ns := float64(r.NsPerOp()) / float64(len(text))
+		t.Logf("N9: the worst text, %d octets with no line end and %d configured prompts: %.1f ns an octet (%d passes)", len(text), n, ns, r.N)
+		if ns > 20000 {
+			t.Errorf("N9: %.1f ns an octet with %d configured prompts, above 20000", ns, n)
+		}
+	}
 }

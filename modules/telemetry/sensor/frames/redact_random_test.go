@@ -47,14 +47,34 @@ func newFbGen(stream uint64) *fbGen {
 
 func (g *fbGen) pick(opts []string) string { return opts[g.rng.IntN(len(opts))] }
 
-// tok is a secret no honest text of a session holds four octets of.
+// tok is a secret no honest text of a session holds four octets of, in the
+// form that v2Label marks, so that fbPositions can say which octet of a
+// stream is one.
 func (g *fbGen) tok(tag string) string {
 	const al = "abcdefghjkmnpqrstuvwxyz23456789"
 	b := make([]byte, 6)
 	for i := range b {
 		b[i] = al[g.rng.IntN(len(al))]
 	}
-	return "Tk#" + tag + string(b)
+	return "Test#" + tag + string(b)
+}
+
+// accLine is the access command a client types, as a list of segments with
+// the relay's echo of it: ACC, or in a third of the sessions ACC typed with
+// a correction (a backspace, a delete, a Telnet erase character or erase
+// line), the forms of D6's F4 (7763856231 on #974). It is typed through
+// typeLine, so that a fault can cut it and then drop or swap a piece (D6's
+// N6). A line that holds an IAC is not echoed.
+func (g *fbGen) accLine() []fbStep {
+	line := "ACC\r\n"
+	if g.rng.IntN(3) == 0 {
+		line = g.pick([]string{"AX\x08CC\r\n", "AX\xff\xf7CC\r\n", "ZZ\xff\xf8ACC\r\n", "A\x7fACC\r\n"})
+	}
+	echo := g.rng.IntN(3)
+	if strings.Contains(line, "\xff") {
+		echo = 0
+	}
+	return g.typeLine(line, echo)
 }
 
 // typeLine is a client line typed, and the relay's echo of it: echo 0 none,
@@ -102,9 +122,13 @@ func (g *fbGen) session(class int) fbCase {
 	switch class {
 	case 0: // a known prompt
 		if g.rng.IntN(4) > 0 {
-			st = append(st, fbS(fbBanner), fbC("ACC\r\n"), fbS(g.pick(fbKnown)))
+			st = append(st, fbS(fbBanner))
+			st = append(st, g.accLine()...)
+			st = append(st, fbS(g.pick(fbKnown)))
 		} else {
-			st = append(st, fbS("login: "), fbC("Test#user\r\n"), fbS(g.pick(fbKnown)))
+			st = append(st, fbS("login: "))
+			st = append(st, g.typeLine("Op#user\r\n", g.rng.IntN(3))...)
+			st = append(st, fbS(g.pick(fbKnown)))
 		}
 		st = append(st, g.typeLine(pw, echo)...)
 		reply()
@@ -112,16 +136,20 @@ func (g *fbGen) session(class int) fbCase {
 	case 1: // a burst
 		switch g.rng.IntN(3) {
 		case 0:
-			st = append(st, fbS("login: "), fbC("Test#user\r\n"+pw), fbS(g.pick(fbKnown)))
+			st = append(st, fbS("login: "), fbC("Op#user\r\n"+pw), fbS(g.pick(fbKnown)))
 		case 1:
-			st = append(st, fbS(fbBanner), fbC("ACC\r\n"), fbS(g.pick(fbKnown)), fbC("ID\r\n"+pw))
+			st = append(st, fbS(fbBanner))
+			st = append(st, g.accLine()...)
+			st = append(st, fbS(g.pick(fbKnown)), fbC("ID\r\n"+pw))
 		default:
-			st = append(st, fbC("Test#user\r\n"+pw), fbS("login: "), fbS(g.pick(fbKnown)))
+			st = append(st, fbC("Op#user\r\n"+pw), fbS("login: "), fbS(g.pick(fbKnown)))
 		}
 		reply()
 		c.name = "burst"
 	case 2: // an unknown prompt after WILL ECHO
-		st = append(st, fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01"+strings.TrimPrefix(g.pick(fbUnknown), "\r\n")))
+		st = append(st, fbS("\r\nUsuario: "))
+		st = append(st, g.typeLine("Op#user\r\n", g.rng.IntN(3))...)
+		st = append(st, fbS("\r\n\xff\xfb\x01"+strings.TrimPrefix(g.pick(fbUnknown), "\r\n")))
 		if g.rng.IntN(2) == 0 {
 			st = append(st, fbC("\xff\xfd\x01"))
 		}
@@ -129,12 +157,16 @@ func (g *fbGen) session(class int) fbCase {
 		reply()
 		c.name = "unknown prompt, WILL ECHO"
 	case 3: // an unknown prompt after an access command
-		st = append(st, fbS(fbBanner), fbC("ACC\r\n"), fbS(g.pick(fbUnknown)))
+		st = append(st, fbS(fbBanner))
+		st = append(st, g.accLine()...)
+		st = append(st, fbS(g.pick(fbUnknown)))
 		st = append(st, g.typeLine(pw, echo)...)
 		reply()
 		c.name = "unknown prompt, ACC"
 	default: // PAS after a login
-		st = append(st, fbS(fbBanner), fbC("ACC\r\n"), fbS(g.pick(fbKnown)), fbC(tok+"\r\n"), fbS(fbReply))
+		st = append(st, fbS(fbBanner))
+		st = append(st, g.accLine()...)
+		st = append(st, fbS(g.pick(fbKnown)), fbC(tok+"\r\n"), fbS(fbReply))
 		c.secretLine = tok + "\r\n"
 		tok2 := g.tok("n")
 		c.tokens = append(c.tokens, tok2)
@@ -231,7 +263,11 @@ func fbDescribe(c fbCase) string {
 }
 
 // TestRedactRandomSessions: 1,500 sessions of the classes above, 0 to 5
-// faults each, on both paths. It fails at 120566fd (the list of rules), where
+// faults each, on both paths, each held to fbCheck's two properties and to
+// fbPositions': no credential octet that v2Label marks is stored, at its own
+// place in its side's stream. The access command and the user line are typed
+// through typeLine, and the access command is in a third of the sessions
+// typed with a correction (D6's N6 and F4 on #974). It fails at 120566fd (the list of rules), where
 // a relay's echo, a PAS line that is not "PAS ", a line cut across frames or
 // a prompt read late leave a credential octet in a stored stream.
 func TestRedactRandomSessions(t *testing.T) {
@@ -241,7 +277,9 @@ func TestRedactRandomSessions(t *testing.T) {
 		c := g.session(n % 5)
 		g.faults(&c, (n/5)%6)
 		c.name = fmt.Sprintf("session %d, %s, %d faults", n, c.name, (n/5)%6)
-		if msgs, _ := fbCheck(t, c); len(msgs) > 0 {
+		msgs, _ := fbCheck(t, c)
+		fr, _, _ := fbBuild(c)
+		if msgs = append(msgs, fbPositions(t, c, fr)...); len(msgs) > 0 {
 			failed++
 			t.Errorf("%s: %s\n%s", c.name, strings.Join(msgs, "; "), fbDescribe(c))
 		}

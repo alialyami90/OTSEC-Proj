@@ -146,23 +146,25 @@ func TestRedactSecret(t *testing.T) {
 			// The lines that are not slots stay: QUI, sent at a command
 			// prompt after the reply (D6's trap in secret-telnet-before-
 			// prompt, where a redactor that takes the first client line
-			// after a prompt covers QUI and stores the password).
+			// after a prompt covers QUI and stores the password). D3's
+			// version 2 of the Telnet rule decides both captures exactly
+			// (D3's N4 on #974): in third-party the QUI line is untouched;
+			// in before-prompt the line typed ahead was not placed and the
+			// access command's prompt stayed unspent, so the prompt that came
+			// next is read as one the rule did not know once the reply has
+			// disarmed it, and QUI is covered whole as slot-not-placed (never
+			// as a credential): evidence lost and no credential shown.
 			if id == "secret-telnet-third-party" || id == "secret-telnet-before-prompt" {
 				found := false
 				for i, f := range frames {
-					if bytes.Contains(f.data, []byte("QUI\r\n")) {
+					if at := bytes.Index(f.data, []byte("QUI\r\n")); at >= 0 {
 						found = true
-						// In before-prompt the line typed ahead was not placed and
-						// the access command's prompt stayed unspent, so the
-						// prompt that came next is read as one the rule did not
-						// know once the reply has disarmed it (D6's E3 on #974,
-						// D1's 7759954832): QUI is covered whole, evidence lost and
-						// no credential shown. It must not be placed as a slot.
-						// D3's version 2 of the table decides whether it stays.
-						for _, rd := range redss[i] {
-							if rd.Reason == ReasonCredential || id == "secret-telnet-third-party" {
-								t.Errorf("frame %d, the QUI line: redactions %v, want none (a slot-not-placed entry is allowed in before-prompt)", i+1, redss[i])
-							}
+						var want []Redaction
+						if id == "secret-telnet-before-prompt" {
+							want = []Redaction{np(at, len("QUI\r\n"))}
+						}
+						if !slices.Equal(redss[i], want) {
+							t.Errorf("frame %d, the QUI line: redactions %v, want %v", i+1, redss[i], want)
 						}
 					}
 				}

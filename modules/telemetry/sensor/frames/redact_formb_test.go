@@ -104,6 +104,11 @@ func fbTyped(line string, mask bool) []fbStep {
 type fbFrame struct {
 	cli bool
 	f   []byte
+	// pay is the segment's payload, and off the offset of its first octet in
+	// its side's stream (the payloads of the steps of that side, joined, with
+	// the octets lost before a step left out).
+	pay string
+	off int
 }
 
 // fbBuild builds the frames of the segments, in the order sent, and the next
@@ -111,6 +116,7 @@ type fbFrame struct {
 func fbBuild(c fbCase) (fr []fbFrame, cn, sn uint32) {
 	cn, sn = 1001, 7001
 	var ends []uint32
+	co, so := 0, 0
 	for _, s := range c.steps {
 		pay := []byte(s.pay)
 		if s.cli {
@@ -120,17 +126,59 @@ func fbBuild(c fbCase) (fr []fbFrame, cn, sn uint32) {
 				ack = ends[s.ackDev-1]
 			}
 			ack += uint32(int32(s.adj))
-			fr = append(fr, fbFrame{true, tcpSeg(nodePort, relay, seq, ack, tcpACK|0x08, pay)})
+			fr = append(fr, fbFrame{cli: true, f: tcpSeg(nodePort, relay, seq, ack, tcpACK|0x08, pay), pay: s.pay, off: co})
 			cn = seq + uint32(len(pay))
+			co += len(pay)
 			continue
 		}
 		seq := sn + uint32(s.gap)
 		ack := cn + uint32(int32(s.adj))
-		fr = append(fr, fbFrame{false, tcpSeg(relay, nodePort, seq, ack, tcpACK|0x08, pay)})
+		fr = append(fr, fbFrame{f: tcpSeg(relay, nodePort, seq, ack, tcpACK|0x08, pay), pay: s.pay, off: so})
 		sn = seq + uint32(len(pay))
+		so += len(pay)
 		ends = append(ends, sn)
 	}
 	return fr, cn, sn
+}
+
+// fbSide is the octets that one side's steps carry, joined.
+func fbSide(c fbCase, cli bool) []byte {
+	var b strings.Builder
+	for _, s := range c.steps {
+		if s.cli == cli {
+			b.WriteString(s.pay)
+		}
+	}
+	return []byte(b.String())
+}
+
+// fbPositions plays the frames through a redactor, in the order they are
+// read, and returns a message for each frame that returns a credential octet
+// as it was sent: an octet that v2Label marks, at its place in its side's
+// stream (D6's N6 on #974). It holds one octet to the property, where fbHeld
+// needs four in a row in the joined stream, so that an octet stored out of
+// order, or one to three of a line, no longer pass.
+func fbPositions(t *testing.T, c fbCase, fr []fbFrame) (msgs []string) {
+	t.Helper()
+	cl, dl := v2Label(fbSide(c, true)), v2Label(fbSide(c, false))
+	s := newRsess(t, RedactConfig{}, 23)
+	if !c.midstream {
+		s.handshake()
+	}
+	for _, i := range fbCaptured(c) {
+		out, _ := s.do(fr[i].f)
+		lab, side := dl, "device"
+		if fr[i].cli {
+			lab, side = cl, "client"
+		}
+		for k := range len(fr[i].pay) {
+			if lab[fr[i].off+k] && out[po4+k] == fr[i].pay[k] {
+				msgs = append(msgs, fmt.Sprintf("segment %d, the %s's octet %d of its stream, %q, is stored: %q", i, side, fr[i].off+k, fr[i].pay[k], out[po4:]))
+				break
+			}
+		}
+	}
+	return msgs
 }
 
 // fbCaptured is the indexes of the segments in the order they are read.
