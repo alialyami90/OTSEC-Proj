@@ -256,3 +256,23 @@ func TestRedactTelnetAfterSkipped(t *testing.T) {
 	_, reds = s.cli([]byte("ID\r\n"))
 	wantReds(t, "the line after it, no octet of the server read between", reds, np(po4, 4))
 }
+
+// TestRedactTelnetBareLFSkipped: a line that was not placed ends at its CR
+// LF, not at a bare LF inside it. The octets that follow the bare LF, read
+// in a later segment that has read the prompt, are the rest of that line:
+// covered whole, not a line of their own that would take the prompt's slot.
+func TestRedactTelnetBareLFSkipped(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	s.cli([]byte("ACC\r\n"))
+	before := s.k.snx
+	s.srv([]byte(prompt))
+	seq := s.k.cnx
+	_, reds := s.cliAt(seq, before, []byte("x\n"))
+	wantReds(t, "a line typed before the prompt was read, with a bare LF", reds, np(po4, 2))
+	s.k.cnx += 2
+	out, reds := s.cli([]byte("Test#pw-g\r\n"))
+	wantReds(t, "the rest of that line, in a segment that has read the prompt", reds, np(po4, 11))
+	noneOf(t, "the rest of that line", out, "Test#pw-g")
+}
