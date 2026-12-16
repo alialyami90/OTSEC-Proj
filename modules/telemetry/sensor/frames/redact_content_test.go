@@ -360,4 +360,15 @@ func TestContentTypedAhead(t *testing.T) {
 	if v := s.verdict(s.close()); v != "unjudged" {
 		t.Errorf("a node that read the prompt's text and not its line end: %s, want unjudged (its ACK is below the device octets read, so it is not in step)", v)
 	}
+
+	// A prompt that arms inside a line that is open, with no octet of the
+	// client after it: the octet already stored may be the start of the
+	// password (B3b), so the digest is incomplete at the close, and not only
+	// when a later client octet is hashed (X).
+	s = newSess(t)
+	s.line([]byte("T"))
+	s.dev([]byte("Password: "))
+	if v := s.verdict(s.close()); v != "unjudged" {
+		t.Errorf("a prompt that arms inside an open line, nothing after: %s, want unjudged", v)
+	}
 }
