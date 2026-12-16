@@ -374,14 +374,15 @@ func TestContentSlotUnplaced(t *testing.T) {
 	// octets read, so neither ACK rule flags it, and only the gap does (D3's
 	// B-2 on #974: an input whose held octet carries the access command's
 	// ACK is flagged by the typed-ahead rule alone, and the check on the
-	// gap is never tried).
+	// gap is never tried). No line follows the password line: the held octet
+	// makes the ACK a line is read with the banner's end, so a next line would
+	// be flagged by the typed-ahead rule alone, and hide the check again.
 	slotUnplaced(t, "B1 (a) an octet held above a gap at the prompt", func(s *tsess, pw []byte) []pipe3.Record {
 		s.line([]byte("ACC\r\n"))
 		s.dev([]byte("\r\nBanner\r\n"))
 		s.put(badSum(s.seg(s.k.cnx+100, tcpACK, []byte{'X'})))
 		s.prompt()
 		s.secret(pw)
-		s.line([]byte("ID\r\n"))
 		return s.close()
 	})
 	slotUnplaced(t, "B1 (b) the password segment read before the prompt", func(s *tsess, pw []byte) []pipe3.Record {
