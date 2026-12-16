@@ -1766,8 +1766,9 @@ def test_the_late_write_and_the_decoys():
     connection made at the bad frame is reused by the SYN: (ii) above 0. Had
     the bad frame never reached the engine, that session would read (ii) 0
     with every end joined. The write lies below M's start on the engine's
-    connection in all five, so it is hidden; at -C it does not after the bad
-    checksum that comes first, and does in the same microsecond. A bad IPv4
+    connection in all five, so it is hidden (desk, not run); at -C, also
+    desk, it does not after the bad checksum that comes first, and does in the
+    same microsecond. A bad IPv4
     header checksum in that microsecond never reaches the connection table at
     F, so the SYN reuses nothing; at -C it does, and (ii) reads above 0."""
     for name, want in SPELL.items():
