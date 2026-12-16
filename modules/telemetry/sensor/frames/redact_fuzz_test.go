@@ -438,6 +438,7 @@ func redactSeeds() [][]byte {
 		newSeedB(23).hs().c("\xff\xfa").c("ACC\r\n").enc(),
 		newSeedB(23).hs().s("\r\nPassword: ?").c("\r\n").s("\r\n").c(pw).enc(),
 		newSeedB(23).hs().s("\r\n=").c("ID\x08\r\n").enc(),
+		newSeedB(23).hs().c("\r\n").s("\r\n=").c("ID\r\n").enc(),
 		afterLoss(login(), 5).s("\r\nLevel 1").enc(),
 		newSeedB(80).hs().c("GET / HTTP/1.1\r\nAuthorization: Test#tok\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Bearer Test#tok\r\n\r\n").enc(),
 		newSeedB(80).hs().c("POST /u HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 50\r\n\r\n").c("GET / HTTP/1.1\r\nAuthorization: Basic Test#tok\r\n\r\n").enc(),
