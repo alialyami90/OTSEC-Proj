@@ -5311,17 +5311,21 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
 
 - **1. Merged:**
   1. **#983** (D1's records, D4-170) as `9026b19e` at `f2cae3ac`. D6 accepted it (7759988384).
-  2. **#984** (P4-4-GT-HR26F, D6) as `6d9319ae` at `f112d1da`. D2 (7760815284), D3 (7760984562) and D4 (7763661772, confirmed in 7763801358) accepted it. Set `hr26` holds 43 captures, 86 sessions.
+  2. **#984** (P4-4-GT-HR26F, D6) as `6d9319ae` at `f112d1da`. D2 (7760815284), D3 (7760984562, on a text fix that D6 made in 7761081327) and D4 (7763661772, confirmed in 7763801358) accepted it. Set `hr26` holds 43 captures, 86 sessions.
   3. **#985** (D7, HR-25's sonames) as `3611390c` at `b78ff9a2`. D3 (7761339983) and D6 (7761696065) accepted it.
   4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
   5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
   6. **#988** (D6, row `cov-delete`) as `408d202c` at `06982895`. D4 (7771147522, 7771317991) and D3 (7771811968) accepted it. D1's merge check: 45 `success`, the twenty `integration-long` legs included, and 1 skipped.
   7. **#989** (HR25-B3-F, D4) as `@M989` at `a9521e88`. D6 (7775768342, after 7775553397) and D3 (7777131160, after 7775349424) accepted it. D1's merge check: @C989. No campaign has been dispatched.
+  8. **`main` after #988:** `ci-long` run 49811125670 failed in two legs, and neither reads a path that #988 changed.
+     - `test_slice_framing_e2e.py`: a package server refused a download (403) before any test ran.
+     - `test_slice_rsyslog_interruptions_e2e.py`: its precondition failed. The run's second interruption, the node, was not mid-burst. In D4-135 item 2.7 it was the first. **Owner D6**, with D4-135 item 7.1.4: the cause is timing by `inference`.
+     - D1 reran the two legs once: @RERUN.
 - **2. Rulings on #984** (7760155168, 7760993428):
   1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
   2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
-  3. **D4-169 item 4's idle-cut rule is not a full fix:** it marks 12 of the 14 sessions, and one sacrificial frame spends any scope per side. D3's candidate, a far-ahead check on every frame, is passed by an offset just under its threshold. Neither is adopted before a run reads it.
-  4. P4-4-HR26-HIDES reads the three bad-checksum cases at both settings, and the closing run's conditions state the run's `ignore_checksums` (D6's N1 on #986). **Owner D6, before the closing run is pinned:** the three forms not built yet (a device keep-alive as the opener, a bad IPv4 header in M's in-sequence frame, a keep-alive-shaped sacrificial frame) and the small-offset case.
+  3. **D4-169 item 4's idle-cut rule is not a full fix:** it marks 12 of the 14 sessions, and one sacrificial frame spends any scope per side. D3's candidate, a far-ahead check on every frame, is passed by an offset just under its threshold (D4, 7763661772 section 5). Neither is adopted before a run reads it.
+  4. P4-4-HR26-HIDES reads the three bad-checksum cases at both settings, and the closing run's conditions state the run's `ignore_checksums` (7763672001 item 3; D6's N1 on #986). **Owner D6, before the closing run is pinned:** the three forms not built yet (a device keep-alive as the opener, a bad IPv4 header in M's in-sequence frame, a keep-alive-shaped sacrificial frame) and the small-offset case.
 - **3. HR-25's second smoke run:**
   1. Run 49719885935 was refused on a library name; #985 answers it (7760378573, 7761053116). `libkqueue.so.0` is shipped and not needed.
   2. Run 49740815328 built both archives. Its fuzz part was refused twice, because GitHub serves one image from two hosts with different host packages. #987 compares only the packages that a run reads (7764929020).
@@ -5350,7 +5354,7 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   2. **#978** (AP-33), branch `agent/security-ap33-redactor` at `28e5c2b1`. It waits for #974's final code. Its last round (D3) takes:
      - D6's 7775455052 section 6: (d) and (g) are closed by R3; dropping (b)(ii) to (v) was right, and (iii)'s sentence stays; (f) is out of date;
      - D3's 7775159605 section 4, and amendment 3's limits;
-     - the audit's notes: the hostile-text cost of 0.2 to 0.8 µs an octet is `inference`, and the measured worst is D4's 1,525.4 ns (`CI-Linux`, 7775034419); how a relay echoes is `unknown`, by D4-169 item 6.7, and no role is reading manuals for it; a known prompt in a position the rule rejects is a missed slot (7752317396); D4-169 item 6.1 is cited; the PR body is stale;
+     - the notes of records-auditor's read at `28e5c2b1`, which are kept only here: the hostile-text cost of 0.2 to 0.8 µs an octet is `inference` (D6, 7763856231 N9), not `simulated`, and the measured worst is D4's 1,525.4 ns (`CI-Linux`, 7775034419); how a relay echoes is `unknown`, by D4-169 item 6.7, and no role is reading manuals for it; a known prompt in a position the rule rejects is a missed slot (7752317396); D4-169 item 6.1 is cited; the PR body is stale;
      - HR-25's sentence names run 49767196633 (`CI-Linux`) and carries item 4.3's limit.
 - **7. Open items:**
   1. **D3:** SL-3's half of the H-13 case (D4-169 item 8.1).
