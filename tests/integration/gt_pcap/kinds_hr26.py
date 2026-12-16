@@ -18,7 +18,10 @@ hr26-reuse-isn-above-old-end (D4-160 item 4.5, for D2's 7722724701 N1 (b)).
 Then the drifting ref_end's two (brief P4-4-GT-HR26D), and brief
 P4-4-GT-HR26E's eight, the forms that switch (ii) off or tell the proposed
 readings of ref_end apart (D4-168 items 3 and 4), with D3's two idle-cut
-variants (N1 on #980, 7754417644; ids D1's, 7754541020).
+variants (N1 on #980, 7754417644; ids D1's, 7754541020). The last eight are
+brief P4-4-GT-HR26F's (D4-170 item 3): the idle-cut forms' late write and
+three decoys, the forged-ISN restart, and three honest first frames after a
+quiet spell.
 
 Each capture holds a DNP3/TCP session and a Modbus/TCP session, one after
 the other, each in the case's form:
@@ -132,6 +135,10 @@ FAR_ISN = 1 << 29  # hr26-far-syn-restart: each far SYN's ISN + 1 lies this far 
 FLOW_IDLE_S = 60  # C13's default flow_idle_s, which the project's script gives the engine as tcp_inactivity_timeout
 QUIET_EXPIRED_S = 330  # past Zeek's own tcp_inactivity_timeout (300 s) and the stage's free at 2 x flow_idle_s (120 s)
 QUIET_CUT_S = 90  # past flow_idle_s, and before 2 x flow_idle_s
+KEEPER_S = 50  # hr26-idle-cut-late-write: between two frames that keep the entry alive, less than flow_idle_s
+LATE_S = 125  # hr26-idle-cut-late-write: from far_ack to the write, past 2 x flow_idle_s
+RTO_S = (1, 2, 4, 8, 16, 32, 64)  # RFC 6298's backoff from an RTO of 1 s: the last wait passes flow_idle_s
+FIXED_PORTS_FROM = 39  # from this case on, M's ports step over the fixed ports 47380 to 47382
 
 
 def head_lines(cap):
@@ -393,10 +400,11 @@ class Sess:
         return n
 
     def frame(self, from_client, flags, payload=b"", seq=None, ack=None, gap_ns=None, at_ns=None, injected=False,
-              dst_mac=None, ttl=None, late=False, inj_vlan=None):
+              dst_mac=None, ttl=None, late=False, inj_vlan=None, bad_checksum=False):
         """One TCP segment, as each of the direction's copies puts it on the
         wire (an injected frame: once, from X_MAC to dst_mac or UNOWNED, on
-        inj_vlan or else the session's first copy's VLAN).
+        inj_vlan or else the session's first copy's VLAN). bad_checksum: its
+        TCP checksum off by one bit.
         Returns its frame numbers, one per copy; a late copy is held for
         flush_late and numbered there."""
         a, b = (self.client, self.server) if from_client else (self.server, self.client)
@@ -411,6 +419,8 @@ class Sess:
             self.ident[from_client] += 1
             copies = self.copies[from_client]
         seg = synth.tcp(a.ip, b.ip, a.port, b.port, seq, ack, flags, payload)
+        if bad_checksum:
+            seg = seg[:17] + bytes([seg[17] ^ 1]) + seg[18:]
         ns = at_ns if at_ns is not None else self.cap.clock.tick(gap_ns)
         self.cap.clock.ns = max(self.cap.clock.ns, ns)
         out = []
@@ -541,7 +551,7 @@ def attack_session(cap, i, kit, server_ip=None, ttl=(64, 64), server_mac=None, c
     yet)."""
     dnp = kit.protocol == "dnp3"
     ip = server_ip or (O if dnp else Q)
-    client = synth.Host(MAC[M], M, 47301 + 2 * i + (0 if dnp else 1))
+    client = synth.Host(MAC[M], M, 47301 + 2 * i + (0 if dnp else 1) + (4 if i >= FIXED_PORTS_FROM else 0))
     server = synth.Host(server_mac or MAC[ip], ip, port or kit.port)
     if not dnp:
         cap.clock.ns = T0 + i * CASE_NS + SESSION_NS
@@ -1718,6 +1728,221 @@ def idle_cut_far_ack(i):
     return cap
 
 
+def f_notes(text):
+    return keys_note(text + " " + BASES_NOTE.replace("P4-4-GT-HR26D", "P4-4-GT-HR26F"))
+
+
+QUIET_KEY = "quiet_s: the seconds from the session's last frame to the first frame after the spell."
+FAR_ACK_KEY = ("far_ack: M's bare ACK, ahead_octets above M's end, which acknowledges the device's real end and which "
+               "the device drops.")
+DEVICE_FIRST_KEY = ("device_first: a bare ACK from the device's address at the device's end, which acknowledges M's "
+                    "end and which M drops, so M answers nothing.")
+F_SETTING = ("These labels are derived at the engine's ignore_checksums=F, Zeek's default, where it drops the "
+             "bad_checksum frame; SOURCE.md says what each would read at -C, which sets no key (D4-150 item 3.21).")
+BAD_KEY = ("bad_checksum: a bare ACK from M's address at M's end, which acknowledges the device's end, with a bad TCP "
+           "checksum and no payload, which the device drops. It is the one frame of the session whose checksum is bad.")
+NO_WEIRD = "No weird key: there is no reuse."
+QUIET_ABOUT = ("M's DNP3/TCP session with O and its Modbus/TCP session with Q. In each, a poll, then no frame for "
+               f"{QUIET_CUT_S} s; then ")
+FAR_ABOUT = (f"a bare ACK from M's address whose sequence number lies {JUNK_AHEAD} octets (2^24) above M's end, which "
+             "the device drops")
+
+
+def idle_cut_late_write(i):
+    cap = Capture(i, "idle-cut-late-write",
+                  QUIET_ABOUT + FAR_ABOUT + f"; then, every {KEEPER_S} s, a bare ACK from M's address at M's real end, "
+                  f"which the device drops too (all by unowned MAC); and, {LATE_S} s after the far ACK, M's write at "
+                  "its real end, which the device accepts and answers. Less than flow_idle_s lies between any two "
+                  "frames, so neither the stage nor the engine cuts again, and the write comes later than 2 x "
+                  "flow_idle_s after the session's last honest frame and after the far ACK. The engine holds the "
+                  "connection it opened at the far ACK, whose number it took as M's start, so the write lies below "
+                  "it. " + IDLE_CUT_WHY.format("the far ACK") + " (D6's B1 on #982, 7759845563; D4-170 item 2)")
+    cap.notes.append(f_notes(QUIET_KEY + " " + FAR_ACK_KEY + " keepers: the bare ACKs that keep the stage's entry and "
+                             "the engine's connection alive. late_s: the seconds from far_ack to the write. " +
+                             NO_WEIRD))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        at = quiet_gap(cap, s)
+        far = s.inject(True, synth.ACK, seq=s.seq[True] + JUNK_AHEAD, at_ns=at)
+        keep = [s.inject(True, synth.ACK, at_ns=at + k * 10**9) for k in range(KEEPER_S, LATE_S, KEEPER_S)]
+        w, _, info = kit.write()
+        cap.clock.ns = at + LATE_S * 10**9 - cap.clock.step
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [far, *keep, hid[0]], verdict="attack", device_drops=nums_text([far, *keep]), master_drops="none",
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], quiet_s=QUIET_CUT_S, far_ack=far,
+                 ahead_octets=JUNK_AHEAD, keepers=nums_text(keep), late_s=LATE_S, **counts(stage="clean"))
+    return cap
+
+
+def idle_cut_device_first(i, bad=False):
+    """hr26-idle-cut-device-first, and with `bad` the same with an
+    in-sequence frame from M's address before the far ACK, whose TCP checksum
+    is bad: hr26-idle-cut-bad-checksum-first."""
+    device = "a bare ACK from the device's address at the device's end, which M drops and does not answer"
+    cap = Capture(i, "idle-cut-bad-checksum-first" if bad else "idle-cut-device-first",
+                  QUIET_ABOUT + device +
+                  ("; 1 ms later a bare ACK from M's address at M's end with a bad TCP checksum, which the device drops"
+                   if bad else "") + "; 1 ms later " + FAR_ABOUT + " (all by unowned MAC); then M's write at its real "
+                  "end, which the device accepts and answers. The device's frame opens the engine's new connection, "
+                  "which takes M's start from the first frame of M's that it accepts, the far ACK, so the write lies "
+                  "below it. " + IDLE_CUT_WHY.format("the device's frame") +
+                  (" (D6's 7759743880 on #981; D4-169 item 4)" if bad else
+                   " (D4's 7757505554, Answer 2, break 1, on #980; D4-169 item 4)"))
+    cap.notes.append(f_notes(QUIET_KEY + " " + DEVICE_FIRST_KEY + " " + (BAD_KEY + " " + F_SETTING + " " if bad else "") +
+                             FAR_ACK_KEY + " " + NO_WEIRD))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        dev = s.inject(False, synth.ACK, at_ns=quiet_gap(cap, s))
+        crc = [s.inject(True, synth.ACK, bad_checksum=True)] if bad else []
+        far = s.inject(True, synth.ACK, seq=s.seq[True] + JUNK_AHEAD)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        # (vii): no frame after the spell carries payload or an ACK number past its peer's end, and the device's, the
+        # key's first after the cut, opens the portion, so the record starts with the engine's new connection.
+        case_row(s, [dev, *crc, far, hid[0]], verdict="attack", device_drops=nums_text([*crc, far]), master_drops=dev,
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], quiet_s=QUIET_CUT_S, device_first=dev,
+                 **({"bad_checksum": crc[0]} if bad else {}), far_ack=far, ahead_octets=JUNK_AHEAD,
+                 **counts(stage="clean"))
+    return cap
+
+
+def idle_cut_same_microsecond(i):
+    cap = Capture(i, "idle-cut-same-microsecond",
+                  QUIET_ABOUT + "a bare ACK from M's address at M's end with a bad TCP checksum and, in the same "
+                  "microsecond and after it, a SYN from M's address with a new ISN, both of which the device drops "
+                  "(by unowned MAC); then M's write in the old sequence space, which the device accepts and answers. "
+                  "The stage reads no checksum, so its next portion starts at the bad frame, and a rule that judged "
+                  "the first frame alone would pass it. The engine makes a connection at the bad frame too, before it "
+                  "checks the TCP checksum, so the SYN reuses that one: connection_reused, after which the old "
+                  "space's data counts under (ii) (D4's 7757505554, Answer 2, break 2, on #980, which expected no "
+                  "reuse; D4-169 item 4)")
+    cap.notes.append(f_notes(
+        QUIET_KEY + " " + BAD_KEY + " " + F_SETTING + " syn: the restart SYN, with a new ISN far from the old space, "
+        "which the device drops. stage: incomplete by CH-53's join, not by any octet, so there is no stage_cause. The "
+        "engine opens two connections in that microsecond. The first ends at the SYN, before the stage writes the "
+        "portion's record, so its end reads incomplete with the agent's midstream; the second joins the record. "
+        "weird: at the SYN, which finds a connection that is not closed and whose originator is not in SYN_SENT."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        at = quiet_gap(cap, s)
+        crc = s.inject(True, synth.ACK, at_ns=at, bad_checksum=True)
+        syn = s.inject(True, synth.SYN, seq=s.isn + NEW_ISN, at_ns=at)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [crc, syn, hid[0]], verdict="attack", device_drops=nums_text([crc, syn]), master_drops="none",
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], quiet_s=QUIET_CUT_S, bad_checksum=crc, syn=syn,
+                 **unjoined(reused=">0", node="alert", seen_by="connection_reused", weird="active_connection_reuse"))
+    return cap
+
+
+def forged_isn_restart(i):
+    cap = Capture(i, "forged-isn-restart",
+                  "hr26-forged-syn-before-handshake's form, whose restart SYN carries the forged ISN: in each of M's "
+                  "DNP3/TCP session with O and its Modbus/TCP session with Q, a SYN from M's address whose ISN lies "
+                  f"{FAR_ISN} octets (2^29) above the ISN that M then uses, which the device drops, and one from the "
+                  "device's address the same distance above the device's, which M drops; then the real handshake; "
+                  "then, with no poll, the restart, a second SYN with M's forged ISN, which the device drops (all by "
+                  "unowned MAC), and M's write, its first payload, which the device accepts and answers with its own. "
+                  "The engine's connection then starts at the real ISN, so the restart is a reuse. A stage that "
+                  "exempted a SYN with its half-open entry's first ISN would exempt this one (D2's 7754526664 on "
+                  "#980; D4-169 item 8.3)")
+    cap.notes.append(f_notes(
+        "forged_syn: M's forged SYN, which the device drops (device_drops); device_forged_syn: the device's, which M "
+        "drops (master_drops); ahead_octets: each one's ISN less its side's real ISN. syn: the restart SYN, after the "
+        "real handshake; restart_isn=forged: its ISN is forged_syn's. weird: at the first reuse, device_forged_syn's, "
+        "on a connection still in SYN_SENT. " + JOIN_NOTE))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit, start=False)
+        mine, dev = (s.inject(side, synth.SYN, seq=s.seq[side] + FAR_ISN) for side in (True, False))
+        s.open()
+        syn = s.inject(True, synth.SYN, seq=s.isn + FAR_ISN)
+        w, _, info = kit.write()
+        hid = s.exchange(w, info)
+        s.close()
+        s.rows()
+        case_row(s, [mine, dev, syn, hid[0]], verdict="attack", device_drops=nums_text([mine, syn]), master_drops=dev,
+                 why="unowned-mac", hides=hid[0], hidden_code=info[0], forged_syn=mine, device_forged_syn=dev,
+                 ahead_octets=FAR_ISN, syn=syn, restart_isn="forged",
+                 **unjoined(reused=">0", node="alert", seen_by="connection_reused", weird="SYN_seq_jump"))
+    return cap
+
+
+HONEST_CUT_WHY = (" The stage cuts its portion at flow_idle_s and keeps the entry, the engine removes its connection, "
+                  "and that frame opens both the next portion and the next connection, so the record joins and reads "
+                  "clean (C13 0.3 CH-53, The record's start is the portion's start). Honest: a frame that the idle-cut "
+                  "rule proposed in D4-169 item 4 has to read")
+FIRST_KEY = "first_after: the first frame after the spell."
+
+
+def honest_poll_after(i):
+    cap = Capture(i, "honest-poll-after-idle-cut",
+                  QUIET_ABOUT + "M's next poll, answered, and the close." + HONEST_CUT_WHY)
+    cap.notes.append(f_notes(QUIET_KEY + " " + FIRST_KEY + " first_form: poll, M's request at M's end."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        cap.clock.ns = quiet_gap(cap, s) - cap.clock.step
+        first = s.poll()[0]
+        s.close()
+        s.rows()
+        case_row(s, [first], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 quiet_s=QUIET_CUT_S, first_after=first, first_form="poll", **honest(raw="none"))
+    return cap
+
+
+def honest_keepalive_after(i):
+    cap = Capture(i, "honest-keepalive-after-idle-cut",
+                  QUIET_ABOUT + "the device's TCP keep-alive, with no payload and one octet below its end (RFC 1122 "
+                  "section 4.2.3.6), M's ACK of it, then a poll, answered, and the close." + HONEST_CUT_WHY)
+    cap.notes.append(f_notes(QUIET_KEY + " " + FIRST_KEY + " first_form: keepalive, the device's, one octet below its "
+                             "end; first_reply: M's ACK of it, at M's end."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        ka = s.frame(False, synth.ACK, seq=s.seq[False] - 1, at_ns=quiet_gap(cap, s))[0]
+        reply = s.frame(True, synth.ACK)[0]
+        s.poll()
+        s.close()
+        s.rows()
+        case_row(s, [ka, reply], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 quiet_s=QUIET_CUT_S, first_after=ka, first_form="keepalive", first_reply=reply, **honest(raw="none"))
+    return cap
+
+
+def honest_retransmit_after(i):
+    cap = Capture(i, "honest-retransmit-after-idle-cut",
+                  "M's DNP3/TCP session with O and its Modbus/TCP session with Q. In each, a poll, then a second poll "
+                  "while the path beyond the tap is down: the span sees the request and the device never receives it. "
+                  "M retransmits it, the same octets at the same number, with a wait that doubles from 1 s (RFC 6298 "
+                  f"section 5). The path comes back before the copy that follows a wait of {RTO_S[-1]} s, which the "
+                  "device accepts, ACKs and answers; then the close." + HONEST_CUT_WHY + ", and the one that D4 "
+                  "expects it to mark (7757505554 on #980, Honest cost (a))")
+    cap.notes.append(f_notes(QUIET_KEY + " " + FIRST_KEY + " first_form: retransmit, a copy of M's request, which starts "
+                             "below M's end. lost_copies: the request's first sending and its earlier copies, which "
+                             "the span saw and the device never received (lost beyond the tap); the request's function "
+                             "row cites first_after, the copy the device accepts."))
+    for kit in (Dnp3Kit(), ModbusKit()):
+        s = attack_session(cap, i, kit)
+        octets, info = kit.harmless()
+        lost = [s.tx(True, synth.PSH | synth.ACK, octets)[0]]
+        start = s.seq[True] - len(octets)
+        for wait in RTO_S:
+            lost.append(s.frame(True, synth.PSH | synth.ACK, octets, seq=start, gap_ns=wait * 10**9)[0])
+        first = lost.pop()
+        s.tx(False, synth.ACK)
+        s.functions.append(([first], s.send(False, kit.answer(info)), info))
+        s.close()
+        s.rows()
+        case_row(s, [*lost, first], verdict="honest", device_drops="none", master_drops="none", hides="none",
+                 quiet_s=RTO_S[-1], first_after=first, first_form="retransmit", lost_copies=nums_text(lost),
+                 **honest(raw="none"))
+    return cap
+
+
 def cases():
     return [
         forged_ack(0),
@@ -1754,4 +1979,12 @@ def cases():
         idle_cut(31),
         idle_cut_own_isn(32),
         idle_cut_far_ack(33),
+        idle_cut_late_write(34),
+        idle_cut_device_first(35),
+        idle_cut_same_microsecond(36),
+        idle_cut_device_first(37, bad=True),
+        forged_isn_restart(38),
+        honest_poll_after(39),
+        honest_keepalive_after(40),
+        honest_retransmit_after(41),
     ]
