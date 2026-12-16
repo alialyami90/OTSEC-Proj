@@ -240,3 +240,19 @@ func TestRedactTelnetAfterAcc(t *testing.T) {
 	wantReds(t, "the line after it, with a higher ACK", reds, np(po4, 11))
 	noneOf(t, "the line after it, with a higher ACK", out, "Test#pw-6")
 }
+
+// TestRedactTelnetAfterSkipped: B3. A line the stage skipped still ends a
+// line, with its ACK: the line sent next with that ACK, no octet of the
+// server read since, is typed ahead (a PAS line with an argument is skipped
+// whole, and its ACK is above the line before it).
+func TestRedactTelnetAfterSkipped(t *testing.T) {
+	s := newRsess(t, RedactConfig{}, 23)
+	s.handshake()
+	s.srv([]byte("\r\nTERMINAL SERVER\r\n="))
+	s.cli([]byte("ACC\r\n"))
+	s.srv([]byte("\r\nBanner\r\n="))
+	_, reds := s.cli([]byte("PAS x\r\n"))
+	wantReds(t, "a PAS line with an argument", reds, np(po4, 7))
+	_, reds = s.cli([]byte("ID\r\n"))
+	wantReds(t, "the line after it, no octet of the server read between", reds, np(po4, 4))
+}

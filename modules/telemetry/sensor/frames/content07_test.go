@@ -397,6 +397,21 @@ func TestContentSlotUnplaced(t *testing.T) {
 		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
 		return s.recs()
 	})
+	// The same with a banner read between the access command and the lost
+	// prompt, so the password line's ACK is above the previous line's and
+	// only the gap shows the prompt was missed (the ACK rule of D3's B3 on
+	// #974 flags the case above by itself).
+	slotUnplaced(t, "B1 (c) the relay's prompt not captured, a banner read before it", func(s *tsess, pw []byte) []pipe3.Record {
+		s.line([]byte("ACC\r\n"))
+		s.dev([]byte("\r\nBanner\r\n"))
+		read := s.k.snx
+		s.k.snx += uint32(len("\r\nPassword: ?"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, read, tcpACK|0x08, pw))
+		s.k.cnx += uint32(len(pw))
+		s.dev([]byte("\r\n=>"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
+	})
 	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and the node's ACK of it", func(s *tsess, pw []byte) []pipe3.Record {
 		s.login()
 		s.put(s.k.finC())
