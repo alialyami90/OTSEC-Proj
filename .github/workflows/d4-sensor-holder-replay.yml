@@ -534,9 +534,9 @@ jobs:
           X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
           X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
           N1 the tail not zeroed at free	content.go	s/\tclear\(c\.t\.tail\[:cap\(c\.t\.tail\)\]\)\n//
-          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay\) \{/if false \&\& int32(a-end) > 0 {/
-          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay\) \{/if int32(a-end) >= 0 \&\& c.t.hasData(pay) {/
-          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay\) \{/if int32(a-end) > 1 \&\& c.t.hasData(pay) {/
+          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if false \&\& int32(a-end) > 0 {/
+          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if int32(a-end) >= 0 \&\& c.t.hasData(pay, contig) {/
+          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if int32(a-end) > 1 \&\& c.t.hasData(pay, contig) {/
           B1 (b) the device's FIN not counted	content.go	s/if c\.devFinSet && c\.devFin == c\.devNext \{/if false {/
           B1 (c) no device gap rule	content.go	s/(\tcase d > 0:\n)\t\tc\.incomplete = true/$1\t\t_ = c/
           Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
