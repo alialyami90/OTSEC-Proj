@@ -166,22 +166,25 @@
 // sight's SHA-256 is taken over (l2.go). The redactor fails closed: where it
 // cannot place a slot it covers that side's whole payload in the frame.
 //
-// The Telnet rule (telrule.go; D3's Form B on #974, with D6's E1 to E10), in
-// plain words. A client line is kept only when the sensor can show that the
-// client typed it after reading the device's text up to its end, after the
-// last line it sent was answered, and that no password prompt is waiting. A
-// line that follows a password prompt the rule knows, in step, is the
-// password: each of its octets is covered as it is read, through its CR LF.
-// A line that follows a prompt the rule does not know (the device offered to
-// echo after the client had typed, the last line was an access command, or
-// the device's stream has a gap) is not placed. So is a line out of step, a
-// line typed ahead, a password line that is not CR LF, one with an octet
-// outside 0x20 to 0x7E, one that starts PAS or holds a control octet, and
-// what follows a gap or a subnegotiation that never ends. A line that is not
-// placed is covered whole in the redactor, and makes the content incomplete
-// in the digest (CH-73 section 3.4 item 8); the device's frames are covered
-// from the first octet of such a line until the next line that is kept,
-// since the device may echo it.
+// The Telnet rule (telrule.go; D3's version 2 on #974, 7760638307, with D1's
+// 7760651975), in plain words. A client line is kept only when the sensor can
+// show that the client typed it after reading the device's text up to its
+// end, after the last line it sent was answered by a device line end (CR,
+// LF, STX or ETX), and that no password prompt is waiting. A line that
+// follows a password prompt the rule knows, in step, is the password: each of
+// its octets is covered as it is read, through its CR LF. A line that follows
+// a prompt the rule does not know (the device offered to echo after the
+// client had typed, the last line was an access command, or the device's
+// stream has a gap) is not placed, and so is a prompt that came after one
+// the last line spent. A line out of step, typed ahead, or empty while a
+// prompt is armed is not placed; a password line that is not CR LF, one with
+// an octet outside 0x20 to 0x7E, one that starts PAS or holds a control octet
+// (a NUL included), and what follows a gap or any client subnegotiation are
+// not placed either. A line that is not placed is covered whole in the
+// redactor, and makes the content incomplete in the digest (CH-73 section 3.4
+// item 8); the device's frames are covered from the first octet of such a
+// line until the next line that is kept (an empty line leaves the cover as it
+// was), since the device may echo it.
 //
 // Negotiation is not typed text. The relay's negotiation octets raise the
 // client's ACK, so a line sent after reading only negotiation is not typed
@@ -193,15 +196,18 @@
 // This is not a promise that no credential is ever stored. It is open where
 // no passive rule can tell, and the PR for this part and AP-33 name each
 // residual: a known prompt, other device text, then the answer, on a login
-// with neither an access command nor WILL ECHO (R1; after an access command
-// it is closed); forged device text or a forged client line that puts the
-// rule in step (R4); the octets typed before the prompt armed, of a line
-// that began in step (B3b, B3c: the rest of that line is not stored); an
-// unknown prompt after neither WILL ECHO nor an access command, in a
-// language or wording the site has not named; a prompt followed by more than
-// 128 octets on its line; and an HTTP login the stage cannot place (D2's
-// N-D2-1 and N-D2-2). The earlier sentence here, that a credential is never
-// shown, was false and is withdrawn (D6's B2 (b) on #974).
+// with neither an access command nor WILL ECHO (R1; after an access command,
+// and after a rejected password, it is closed); forged device text or a
+// forged client line that puts the rule in step (R4); the octets typed before
+// the prompt armed (B3b, B3c, and a whole line that ends before the prompt
+// arrives, T1, which is stored and hashed with no mark); the echo that
+// follows an alarm line inside a covered line's echo (E6a); an unknown
+// prompt after neither WILL ECHO nor an access command, in a language or
+// wording the site has not named; a prompt followed by more than 128 octets
+// on its line, or with control sequences between its letters (M1, M2); and
+// an HTTP login the stage cannot place (D2's N-D2-1 and N-D2-2). The earlier
+// sentence here, that a credential is never shown, was false and is
+// withdrawn (D6's B2 (b) on #974).
 //
 // The redactor's refusal and cover counts (RedactCounts: NotPlaced, Covered,
 // FlowsRefused, LinesOverlong) are not on pipe 3 and are invisible to the

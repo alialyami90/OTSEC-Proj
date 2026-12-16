@@ -374,7 +374,7 @@ func fbNamedCases() []fbCase {
 	add(fbCase{name: "E1 STX and ETX after a prompt", inc: false, tokens: []string{"Test#pw-9"}, secretLine: pw9,
 		steps: []fbStep{fbS("\x02\r\n=\x03"), fbC("ACC\r\n"), fbS("\x02\r\nPassword: ?\x03"), fbC(pw9), fbS(fbReply)}})
 	// E2: an empty line uses up no prompt.
-	add(fbCase{name: "E2a an empty line after a known prompt", inc: false, tokens: []string{"Test#pw-9"}, secretLine: pw9,
+	add(fbCase{name: "E2a an empty line after a known prompt", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
 		steps: []fbStep{fbS(fbPrompt), fbC("\r\n"), fbS("\r\n"), fbC(pw9), fbS(fbReply)}})
 	add(fbCase{name: "E2b an empty line after WILL ECHO", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01Contrasena: "), fbC("\r\n"), fbS("\r\nContrasena: "), fbC(pw9)}})
@@ -423,7 +423,7 @@ func fbNamedCases() []fbCase {
 	// S3: a gap in the device's stream, and in the client's.
 	add(fbCase{name: "S3 a gap in the device's stream", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), {pay: "\r\nContrasena: ", gap: 5}, fbC(pw9)}})
-	add(fbCase{name: "S3 a gap in the client's stream", inc: false, tokens: []string{"Test#pw-9"},
+	add(fbCase{name: "S3 a gap in the client's stream", inc: true, tokens: []string{"Test#pw-9"},
 		steps: []fbStep{fbS(fbBanner), fbC("I"), {cli: true, pay: pw9, gap: 3}}})
 	// C0: a segment that has read a prompt this stage has not.
 	add(fbCase{name: "C0 a segment that read a prompt not yet read", inc: true, tokens: []string{"Test#pw-8"}, order: []int{0, 1, 3, 2},

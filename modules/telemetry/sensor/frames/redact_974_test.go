@@ -279,10 +279,11 @@ func TestRedactTelnetBareLFSkipped(t *testing.T) {
 	wantReds(t, "a line typed before the prompt was read, with a bare LF", reds, np(po4, 2))
 	s.k.cnx += 2
 	out, reds := s.cli([]byte("Test#pw-g\r\n"))
-	// A bare LF ends a line (D3's section 3, the end-of-line rule), so what
-	// follows, read after the prompt, is the next line and takes the slot:
-	// covered as the credential, and the prompt is spent.
-	wantReds(t, "the line after it, in a segment that has read the prompt", reds, cred(po4, 11))
+	// A bare LF ends a line (D3's version 2, row E), and the end clears the
+	// device line end that was read before it (dle), so the line after it is
+	// not in step even though it has read the prompt: covered whole, which
+	// is safe (D3's section 2, C1).
+	wantReds(t, "the line after it, in a segment that has read the prompt", reds, np(po4, 11))
 	noneOf(t, "the line after it", out, "Test#pw-g")
 }
 

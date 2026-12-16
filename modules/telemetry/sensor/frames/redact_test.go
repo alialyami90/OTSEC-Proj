@@ -246,7 +246,7 @@ func TestRedactTelnetNotPlaced(t *testing.T) {
 	// (E2).
 	s = login(t, RedactConfig{}, prompt)
 	_, reds = s.cli([]byte("\r\n"))
-	wantReds(t, "an empty line with a prompt armed", reds)
+	wantReds(t, "an empty line with a prompt armed is not in step and covered (E2, version 2)", reds, np(po4, 2))
 
 	// Before any server data: a password sent before its prompt.
 	s = newRsess(t, RedactConfig{}, 23)
@@ -315,7 +315,10 @@ func TestRedactTelnetLateCommand(t *testing.T) {
 	_, reds := s.cliAt(seq, ack, []byte("ACC\r\n"))
 	wantReds(t, "the command read after the prompt", reds, np(po4, 5))
 	out, reds := s.cliAt(seq+5, s.k.snx, []byte("Test#pw-f\r\n"))
-	wantReds(t, "the password line after it", reds, cred(po4, 11))
+	// The late command's line end cleared the device line end that was read
+	// before it (dle), so the password line is not in step: covered whole
+	// (D3's version 2, rows E and C1), which is safe.
+	wantReds(t, "the password line after it", reds, np(po4, 11))
 	noneOf(t, "the password line after it", out, "Test#pw-f")
 }
 
