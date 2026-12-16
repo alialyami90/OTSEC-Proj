@@ -694,6 +694,43 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # D4 (P4-4-SB-S3b-23, round 5; D1's item 3 of the brief on #974): each
+      # mutant of D3's amendment 2 is run against the one test or row that
+      # names it, so that "killed by the row it names" is shown and not read
+      # from the first failing line of the whole package. A pattern that
+      # matches no test passes, and so counts as a survivor.
+      - name: Named kills, the mutants of D3's amendment 2 against the row that names each (S3b part (2))
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          while IFS='	' read -r run file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$run: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$run" -count=1 > "$RUNNER_TEMP/named.log" 2>&1; then
+              echo "$run: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/named.log"; then echo "$run: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/named.log"; exit 1; fi
+            kl="$(grep -m1 -E -- '--- FAIL' "$RUNNER_TEMP/named.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$run: the run failed and names no failing test"; head -20 "$RUNNER_TEMP/named.log"; exit 1; fi
+            echo "$run: killed, $kl"
+            git checkout -- "$d/$file"
+          done <<'NAMED'
+          ^TestRedactV2Table$/^A11_WILL_ECHO_read_before_the_user_line	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactFormB$/^A11_WILL_ECHO_read_before_the_user_line	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactRandomSessions$	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactV2Table$/^A12_ACC	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          ^TestRedactFormB$/^A12_ACC_with_no_password	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          ^TestRedactV2Table$/^T2_ACC	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          ^TestRedactV2Table$/^A12_ACC	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          ^TestRedactV2Table$/^F2c_AX_IAC_EC_CC	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n/\t\tcase lStored:\n\t\t\tt.skipLine()\n/
+          ^TestRedactV2Table$/^E10b_an_alarm_inside_a_typed_line	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          ^TestRedactFormB$/^E10b_an_alarm_inside	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          ^TestRedactV2Table$/^E10c_CR_and_LF_sent_apart	telrule.go	s/\t\ta = t\.crAck\n/\t\ta = t.a\n/
+          ^TestRedactV2Table$/^R2_X_IAC_ABORT	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF9/
+          ^TestRedactV2Table$/^R2b_X_IAC_EOF	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xED \&\& b <= 0xF9/
+          ^TestRedactV2Table$/^F2a_PAX_IAC_EC	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xEC \&\& b <= 0xF6/
+          ^TestRedactV2Table$/^L2b_a_stale_level_prompt	telrule.go	s/\tt\.tail, t\.pe = t\.tail\[:0\], false[^\n]*\n//
+          NAMED
       - name: Controls, the redactor's mutants that its tests must kill (S3b part (2))
         run: |
           set -eu
