@@ -987,11 +987,10 @@ CONTROLS = [
     # device's SYN dropped by no one, and the master's write named as it.
     ("hr26", "hr26-reconnect-synless-side", "case", "master_drops=8;", "master_drops=none;"),
     ("hr26", "hr26-reconnect-synless-side", "case", "device_syn=23;", "device_syn=24;"),
-    # The new ISNs below the old ends: the distance misread, the SYN and the
-    # SYN-ACK swapped, and a measured basis that leaves the node an alert.
+    # The new ISNs below the old ends: the distance misread, and the SYN and
+    # the SYN-ACK swapped.
     ("hr26", "hr26-reuse-isn-below-old-end", "case", "below_octets=1024", "below_octets=1023"),
     ("hr26", "hr26-reuse-isn-below-old-end", "case", "syn=8;forged_synack=9", "syn=9;forged_synack=8"),
-    ("hr26", "hr26-reuse-isn-below-old-end", "case", "hides_basis=desk;syn=24", "hides_basis=measured;syn=24"),
     # The new ISNs above the old ends: the master's FIN named as the device's,
     # another ISN clock, another reconnect time, and (ii) read as a rule that
     # counts data in both spaces would read it, with no outcome at the node.
@@ -1070,6 +1069,7 @@ CONTROLS = [
      "stage=incomplete;node=not-shown;seen_by=stage"),
     ("hr26", "hr26-idle-cut-own-isn-restart", "case", "quiet_s=90", "quiet_s=91"),
     ("hr26", "hr26-idle-cut-own-isn-restart", "case", "own_syn=8", "syn=8"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "hides_basis=desk", "hides_basis=measured"),
     ("hr26", "hr26-idle-cut-own-isn-restart", "case", "own_synack=24;own_ack=25", "own_synack=25;own_ack=24"),
     ("hr26", "hr26-idle-cut-own-isn-restart", "case", "stage=clean;node=alert;seen_by=none",
      "stage=incomplete;node=not-shown;seen_by=stage"),
