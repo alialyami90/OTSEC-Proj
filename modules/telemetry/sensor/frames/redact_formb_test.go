@@ -612,4 +612,15 @@ func TestRedactHTTPAuthTab(t *testing.T) {
 		wantReds(t, what, reds, cred(po4+strings.Index(req, "username"), len(rest)))
 		noneOf(t, what, out, "Test#r")
 	}
+	// A tab before the scheme is skipped as a blank is: the scheme stays.
+	for _, lead := range []string{"\t ", " \t", "\t"} {
+		s := newRsess(t, RedactConfig{}, 80)
+		s.handshake()
+		rest := `username="a", response="Test#r"`
+		req := "GET / HTTP/1.1\r\nAuthorization:" + lead + "Digest " + rest + "\r\n\r\n"
+		out, reds := s.cli([]byte(req))
+		what := fmt.Sprintf("a tab before the scheme %q", lead)
+		wantReds(t, what, reds, cred(po4+strings.Index(req, "username"), len(rest)))
+		noneOf(t, what, out, "Test#r")
+	}
 }
