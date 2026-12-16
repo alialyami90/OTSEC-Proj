@@ -5315,6 +5315,8 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   3. **#985** (D7, HR-25's sonames) as `3611390c` at `b78ff9a2`. D3 (7761339983) and D6 (7761696065) accepted it.
   4. **#986** (D3, HR-26's row) as `683d6f01` at `eac81adc`. D6 accepted it (7764819853).
   5. **#987** (D7, the runners' comparison) as `7ef69517` at `86039fbf`. D3 (7766010826) and D6 (7766212773, 7766614962) accepted it.
+  6. **#988** (D6, row `cov-delete`) as `408d202c` at `06982895`. D4 (7771147522, 7771317991) and D3 (7771811968) accepted it. D1's merge check: 45 `success`, the twenty `integration-long` legs included, and 1 skipped.
+  7. @MERGED974
 - **2. Rulings on #984** (7760155168, 7760993428):
   1. `UNSEEN` holds 14 sessions, at `ignore_checksums=F`. At `-C`, four of them, in two cases, leave it. The labels are F's.
   2. **The stage keeps reading a frame with a bad IPv4 header checksum.** To drop it would let the stage cut before the engine. Whether it marks such a frame goes to C13 0.9's draft, with D4-150 item 3.21 (D4).
@@ -5333,5 +5335,25 @@ Evidence: `desk` for the rulings; `CI-Linux` for HR-25's counts; `simulated` for
   4. **Open, owner D4, before HR-25's counted run is read:** why C2A runs about 7 times fewer inputs than C2. The campaign's report gives the three builds' executions side by side.
   5. Brief issued: HR25-B3-F. The smoke branches are deleted.
 - **5. The redactor's Telnet rule, after D4-169 item 6:**
-@974
+  1. **The authority** is D3's version 2 (7760638307, with rows E6c and E3x, 7760651975), amendment 1 (7764562567) and amendment 2 (7771721683), all on #974. D1's rulings on them are 7763872803, 7764578011, 7770233382 and 7771736177. D4-169 item 6 stands where these do not change it.
+  2. **What blocks** (7763872803 item 7): a credential octet stored, or hashed with no mark, with no forged segment and outside the rule's stated limits. Anything else that a later pass finds goes to AP-33.
+  3. **D1's error:** 7764578011 item 2 dropped row E7, because no input showed that it did anything. D6 then found one (B1, 7770221114): at an unknown prompt, with two segments captured in the other order, the password was stored. The cause was D3's generator, which made no such sessions. That item is withdrawn, and E7 is back as row A11. **Rule from this:** a row is dropped for want of an input only after a generator that another role wrote has also looked for one.
+  4. `la`, `crAck`, E10's max and `ack > la` stay for good (7770233382 item 2).
+  5. **Row A12** (D6's S1): a line that reads as an access command spends no prompt. Its price, one more covered line in sessions that are already `incomplete`, is accepted (7771736177 item 1).
+  6. **A2's range is `0xEC` to `0xF9`** (D6's R2). It fails closed.
+  7. **Stated costs,** for AP-33 (#978): `BAN6`, a level prompt printed while the device waits for a password, and a third-party client's keep-alive inside a typed line (7764578011 items 1 and 3).
+  8. @REVIEW974
+- **6. Open items:**
+  1. **D3:** #978 (AP-33), after #974; a sentence on item 4.3's limit in HR-25's row, in #978; SL-3's half of the H-13 case (D4-169 item 8.1).
+  2. **D6's `secret-*` PR** (D4-169 item 8.4) also carries a digest check in `TestRedactSecret`, which checks none today, and H-13's wording (D2, 7763654063 section 5).
+  3. **D7:** `docs/release.md`'s rows for #974, with a release check for the tag `otsec_redaction_off`.
+  4. **D1:** RFC 6265 and RFC 9113 are not in `reference/rfc/`.
+  5. D4-169 item 8.2 (D4's records PR), with the counts for 43 captures and 86 sessions.
+- **7. Next, in order:**
+  1. #974, then #978.
+  2. HR25-B3-F, then D1 tells the owner, then HR-25's campaign.
+  3. D4's `password_lines` PR, which HR-24's counted run waits for.
+  4. D6's PR of item 6.2, then S3b part (3), then S4 part 2's PR 3.
+  5. P4-4-HR26-HIDES and its run, after D4's reading that D4-169 item 8.3 names.
+  6. The rest of D4-165 item 4.
 - **Next decision number:** D4-172.

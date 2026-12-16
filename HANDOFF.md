@@ -42,7 +42,8 @@ Read [CLAUDE.md](CLAUDE.md) first, then this file, then your role's file in [.cl
 - **Since then (D4-168):** #975, #976 and #977 are merged; #974 (the redactor) is in its fix round, and #978 waits for it.
 - **Since then (D4-169):** #980 is merged; owner item 30 is answered, and HR-25's second smoke run is started; #974's Telnet rule is settled and being coded.
 - **Since then (D4-170):** #981 and #982 are merged; HR-26's quiet forms reach further than was written, and P4-4-GT-HR26F is issued.
-- **Next, in order:** D4-170 item 4. Open items: D4-170 item 3, D4-169 items 4 and 8, D4-168 item 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
+- **Since then (D4-171):** #983 to #988 are merged, P4-4-GT-HR26F among them; HR-25's second smoke run is accepted, and HR25-B3-F is issued; @HANDOFF974.
+- **Next, in order:** D4-171 item 7. Open items: D4-171 items 2, 4.4 and 6, D4-169 items 4 and 8, D4-168 item 6, D4-167 item 5, D4-165 item 3, D4-164 item 3, D4-162 item 3, D4-160 item 4, D4-158 item 5.4 and item 6, D4-153 item 6, D4-152 item 3, D4-151 item 5, D4-150 item 3 and D4-149 item 8.
 
 **Earlier checkpoint (D1), 2026-12-14 (D4-154), superseded by the checkpoint above. It was paused: subagents stopped on a billing error.**
 - **Merged since the checkpoint below:** #928, #929 and #931 (D4-154 item 1).
