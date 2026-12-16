@@ -271,7 +271,7 @@ func fbDescribe(c fbCase) string {
 // a relay's echo, a PAS line that is not "PAS ", a line cut across frames or
 // a prompt read late leave a credential octet in a stored stream.
 //
-// Then 600 sessions of the shape that the generator lacked, which hid D6's
+// Then 2,400 sessions of the shape that the generator lacked, which hid D6's
 // B1 at be685b91 (D3's amendment 2, A11): WILL ECHO in a segment of its own,
 // no access command, an unknown prompt, and a capture whose two interfaces
 // are out of step (one segment read one or two places late, the ACKs true),
@@ -294,7 +294,7 @@ func TestRedactRandomSessions(t *testing.T) {
 	}
 	w := newFbGen(3)
 	failed = 0
-	for n := 0; n < 600 && failed < 4; n++ {
+	for n := 0; n < 2400 && failed < 4; n++ {
 		c := w.willSession(n % 2)
 		w.faults(&c, (n/2)%3)
 		w.skew(&c)
@@ -317,7 +317,11 @@ func (g *fbGen) willSession(form int) fbCase {
 	echo := g.rng.IntN(4)
 	c := fbCase{name: "WILL ECHO of its own", tokens: []string{tok}, secretLine: pw}
 	st := []fbStep{fbS("\r\nUsuario: ")}
-	st = append(st, g.typeLine("Op#user\r\n", g.rng.IntN(3))...)
+	if g.rng.IntN(4) > 0 {
+		st = append(st, fbC("Op#user\r\n")) // in one segment, which is the shape that B1 needs
+	} else {
+		st = append(st, g.typeLine("Op#user\r\n", g.rng.IntN(3))...)
+	}
 	prompt := g.pick(fbUnknown)
 	if form == 1 {
 		st = append(st, fbS("\r\n\xff\xfb\x01"), fbS(strings.TrimPrefix(prompt, "\r\n")))
