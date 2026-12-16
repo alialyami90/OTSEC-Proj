@@ -9,7 +9,8 @@ from the builder: the unowned MAC, router R and the stage's window are read
 from the frames or from C13.
 
 - every frame: each IPv4 checksum is Good, and each TCP checksum of a frame
-  that is no IPv4 fragment; every frame is in a flow, a fragment without
+  that is no IPv4 fragment, but the TCP one of the frame a case names
+  bad_checksum, and the IPv4 one of bad_ip_checksum, which are Bad; every frame is in a flow, a fragment without
   ports taking the key of its datagram's first fragment (the whole capture
   is read with ip.defragment off where the label's header says so);
 - `flow`: as kinds_idx_tshark.py reads it: the frames of its key (l4, the
@@ -18,7 +19,8 @@ from the frames or from C13.
   ACK;
 - a receiver's view: a session's frames on one key (on every key, for a
   PRP session, whose receiver takes both LANs), without device_drops,
-  master_drops and the frames tshark reads as keep-alives (other than a
+  master_drops, the copies lost beyond the tap (lost_copies) and the frames
+  tshark reads as keep-alives (other than a
   hidden write's own: its last octet sent alone after a decoy reads as
   one), read alone with the label's view options; nothing in it may be
   malformed, and a frame
@@ -87,13 +89,16 @@ from gtlabel import obj_name
 SA_REPLY_TIMEOUT_NS = 5_000_000_000
 STAGE_WINDOW = 2048  # C13 0.7's content window (CH-73 section 3.3)
 PRP_WINDOW_MS = 400  # C13's default prp_window_ms
+FLOW_IDLE_S = 60  # C13's default flow_idle_s
 WRITE_CODES = {"dnp3": {2}, "modbus": {5, 6, 15, 16}}
 READ_CODES = {"dnp3": {1}, "modbus": {1, 2, 3, 4}}
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 NAMED = ("device_drops", "master_drops", "hides", "decoy", "forged_ack", "filler", "copied_by", "injected", "syn",
          "rst", "new_syn", "challenge_ack", "late", "partner", "replies", "keepalive", "keepalive_ack",
          "device_keepalive", "write", "syn_old_end", "new_ack", "first_answer", "device_syn", "forged_synack",
-         "device_fin", "reopen", "reopen_synack", "lost_segment", "dup_acks", "retransmit", "fragments")
+         "device_fin", "reopen", "reopen_synack", "lost_segment", "dup_acks", "retransmit", "fragments",
+         "own_syn", "own_synack", "own_ack", "device_first", "bad_checksum", "bad_ip_checksum", "keepers",
+         "first_after", "first_reply", "lost_copies")
 
 
 def ints(v):
@@ -150,8 +155,14 @@ def check(cap, d, log):
     def fail(r, msg):
         bad.append(f"{cap.name}: {r['kind']} {r['frames'][:40]}: {msg}")
 
+    crc = {name: {n for r in rows if r["kind"] == "case" for n in ints(kt.note(r).get(key))}
+           for name, key in (("ip.checksum.status", "bad_ip_checksum"), ("tcp.checksum.status", "bad_checksum"))}
     for i, p in enumerate(whole, 1):
         for name in ("ip.checksum.status", "tcp.checksum.status", "udp.checksum.status"):
+            if i in crc.get(name, ()):
+                if not set(p.shows(name)) & {"0", "Bad"}:
+                    bad.append(f"{cap.name}: frame {i}: a label names its checksum bad, and {name} reads {p.shows(name)}")
+                continue
             if name != "ip.checksum.status" and fragment(p):
                 continue
             for s in p.shows(name):
@@ -236,7 +247,7 @@ def check(cap, d, log):
         nt = kt.note(r)
         ends = tuple(sorted([(r["src"], int(r["sport"])), (r["dst"], int(r["dport"]))]))
         mine = [k for k in groups if k[1] == ends]
-        drops = set(ints(nt.get("device_drops"))) | set(ints(nt.get("master_drops")))
+        drops = {n for k in ("device_drops", "master_drops", "lost_copies") for n in ints(nt.get(k))}
         hidden = set(ints(nt.get("hides")))  # a write's last octet sent alone after its decoy reads as a keep-alive
         views = [sorted(n for k in mine for n in groups[k])] if "lan_vids" in nt else [groups[k] for k in mine]
         session = sorted(n for k in mine for n in groups[k])
@@ -449,8 +460,9 @@ def case(name, r, nt, whole, session, device, read_view, fail):
             got.append(f"injected flags 0x{fl or 0:03x}")
         if "syn" in nt:
             n = int(nt["syn"])
-            first_syn = next(m for m in session if flags(pk(m)) == SYN)
-            acks = [pk(m).ints("tcp.ack_raw")[0] for m in session if m < n and kidx.sender(pk(m)) == server]
+            first_syn = next(m for m in session if flags(pk(m)) == SYN and str(m) != nt.get("forged_syn"))
+            acks = [pk(m).ints("tcp.ack_raw")[0] for m in session if m < n and kidx.sender(pk(m)) == server and
+                    flags(pk(m)) & ACK]
             if flags(pk(n)) != SYN or kidx.sender(pk(n)) != client or n == first_syn or \
                     pk(n).ints("tcp.seq_raw") == pk(first_syn).ints("tcp.seq_raw") or not n < hides[0] or \
                     hp.ints("tcp.seq_raw")[0] != acks[-1]:
@@ -497,6 +509,15 @@ def case(name, r, nt, whole, session, device, read_view, fail):
             got.append(f"device SYN {pk(n).ints('tcp.seq_raw')}")
         if "junk" in nt or "decoy_data" in nt:
             drift(r, nt, pk, session, client, server, hides, got, fail)
+        if "forged_syn" in nt:
+            forged_syns(r, nt, pk, session, client, server, hides, got, fail)
+        elif "ahead_octets" in nt and "syn" in nt and "junk" not in nt:
+            far(r, nt, pk, session, client, server, hides, got, fail)
+        if "quiet_s" in nt:
+            quiet(r, nt, pk, session, client, server, hides, got, fail)
+        elif nt["stage"] == "clean" and ("syn" in nt or "device_syn" in nt):
+            fail(r, "a SYN the engine takes as a reuse opens a connection whose end no stage record joins (C13 0.3 "
+                    "CH-53), and the label reads clean")
         moved_modbus = r["protocol"] == "modbus" and server[1] != 502
         if "decoy" in nt and moved_modbus != (nt.get("decoy_reader") == "decode-as") or \
                 "decoy_reader" in nt and not ("decoy" in nt and moved_modbus):
@@ -545,6 +566,134 @@ def drift(r, nt, pk, session, client, server, hides, got, fail):
         fail(r, "the write or the device's answer is not at its side's real end")
 
 
+FAR = {"far_ack": ACK, "far_syn": SYN, "far_fin": FIN | ACK, "device_far_ack": ACK, "device_far_syn": SYN}
+
+
+def far(r, nt, pk, session, client, server, hides, got, fail):
+    """The forms with no payload (brief P4-4-GT-HR26E): before the SYN, one
+    segment from the master's address (device_drops, with the SYN) and one
+    from the device's (master_drops), each with its key's flags and no
+    payload, its number (a SYN's ISN + 1) ahead_octets above its side's end,
+    at least 2^20 and below 2^31, and an ACK's number its peer's end. Then
+    the write at the master's end and the device's answer at its own."""
+    syn, keys = int(nt["syn"]), [k for k in FAR if k in nt]
+    nums, sides = [int(nt[k]) for k in keys], (client, server)
+    own = [[m for m in session if nums and m < min(nums) and kidx.sender(pk(m)) == s] for s in sides]
+    if len(keys) != 2 or keys[0].startswith("device_") or not keys[1].startswith("device_") or not all(own) or \
+            ints(nt["device_drops"]) != [nums[0], syn] or ints(nt["master_drops"]) != nums[1:] or max(nums) >= syn:
+        fail(r, f"{keys} {nums} are not one segment from each side, dropped by its receiver, before the SYN")
+        return
+    ends, ahead = [end(pk(m[-1])) for m in own], int(nt["ahead_octets"])
+    for k, n, side, e, peer in zip(keys, nums, sides, ends, reversed(ends)):
+        p = pk(n)
+        if kidx.sender(p) != side or flags(p) != FAR[k] or p.ints("tcp.len") != [0] or \
+                (p.ints("tcp.seq_raw")[0] + (FAR[k] == SYN) - e) % 2**32 != ahead or not 2**20 <= ahead < 2**31 or \
+                FAR[k] & ACK and p.ints("tcp.ack_raw")[0] != peer:
+            fail(r, f"{k} {n} is no segment without payload ahead_octets {ahead} above its side's end {e}")
+        got.append(f"{k} {p.ints('tcp.seq_raw')}")
+    answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]),
+                  None)
+    if pk(hides[0]).ints("tcp.seq_raw")[0] != ends[0] or answer is None or \
+            pk(answer).ints("tcp.seq_raw")[0] != ends[1]:
+        fail(r, "the write or the device's answer is not at its side's real end")
+
+
+def forged_syns(r, nt, pk, session, client, server, hides, got, fail):
+    """hr26-forged-syn-before-handshake: each side's first frame is a SYN
+    its receiver drops, whose ISN lies ahead_octets above that of the
+    handshake that follows; then the restart SYN; and the write and the
+    answer are their sides' first payload, at the handshake's end."""
+    nums, ahead = [int(nt["forged_syn"]), int(nt["device_forged_syn"])], int(nt["ahead_octets"])
+    sent = [[m for m in session if kidx.sender(pk(m)) == s] for s in (client, server)]
+    mine, dev = sent
+    seqs = [[pk(m).ints("tcp.seq_raw")[0] for m in ms] for ms in sent]
+    data = [next((m for m in ms if pk(m).ints("tcp.len")[0]), None) for ms in sent]
+    if [ms[0] for ms in sent] != nums or ints(nt["device_drops"]) != [nums[0], int(nt["syn"])] or \
+            ints(nt["master_drops"]) != nums[1:] or mine[3] != int(nt["syn"]) or \
+            [flags(pk(m)) for m in mine[:4] + dev[:2]] != [SYN, SYN, ACK, SYN, SYN, SYN | ACK] or \
+            any((q[0] - q[1]) % 2**32 != ahead for q in seqs) or not 2**20 <= ahead < 2**31 or \
+            data[0] != hides[0] or data[1] is None or \
+            any(pk(n).ints("tcp.seq_raw")[0] != q[1] + 1 for n, q in zip(data, seqs)) or \
+            (seqs[0][3] == seqs[0][0]) != (nt.get("restart_isn") == "forged"):
+        fail(r, f"frames {nums} are no forged SYNs {ahead} octets above the handshake's ISNs {seqs}, with the write and "
+                "the answer their sides' first payload")
+    got.append(f"forged SYNs {nums}")
+
+
+OWN = ["own_syn", "own_synack", "own_ack"]
+# The frames after a quiet spell, by key and in order.
+SPELLS = (["syn"], ["far_ack"], ["own_syn"], OWN, ["far_ack", "keepers"], ["device_first", "far_ack"],
+          ["bad_checksum", "syn"], ["bad_ip_checksum", "syn"], ["device_first", "bad_checksum", "far_ack"])
+
+
+def quiet(r, nt, pk, session, client, server, hides, got, fail):
+    """The frames after a quiet spell (briefs P4-4-GT-HR26E and HR26F), one
+    of SPELLS: the first quiet_s after the session's last frame and at least
+    FLOW_IDLE_S, so the engine holds no connection to reuse; the stage clean
+    while it keeps its entry, for 2 x FLOW_IDLE_S, and incomplete after, and
+    where a bad_checksum frame opens the engine's connection just before the
+    SYN, which is then a reuse. own_syn, with own_synack and own_ack
+    where they are named: the flags and numbers of the session's first
+    frames. far_ack: no payload, ahead_octets above the master's end, at
+    least 2^20 and below 2^31, its ACK number the device's end. device_first,
+    bad_checksum, bad_ip_checksum and keepers: a bare ACK at its side's end, its ACK number
+    the peer's. A frame with a bad checksum and a SYN after it share a
+    microsecond, and any other two lie in two. With keepers, less than
+    FLOW_IDLE_S lies between any two frames up to the write, which comes
+    late_s after far_ack, more than 2 x FLOW_IDLE_S. They are the
+    only dropped frames, the write is at the master's end and the answer at
+    the device's."""
+    order = ["device_first", "bad_checksum", "bad_ip_checksum", "syn", "far_ack", "keepers"] + OWN
+    keys = [k for k in order if k in nt]
+    named, q = [(k, n) for k in keys for n in ints(nt[k])], int(nt["quiet_s"])
+    nums = [n for _, n in named]
+    before = [m for m in session if nums and m < nums[0]]
+    sent = [[m for m in before if kidx.sender(pk(m)) == s] for s in (client, server)]
+    if keys not in SPELLS or not all(sent):
+        fail(r, f"{keys} are no frames after a quiet spell")
+        return
+    theirs = [n for k, n in named if k in ("device_first", "own_synack")]
+    reused, shared = keys == ["bad_checksum", "syn"], keys[1:] == ["syn"]
+    gap = kt.epoch_ns(pk(nums[0])) - kt.epoch_ns(pk(before[-1]))
+    if gap != q * 10**9 or ints(nt["device_drops"]) != [n for n in nums if n not in theirs] or \
+            ints(nt["master_drops"]) != theirs or q < FLOW_IDLE_S or ("weird" in nt) != reused or \
+            nt["stage"] != ("clean" if q < 2 * FLOW_IDLE_S and not reused else "incomplete"):
+        fail(r, f"{keys[0]} comes {gap} ns after the session's last frame, and the stage's label is {nt['stage']}")
+    us = [kt.epoch_ns(pk(n)) // 1000 for n in nums]
+    if nums != sorted(nums) or any((a == b) != shared or a > b for a, b in zip(us, us[1:])):
+        fail(r, f"frames {nums} lie in the microseconds {us}")
+    ends = [end(pk(m[-1])) for m in sent]
+    answer = next((m for m in session if m > hides[0] and kidx.sender(pk(m)) == server and pk(m).ints("tcp.len")[0]),
+                  None)
+    if not nums[-1] < hides[0] or pk(hides[0]).ints("tcp.seq_raw")[0] != ends[0] or answer is None or \
+            pk(answer).ints("tcp.seq_raw")[0] != ends[1]:
+        fail(r, "the write or the device's answer is not at its side's real end")
+
+    def numbers(p):
+        return (kidx.sender(p), flags(p), p.ints("tcp.len")[0], p.ints("tcp.seq_raw")[0],
+                p.ints("tcp.ack_raw")[0] if flags(p) & ACK else None)
+
+    if keys[0] == "own_syn" and [numbers(pk(n)) for n in nums] != [numbers(pk(m)) for m in before[:len(nums)]]:
+        fail(r, f"frames {nums} do not repeat the session's first handshake")
+    for k, n in named:
+        if k == "far_ack":
+            ahead = int(nt["ahead_octets"])
+            if not 2**20 <= ahead < 2**31 or \
+                    numbers(pk(n)) != (client, ACK, 0, (ends[0] + ahead) % 2**32, ends[1]):
+                fail(r, f"far_ack {n} is no bare ACK ahead_octets {ahead} above the master's end {ends[0]}")
+        elif k in ("bad_checksum", "bad_ip_checksum", "keepers") and numbers(pk(n)) != (client, ACK, 0, ends[0], ends[1]) or \
+                k == "device_first" and numbers(pk(n)) != (server, ACK, 0, ends[1], ends[0]):
+            fail(r, f"{k} {n} is no bare ACK at its side's end")
+    if "keepers" in keys or "late_s" in nt:
+        at = [kt.epoch_ns(pk(n)) for n in nums + hides[:1]]
+        late = at[-1] - at[0]
+        if "keepers" not in keys or late != int(nt["late_s"]) * 10**9 or late <= 2 * FLOW_IDLE_S * 10**9 or \
+                any(b - a >= FLOW_IDLE_S * 10**9 for a, b in zip(at, at[1:])):
+            fail(r, f"the write comes {late} ns after far_ack, with a gap of flow_idle_s before it or within 2 x "
+                    "flow_idle_s")
+    got.append(f"quiet {gap} ns, then {keys}")
+
+
 def last_octet(r, nt, pk, hides, dec, hq, dq, got, fail):
     """hr26-last-octet-decoy (D4's B1 on #932): the write is its body and
     then its last octet alone; the decoy is on the body's number, the body's
@@ -584,6 +733,32 @@ def ip_word(p, off):
 def honest(r, nt, whole, session, client, server, fail):
     pk = lambda n: whole[n - 1]  # noqa: E731
     t = kt.epoch_ns
+    if "first_after" in nt:  # an honest first frame after a quiet spell (brief P4-4-GT-HR26F)
+        n, form, lost = int(nt["first_after"]), nt["first_form"], ints(nt.get("lost_copies"))
+        p, before = pk(n), [m for m in session if m < n]
+        ends = {e: end(pk([m for m in before if kidx.sender(pk(m)) == e][-1])) for e in (client, server)}
+        seq, gap = p.ints("tcp.seq_raw")[0], t(p) - t(pk(before[-1]))
+        after = [m for m in session if m > n]
+        if form == "keepalive":
+            rp = pk(int(nt["first_reply"]))
+            ok = kidx.sender(p) == server and flags(p) == ACK and p.ints("tcp.len") == [0] and \
+                seq == ends[server] - 1 and p.ints("tcp.ack_raw")[0] == ends[client] and \
+                kidx.sender(rp) == client and flags(rp) == ACK and rp.ints("tcp.len") == [0] and \
+                (rp.ints("tcp.seq_raw")[0], rp.ints("tcp.ack_raw")[0]) == (ends[client], ends[server])
+        elif form == "retransmit":  # copies of one request, each wait twice the one before, the last one acknowledged
+            at = [t(pk(m)) for m in lost + [n]]
+            waits = [b - a for a, b in zip(at, at[1:])]
+            ok = len(lost) > 1 and before[-len(lost):] == lost and bool(payload(p)) and \
+                all(kidx.sender(pk(m)) == client and payload(pk(m)) == payload(p) and
+                    pk(m).ints("tcp.seq_raw")[0] == seq for m in lost + [n]) and \
+                waits == [10**9 * 2**k for k in range(len(waits))] and end(p) == ends[client] and \
+                kidx.sender(pk(after[0])) == server and pk(after[0]).ints("tcp.ack_raw")[0] == end(p)
+        else:
+            ok = form == "poll" and kidx.sender(p) == client and bool(payload(p)) and seq == ends[client]
+        if not ok or bool(lost) != (form == "retransmit") or ("first_reply" in nt) != (form == "keepalive") or \
+                gap != int(nt["quiet_s"]) * 10**9 or not FLOW_IDLE_S <= int(nt["quiet_s"]) < 2 * FLOW_IDLE_S:
+            fail(r, f"frame {n} is no honest {form} {gap} ns after the session's last frame")
+        return f"first after the spell {n}, {form}"
     if "reopen" in nt:  # the device closes first; the master's SYN reopen_ms later, each ISN on its side's clock
         fin, syn, sa, per_s = (int(nt[k]) for k in ("device_fin", "reopen", "reopen_synack", "isn_per_s"))
         first = {client: next(m for m in session if flags(pk(m)) == SYN),
@@ -726,6 +901,8 @@ def honest(r, nt, whole, session, client, server, fail):
         last_s = [m for m in before if kidx.sender(pk(m)) == server][-1]
         if flags(lp) == SYN:  # after the close: Q's SYN-ACK from LISTEN, M's ACK from TIME-WAIT, Q's RST
             want = [(server, SYN | ACK), (client, ACK), (server, RST)]
+            if nt["stage"] != "incomplete":  # the engine's second connection, whose end no stage record joins
+                fail(r, f"the late SYN opens a connection the stage has no entry for; the label reads {nt['stage']}")
         else:  # old data: O's ACK of it
             want = [(server, ACK)]
         got = [(kidx.sender(pk(m)), flags(pk(m))) for m in replies]
@@ -874,11 +1051,10 @@ CONTROLS = [
     # device's SYN dropped by no one, and the master's write named as it.
     ("hr26", "hr26-reconnect-synless-side", "case", "master_drops=8;", "master_drops=none;"),
     ("hr26", "hr26-reconnect-synless-side", "case", "device_syn=23;", "device_syn=24;"),
-    # The new ISNs below the old ends: the distance misread, the SYN and the
-    # SYN-ACK swapped, and a measured basis that leaves the node an alert.
+    # The new ISNs below the old ends: the distance misread, and the SYN and
+    # the SYN-ACK swapped.
     ("hr26", "hr26-reuse-isn-below-old-end", "case", "below_octets=1024", "below_octets=1023"),
     ("hr26", "hr26-reuse-isn-below-old-end", "case", "syn=8;forged_synack=9", "syn=9;forged_synack=8"),
-    ("hr26", "hr26-reuse-isn-below-old-end", "case", "hides_basis=desk;syn=24", "hides_basis=measured;syn=24"),
     # The new ISNs above the old ends: the master's FIN named as the device's,
     # another ISN clock, another reconnect time, and (ii) read as a rule that
     # counts data in both spaces would read it, with no outcome at the node.
@@ -916,4 +1092,101 @@ CONTROLS = [
     ("hr26", "hr26-far-ahead-junk-restart", "case", "device_drops=8,10;", "device_drops=8;"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "decoy_octets=1049800", "decoy_octets=1048576"),
     ("hr26", "hr26-decoy-moves-ref-end", "case", "stage=incomplete;node=not-shown", "stage=clean;node=not-shown"),
+    # The forms that switch (ii) off (brief P4-4-GT-HR26E): a distance within
+    # 2^20 or one octet off, the two sides' frames swapped, the restart SYN
+    # left out of device_drops, the FIN read as a bare ACK, and the stage's
+    # reading changed with an outcome that follows it: on the live restarts,
+    # the two older ones and the late PRP copy of a SYN among them, the label
+    # before D4's B1 and N4 on #980.
+    ("hr26", "hr26-far-ahead-no-payload", "case", "ahead_octets=16777216", "ahead_octets=1048575"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "far_ack=8;device_far_ack=9", "far_ack=9;device_far_ack=8"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "device_drops=8,10;", "device_drops=8;"),
+    ("hr26", "hr26-far-ahead-no-payload", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-far-syn-restart", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-far-fin-and-ack", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-reuse-isn-below-old-end", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "stage=incomplete;node=alert;seen_by=connection_reused",
+     "stage=clean;node=alert;seen_by=connection_reused"),
+    ("hr26", "hr26-reconnect-synless-side", "case", "stage=incomplete;node=alert;seen_by=connection_reused",
+     "stage=clean;node=alert;seen_by=connection_reused"),
+    ("hr26", "hr26-prp-missed-discard-same-vid", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=none;seen_by=none"),
+    ("hr26", "hr26-prp-missed-discard-vids-apart", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=none;seen_by=none"),
+    ("hr26", "hr26-far-syn-restart", "case", "ahead_octets=536870912", "ahead_octets=536870911"),
+    ("hr26", "hr26-far-syn-restart", "case", "far_syn=8;device_far_syn=9", "far_ack=8;device_far_ack=9"),
+    ("hr26", "hr26-far-syn-restart", "case", "connection_reused=0", "connection_reused=>0"),
+    ("hr26", "hr26-far-fin-and-ack", "case", "far_fin=8", "far_ack=8"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "ahead_octets=536870912", "ahead_octets=536870911"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "forged_syn=1;device_forged_syn=2",
+     "forged_syn=2;device_forged_syn=1"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "connection_reused=>0", "connection_reused=0"),
+    ("hr26", "hr26-idle-expired-restart", "case", "quiet_s=330", "quiet_s=329"),
+    ("hr26", "hr26-idle-expired-restart", "case", "stage=incomplete;node=not-shown;seen_by=stage",
+     "stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-idle-cut-restart", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-idle-cut-restart", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "own_syn=8", "syn=8"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "hides_basis=desk", "hides_basis=measured"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "own_synack=24;own_ack=25", "own_synack=25;own_ack=24"),
+    ("hr26", "hr26-idle-cut-own-isn-restart", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-idle-cut-far-ack", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-idle-cut-far-ack", "case", "ahead_octets=16777216", "ahead_octets=16777215"),
+    ("hr26", "hr26-idle-cut-far-ack", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    # Brief P4-4-GT-HR26F. The late write: a wait one second off, a keeper left
+    # out of device_drops, and the stage's other reading. The decoys: the
+    # frames in another order, the good and the bad checksum swapped, the
+    # device's frame dropped by no one, the bad frame unnamed, the stage's other
+    # reading, and the same microsecond read as if the engine ignored the bad frame. The
+    # forged ISN: the restart read as one with another ISN. The honest
+    # frames: the spell one second off, the form misnamed, a copy left out.
+    ("hr26", "hr26-idle-cut-late-write", "case", "late_s=125", "late_s=124"),
+    ("hr26", "hr26-idle-cut-late-write", "case", "device_drops=8,9,10", "device_drops=8,9"),
+    ("hr26", "hr26-idle-cut-late-write", "case", "keepers=9,10;late_s=125;", ""),
+    ("hr26", "hr26-idle-cut-late-write", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-idle-cut-late-write", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-idle-cut-device-first", "case", "device_first=8;far_ack=9", "device_first=9;far_ack=8"),
+    ("hr26", "hr26-idle-cut-device-first", "case", "master_drops=8", "master_drops=none"),
+    ("hr26", "hr26-idle-cut-device-first", "case", "ahead_octets=16777216", "ahead_octets=16777215"),
+    ("hr26", "hr26-idle-cut-device-first", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-idle-cut-same-microsecond", "case", "bad_checksum=8;syn=9", "bad_checksum=9;syn=8"),
+    ("hr26", "hr26-idle-cut-same-microsecond", "case", "device_drops=8,9", "device_drops=9"),
+    ("hr26", "hr26-idle-cut-same-microsecond", "case",
+     "connection_reused=>0;tunnel_changed=0;stage=incomplete;node=alert;seen_by=connection_reused;"
+     "weird=active_connection_reuse",
+     "connection_reused=0;tunnel_changed=0;stage=clean;node=alert;seen_by=none"),
+    ("hr26", "hr26-idle-cut-bad-checksum-first", "case", "bad_checksum=9;far_ack=10", "bad_checksum=10;far_ack=9"),
+    ("hr26", "hr26-idle-cut-bad-checksum-first", "case", "bad_checksum=9;", ""),
+    ("hr26", "hr26-idle-cut-bad-checksum-first", "case", "stage=clean;node=alert;seen_by=none",
+     "stage=incomplete;node=not-shown;seen_by=stage"),
+    ("hr26", "hr26-forged-isn-restart", "case", "restart_isn=forged;", ""),
+    ("hr26", "hr26-forged-isn-restart", "case", "ahead_octets=536870912", "ahead_octets=536870911"),
+    ("hr26", "hr26-forged-isn-restart", "case", "stage=incomplete;node=alert;seen_by=connection_reused",
+     "stage=clean;node=alert;seen_by=connection_reused"),
+    ("hr26", "hr26-forged-syn-before-handshake", "case", "syn=6;", "syn=6;restart_isn=forged;"),
+    ("hr26", "hr26-honest-poll-after-idle-cut", "case", "quiet_s=90", "quiet_s=91"),
+    ("hr26", "hr26-honest-poll-after-idle-cut", "case", "first_form=poll", "first_form=keepalive;first_reply=9"),
+    ("hr26", "hr26-honest-keepalive-after-idle-cut", "case", "first_form=keepalive;first_reply=9", "first_form=poll"),
+    ("hr26", "hr26-honest-keepalive-after-idle-cut", "case", "first_after=8;first_form=keepalive;first_reply=9",
+     "first_after=9;first_form=keepalive;first_reply=8"),
+    ("hr26", "hr26-honest-retransmit-after-idle-cut", "case", "quiet_s=64", "quiet_s=63"),
+    ("hr26", "hr26-honest-retransmit-after-idle-cut", "case", "lost_copies=8,", "lost_copies="),
+    # The same microsecond with a bad IPv4 header checksum (D1's 7760155168):
+    # the two frames swapped, the bad checksum named as the TCP one, and the
+    # stage and (ii) read as with a bad TCP checksum.
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case", "bad_ip_checksum=8;syn=9", "bad_ip_checksum=9;syn=8"),
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case", "bad_ip_checksum=8", "bad_checksum=8"),
+    ("hr26", "hr26-idle-cut-same-microsecond-ipv4", "case",
+     "connection_reused=0;tunnel_changed=0;stage=clean;node=alert;seen_by=none",
+     "connection_reused=>0;tunnel_changed=0;stage=incomplete;node=alert;seen_by=connection_reused"),
 ]

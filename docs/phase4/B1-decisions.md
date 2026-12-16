@@ -5174,7 +5174,7 @@ Evidence: `desk` for every item.
      - its workflow changes beyond the mutant list (the fuzz campaign, new test steps, and the job limit raised from 45 to 55 minutes), which D7 reads.
 - **4. Rulings:**
   1. **D4-165 item 2.4's wording is corrected:** "all four sessions of `hr26-reuse-isn-below-old-end`" means both sessions, on both builds (records-auditor's N1 on #972).
-  2. **`hr26-reuse-isn-below-old-end` is not a named residual of HR-26.** It stays pinned `UNSEEN` and red until a reading sees it or a measured label change settles it. D1's ruling decides only whether it joins the residual list (D4-159 item 2.4). D1 does not rule on that, or on adopting (ii-B), before D4-165 item 3.1's owed `hides` reading (7743936435, as corrected by 7744028334).
+  2. *(Changed by D4-169 item 2.2: it is now one.)* **`hr26-reuse-isn-below-old-end` is not a named residual of HR-26.** It stays pinned `UNSEEN` and red until a reading sees it or a measured label change settles it. D1's ruling decides only whether it joins the residual list (D4-159 item 2.4). D1 does not rule on that, or on adopting (ii-B), before D4-165 item 3.1's owed `hides` reading (7743936435, as corrected by 7744028334).
 - **5. Next, when the owner resumes:**
   1. D4's review of #972, then its merge.
   2. The rest of D4-165 item 4.1: S3b part (2) from `31a40c7a` (item 3.2), then part (3); then S4 part 2's PR 3, as amended for C13 0.8; then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
@@ -5211,7 +5211,7 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   1. **The hold is read by position,** never as a count: from the hashed end in CH-73's to-device path, and from the contiguous end in (vii). D4 writes it into C13's text.
   2. **The four sessions of the two new cases are named residuals of HR-26,** seven residuals in all. Fix or residual is ruled after P4-4-HR26-HIDES' run, and before the closing run's pass conditions are pinned.
   3. **(ii) alone sees 8 of the 28 measured attack sessions** (`simulated`, CI-Linux, run 49555084264, on `hr26.zeek`'s model), and a sender can switch it off. The gate report names every known way to switch off each adopted count, and says the list is not complete.
-- **3. Three open forms of HR-26.** None is a residual, none is built, and each is owed as a case before the closing run is pinned (P4-4-GT-HR26E):
+- **3. Three open forms of HR-26.** *(Built and ruled, with corrections: D4-169 items 2 and 3.)* None is a residual, none is built, and each is owed as a case before the closing run is pinned (P4-4-GT-HR26E):
   1. **`hr26-far-ahead-no-payload`** (D6's B1 on #977, 7752346898): a far-ahead segment with no payload moves `ref_end`. Every count reads 0 and the stage's record reads `clean`.
   2. **`hr26-far-syn-restart`** (D3's 7752375867, D6's 7752409208): a dropped SYN with a far ISN from each address, then the restart SYN. The same readings. HR-26's row does not name it yet: D3's next change adds it.
   3. **`hr26-idle-expired-restart`** (D4's N4 on #977, `inference`): the engine has dropped the idle connection, so the SYN raises no `connection_reused`. The stage reads `midstream`, so `not-shown`.
@@ -5226,7 +5226,7 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   5. D1's note that a far FIN reads `clean` is wrong where both addresses send one: that reads `late-frame`.
 - **5. Rulings on #974, S3b part (2)** (7752240493, after D3's 7752214814 and D7's 7751955906). #974 is open, in its fix round. The choices of D4-166 item 3.2 are settled there:
   1. **The four fail-closed cover rules stay.**
-  2. **A Telnet line typed ahead is covered:** a client line that starts with the client's ACK no higher than at the end of its previous line. It is `slot-not-placed` and sets `to_device_content: incomplete`. It is never left out of the digest, or an injected command could hide there (HR-24, M7′). An unknown prompt, and a client that read only the server's echo, stay residuals under AP-33 (D3).
+  2. *(Replaced by D4-169 item 6.1's rule.)* **A Telnet line typed ahead is covered:** a client line that starts with the client's ACK no higher than at the end of its previous line. It is `slot-not-placed` and sets `to_device_content: incomplete`. It is never left out of the digest, or an injected command could hide there (HR-24, M7′). An unknown prompt, and a client that read only the server's echo, stay residuals under AP-33 (D3).
   3. **No HTTP body length is trusted where it can be wrong:** the server direction never skips a body, and after a gap, a midstream join or `Expect` the rest of the client direction is covered.
   4. **The prompt rule is containment,** with one window of 128 octets on both paths.
   5. **`password_lines` is its own PR,** after #974 and before part (3), and before HR-24's counted run needs M5.
@@ -5234,7 +5234,7 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   7. When part (3) adds a campaign, the fuzz step moves to its own job.
 - **6. Open items:**
   1. **D3:** #978 (AP-33's residuals) is held until #974's fix round settles, with the two additions of 7752317396; SL-3's half of 7664033283's H-13 case; item 3.2 in HR-26's row.
-  2. **D4's records PR** (D4-165 item 4.2) also carries: item 2.1's text; item 5.6's key, in C13 0.9's draft; `ref_end`'s words in §6, as the highest end sent until D1 rules on item 4; §7.1's join sentence; the counts for 26 captures and 52 sessions; and `RESULTS-24.md`'s `weird=none` line.
+  2. **D4's records PR** (D4-165 item 4.2) also carries: item 2.1's text; item 5.6's key, in C13 0.9's draft; `ref_end`'s words in §6, as the highest end sent until D1 rules on item 4; §7.1's join sentence; the counts for 26 captures and 52 sessions *(now 34 and 68: D4-169 item 8.2)*; and `RESULTS-24.md`'s `weird=none` line.
   3. **D7:** `docs/release.md`'s five rows for #974 (7751955906). No release build exists, and nothing yet checks a shipped frame stage for the tag `otsec_redaction_off`.
 - **7. Next, in order:**
   - **Briefs** (`docs/agent-handoffs.md`): P4-4-GT-HR26E is issued. P4-4-HR26-HIDES now waits for it, not only for P4-4-GT-HR26D (D4-167 item 4.2), so that one run reads every form. It also gains the variant of `hr26.zeek` with the 2^20 window removed, which D4 offered and D1 takes (7752079474; 7752096942).
@@ -5243,3 +5243,64 @@ Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for
   3. D4: the `password_lines` PR, S3b part (3), S4 part 2's PR 3, then D4's records PR and P4-4-HR26-HIDES. Then the node-detector brief (D4-162 item 3.2), with D4-164 item 3.5.
   4. The rest of D4-165 item 4.
 - **Next decision number:** D4-169.
+
+## D4-169: #980; HR-26's quiet forms and nineteen residual sessions; the redactor's Telnet rule on #974 (D1, 2026-12-16)
+
+Evidence: `desk` for the rulings and the labels; `CI-Linux` and `CI-Windows` for the runs.
+
+- **1. Merged: #980** (P4-4-GT-HR26E, D6) as `99e57daf` at `b1cded6a`. Set `hr26` holds 34 captures.
+  - Accepted by D4 at that head (7758592386), and by D2 (7758555356) and D3 (7758451439) at `f466bc9a`; the diff between is prose, a comment and a docstring.
+  - D1's merge check: 45 `success`, the twenty `integration-long` legs and `kinds` included, and 1 skipped.
+  - `main`'s `ci` on `62d8346c` was red on `integration` only: a package server refused a download before any test ran. Its rerun is green.
+- **2. Rulings on #980** (7754541020 and 7757516479, after D4's review as CH-53's owner, 7757505554):
+  1. **A restart by SYN on a live entry reads `not-shown`, not `clean`.** The engine opens a second connection at the SYN, and no `end` of the key joins the stage's record (CH-53's join; C13 0.8 §7.1). The labels moved on that text, two of them on `main` already. If a run shows that the engine did not split in one of these captures, that case goes back to `clean`, `alert`, `none`, and to `UNSEEN`.
+  2. **Named residuals of HR-26, both sessions of each:** `hr26-far-ahead-no-payload`, `hr26-far-syn-restart`, `hr26-far-fin-and-ack`, `hr26-reuse-isn-below-old-end` and `hr26-idle-expired-restart`. `RESIDUALS` now holds 19 sessions. A residual raises no alert: the session reads "write coverage not shown", as some honest sessions do, so a sender can still hide among those. None of this closes HR-26.
+     - **This changes D4-166 item 4.2 for `hr26-reuse-isn-below-old-end`,** which held that ruling until the `hides` reading. The reason is new: by item 2.1 its label is `not-shown`, so it is no longer a session that nothing sees. That waives item 4.2's "until a reading sees it or a measured label change settles it" for this case. The closing run must still read it `not-shown`, or the case goes back to `UNSEEN`. Adopting (ii-B) still waits for the `hides` reading.
+  3. *(The window is corrected by D4-170 item 2.)* **What nothing sees: the idle-cut forms,** `hr26-idle-cut-restart`, `hr26-idle-cut-own-isn-restart` and `hr26-idle-cut-far-ack`, six sessions (`UNSEEN`). After a quiet spell of `flow_idle_s` or more, and less than twice that, the stage's next portion starts with the engine's new connection, so the record joins and reads `clean`.
+  4. **The Modbus sessions of `hr26-prp-missed-discard-same-vid` and `hr26-prp-missed-discard-vids-apart` are false positives,** cause `midstream` (D4's N4, traced by D6). J-37 reports them.
+- **3. Corrections to D4-168:**
+  1. *(Corrected by D4-170 item 2.)* **Item 3.3** holds only from twice `flow_idle_s`. Between one and two, the form is item 2.3's here.
+  2. **Items 3.1 and 3.2:** "reads `clean`" is the stage's record alone. The session reads `not-shown` (item 2.1).
+  3. **Item 4:** under item 2.1's reading, no restart on a live entry is silent under any of the three `ref_end` readings. The choice decides whether such a session alerts or reads `not-shown`. Neither proposal makes both `hr26-far-syn-restart` and `hr26-forged-syn-before-handshake` alert: D1's does not raise the first, and D6's loses the second (`desk`). No reading is adopted before the run.
+- **4. A rule for the idle cut is proposed, not adopted.** D1's first wording (7753703942 item 3) is withdrawn: D3 found four ways past it. D4's corrected form (7757505554, Answer 2; its token's text and 7757516479 item 6 word it too narrowly, D6's B1 on #981): after an idle cut, each side's first frame, and every other frame of that side in the same microsecond, sets `incomplete` unless it starts at that side's own contiguous end, or one octet below it for a keep-alive, and carries no SYN.
+  - The check reads the entry before the frame touches it.
+  - It needs a thirteenth `copy_cause`, and so a C13 0.9 change: CH-85's "at most sixteen" becomes seventeen. D4 writes it into 0.9's draft as a proposal.
+  - A run of the frame stage reads it first, with two honest controls: a poll after 90 s, and a device keep-alive as the first frame. P4-4-HR26-HIDES reads no stage, so it is not that run: D1 briefs one after that run's results.
+  - Three decoy forms are open forms of HR-26, with no case yet: the device's frame first, then M's far ACK, which passes a rule judged per key; a decoy in the same microsecond; and a device frame, then an in-sequence frame from M with a bad checksum, then M's far ACK, which passes even the corrected rule (D6 on #981, 7759743880, `inference`). **Owner D6** builds them before the stage run above, and before HR-26's closing run is pinned.
+- **5. Owner item 30 is answered.** The owner, 2026-12-16: "Ok for hr-25", to D1's question whether HR-25's build archive may be publicly downloadable from the public repository for one day.
+  - D1 pushed `c6a3328d` to `smoke/hr25-b3`, equal to `main` at `99e57daf` in every path the run uses (D4-158 item 1.1). The second smoke run is 49719885935. It uploads two one-day archives, the build and its control build of the same harness (#823, 7759433178). D1's question named one archive. That the answer covers the control build is D1's reading, and D1 told the owner so the same day, with the offer to stop the run.
+  - The campaign uploads its own one-day archive. D1 tells the owner before it runs, and it waits for HR25-B3-F.
+- **6. The redactor's Telnet rule on #974.** D6 (7758784296) and D2 (7758763454) reviewed the whole PR at `120566fd` and asked for changes: six blocking findings, all taken. Each round had found orders that a list of exceptions misses, so D1 stopped the coding and had the rule settled first (D4-99; 7758798205).
+  1. **D3's Form B is adopted** (7759593776, sections 3 and 4; D1's ruling 7759611437). A client line is stored only if the sensor can show that it was typed in step with the device's text, and no prompt is open. A password line in step with a known prompt is placed: it is blanked, and left out of the digest. Any other client line is covered by the redactor, and sets `to_device_content: incomplete`. Evidence: D3's Python model (`simulated`), not D4's Go. D6's own attack on the rule is still running, and a leak it finds sends the rule back.
+  2. **Its cost:** the device's replies to covered lines are not stored. D3's model loses no client line on our own sessions, and raises no false `incomplete` on an ordinary one (0 of 20,000). QUI sent after a failed step still reads `incomplete`, as today.
+  3. **No contract change** (7759611437 item 2). `password_lines` is absent more often.
+  4. **An access command arms an unknown prompt.** A relay that asks for no password then gives `incomplete` on the next line, which alerts.
+  5. **Settled beside it** (7758798205): commands are read by their first three letters, and `3AC` goes; a `PAS` line sets `incomplete` on the content path (CH-73 §3.4 item 8); a chunked client request covers the rest of that direction; the site build refuses a port line on 21, 23 or 80, and a duplicate; a mutant that no named test kills fails its job.
+  6. **What stays open** is listed in D3's section 8, for AP-33 (#978). The largest is R1: a known prompt, then other device text, then the answer, is stored. D6 judges one option for it, and D1 rules before the merge.
+  7. **How a relay echoes a typed password is `unknown`:** the manuals held state nothing and their transcripts disagree (D2). Only H-13 settles it, and H-13 has never run.
+- **7. This corrects D4-168 item 5.2:** the typed-ahead rule there is now part of item 6.1's rule. D4-168 items 5.1 and 5.3 to 5.7 stand.
+- **8. Open items:**
+  1. **D3:** #978 (AP-33), re-read against item 6 once #974's code settles; HR-26's row (#982), with the residuals of item 2.2, the forms of items 2.3 and 4, and the engine's timeout corrected (item 3); SL-3's half of 7664033283's H-13 case.
+  2. **D4's records PR** (D4-168 item 6.2) also carries: item 4's proposal in C13 0.9's draft; the `midstream` line's fourth cause (D4's N5, 7757505554); the counts for 34 captures and 68 sessions, in place of D4-168's 26 and 52.
+  3. **P4-4-HR26-HIDES** gains two variants (D2's 7754526664): an own-ISN restart after 90 s, now built as `hr26-idle-cut-own-isn-restart`, and a forged SYN whose restart SYN carries the forged ISN. **Owner D6** builds that second case before the run. D4 still owes the reading of a SYN-ACK with another ISN on a live entry before that run (7757505554).
+  4. **D6's next GT-PCAP PR, before S3b part (3):** the `secret-*` cases for D6's B1 to B4, the narrowed label of `secret-http-lost-segment`, and the `tests/contract` rows of D4-146 item 4.3 (7758784296).
+  5. **D1:** RFC 854, 855, 857, 959, 1123, 4217, 9110 and 9112 are now in `reference/rfc/`, with `SHA256SUMS` (D2's N-D2-3).
+- **9. Next, in order:**
+  1. #974: D4 codes item 6, D6 attacks the rule beside it; then D3 checks the code against the table, and D6 and D2 read the diff; then #978.
+  2. HR-25's second smoke run: D6 reads its counts, then HR25-B3-F (D4; D4-158 item 1.1), then the campaign.
+  3. D4-168 item 7.3, with D6's PR of item 8.4 before S3b part (3).
+  4. The rest of D4-165 item 4.
+- **Next decision number:** D4-170.
+
+## D4-170: #981 and #982; the quiet forms reach further than D4-169 says; P4-4-GT-HR26F (D1, 2026-12-16)
+
+Evidence: `desk`.
+
+- **1. Merged:**
+  1. **#981** (D1's records, D4-169) as `2d1e178e` at `63373b04`. D6 accepted it (7759756843).
+  2. **#982** (D3, HR-26's row) as `959ead04` at `05dd2b32`. D6 accepted it (7759874066).
+- **2. D4-169 items 2.3 and 3.1 are corrected** (D6's B1 on #982, 7759845563; D1's 7759851509). Only the first frame after the idle cut has to fall between one and two `flow_idle_s`. Frames that the device drops, less than `flow_idle_s` apart, then keep the stage's entry alive, so the write can follow at any later time, and the session still reads `clean` (`desk` for the stage, `inference` for the engine). D4-169 item 3.1's "from twice `flow_idle_s`" so holds only for a session with no frame at all until then. A compromised master makes the quiet spell itself, so the exposure is not only a site fact.
+- **3. Brief issued: P4-4-GT-HR26F** (D6), for `hr26-idle-cut-late-write`, D4-169 item 4's three decoy forms, three honest cases, and item 8.3's forged-ISN restart. Two of the decoys exist only at `ignore_checksums=F`, so they also bear on D4-150 item 3.21 (D6's B1 on #983, 7759972541). It runs beside #974, and merges before P4-4-HR26-HIDES' run.
+- D4-169 item 8.1's HR-26 row is done (#982).
+- **4. Next, in order:** D4-169 item 9, with item 3 here beside its item 9.1.
+- **Next decision number:** D4-171.
