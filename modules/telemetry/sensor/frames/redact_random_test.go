@@ -298,7 +298,7 @@ func (g *fbGen) own() fbCase {
 	}
 	reply("\r\nLevel 1\r\n=>")
 	for range g.rng.IntN(4) {
-		st = append(st, fbC(g.pick([]string{"SER 5\r\n", "TIM\r\n", "ID\r\n", "2AC\r\n"})))
+		st = append(st, fbC(g.pick([]string{"SER 5\r\n", "TIM\r\n", "ID\r\n"})))
 		reply(g.pick(replies))
 	}
 	st = append(st, fbC("QUI\r\n"))

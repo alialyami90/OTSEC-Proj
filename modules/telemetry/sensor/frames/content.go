@@ -23,15 +23,18 @@ const ringLen = ContentWindowBytes + ContentHoldBytes
 // tcpURG is the TCP urgent flag (CH-73 section 3.4 item 2).
 const tcpURG = 0x20
 
-// The password prompt is placed by promptEnds (slot.go), the rule the
-// redactor places the slot with (C13 0.7, CH-74: the digest skips exactly
-// the redacted range). It reads the device's last line, so a prompt after
-// output that does not end in CR, LF, STX or ETX is a prompt to the stage
-// as well (D1's 7321228210 Q3). C2's rule (modules/ied/sel751, promptOf)
-// reads the same octets, but its "first" is first in the reply since the
-// adapter's last send. If the stage places a slot where the collector sent
-// no secret, the line it skipped is in the collector's digest, so the
-// digests differ: a false alert, never a miss.
+// The Telnet slot is placed by the rule the redactor places it with
+// (telrule.go, C13 0.7, CH-74: the digest skips exactly the redacted range).
+// Both read the same octets of both directions through one state machine, so
+// a line the redactor does not place is a line the digest does not carry:
+// the content is incomplete and no digest is written (D3's Form B, 7759593776
+// on #974). The prompt rule (promptEnds, slot.go) reads the device's last
+// line, so a prompt after output that does not end in CR, LF, STX or ETX is
+// a prompt to the stage as well (D1's 7321228210 Q3). C2's rule
+// (modules/ied/sel751, promptOf) reads the same octets, but its "first" is
+// first in the reply since the adapter's last send. If the stage places a
+// slot where the collector sent no secret, the line it skipped is in the
+// collector's digest, so the digests differ: a false alert, never a miss.
 
 // content is one tracked entry's content path (C13 0.7, CH-72 to CH-74): the
 // SHA-256 of the to-device stream from its first payload octet, each octet
@@ -53,41 +56,21 @@ type content struct {
 	finSet     bool
 	// The small fields of the next block sit here, where the padding is, so
 	// that the entry's state stays in one size class (X-14).
-	cst      uint8 // the client stream's Telnet state
-	lstart   bool  // the next data octet starts a line
-	prevCR   bool
-	haveLine bool
-	holdSet  bool
-	pend     bool  // a prompt was disarmed with no line filling it: pendEnd below
-	fin      int64 // the end of the node's FIN segment: its sequence number
+	holdSet bool
+	fin     int64 // the end of the node's FIN segment: its sequence number
 
-	// The client's lines outside a slot (CH-73 section 3.4 item 8; D3's B3
-	// on #974): a line that starts with an ACK no higher than that of the
-	// segment that ended the previous line has read no octet of the relay
-	// since, so it is typed ahead and is not placed. cur is the ACK of the
-	// segment being read, holdAck the lowest ACK of the segments whose octets
-	// are held above a gap, and armEnd where the prompt ended in the
-	// device's stream.
-	lineAck uint32
+	// The client's lines (CH-73 section 3.4 item 8; D3's Form B on #974): cur
+	// is the ACK of the segment being read, and holdAck the lowest ACK of the
+	// segments whose octets are held above a gap, the ACK a line among them
+	// starts with.
 	cur     uint32
 	holdAck uint32
-	armEnd  uint32
-
-	// The slot (CH-74). armed: a password prompt was read and no line has
-	// filled the slot since; the slot's line starts at or above armAt.
-	// pendEnd (with pend, above) is where the octet that last disarmed a
-	// prompt no line had filled ends: a client line that starts with an ACK
-	// below it has not read what the relay sent after the prompt, so it may
-	// answer the prompt, and it is incomplete (D3's B-1 on #974).
-	armed   bool
-	pendEnd uint32
-	armAt   int64
-	slot    uint8 // slotNone, slotCmd (Telnet commands before the line) or slotLine
-	lineAt  int64 // the slot line's first octet
-	scan    int64 // the next octet of the slot line to read
 	devNext uint32
-	tst     uint8  // the device stream's Telnet state
-	tail    []byte // the device's last data octets, NUL, XON and XOFF left out; promptWindow allocated once, never moved
+
+	// t is the Telnet rule (telrule.go), read from both directions. It holds
+	// the device's tail: the last data octets, NUL, XON and XOFF left out,
+	// promptWindow allocated once, never moved.
+	t telRule
 
 	// extra are the configured password prompts, lower-case (slot.go).
 	extra [][]byte
@@ -96,17 +79,11 @@ type content struct {
 	devFin    uint32 // the end of the device's FIN segment: its sequence number
 }
 
-const (
-	slotNone = iota
-	slotCmd
-	slotLine
-)
-
 // newContent starts an entry's content path when the entry becomes
 // tracked: seq is the completing ACK's sequence number, devSeq the device's
 // first data sequence number (its ISN + 1).
 func newContent(seq int64, devSeq uint32) *content {
-	return &content{h: sha256.New(), base: seq, ce: seq, hashed: seq, top: seq, devNext: devSeq, lstart: true}
+	return &content{h: sha256.New(), base: seq, ce: seq, hashed: seq, top: seq, devNext: devSeq}
 }
 
 // release zeroes the window and the hold, which may hold slot octets, and
@@ -118,8 +95,8 @@ func (c *content) release() {
 	}
 	clear(c.ring)
 	clear(c.have)
-	clear(c.tail[:cap(c.tail)])
-	c.ring, c.have, c.tail = nil, nil, nil
+	clear(c.t.tail[:cap(c.t.tail)])
+	c.ring, c.have, c.t.tail = nil, nil, nil
 }
 
 // segment takes a whole TCP segment on the tracked entry, before CH-53's
@@ -140,7 +117,7 @@ func (c *content) segment(hi int64, s *seg, toDev, syn bool) {
 	// Before the payload is hashed: an acknowledgement of device octets the
 	// stage has not read means a prompt may lie in them.
 	if s.flags&tcpACK != 0 {
-		c.devAckOf(s.ack)
+		c.devAckOf(s.ack, s.pay)
 		c.cur = s.ack
 	}
 	if s.flags&tcpURG != 0 {
@@ -179,13 +156,15 @@ func (c *content) ackOf(a int64) {
 // device octets read, the device's FIN counting one once it lies at
 // devNext. The stage has not read a segment the node has, which may hold
 // the password prompt (two capture interfaces read out of order, or a
-// segment not captured), so the slot cannot be placed.
-func (c *content) devAckOf(a uint32) {
+// segment not captured), so the slot cannot be placed. Only a segment that
+// holds a data octet counts: the negotiation's refusals and a pure ACK carry
+// no line (D1's 7759954832 item 3).
+func (c *content) devAckOf(a uint32, pay []byte) {
 	end := c.devNext
 	if c.devFinSet && c.devFin == c.devNext {
 		end++
 	}
-	if int32(a-end) > 0 {
+	if int32(a-end) > 0 && c.t.hasData(pay) {
 		c.incomplete = true // cover: item 8, a to-device ACK above the device octets read
 	}
 }
@@ -236,168 +215,35 @@ func (c *content) held(p int64) bool {
 	return p >= c.ce && p < c.ce+ContentHoldBytes && c.have[p%ringLen/8]&(1<<(p%8)) != 0
 }
 
-// hash moves the hashed end up to the contiguous end, through the slot's
-// rules (CH-74). Once the content is incomplete, hashing stops and the
-// hashed end follows the contiguous end, so comparison goes on.
+// hash moves the hashed end up to the contiguous end, reading each octet
+// through the Telnet rule (CH-74): the octets of a placed slot are left out
+// of the digest, and any line the rule does not place makes the content
+// incomplete. Once the content is incomplete, hashing stops and the hashed
+// end follows the contiguous end, so comparison goes on.
 func (c *content) hash() {
 	ea := c.cur
 	if c.holdSet && int32(c.holdAck-ea) < 0 {
 		ea = c.holdAck
 	}
-	for c.hashed < c.ce {
+	run := c.hashed
+	for p := c.hashed; p < c.ce; p++ {
 		if c.incomplete {
 			c.hashed = c.ce
 			return
 		}
-		p := c.hashed
-		switch c.slot {
-		case slotNone:
-			if c.armed && p >= c.armAt {
-				c.armed, c.slot, c.cst = false, slotCmd, 0
-				continue
-			}
-			end := c.ce
-			if c.armed {
-				end = min(end, c.armAt)
-			}
-			end = c.track(p, end, ea)
-			c.write(p, end)
-			c.hashed = end
-		case slotCmd:
-			// (ii): a Telnet command before the first data octet is outside
-			// the slot, and hashed.
-			if c.ring[p%ringLen] != 0xFF {
-				c.slot, c.lineAt, c.scan = slotLine, p, p
-				if (c.lstart && c.ahead(ea)) || int32(ea-c.armEnd) < 0 {
-					c.incomplete = true // cover: item 8, the slot's line sent before the relay's reply or its prompt was read
-				}
-				// This prompt is used. A line with an ACK below an earlier
-				// unfilled prompt's pendEnd has one below armEnd too, which
-				// the check above has flagged, so pendEnd needs no check here.
-				c.pend = false
-				c.lstart = false
-				continue
-			}
-			n := c.command(p)
-			if n == 0 {
-				return // cover: the command is not whole yet, held
-			}
-			if n < 0 {
-				c.incomplete = true // cover: IAC IAC, a data octet 0xFF in the line, (iii)
-				continue
-			}
-			c.write(p, p+int64(n))
-			c.hashed = p + int64(n) // cover: (ii), a Telnet command before the line, hashed
-		case slotLine:
-			// The line is placed by the redactor's own function (slot.go).
-			res, pos := scanSlotLine(c.at, c.lineAt, c.scan, c.ce)
-			c.scan = pos
-			switch res {
-			case slotMore:
-				return // cover: the line not whole yet, held unhashed
-			case slotBadCR:
-				c.incomplete = true // cover: (iii), CR not followed by LF
-			case slotBadOctet:
-				c.incomplete = true // cover: (iii), an octet that is not printable ASCII
-			default:
-				c.hashed, c.slot = pos, slotNone // cover: (i), the slot, through CR LF, left out
-				c.lstart, c.prevCR, c.cst = true, false, 0
-				c.haveLine, c.lineAck = true, ea
-			}
+		res := c.t.cli(c.ring[p%ringLen], ea, c.devNext)
+		if c.t.inc {
+			c.incomplete = true // cover: item 8, a line the rule does not place
+		}
+		if res&tSlot != 0 {
+			c.write(run, p) // cover: (i), the slot left out of the hash
+			run = p + 1
 		}
 	}
-}
-
-// ahead reports whether a line that starts now is typed ahead: it carries an
-// ACK no higher than the segment that ended the previous line.
-func (c *content) ahead(ea uint32) bool {
-	return c.haveLine && int32(ea-c.lineAck) <= 0
-}
-
-// behind reports whether a line that starts now, with ACK ea, has not read
-// the octet that disarmed a prompt no line had filled: it may answer that
-// prompt, whatever the order the capture read the relay's octets and the
-// line in (D3's B-1 on #974; one-sided, with no lower bound, so a second
-// prompt, a reply that arms again and a client that read the prompt's text
-// and not what followed it are all caught). A line at or above pendEnd has
-// read the reply, and clears it.
-func (c *content) behind(ea uint32) bool {
-	if !c.pend {
-		return false
+	if !c.incomplete {
+		c.write(run, c.ce)
 	}
-	if int32(ea-c.pendEnd) < 0 {
-		return true
-	}
-	c.pend = false
-	return false
-}
-
-// track reads the octets [from, to) outside a slot for the client's lines,
-// as the redactor reads them (redact_flow.go, telnetState.clientByte and
-// lineByte): a line ends at a CR, whatever follows it, and at a bare LF; the
-// LF or NUL after a CR starts no line; Telnet commands are no data. A line
-// that starts typed ahead makes the content incomplete. It returns where
-// hashing goes up to, which is to.
-func (c *content) track(from, to int64, ea uint32) int64 {
-	for p := from; p < to; p++ {
-		b := c.ring[p%ringLen]
-		if !telDecode(&c.cst, b) {
-			continue
-		}
-		tail := c.prevCR && (b == '\n' || b == 0)
-		if c.lstart && !tail {
-			c.lstart = false
-			if c.behind(ea) {
-				c.incomplete = true // cover: item 8, a client line that has not read the reply that disarmed a prompt no line filled
-			}
-			if c.ahead(ea) {
-				c.incomplete = true // cover: item 8, a client line typed ahead of the relay's reply
-			}
-		}
-		if b == '\r' || (b == '\n' && !c.prevCR) {
-			c.lstart = true
-			c.haveLine, c.lineAck = true, ea
-		}
-		c.prevCR = b == '\r'
-	}
-	return to
-}
-
-// at is the octet at stream position p, which lies in the ring.
-func (c *content) at(p int64) byte { return c.ring[p%ringLen] }
-
-// command is the length of the Telnet command at p, 0 when it is not yet
-// whole, and -1 for IAC IAC, which is a data octet.
-func (c *content) command(p int64) int {
-	at := func(i int64) (byte, bool) {
-		if p+i >= c.ce {
-			return 0, false
-		}
-		return c.ring[(p+i)%ringLen], true
-	}
-	b, ok := at(1)
-	switch {
-	case !ok:
-		return 0
-	case b == 0xFF:
-		return -1
-	case b >= 0xFB && b <= 0xFE: // WILL, WONT, DO, DONT and an option
-		if _, ok := at(2); !ok {
-			return 0
-		}
-		return 3
-	case b == 0xFA: // SB, to IAC SE
-		for i := int64(2); p+i+1 < c.ce; i++ {
-			if x, _ := at(i); x == 0xFF {
-				if y, _ := at(i + 1); y == 0xF0 {
-					return int(i + 2)
-				}
-				i++
-			}
-		}
-		return 0
-	}
-	return 2
+	c.hashed = c.ce
 }
 
 // write hashes the octets [from, to), which lie in the ring.
@@ -430,87 +276,19 @@ func (c *content) fromDevice(seq uint32, pay []byte) {
 	}
 }
 
-// device takes one octet of the device's stream through a Telnet decoder.
+// device takes one octet of the device's stream through the Telnet rule. An
+// octet that changes what a client line is read as, while octets toward the
+// device are held above a gap, is read before they are, so that the order of
+// the two directions is not known: the content is incomplete (CH-73 section
+// 3.4 item 8; D3's B1 (a) on #917).
 func (c *content) device(b byte) {
-	switch c.tst {
-	case 1: // after IAC
-		switch {
-		case b == 0xFF:
-			c.tst = 0
-			c.devData(b)
-		case b >= 0xFB && b <= 0xFE:
-			c.tst = 2
-		case b == 0xFA:
-			c.tst = 3
-		default:
-			c.tst = 0
-		}
-	case 2: // the option
-		c.tst = 0
-	case 3: // inside SB
-		if b == 0xFF {
-			c.tst = 4
-		}
-	case 4: // IAC inside SB, as C2's stSBIAC (modules/ied/telnet) reads it
-		switch b {
-		case 0xF0: // SE ends the subnegotiation
-			c.tst = 0
-		case 0xFF: // IAC IAC is an octet of the subnegotiation
-			c.tst = 3
-		default: // any other command ends it, and is read as after IAC (D2's N1 on #917)
-			c.tst = 1
-			c.device(b)
-		}
-	default:
-		if b == 0xFF {
-			c.tst = 1
-			return
-		}
-		c.devData(b)
+	q, l := c.t.q, c.t.l
+	c.t.dev(b, c.extra, false)
+	if c.top != c.ce && (c.t.q != q || c.t.l != l) {
+		c.incomplete = true // cover: item 8, the rule changes with octets held above a gap
 	}
-}
-
-// devData takes one data octet from the device: the prompt arms the slot at
-// the highest end toward the device; any other octet but a space disarms a
-// slot no line has begun to fill.
-func (c *content) devData(b byte) {
-	if b == 0x00 || b == 0x11 || b == 0x13 {
-		return
-	}
-	if c.tail == nil {
-		c.tail = make([]byte, 0, promptWindow)
-	}
-	was := promptEnds(c.tail, c.extra)
-	if len(c.tail) == promptWindow {
-		c.tail = append(c.tail[:0], c.tail[1:]...)
-	}
-	c.tail = append(c.tail, b)
-	if promptEnds(c.tail, c.extra) {
-		if !was || (b != '\r' && b != '\n') {
-			c.armEnd = c.devNext // where the client's ACK must reach for it to have read the prompt: its text, and spaces after it, not a line end (which may begin the reply)
-		}
-		// The prompt arms the slot where it first ends the device's text;
-		// octets that follow it on its line, an echo among them, do not
-		// arm another.
-		if !was {
-			// An octet toward the device held above a gap moves top, so
-			// the slot's line cannot be placed (CH-73 section 3.4 item 8;
-			// D3's B1 (a) on #917).
-			if c.top != c.ce {
-				c.incomplete = true // cover: item 8, the prompt with octets held above a gap
-			}
-			c.armed, c.armAt = true, c.top // cover: the prompt arms the slot
-		}
-		return
-	}
-	if b != ' ' {
-		if c.armed {
-			// A prompt no line has filled is disarmed: a line that starts
-			// with an ACK below where this octet ends has not read the
-			// reply (behind). A later one is the later value.
-			c.pend, c.pendEnd = true, c.devNext
-		}
-		c.armed = false
+	if c.t.inc {
+		c.incomplete = true
 	}
 }
 
@@ -532,8 +310,8 @@ func (c *content) state(incomplete bool) (conflicts uint64, form uint8, digest [
 	switch {
 	case c.incomplete:
 		return c.conflicts, contentIncomplete, digest
-	case c.hashed < c.top:
-		form = contentOpen
+	case c.hashed < c.top || c.t.l == lSlot:
+		form = contentOpen // octets are held above a gap, or the slot line is not whole
 	}
 	c.h.Sum(digest[:0])
 	return c.conflicts, form, digest

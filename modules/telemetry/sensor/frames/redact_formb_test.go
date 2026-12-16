@@ -355,6 +355,56 @@ func fbNamedCases() []fbCase {
 	add(fbCase{name: "a line out of step does not use up the prompt", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
 		steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt), {cli: true, pay: "x\r\n", adj: -1}, fbC(pw9), fbS(fbReply)}})
 
+	// D6's E1 to E10 (7759738526, 7759938998), adopted by D1's 7759954832.
+	// E1: the relay frames its messages in STX and ETX, the prompt too.
+	add(fbCase{name: "E1 STX and ETX after a prompt", inc: false, tokens: []string{"Test#pw-9"}, secretLine: pw9,
+		steps: []fbStep{fbS("\x02\r\n=\x03"), fbC("ACC\r\n"), fbS("\x02\r\nPassword: ?\x03"), fbC(pw9), fbS(fbReply)}})
+	// E2: an empty line uses up no prompt.
+	add(fbCase{name: "E2a an empty line after a known prompt", inc: false, tokens: []string{"Test#pw-9"}, secretLine: pw9,
+		steps: []fbStep{fbS(fbPrompt), fbC("\r\n"), fbS("\r\n"), fbC(pw9), fbS(fbReply)}})
+	add(fbCase{name: "E2b an empty line after WILL ECHO", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01Contrasena: "), fbC("\r\n"), fbS("\r\nContrasena: "), fbC(pw9)}})
+	// E3: a prompt armed over an unknown one gives it back.
+	add(fbCase{name: "E3a a prompt in text after WILL ECHO", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\nUsuario: "), fbC("Op#user\r\n"), fbS("\r\n\xff\xfb\x01Last password change 2026\r\nContrasena: "), fbC(pw9)}})
+	add(fbCase{name: "E3b a prompt in text after ACC", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS("\r\nLast password change 2026\r\nContrasena: "), fbC(pw9)}})
+	// E3 as D1's narrow form closes R1 after an access command.
+	add(fbCase{name: "E3c R1 after an access command", inc: true, tokens: []string{"Test#pw-a"},
+		steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt), fbS("\r\n12/16 ALARM IN101\r\n"), fbC("Test#pw-a\r\n")}})
+	// E4: PAS typed with a correction.
+	add(fbCase{name: "E4a PAS with a backspace", inc: true, tokens: []string{"Test#n2", "Test#pw-1"}, secretLine: "Test#pw-1\r\n",
+		steps: append(fbLogin("Test#pw-1"), fbC("PAX\x08S 1 Test#n2\r\n"), fbS("\r\n1 Test#n2\r\n=>"))})
+	add(fbCase{name: "E4b PAS with a DEL, the reply lists", inc: true, tokens: []string{"Test#n2", "Test#pw-1"}, secretLine: "Test#pw-1\r\n",
+		steps: append(fbLogin("Test#pw-1"), fbC("PAX\x7fS\r\n"), fbS("\r\n1:Test#n2\r\n=>"))})
+	// E5: the device's decoder starts again at a gap.
+	add(fbCase{name: "E5 a gap inside a subnegotiation", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
+		steps: []fbStep{fbS("\r\nlogin: \xff"), {pay: "\xfa\r\n", gap: 2}, fbC("Op#user\r\n"), fbS("\r\nPassword: "), fbC(pw9), fbS(fbReply)}})
+	// E7: the WILL ECHO is read before the client's first line.
+	add(fbCase{name: "E7 WILL ECHO read before the first line", inc: true, tokens: []string{"Test#pw-9"}, order: []int{0, 2, 1, 3},
+		steps: []fbStep{fbS("\r\n="), fbC("2AC\r\n"), fbS("\r\n\xff\xfb\x01Contrasena: "), fbC(pw9)}})
+	// E8: an access command typed ahead.
+	add(fbCase{name: "E8 an access command typed ahead", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\n="), fbC("ID\r\nACC\r\n"), fbS("\r\nFID\r\n=\r\nContrasena: ?"), fbC(pw9)}})
+	// E9: a forged subnegotiation that never ends.
+	add(fbCase{name: "E9 a subnegotiation that never ends", inc: true, tokens: []string{"Test#pw-9"}, secretLine: pw9,
+		steps: []fbStep{fbS("\r\n="), fbC("\xff\xfa"), fbC("ACC\r\n"), fbS(fbPrompt), fbC(pw9), fbS(fbReply)}})
+	// E10: a forged line with an old ACK does not lower la.
+	add(fbCase{name: "E10 a line with an old ACK", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\r\n="), fbC("ID\r\n"), fbS("\r\nFID\r\n="), {cli: true, pay: "ID\r\n", adj: 7}, {cli: true, pay: "z\r\n", adj: -1},
+			fbS("\r\nOK\r\n="), fbC(pw9), fbS(fbPrompt)}})
+	// E6: the reply to a covered line has not ended, and a line typed ahead
+	// of it is not in step.
+	add(fbCase{name: "E6 no device line end since the last line", inc: true, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS(fbPrompt), fbC(pw9), fbS("Test"), fbC("ID\r\n"), fbS("#pw-9\r\n=>ID")}})
+
+	// C0 counts a segment with a data octet only, and a bare line end is
+	// not client data for S2 (D1's 7759954832 item 3).
+	add(fbCase{name: "C0 a refusal read ahead is not a line", inc: false, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbS("\xff\xfd\x18"), {cli: true, pay: "\xff\xfc\x18", adj: 1}, fbS("\r\n="), fbC("ID\r\n"), fbS("\r\nFID\r\n=")}})
+	add(fbCase{name: "S2 a wake is not client data", inc: false, tokens: []string{"Test#pw-9"},
+		steps: []fbStep{fbC("\r\n"), fbS("\xff\xfb\x01\r\n="), fbC("QUI\r\n"), fbS("\r\n=")}})
+
 	// The controls.
 	add(fbCase{name: "control: an honest login", inc: false, tokens: []string{"Test#pw-1"}, secretLine: "Test#pw-1\r\n",
 		steps: append(fbLogin("Test#pw-1"), fbC("QUI\r\n"), fbS("\r\n=>"))})
@@ -379,12 +429,13 @@ func TestRedactFormB(t *testing.T) {
 // 8; AP-33). Each is stored, on purpose: the test shows the residual as it
 // is, so that a change to it shows here. R1: a known prompt, then other text
 // from the relay, then the answer, whose line is stored by the redactor and
-// hashed by the digest. R4: a forged decoy line in step, then forged relay
+// hashed by the digest. It is closed after an access command (E3c) and open
+// on a login with neither that nor a WILL ECHO (D1's 7759954832 item 2). R4: a forged decoy line in step, then forged relay
 // data, and the node's line after both is in step.
 func TestRedactOpenResiduals(t *testing.T) {
 	for _, c := range []fbCase{
-		{name: "R1 a known prompt, other text, then the answer", tokens: []string{"Test#pw-a"}, secretLine: "Test#pw-a\r\n",
-			steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt), fbS("\r\n12/16 ALARM IN101\r\n"), fbC("Test#pw-a\r\n")}},
+		{name: "R1 a known prompt, other text, then the answer, no access command", tokens: []string{"Test#pw-a"}, secretLine: "Test#pw-a\r\n",
+			steps: []fbStep{fbS(fbPrompt), fbS("\r\n12/16 ALARM IN101\r\n"), fbC("Test#pw-a\r\n")}},
 		{name: "R4 a forged decoy takes the slot", tokens: []string{"Test#pw-b"}, secretLine: "Test#pw-b\r\n",
 			steps: []fbStep{fbS(fbBanner), fbC("ACC\r\n"), fbS(fbPrompt), fbC("x\r\n"), fbS("\r\n=>"), fbC("Test#pw-b\r\n")}},
 	} {

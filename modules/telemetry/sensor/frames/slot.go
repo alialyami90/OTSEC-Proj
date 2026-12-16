@@ -2,10 +2,10 @@ package frames
 
 import "bytes"
 
-// The Telnet slot's two shared rules (C13 0.7, CH-74, and 0.1 section 3.2
-// as D1's ruling 7321228210 Q3 on #891 widens it). The redactor and the
-// content path's digest both place the slot with them, so the digest
-// leaves out exactly the octets the redactor covers (CH-74, "The
+// The Telnet slot's prompt rule (C13 0.7, CH-74, and 0.1 section 3.2 as D1's
+// ruling 7321228210 Q3 on #891 widens it). The Telnet rule (telrule.go)
+// reads it for the redactor and for the content path's digest alike, so the
+// digest leaves out exactly the octets the redactor covers (CH-74, "The
 // redactor's range is the slot"; D4-150 item 3.13 ruling 2).
 
 // promptWindow is how many of the server's last data octets either path
@@ -14,40 +14,6 @@ import "bytes"
 // a window of 64 in the digest and 128 in the redactor left a password
 // the redactor covered in the hash).
 const promptWindow = 128
-
-// The results of scanSlotLine.
-const (
-	slotMore     = iota // the line is not whole yet
-	slotEnded           // the line ended with CR LF; pos is the octet after the LF
-	slotBadCR           // a CR not followed by LF; pos is the CR
-	slotBadOctet        // an octet outside 0x20 to 0x7E; pos is that octet
-)
-
-// scanSlotLine reads the octets of a candidate slot line from scan up to
-// ce, the octets above that not yet read. at gives the octet at a stream
-// position, and lineAt is the position of the line's first octet. The line
-// is the data octets through CR LF (CH-74 (i)). A line that holds an octet
-// outside 0x20 to 0x7E before its CR LF, 0xFF included, or a line end
-// other than CR LF, reads not placed (CH-74 (iii)). A CR at the line's
-// first octet is not a line end: an empty line is not placed.
-func scanSlotLine(at func(int64) byte, lineAt, scan, ce int64) (res int, pos int64) {
-	for ; scan < ce; scan++ {
-		b := at(scan)
-		if b == '\r' && scan > lineAt {
-			if scan+1 >= ce {
-				return slotMore, scan
-			}
-			if at(scan+1) != '\n' {
-				return slotBadCR, scan
-			}
-			return slotEnded, scan + 2
-		}
-		if b < 0x20 || b > 0x7E {
-			return slotBadOctet, scan
-		}
-	}
-	return slotMore, scan
-}
 
 // promptEnds reports whether tail, the device's last data octets with NUL,
 // XON and XOFF left out, ends in a password prompt: its last non-empty

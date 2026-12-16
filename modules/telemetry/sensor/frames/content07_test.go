@@ -260,7 +260,7 @@ func TestContentBounds(t *testing.T) {
 	for _, c := range cs {
 		octets += len(c.ring)
 		maps += len(c.have)
-		tails += cap(c.tail)
+		tails += cap(c.t.tail)
 	}
 	all := m3.TotalAlloc - m0.TotalAlloc
 	t.Logf("X-14 at %d entries: window and hold %d octets; presence maps %d; tails %d; hash states and entry state %d; all of the content path %d octets allocated",
@@ -294,7 +294,7 @@ func TestContentBounds(t *testing.T) {
 	s.login()
 	var ring, tail []byte
 	for _, e := range s.o.s.ovl.table {
-		ring, tail = e.c.ring, e.c.tail[:cap(e.c.tail)]
+		ring, tail = e.c.ring, e.c.t.tail[:cap(e.c.t.tail)]
 	}
 	if !bytes.Contains(ring, []byte("Test#pw-1")) {
 		t.Fatal("X-14: the window does not hold the slot octets")
@@ -856,7 +856,7 @@ func FuzzContent(f *testing.F) {
 		if _, form, _ := c.state(false); form > contentIncomplete {
 			t.Fatalf("content %d", form)
 		}
-		ring, tail := c.ring, c.tail[:cap(c.tail)]
+		ring, tail := c.ring, c.t.tail[:cap(c.t.tail)]
 		c.release()
 		if bytes.Count(ring, []byte{0}) != len(ring) {
 			t.Fatal("the ring not zero after release")

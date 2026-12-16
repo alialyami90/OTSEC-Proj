@@ -26,12 +26,15 @@ const (
 // The reader is strict: a line not of these forms, a repeated line, a slot
 // missing or named twice, a port outside 1 to 65535 or on SNMP's UDP ports,
 // and a prompt that is not printable ASCII of 1 to 32 octets, are refused,
-// and the stage does not start. "redaction <slot> off" is refused by the
+// and a TCP port line on 21, 23 or 80, which the stage reads already, and a
+// second line for a port and transport already named (a line that reads
+// port 23 as HTTP would turn the Telnet slot off; D6's B5 on #974), are
+// refused, and the stage does not start. "redaction <slot> off" is refused by the
 // site build, which has no switch to turn a slot off (SL-22, C13 CH-32 G-2);
 // a test build reads it (redactcfg_off.go).
 func ReadRedactionConfig(r io.Reader) (RedactConfig, error) {
 	var c RedactConfig
-	seen, slots := map[string]bool{}, map[string]bool{}
+	seen, slots, ports := map[string]bool{}, map[string]bool{}, map[uint32]bool{}
 	sc := bufio.NewScanner(io.LimitReader(r, 64<<10))
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
@@ -59,6 +62,9 @@ func ReadRedactionConfig(r io.Reader) (RedactConfig, error) {
 		case len(f) == 4 && f[0] == "port":
 			p, err := readPort(f)
 			if err != nil {
+				return c, fmt.Errorf("frames: redaction line %d: %w", n, err)
+			}
+			if err := checkPort(p, ports); err != nil {
 				return c, fmt.Errorf("frames: redaction line %d: %w", n, err)
 			}
 			if len(c.Ports) >= MaxRedactPorts {
@@ -113,15 +119,35 @@ func readPort(f []string) (RedactPort, error) {
 	return p, nil
 }
 
+// checkPort refuses a TCP port that the stage reads already, and a port and
+// transport that ports holds: a line that names one again would turn a
+// default slot into another protocol's, which fails open (D6's B5 on #974).
+// It records the port in ports.
+func checkPort(p RedactPort, ports map[uint32]bool) error {
+	if !p.UDP && (p.Port == 21 || p.Port == 23 || p.Port == 80) {
+		return fmt.Errorf("TCP port %d is a default redaction port and is not named again", p.Port)
+	}
+	k := portKey(p.UDP, p.Port)
+	if ports[k] {
+		return fmt.Errorf("port %d is named twice for one transport", p.Port)
+	}
+	ports[k] = true
+	return nil
+}
+
 // validate checks a configuration made in code, as the reader checks a
 // file's.
 func (c *RedactConfig) validate() error {
 	if len(c.Ports) > MaxRedactPorts || len(c.Prompts) > MaxRedactPrompts {
 		return fmt.Errorf("frames: more than %d ports or %d prompts in the redaction configuration", MaxRedactPorts, MaxRedactPrompts)
 	}
+	ports := map[uint32]bool{}
 	for _, p := range c.Ports {
 		if (p.Proto != "telnet" && p.Proto != "ftp" && p.Proto != "http") || p.Port == 0 || (p.UDP && (p.Port == 161 || p.Port == 162)) {
 			return fmt.Errorf("frames: redaction port %+v", p)
+		}
+		if err := checkPort(p, ports); err != nil {
+			return fmt.Errorf("frames: redaction port %+v: %w", p, err)
 		}
 	}
 	for _, t := range c.Prompts {

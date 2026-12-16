@@ -68,19 +68,15 @@ func (d *rdir) covered(seq uint32) bool {
 type rflow struct {
 	proto uint8
 	last  int64
-	// fresh is set when the flow was opened by a SYN the redactor read, so
-	// that both directions are read from their first octet.
-	fresh bool
 	cli   rdir
 	srv   rdir
-	tel   *telnetState
+	tel   *telRule
 	ftp   *ftpState
 	web   *webState
 }
 
 func (fl *rflow) release() {
 	if fl.tel != nil {
-		clear(fl.tel.sec)
 		clear(fl.tel.tail[:cap(fl.tel.tail)])
 	}
 }
@@ -121,7 +117,7 @@ func (r *Redactor) sweep() {
 	}
 }
 
-func (r *Redactor) newFlow(k fkey, proto uint8, fresh bool) *rflow {
+func (r *Redactor) newFlow(k fkey, proto uint8) *rflow {
 	if len(r.flows) >= RedactFlows {
 		r.sweep()
 		if len(r.flows) >= RedactFlows {
@@ -129,10 +125,10 @@ func (r *Redactor) newFlow(k fkey, proto uint8, fresh bool) *rflow {
 			return nil
 		}
 	}
-	fl := &rflow{proto: proto, fresh: fresh, last: r.maxNS}
+	fl := &rflow{proto: proto, last: r.maxNS}
 	switch proto {
 	case pTelnet:
-		fl.tel = &telnetState{lineKnown: fresh, lineStart: true}
+		fl.tel = &telRule{}
 	case pFTP:
 		fl.ftp = &ftpState{}
 	default:
@@ -160,14 +156,14 @@ func (r *Redactor) flowSeg(k fkey, proto uint8, fromClient bool, g tseg) {
 			}
 			return // cover: a reset with no flow
 		case syn && !ack && fromClient:
-			fl = r.newFlow(k, proto, true)
+			fl = r.newFlow(k, proto)
 		case syn && ack && !fromClient:
-			fl = r.newFlow(k, proto, true)
+			fl = r.newFlow(k, proto)
 			if fl != nil {
 				fl.cli = rdir{next: g.ack, have: true}
 			}
 		default:
-			fl = r.newFlow(k, proto, false)
+			fl = r.newFlow(k, proto)
 		}
 		if fl == nil {
 			if len(g.pay) > 0 {
@@ -213,12 +209,12 @@ func (r *Redactor) data(fl *rflow, fromClient bool, d *rdir, g tseg, slot int) {
 	switch diff := int32(g.seq - d.next); {
 	case !d.have:
 		d.next, d.have = g.seq, true
-		fl.midstream(fromClient, g.seq)
+		fl.midstream(fromClient)
 		r.fail(slot) // cover: the octets before were never seen
 	case diff > 0:
 		r.fail(slot) // cover: a gap
 		d.next = g.seq
-		fl.gap(fromClient, g.seq)
+		fl.gap(fromClient)
 	case diff < 0:
 		from = min(int(-int64(diff)), len(g.pay))
 		for i := range from {
@@ -239,20 +235,17 @@ func (r *Redactor) data(fl *rflow, fromClient bool, d *rdir, g tseg, slot int) {
 
 // midstream is the first data octets of a direction the redactor did not
 // open: its lines are not known to start here.
-func (fl *rflow) midstream(fromClient bool, seq uint32) {
-	fl.gap(fromClient, seq)
+func (fl *rflow) midstream(fromClient bool) {
+	fl.gap(fromClient)
 }
 
 // gap resets what a direction's reader knows of its line.
-func (fl *rflow) gap(fromClient bool, seq uint32) {
+func (fl *rflow) gap(fromClient bool) {
 	switch {
 	case fl.tel != nil && fromClient:
-		fl.tel.slotOpen, fl.tel.skip, fl.tel.echo = false, true, false
+		fl.tel.gapC()
 	case fl.tel != nil:
-		// seq is where the server's octets resume: a client that has read
-		// no further than it may be answering octets this stage never saw.
-		fl.tel.lineKnown, fl.tel.armed = false, false
-		fl.tel.haveGap, fl.tel.gapTo = true, seq
+		fl.tel.gapS()
 	case fl.ftp != nil && fromClient:
 		fl.ftp.skipC = true
 	case fl.ftp != nil:
@@ -271,19 +264,7 @@ func (fl *rflow) gap(fromClient bool, seq uint32) {
 func (r *Redactor) feed(fl *rflow, fromClient bool, d *rdir, g tseg, from int) {
 	switch {
 	case fl.tel != nil:
-		t := fl.tel
-		if fromClient {
-			t.guard(r, fl, g)
-		} else if t.pas {
-			r.fail(rsTelnet) // cover: the reply to PAS lists passwords
-		}
-		for i := from; i < len(g.pay); i++ {
-			if fromClient {
-				t.clientByte(r, d, g.pay[i], g.at+i, g.seq+uint32(i))
-			} else {
-				t.serverByte(r, d, g.pay[i], g.at+i, g.seq+uint32(i))
-			}
-		}
+		r.feedTelnet(fl, fromClient, d, g, from)
 	case fl.ftp != nil:
 		for i := from; i < len(g.pay); i++ {
 			if fromClient {
@@ -305,6 +286,40 @@ func (r *Redactor) feed(fl *rflow, fromClient bool, d *rdir, g tseg, from int) {
 			w.feed(r, d, g.pay[i], g.at+i, g.seq+uint32(i), fromClient)
 		}
 		w.end(r)
+	}
+}
+
+// feedTelnet reads the octets of a Telnet segment, from the first that is not
+// a copy. A client segment that has read device octets this stage has not
+// (C0), and a device segment that answers client octets this stage has not
+// (R3), are not placed: either may answer text the stage never read. A
+// device frame is covered while the rule's cover is set (S4).
+func (r *Redactor) feedTelnet(fl *rflow, fromClient bool, d *rdir, g tseg, from int) {
+	t := fl.tel
+	if fromClient {
+		if g.flags&tcpACK == 0 || !fl.srv.have || int32(g.ack-fl.srv.next) > 0 {
+			r.fail(rsTelnet) // cover: it has read server octets this stage has not
+		}
+		for i := from; i < len(g.pay); i++ {
+			res := t.cli(g.pay[i], g.ack, fl.srv.next)
+			if res&tCover != 0 {
+				r.fail(rsTelnet)
+			}
+			if res&tSlot != 0 {
+				r.cred(rsTelnet, d, g.at+i, g.seq+uint32(i))
+			}
+		}
+		return
+	}
+	ahead := g.flags&tcpACK != 0 && fl.cli.have && int32(g.ack-fl.cli.next) > 0
+	if g.flags&tcpACK == 0 || !fl.cli.have || ahead {
+		r.fail(rsTelnet) // cover: it answers client octets this stage has not read (R3)
+	}
+	for i := from; i < len(g.pay); i++ {
+		t.dev(g.pay[i], r.prompts, ahead)
+	}
+	if t.cov {
+		r.fail(rsTelnet) // cover: the device's reply to a client line that was not stored (S4)
 	}
 }
 
@@ -364,256 +379,6 @@ func telDecode(st *uint8, b byte) bool {
 		return false
 	}
 	return true
-}
-
-// telnetState is a Telnet flow's reader.
-//
-// The server's direction: the data octets it sent, and what its last line
-// is. A prompt arms the slot (promptEnds) when the server's last line
-// first ends in one and the flow's lines are known, and lastP is where the
-// last prompt ended. The client's next line is the slot, from its first
-// data octet through CR LF (CH-74), when the server's text still ends in
-// the prompt or the client's ACK is the prompt's end, which it is when
-// this stage reads the line after the reply that followed it. It is placed
-// only when the client had read the prompt: its ACK is at or above the end
-// of the prompt, and not above the server octets read.
-//
-// What is not placed, and so covered whole: client data before any server
-// data was read (a password sent before its prompt); client data on a flow
-// joined midstream until the server has sent a line end; a line sent after
-// an access command (ACC, 2AC, 3AC, CAL) and before the server answered
-// (typed ahead); a line that starts with an ACK no higher than that of the
-// segment that ended the previous line, which has read no server octet since
-// (typed ahead, D3's B3 on #974: a pipelined login, the lines after the
-// second of a burst; the cost is an empty Enter twice with no reply between);
-// a line that starts with an ACK below where the octet ended that disarmed a
-// prompt no line had filled, which has not read the reply and may answer the
-// prompt (D3's B-1 on #974: a password line the capture read after the
-// reply; a line inside the prompt's own window is still placed, and the
-// rule has no lower bound); a PAS line, and the server's reply to it; a slot line with an octet outside
-// 0x20 to 0x7E, a bare LF or CR NUL; and a gap. A line ends at a CR, and at
-// a bare LF; the LF or NUL after a CR is that end's second octet. A client
-// that read only the server's echo, or an unknown prompt, are residuals
-// (AP-33).
-type telnetState struct {
-	sst       uint8
-	tail      []byte
-	srvSeen   bool
-	lineKnown bool
-	armed     bool
-	armEnd    uint32
-	// pend is set when the server's octets disarm a prompt no line has
-	// filled, and pendEnd is where the disarming octet ends: a client line
-	// that starts with an ACK below it has not read the reply, and is not
-	// placed (D3's B-1 on #974).
-	pend      bool
-	pendEnd   uint32
-	pas       bool
-	haveP     bool
-	lastP     uint32
-	lastE     uint32
-	haveGap   bool
-	gapTo     uint32
-	cack      uint32
-	prevCR    bool
-	cst       uint8
-	lineStart bool
-	slotOpen  bool
-	crSeen    bool
-	over      bool
-	skip      bool
-	pasLine   bool
-	afterAcc  bool
-	// haveLine is set once a client line has ended, and lineAck is the ACK
-	// of the segment that ended it: a line that starts with an ACK no higher
-	// has read no server octet since, and is typed ahead.
-	haveLine bool
-	lineAck  uint32
-	line     []byte
-	// sec is the slot line's octets so far, to RedactLine; an echo is
-	// matched against it.
-	sec []byte
-	// echo is set from the slot's line end until the server's next data
-	// octet that does not continue the echo, and m is how many octets of sec
-	// the echo has matched.
-	echo bool
-	m    int
-}
-
-// guard is the conditions on a client segment that put its payload out of
-// reach of the slot: each fails closed.
-func (t *telnetState) guard(r *Redactor, fl *rflow, g tseg) {
-	t.cack = g.ack
-	switch {
-	case !t.srvSeen || !t.lineKnown:
-		r.fail(rsTelnet) // cover: no server data read, or its lines not known
-	case g.flags&tcpACK == 0 || int32(g.ack-fl.srv.next) > 0:
-		r.fail(rsTelnet) // cover: it has read server octets this stage has not
-	case t.haveGap && int32(g.ack-t.gapTo) <= 0:
-		r.fail(rsTelnet) // cover: it may be answering server octets this stage never saw, a lost prompt
-	}
-}
-
-func (t *telnetState) clientByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
-	data := telDecode(&t.cst, b)
-	// The octet after a CR that ends a line, an LF or a NUL, is that line's
-	// end and starts no line (RFC 854 and 1123: Enter is CR LF or CR NUL).
-	tail := t.prevCR && (b == '\n' || b == 0)
-	if data && !tail {
-		t.pas = false
-	}
-	if data && t.lineStart && !t.skip && !t.slotOpen && !tail {
-		t.lineStart = false
-		// A line at or above pendEnd has read the reply that disarmed a prompt
-		// no line had filled, and clears it.
-		behind := t.pend && int32(t.cack-t.pendEnd) < 0
-		if t.pend && !behind {
-			t.pend = false
-		}
-		switch {
-		case t.armed && int32(t.cack-t.armEnd) < 0:
-			t.skip = true // cover: a line typed before its client read the prompt is no slot, and the prompt stays armed for the line that has
-		case t.haveLine && int32(t.cack-t.lineAck) <= 0:
-			t.skip = true // cover: typed ahead, no server octet read since the last line (D3's B3 on #974)
-		case t.armed || (t.haveP && int32(t.cack-t.lastP) >= 0 && int32(t.lastE-t.cack) >= 0):
-			t.armed, t.haveP, t.pend = false, false, false // the prompt is used: a later line at the same ACK is no slot
-			t.slotOpen, t.crSeen, t.over, t.sec = true, false, false, t.sec[:0]
-		case behind:
-			t.skip = true // cover: a line that has not read the reply that disarmed a prompt no line filled may answer it, and is not placed (D3's B-1 on #974)
-		case t.afterAcc:
-			t.skip = true // cover: typed ahead after an access command
-		}
-	}
-	switch {
-	case t.skip:
-		r.fail(rsTelnet)
-		if data && b == '\n' && t.prevCR {
-			t.endLine()
-		}
-	case t.slotOpen:
-		t.slotByte(r, d, b, p, sq)
-	case !data:
-		// A Telnet command is outside the slot (CH-74 (ii)).
-	default:
-		t.lineByte(r, b)
-	}
-	if data {
-		t.prevCR = b == '\r'
-	}
-}
-
-func (t *telnetState) endLine() {
-	t.skip, t.lineStart, t.afterAcc, t.line = false, true, false, t.line[:0]
-	t.haveLine, t.lineAck = true, t.cack
-	if t.pasLine {
-		t.pas, t.pasLine = true, false
-	}
-}
-
-// slotByte reads one octet of the slot line. Every octet of it is covered
-// as it is read, so that a line that turns out not placed has already
-// hidden its octets, in every frame it spans.
-func (t *telnetState) slotByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
-	r.cred(rsTelnet, d, p, sq)
-	switch {
-	case t.crSeen:
-		t.crSeen = false
-		if b == '\n' {
-			t.slotOpen, t.echo, t.m = false, true, 0
-			t.endLine()
-			return
-		}
-	case b == '\r' && len(t.sec) > 0:
-		t.crSeen = true
-		return
-	case b >= 0x20 && b <= 0x7E:
-		if len(t.sec) < RedactLine {
-			t.sec = append(t.sec, b)
-		} else if !t.over {
-			t.over = true // cover: a slot line past RedactLine
-			r.Counts.LinesOverlong++
-		}
-		return
-	}
-	// Not placed: what follows is covered to the next CR LF, so that the
-	// rest of a line a bare LF cut is not stored as a command.
-	r.fail(rsTelnet) // cover: a slot line that is not placed
-	t.slotOpen, t.echo, t.skip = false, false, true
-}
-
-// lineByte reads one octet of a line that is not the slot: the access
-// command and PAS are recognised from its first octets.
-func (t *telnetState) lineByte(r *Redactor, b byte) {
-	switch {
-	case b == '\r' || (b == '\n' && !t.prevCR):
-		// A line ends at a CR, whatever follows it (LF, NUL or nothing), and
-		// at a bare LF (D3's B1 on #974).
-		l := bytes.TrimSpace(t.line)
-		t.afterAcc = string(l) == "ACC" || string(l) == "2AC" || string(l) == "3AC" || string(l) == "CAL"
-		t.pasLine = string(l) == "PAS"
-		t.lineStart, t.line = true, t.line[:0]
-		t.haveLine, t.lineAck = true, t.cack
-		if t.pasLine {
-			t.pas, t.pasLine = true, false
-		}
-	case b == '\n' || b == 0:
-	default:
-		if len(t.line) < 8 {
-			t.line = append(t.line, upper(b))
-		}
-		if len(t.line) == 4 && string(t.line[:3]) == "PAS" && t.line[3] == ' ' {
-			r.fail(rsTelnet) // cover: PAS with a password on its line
-			t.skip, t.pasLine = true, true
-		}
-	}
-}
-
-func (t *telnetState) serverByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
-	if t.slotOpen {
-		r.cred(rsTelnet, d, p, sq) // cover: a server's octets while the slot is open, which may echo it
-	}
-	if !telDecode(&t.sst, b) || b == 0x00 || b == 0x11 || b == 0x13 {
-		return
-	}
-	t.srvSeen, t.afterAcc = true, false
-	if b == '\r' || b == '\n' {
-		t.lineKnown = true
-	}
-	if t.echo && !t.slotOpen {
-		if t.m < len(t.sec) && b == t.sec[t.m] {
-			r.cred(rsTelnet, d, p, sq) // cover: a server's echo after the line end
-			t.m++
-			if t.m == len(t.sec) {
-				t.echo = false
-			}
-		} else {
-			t.echo = false
-		}
-	}
-	if t.tail == nil {
-		t.tail = make([]byte, 0, promptWindow)
-	}
-	was := promptEnds(t.tail, r.prompts)
-	if len(t.tail) == promptWindow {
-		t.tail = append(t.tail[:0], t.tail[1:]...)
-	}
-	t.tail = append(t.tail, b)
-	switch now := promptEnds(t.tail, r.prompts); {
-	case now && t.lineKnown && (!was || t.armed):
-		// The prompt's end is its text and the spaces after it; a CR or LF
-		// after it moves lastE only, since it may begin the reply (a client
-		// that read no further than the text has read the prompt).
-		t.armed, t.lastE = true, sq+1
-		if !was || (b != '\r' && b != '\n') {
-			t.armEnd = sq + 1
-			t.haveP, t.lastP = true, sq+1
-		}
-	case !now && b != ' ':
-		if t.armed {
-			t.pend, t.pendEnd = true, sq+1 // an unfilled prompt disarmed: a later one is the later value
-		}
-		t.armed = false
-	}
 }
 
 // ftpState is an FTP control flow's reader. The client's lines are read for
@@ -884,7 +649,10 @@ func (w *webDir) nameByte(r *Redactor, b byte, client bool) {
 // and the part 1 form captures say), a form body of unknown length cannot be
 // placed, and a client's other body of known length is skipped. The server's
 // body is never skipped, and nothing is skipped after a request with Expect
-// (D3's B2 on #974).
+// (D3's B2 on #974). A chunked client request, a form or not, sends the
+// direction to hRest: its body is read as no header, since a body that holds
+// a Content-Length line and a blank line would set a length the next request
+// is skipped by (D6's B4 on #974).
 func (w *webDir) endHeaders(client bool) {
 	form, chunk, clen, expect := w.form, w.chunk, w.clen, w.expect
 	w.form, w.chunk, w.clen, w.expect = false, false, -1, false
@@ -893,7 +661,9 @@ func (w *webDir) endHeaders(client bool) {
 	switch {
 	case client && expect:
 		w.st = hRest // a request with Expect may not have sent its body: no length is trusted
-	case client && form && (chunk || clen < 0):
+	case client && chunk:
+		w.st = hRest // a chunked body is not parsed: the rest of the direction cannot be placed
+	case client && form && clen < 0:
 		w.st = hRest
 	case client && form && clen > 0:
 		w.st, w.left = hForm, clen
@@ -916,13 +686,13 @@ func (w *webDir) valByte(r *Redactor, d *rdir, b byte, p int, sq uint32) {
 		// slot, and the scheme stays (D3's N2 on #974).
 		switch {
 		case b == '\r':
-		case w.vs == 0 && b == ' ':
+		case w.vs == 0 && (b == ' ' || b == '\t'):
 		case w.vs == 0:
 			w.vs = 1 // the scheme
-		case w.vs == 1 && b != ' ':
+		case w.vs == 1 && b != ' ' && b != '\t':
 		case w.vs == 1:
 			w.vs = 2
-		case w.vs == 2 && b == ' ' && !w.any:
+		case w.vs == 2 && (b == ' ' || b == '\t') && !w.any:
 		case w.vs == 2:
 			w.any = true
 			r.cred(rsBasic, d, p, sq)

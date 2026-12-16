@@ -64,9 +64,10 @@ const (
 // covered as one slot-not-placed entry.
 const MaxRedactions = 16
 
-// RedactFlows is Q4's bound on the tracked flows, and RedactLine its line
-// buffer. A line past RedactLine is covered to its line end, counted, and
-// reading resumes at the next line.
+// RedactFlows is Q4's bound on the tracked flows, and RedactLine the line
+// buffer of FTP and HTTP. A line past RedactLine is covered to its line end,
+// counted, and reading resumes at the next line. The Telnet rule keeps no
+// line (telrule.go): it reads each octet once, so it has no line to bound.
 const (
 	RedactFlows = 4096
 	RedactLine  = 1024
@@ -140,7 +141,7 @@ type RedactCounts struct {
 	NotPlaced uint64
 	Covered   uint64
 	// FlowsRefused is the flows the table had no room for, and
-	// LinesOverlong the lines past RedactLine.
+	// LinesOverlong the FTP and HTTP lines past RedactLine.
 	FlowsRefused  uint64
 	LinesOverlong uint64
 }
