@@ -12,6 +12,10 @@
 # rig with their controls; job `z30`, Z-30 with its control.
 # D4 (P4-4-C13-08): job `cite`, the measurement of which frames an engine
 # line names, over GT-PCAP (modules/telemetry/experiments/engine-cite).
+# D4 (P4-4-SB-S3b part (2)): in job `replay`, the redactor over GT-PCAP's
+# secret cases and the site build check; in job `redactor`, its mutants and
+# the FuzzRedact campaign with its coverage condition (seeds alone, then
+# seeds and finds).
 #
 # The holder is built as docs/release.md §1 builds a release
 # (CGO_ENABLED=0 -trimpath, no tags) with the Go that go.mod names, and run
@@ -80,8 +84,12 @@ jobs:
   replay:
     runs-on: ubuntu-24.04
     # 45, not 30: S4 part 1 adds the content path and the first sights
-    # to the frame stage's tests and fuzz targets (D4-149 item 8.1).
-    timeout-minutes: 45
+    # to the frame stage's tests and fuzz targets (D4-149 item 8.1). 55, not
+    # 45: S3b part (2) adds the redactor's mutants, its fuzz campaign of 3
+    # minutes and the site build check. The fix round on #974 took it to 53
+    # of 60 minutes, so the redactor's mutants and its campaign moved to job
+    # `redactor`, and the limit is 55 again.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -267,7 +275,13 @@ jobs:
             if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
               echo "$name: survived"; git diff -- "$d/$file"; exit 1
             fi
-            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            # A run that failed to build, or that names no test, proves nothing
+            # (D7's N4 on #974: a mutant that did not compile was counted as
+            # killed).
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/mut.log"; then echo "$name: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            kl="$(grep -m1 -E '_test.go:[0-9]+[: ]' "$RUNNER_TEMP/mut.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$name: the run failed and names no test line"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            echo "$name: killed, $kl"
             git checkout -- "$d/$file"
           done <<'MUTANTS'
           compares the tag	prp.go	s/h\.Write\(f\[12\+r\.tags : r\.end-4\]\)/h.Write(f[12 : r.end-4])/
@@ -377,12 +391,27 @@ jobs:
           # check against hr24_model.py's rule 5, both ways (D6 on #897),
           # counting for nothing.
           OTSEC_HOLDER_PCAPS="$RUNNER_TEMP/gt" OTSEC_HOLDER_RIG_REQUIRED=1 \
-            go test ./modules/telemetry/sensor/frames -run '^(TestLegF|TestHR24Records)$' -count=1 -v
+            go test ./modules/telemetry/sensor/frames -run '^(TestLegF|TestHR24Records|TestRedactSecret)$' -count=1 -v
+          # S3b part (2): the redactor over GT-PCAP's secret cases, above.
+          # Below, the test build's switch (SL-T15's control for the frame
+          # half; G-2), which only the tag compiles, and the site build
+          # check, which shows the site binary free of the switch's marker
+          # and the test build holding it.
+          # Each must have run: an absent test prints "no tests to run" and
+          # exits 0 (D7's N2 on #974).
+          f=modules/telemetry/sensor/frames
+          go test -tags otsec_redaction_off ./$f -run '^(TestRedactOff|TestRedactionConfigOff)$' -count=1 -v > "$RUNNER_TEMP/off.log" 2>&1 || { cat "$RUNNER_TEMP/off.log"; exit 1; }
+          cat "$RUNNER_TEMP/off.log"
+          grep -q -- '--- PASS: TestRedactOff ' "$RUNNER_TEMP/off.log"
+          grep -q -- '--- PASS: TestRedactionConfigOff ' "$RUNNER_TEMP/off.log"
+          go test ./$f -run '^TestSiteBuildCheck$' -count=1 -v > "$RUNNER_TEMP/site.log" 2>&1 || { cat "$RUNNER_TEMP/site.log"; exit 1; }
+          cat "$RUNNER_TEMP/site.log"
+          grep -q -- '--- PASS: TestSiteBuildCheck ' "$RUNNER_TEMP/site.log"
       - name: Controls, the overlap records' mutants that their tests must kill (S3b)
         run: |
           set -eu
           d=modules/telemetry/sensor/frames
-          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*)$'
+          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*|TestRedact.*|FuzzRedact)$'
           go test ./$d -run "$tests" -count=1
           while IFS='	' read -r name file expr; do
             perl -0pi -e "$expr" "$d/$file"
@@ -390,7 +419,13 @@ jobs:
             if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
               echo "$name: survived"; git diff -- "$d/$file"; exit 1
             fi
-            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            # A run that failed to build, or that names no test, proves nothing
+            # (D7's N4 on #974: a mutant that did not compile was counted as
+            # killed).
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/mut.log"; then echo "$name: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            kl="$(grep -m1 -E '_test.go:[0-9]+[: ]' "$RUNNER_TEMP/mut.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$name: the run failed and names no test line"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            echo "$name: killed, $kl"
             git checkout -- "$d/$file"
           done <<'MUTANTS'
           idle cut < for <=	overlap.go	s/return usTime\(last\)\+float64\(o\.idleS\) <= usTime\(t\)/return usTime(last)+float64(o.idleS) < usTime(t)/
@@ -473,18 +508,16 @@ jobs:
           X-15 URG ignored	content.go	s/if s\.flags&tcpURG != 0 \{/if false {/
           X-15 a state that is not sticky	content.go	s/\tif incomplete \{\n\t\tc\.incomplete = true\n\t\}\n\tswitch \{\n\tcase c\.incomplete:/\tswitch {\n\tcase c.incomplete || incomplete:/
           X-15 comparison stopped at incomplete	content.go	s/case p < c\.ce \|\| c\.held\(p\):/case !c.incomplete \&\& (p < c.ce || c.held(p)):/
-          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n\}/\tc.h.Write(pay)\n\tc.hash()\n}/
+          X-16 a hash fed per segment	content.go	s/\tc\.hash\(\)\n(\tif c\.ce >= c\.top \{)/\tc.h.Write(pay)\n\tc.hash()\n$1/
           X-16 payload from the frame's length	overlap.go	s/return tcp\(s, b\[ihl:total\]\)/return tcp(s, b[ihl:])/
-          X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tc.h.Write(bytes.ReplaceAll(c.ring[i:i+n], []byte{0xff, 0xfe, 0x01}, nil))/
-          X-18 the credential left in the hash	content.go	s/(\t+)c\.hashed, c\.slot = c\.scan\+2, slotNone/$1c.write(c.lineAt, c.scan+2)\n$1c.hashed, c.slot = c.scan+2, slotNone/
+          X-17 Telnet decoded before hashing	content.go	s/\t\tc\.h\.Write\(c\.ring\[i : i\+n\]\)/\t\tfor _, x := range c.ring[i : i+n] {\n\t\t\tif x != 0xff {\n\t\t\t\tc.h.Write([]byte{x})\n\t\t\t}\n\t\t}/
+          X-18 the credential left in the hash	content.go	s/\t\t\tc\.write\(run, p\) \/\/ cover: \(i\), the slot left out of the hash\n\t\t\trun = p \+ 1/\t\t\tc.write(run, p)\n\t\t\trun = p/
           X-18 an overlap count that reads payload	overlap.go	s/(\t\te\.count = min\(e\.count\+uint64\(ov\), pipe3\.MaxCount\)\n)/\t\tif e.c.conflicts == 0 {\n\t\t\tov = 0\n\t\t}\n$1/
-          X-19 the slot from the prompt to the line end	content.go	s/c\.armed, c\.slot = false, slotCmd/c.armed, c.slot, c.lineAt, c.scan = false, slotLine, p, p/
-          X-19 a slot over any line through LF	content.go	s/if b < 0x20 \|\| b > 0x7E \{/if false {/
-          X-20 an unfilled slot read as open	content.go	s/case c\.hashed < c\.top:/case c.hashed < c.top || c.armed:/
+          X-20 an unfilled slot read as complete	content.go	s/case c\.hashed < c\.top \|\| c\.t\.l == lSlot:/case c.hashed < c.top:/
           X-21 the serial kept for a replacing entry	overlap.go	s/\to\.serial\+\+\n/\tif !replaced {\n\t\to.serial++\n\t}\n/
           X-21 a per-portion delta	overlap.go	s/(\tr\.conflicts, r\.content, r\.digest = e\.c\.state\(r\.incomplete\)\n)/$1\te.c.conflicts = 0\n/
           Z-17 clock frames known by their bytes	stage.go	s/(\t\/\/ A layer-2 first sight, from what pipe 1 carried)/\tif string(f) == string(clockFrame) {\n\t\treturn nil\n\t}\n$1/
-          Z-18 first sights from what the stage writes on pipe 2	stage.go	s/(\ts\.clockFrames\+\+\n)/$1\tif err := s.firstSight(1, uint64(t), clockFrame, uint64(len(clockFrame))); err != nil {\n\t\treturn err\n\t}\n/
+          Z-18 first sights from what the stage writes on pipe 2	stage.go	s/(\ts\.clockFrames\+\+\n)/$1\tif err := s.firstSight(1, uint64(t), clockFrame, clockFrame, uint64(len(clockFrame))); err != nil {\n\t\treturn err\n\t}\n/
           Z-19 evictions not counted	l2.go	s/\t\tt\.Evictions\+\+\n//
           Z-19 a full table refuses new keys	l2.go	s/\t\tdelete\(t\.keys, t\.order\[0\]\)\n\t\tt\.order = t\.order\[1:\]\n\t\tt\.Evictions\+\+\n/\t\treturn\n/
           Z-19 evictions added to overlap_table_full	stage.go	s/st\.W\[pipe3\.SOverlapTableFull\] = s\.ovl\.TableFull/st.W[pipe3.SOverlapTableFull] = s.ovl.TableFull + s.l2.Evictions/
@@ -500,16 +533,15 @@ jobs:
           X-14 the hold bound >= for >	content.go	s/case p >= c\.hashed\+ContentHoldBytes:/case p > c.hashed+ContentHoldBytes:/
           X-14 the window bound < for <=	content.go	s/p < c\.ce-ContentWindowBytes:/p <= c.ce-ContentWindowBytes:/
           X-14 the window bound one lower	content.go	s/p < c\.ce-ContentWindowBytes:/p < c.ce-ContentWindowBytes-1:/
-          N1 the tail not zeroed at free	content.go	s/\tclear\(c\.tail\[:cap\(c\.tail\)\]\)\n//
-          B1 (a) the prompt arms above a gap	content.go	s/if c\.top != c\.ce \{/if false {/
-          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 \{/if false \&\& int32(a-end) > 0 {/
-          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) >= 0 {/
-          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 \{/if int32(a-end) > 1 {/
+          N1 the tail not zeroed at free	content.go	s/\tclear\(c\.t\.tail\[:cap\(c\.t\.tail\)\]\)\n//
+          B1 (b) no device ACK-ahead rule	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if false \&\& int32(a-end) > 0 {/
+          B1 (b) the device ACK bound > for >=	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if int32(a-end) >= 0 \&\& c.t.hasData(pay, contig) {/
+          B1 (b) the device ACK bound one above	content.go	s/if int32\(a-end\) > 0 && c\.t\.hasData\(pay, contig\) \{/if int32(a-end) > 1 \&\& c.t.hasData(pay, contig) {/
           B1 (b) the device's FIN not counted	content.go	s/if c\.devFinSet && c\.devFin == c\.devNext \{/if false {/
           B1 (c) no device gap rule	content.go	s/(\tcase d > 0:\n)\t\tc\.incomplete = true/$1\t\t_ = c/
           Y-34 FlagFirst on every record	overlap.go	s/r\.first, e\.firstDone = !e\.firstDone, true/r.first, e.firstDone = true, true/
           Y-34 FlagFirst kept across a replacement	overlap.go	s/recorded: replaced, marked: replaced,/recorded: replaced, marked: replaced, firstDone: replaced,/
-          D2 N1 a command inside SB kept in SB	content.go	s/\t\t\tc\.tst = 1\n\t\t\tc\.device\(b\)\n/\t\t\tc.tst = 3\n/
+          D2 N1 a command inside SB kept in SB	redact_flow.go	s/\t\t\t\*st = 1\n\t\t\treturn telDecode\(st, b\)/\t\t\t*st = 3/
           MUTANTS
           # Leg F's control (D1's ruling 7318765646 on #888): the close's
           # record (M) written only after the late one (L). TestLegF must
@@ -536,7 +568,13 @@ jobs:
             if go test ./$p -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
               echo "$name: survived"; git diff -- "$p/pipe3.go"; exit 1
             fi
-            echo "$name: killed, $(grep -m1 -E '_test.go:[0-9]+:' "$RUNNER_TEMP/mut.log" | sed 's/^ *//')"
+            # A run that failed to build, or that names no test, proves nothing
+            # (D7's N4 on #974: a mutant that did not compile was counted as
+            # killed).
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/mut.log"; then echo "$name: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            kl="$(grep -m1 -E '_test.go:[0-9]+[: ]' "$RUNNER_TEMP/mut.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$name: the run failed and names no test line"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            echo "$name: killed, $kl"
             git checkout -- "$p/pipe3.go"
           done <<'MUTANTS'
           Z-22 l2 reserved words unchecked	s/used = l2Words/used = Words/
@@ -639,6 +677,245 @@ jobs:
           campaign $f FuzzFirstSight
           go test -count=1 -run '^(FuzzContent|FuzzFirstSight)$' -coverprofile="$RUNNER_TEMP/content.cov" "./$f"
           python3 -I "$cov" "$RUNNER_TEMP/content.cov" "$f/content.go" '// cover: ' "$f/l2.go" '// cover: '
+  # D4 (P4-4-SB-S3b part (2); D1's item 2 of 7757212488 on #974): the
+  # redactor's mutants and its FuzzRedact campaign, moved out of job
+  # `replay`, which the fix round on #974 had taken to 53 of its 60 minutes.
+  # The same pins, permissions and path filter, and the same test pattern.
+  # The redactor's other steps (the secret cases over GT-PCAP, the tagged
+  # switch tests with their check that each ran, the site build check)
+  # stay in `replay`. Constructed inputs only: no network, no capture, no
+  # device. Evidence class: CI-Linux.
+  redactor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # D4 (P4-4-SB-S3b-23, round 5; D1's item 3 of the brief on #974): each
+      # mutant of D3's amendment 2 is run against the one test or row that
+      # names it, so that "killed by the row it names" is shown and not read
+      # from the first failing line of the whole package. A pattern that
+      # matches no test passes, and so counts as a survivor.
+      - name: Named kills, the mutants of D3's amendment 2 against the row that names each (S3b part (2))
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          while IFS='	' read -r run file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$run: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$run" -count=1 > "$RUNNER_TEMP/named.log" 2>&1; then
+              echo "$run: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/named.log"; then echo "$run: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/named.log"; exit 1; fi
+            kl="$(grep -m1 -E -- '--- FAIL' "$RUNNER_TEMP/named.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$run: the run failed and names no failing test"; head -20 "$RUNNER_TEMP/named.log"; exit 1; fi
+            echo "$run: killed, $kl"
+            git checkout -- "$d/$file"
+          done <<'NAMED'
+          ^TestRedactV2Table$/^A11_WILL_ECHO_read_before_the_user_line	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactFormB$/^A11_WILL_ECHO_read_before_the_user_line	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactRandomSessions$	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          ^TestRedactV2Table$/^A12_ACC	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          ^TestRedactFormB$/^A12_ACC_with_no_password	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          ^TestRedactV2Table$/^T2_ACC	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          ^TestRedactV2Table$/^A12_ACC	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          ^TestRedactV2Table$/^F2c_AX_IAC_EC_CC	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n/\t\tcase lStored:\n\t\t\tt.skipLine()\n/
+          ^TestRedactV2Table$/^E10b_an_alarm_inside_a_typed_line	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          ^TestRedactFormB$/^E10b_an_alarm_inside	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          ^TestRedactV2Table$/^E10c_CR_and_LF_sent_apart	telrule.go	s/\t\ta = t\.crAck\n/\t\ta = t.a\n/
+          ^TestRedactV2Table$/^R2_X_IAC_ABORT	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF9/
+          ^TestRedactV2Table$/^R2b_X_IAC_EOF	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xED \&\& b <= 0xF9/
+          ^TestRedactV2Table$/^F2a_PAX_IAC_EC	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xEC \&\& b <= 0xF6/
+          ^TestRedactV2Table$/^L2b_a_stale_level_prompt	telrule.go	s/\tt\.tail, t\.pe = t\.tail\[:0\], false[^\n]*\n//
+          NAMED
+      - name: Controls, the redactor's mutants that its tests must kill (S3b part (2))
+        run: |
+          set -eu
+          d=modules/telemetry/sensor/frames
+          tests='^(TestOverlap.*|TestReadOverlapConfig|TestContent.*|TestFirstSight.*|TestRedact.*|FuzzRedact)$'
+          go test ./$d -run "$tests" -count=1
+          while IFS='	' read -r name file expr; do
+            perl -0pi -e "$expr" "$d/$file"
+            if git diff --quiet -- "$d/$file"; then echo "$name: the mutation did not apply"; exit 1; fi
+            if go test ./$d -run "$tests" -count=1 > "$RUNNER_TEMP/mut.log" 2>&1; then
+              echo "$name: survived"; git diff -- "$d/$file"; exit 1
+            fi
+            # A run that failed to build, or that names no test, proves nothing
+            # (D7's N4 on #974: a mutant that did not compile was counted as
+            # killed).
+            if grep -q -E '\[build failed\]|\[setup failed\]' "$RUNNER_TEMP/mut.log"; then echo "$name: the mutant does not build, which kills nothing"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            kl="$(grep -m1 -E '_test.go:[0-9]+[: ]' "$RUNNER_TEMP/mut.log" | sed 's/^ *//' || true)"
+            if [ -z "$kl" ]; then echo "$name: the run failed and names no test line"; head -20 "$RUNNER_TEMP/mut.log"; exit 1; fi
+            echo "$name: killed, $kl"
+            git checkout -- "$d/$file"
+          done <<'MUTANTS'
+          S3b-2 a copy never in a recorded slot	redact_flow.go	s/\t\tif int32\(seq-r\.from\) >= 0 && int32\(r\.to-seq\) > 0 \{/\t\tif false \&\& int32(seq-r.from) >= 0 \&\& int32(r.to-seq) > 0 {/
+          S3b-2 the PASS argument not covered	redact_flow.go	s/\t\t\tr\.cred\(rsFTP, d, p, sq\)\n\t\t\} else \{\n\t\t\tf\.cst = 3/\t\t\t_ = d\n\t\t} else {\n\t\t\tf.cst = 3/
+          S3b-2 TLS never entered after AUTH	redact_flow.go	s/\t\t\tf\.tls, f\.tlsPending = true, false/\t\t\tf.tlsPending = false/
+          S3b-2 the Basic value not covered	redact_flow.go	s/\t\t\tw\.any = true\n\t\t\tr\.cred\(rsBasic, d, p, sq\)/\t\t\tw.any = true/
+          S3b-2 the cookie values not covered	redact_flow.go	s/\tcase w\.vs == 1:\n\t\tr\.cred\(slot, d, p, sq\)/\tcase w.vs == 1:/
+          S3b-2 the form body not covered	redact_flow.go	s/\t\tr\.cred\(rsForm, d, p, sq\) \/\/ cover: a form body of known length/\t\t_ = d/
+          S3b-2 the next segment of a cut line not covered	redact_flow.go	s/\t\tw\.split = true\n/\t\tw.split = false\n/
+          S3b-2 a form body of unknown length passes	redact_flow.go	s/\t\tr\.fail\(rsForm\) \/\/ cover: a form body of unknown length/\t\t_ = r/
+          S3b-2 a flow evicted at the table's bound	redact_flow.go	s/\t\tif len\(r\.flows\) >= RedactFlows \{\n\t\t\tr\.Counts\.FlowsRefused\+\+\n\t\t\treturn nil\n\t\t\}/\t\tif len(r.flows) >= RedactFlows {\n\t\t\tfor k2 := range r.flows {\n\t\t\t\tdelete(r.flows, k2)\n\t\t\t\tbreak\n\t\t\t}\n\t\t}/
+          S3b-2 the table's bound > for >=	redact_flow.go	s/\tif len\(r\.flows\) >= RedactFlows \{\n\t\tr\.sweep\(\)/\tif len(r.flows) > RedactFlows {\n\t\tr.sweep()/
+          S3b-2 more than MaxRedactions kept as entries	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) > 2*MaxRedactions/
+          S3b-2 the octets after the datagram not read	redact.go	s/\tif !tailOK\(f, r\.end\) \{/\tif false {/
+          S3b-2 a PRP trailer not recognised	redact.go	s/\tif t, ok := findRCT\(f\); ok && t\.end-rctLen >= end \{/\tif t, ok := findRCT(f); false \&\& ok \&\& t.end-rctLen >= end {/
+          S3b-2 Telnet on 502 passes by its port	redact.go	s/case port == 502 && modbusOK\(p\), /case port == 502, /
+          S3b-2 DNP3 function 29 passes	redact.go	s/ \|\| p\[12\] == 29\)/)/
+          S3b-2 a user-defined Modbus code passes	redact.go	s/ \|\| !modbusPublic\(p\[7\]\)//
+          S3b-2 an LLDP vendor TLV passes	redact.go	s/if typ > 8 \{/if typ > 127 {/
+          S3b-2 an IPv4 fragment passes	redact.go	s/if binary\.BigEndian\.Uint16\(b\[6:\]\)&0x3fff != 0 \{/if false {/
+          S3b-2 an EtherType not on the list passes	redact.go	s/\tdefault:\n\t\tr\.cover\(off, len\(f\)\) \/\/ cover: an EtherType[^\n]*\n/\tdefault:\n/
+          S3b-2 the SNMP community not covered	redact.go	s/\t\tr\.mark\(rsSNMP, po\+from, po\+to\)/\t\t_, _ = from, to/
+          S3b-2 the first sight hashed as read	stage.go	s/s\.firstSight\(in\.cfg\.Slot, r\.TimeNS, f, red, wl\)/s.firstSight(in.cfg.Slot, r.TimeNS, f, f[:min(len(f), pipe3.MaxCapturedLen)], wl)/
+          S3b-2 the site build reads a slot off	redactcfg_site.go	s/func \(c \*RedactConfig\) setOff\(slot int\) bool \{ return false \}/func (c *RedactConfig) setOff(slot int) bool { return true }/
+          S3b-2 the prompt rule back to Password: ?	slot.go	s/bytes\.Contains\(s, \[\]byte\(\"pass\"\)\)/bytes.Contains(s, []byte(\"password: ?\"))/
+          S3b-2 the configured prompts left out of the digest	overlap.go	s/\te\.c\.extra = o\.prompts[^\n]*\n//
+          S3b-2 a gap read from the next sequence number	redact_flow.go	s/\tcase diff > 0:/\tcase diff >= 0:/
+          S3b-2 the FTP line bound > for >=	redact_flow.go	s/if f\.cl\+\+; f\.cl > RedactLine \{/if f.cl++; f.cl >= RedactLine {/
+          S3b-2 the HTTP line bound > for >=	redact_flow.go	s/if w\.ln\+\+; w\.ln > RedactLine \{/if w.ln++; w.ln >= RedactLine {/
+          S3b-2 the idle bound > for >=	redact_flow.go	s/if r\.maxNS-fl\.last > redactIdleNS \{/if r.maxNS-fl.last >= redactIdleNS {/
+          S3b-2 the redactions bound > for >=	redact.go	s/len\(r\.creds\) > MaxRedactions/len(r.creds) >= MaxRedactions/
+          S3b-2 N1 a prompt followed by a line end	slot.go	s/t := bytes\.TrimRight\(tail, " \\r\\n"\)/t := bytes.TrimRight(tail, " ")/
+          S3b-2 B4 the prompt window 64	slot.go	s/const promptWindow = 128/const promptWindow = 64/
+          S3b-2 B2 a server's body skipped	redact_flow.go	s/\tcase client && !form && !chunk && clen > 0:/\tcase !form \&\& !chunk \&\& clen > 0:/
+          S3b-2 B2 a gap in the client's stream resumes at the line end	redact_flow.go	s/\t\tfl\.web\.cli\.st = hRest\n/\t\tfl.web.cli.skip = true\n/
+          S3b-2 B2 Expect not read	redact_flow.go	s/\tcase kExpect:\n\t\tw\.expect = true\n//
+          S3b-2 N2 only one scheme's value covered	redact_flow.go	s/\t\tcase w\.vs == 1:\n\t\t\tw\.vs = 2\n/\t\tcase w.vs == 1:\n\t\t\tw.vs = 3\n/
+          S3b-2 N2 an Authorization value of one token passes	redact_flow.go	s/\t\t\tr\.fail\(rsBasic\) \/\/ cover: an Authorization value of one token[^\n]*\n/\t\t\t_ = r\n/
+          S3b-2 B3 a held line read with the current ACK	content.go	s/\t\tc\.holdSet = true\n/\t\tc.holdSet = false\n/
+          S3b-3 S1 the prompt never arms	telrule.go	s/\tcase now && !t\.pe:\n\t\tt\.arm\(1\)/\tcase false:\n\t\tt.arm(1)/
+          S3b-3 S1 a text after a prompt never disarms it (E3c)	telrule.go	s/\tcase !now && b != ' ' && t\.q == 1:/\tcase false:/
+          S3b-3 S1 the disarm gives q 2 back (E3a, E3b)	telrule.go	s/\tif t\.under \{\n\t\tt\.q = 2 \/\/ cover: a prompt armed over an unknown one is disarmed\n\t\}\n//
+          S3b-3 S1 a prompt over q 2 forgets it (E3a, E3b)	telrule.go	s/\tcase q == 1 && \(t\.q == 2 \|\| t\.ls\):\n\t\tt\.under = true/\tcase q == 1 \&\& (t.q == 2 || t.ls):\n\t\tt.under = false/
+          S3b-3 S1 STX and ETX after a prompt disarm it (E1)	telrule.go	s/if \(b == 0x02 \|\| b == 0x03\) && t\.pe && t\.q == 1 \{/if false {/
+          S3b-3 S2 WILL ECHO arms nothing (B1)	telrule.go	s/\tif willEcho && t\.cd \{/\tif false \&\& willEcho \&\& t.cd {/
+          S3b-3 S2 a line end is client data (a wake)	telrule.go	s/\t\tif !empty \{\n\t\t\tt\.cd = true/\t\tif true {\n\t\t\tt.cd = true/
+          S3b-3 S3 a gap in the device's stream arms nothing	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n(\tt\.tail[^\n]*\n)\tt\.arm\(2\)/\tt.sst, t.willpend = 0, false\n$1/
+          S3b-3 S3 the device's decoder not reset at a gap (E5)	telrule.go	s/\tt\.sst, t\.willpend = 0, false\n//
+          S3b-3 S3 a gap in the client's stream leaves its line open	telrule.go	s/func \(t \*telRule\) gapC\(\) \{\n\tt\.skipLine\(\)/func (t *telRule) gapC() {\n\tt.inc = true/
+          S3b-3 S4 the device's reply to a line not stored is stored	redact_flow.go	s/\tif t\.cov \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: the device's reply/\tif false {\n\t\tr.fail(rsTelnet) \/\/ cover: the device's reply/
+          S3b-3 C0 a client segment that read ahead is placed	redact_flow.go	s/if g\.flags&tcpACK == 0 \|\| !fl\.srv\.have \|\| int32\(g\.ack-fl\.srv\.next\) > 0 \{/if g.flags\&tcpACK == 0 || !fl.srv.have {/
+          S3b-3 C0 the bound > for >=	redact_flow.go	s/int32\(g\.ack-fl\.srv\.next\) > 0 \{/int32(g.ack-fl.srv.next) >= 0 {/
+          S3b-3 C0 a device segment that answers unread octets is placed (R3)	redact_flow.go	s/\tif ahead \{\n\t\tr\.fail\(rsTelnet\) \/\/ cover: it answers/\tif false \&\& ahead {\n\t\tr.fail(rsTelnet) \/\/ cover: it answers/
+          S3b-3 C0 a segment with no data octet counts (the digest)	content.go	s/ && c\.t\.hasData\(pay, contig\)//
+          S3b-3 C1 the ACK a line has read is not the device's end	telrule.go	s/step = t\.a == dn && /step = int32(t.a-dn) <= 0 \&\& /
+          S3b-3 C1 the ACK above the last line's, >= for >	telrule.go	s/int32\(t\.a-t\.la\) > 0 && t\.dle/int32(t.a-t.la) >= 0 \&\& t.dle/
+          S3b-3 C1 no device line end needed since the last line (E6)	telrule.go	s/ && t\.dle\)\)/))/
+          S3b-3 S5 STX and ETX are no line end (E1b)	telrule.go	s/if b == '\\r' \|\| b == '\\n' \|\| b == 0x02 \|\| b == 0x03 \{/if b == '\\r' || b == '\\n' {/
+          S3b-3 C1 the cover not set at a line's start	telrule.go	s/\t\tt\.cov = true\n\t\tt\.m, t\.mn = /\t\tt.m, t.mn = /
+          S3b-3 C1a a line in step after a prompt is no slot	telrule.go	s/\t\tcase t\.q == 1 && step:/\t\tcase false:/
+          S3b-3 C1b the unknown prompt is not spent	telrule.go	s/\t\t\tt\.l, t\.q, t\.under, t\.inc = lSkip, 0,/\t\t\tt.l, t.q, t.under, t.inc = lSkip, 2,/
+          S3b-3 C1c a line out of step spends the prompt	telrule.go	s/\t\t\tt\.l, t\.inc = lSkip, true \/\/ cover: a line out of step with a prompt armed/\t\t\tt.q = 0\n\t\t\tt.l, t.inc = lSkip, true \/\/ cover: a line out of step with a prompt armed/
+          S3b-3 C1d a line out of step with nothing armed is stored	telrule.go	s/\t\tcase !step:\n\t\t\tt\.l, t\.inc = lSkip, true \/\/ cover: a line out of step/\t\tcase false:\n\t\t\tt.l, t.inc = lSkip, true \/\/ cover: a line out of step/
+          S3b-3 C1e the cover kept after a stored line	telrule.go	s/\t\t\tt\.l, t\.cov = lStored, false/\t\t\tt.l = lStored/
+          S3b-3 C1x an empty line with a prompt armed is in step (E2)	telrule.go	s/\t\tif empty && t\.q != 0 \{/\t\tif false {/
+          S3b-3 E6c an empty stored line clears the cover	telrule.go	s/t\.cov = prevCov/t.cov = false \&\& prevCov/
+          S3b-3 E3x a prompt after a spent prompt forgets it (R1d)	telrule.go	s/case q == 1 && \(t\.q == 2 \|\| t\.ls\):/case q == 1 \&\& t.q == 2:/
+          S3b-3 C1 the device line end never cleared at a line end (E6)	telrule.go	s/\tif !t\.crSeen \{\n\t\tt\.dle = false\n\t\}\n//
+          S3b-3 C2 PAS not recognised	telrule.go	s/t\.m == \[3\]byte\{'P', 'A', 'S'\}/t.m == [3]byte{'P', 'A', 'X'}/
+          S3b-3 C2 PAS only in capitals	telrule.go	s/t\.m\[t\.mn\] = upper\(b\)/t.m[t.mn] = b/
+          S3b-3 C2 PAS after a blank but not a tab	telrule.go	s/!\(t\.mn == 0 && \(b == ' ' \|\| b == '\\t'\)\)/!(t.mn == 0 \&\& b == ' ')/
+          S3b-3 C2 PAS after a tab but not a blank	telrule.go	s/!\(t\.mn == 0 && \(b == ' ' \|\| b == '\\t'\)\)/!(t.mn == 0 \&\& b == '\\t')/
+          S3b-3 C2 a control octet in a stored line (E4)	telrule.go	s/\tcase \(b < 0x20 && b != '\\t'\) \|\| b == 0x7F:/\tcase false:/
+          S3b-3 C2 DEL in a stored line (E4)	telrule.go	s/\tcase \(b < 0x20 && b != '\\t'\) \|\| b == 0x7F:/\tcase b < 0x20 \&\& b != '\\t':/
+          S3b-3 C3 CAL is no access command	telrule.go	s/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC", "CAL":/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC":/
+          S3b-3 C3 2AC is no access command	telrule.go	s/"ACC", "2AC", "BAC", "PAC", "AAC", "OAC", "CAL":/"ACC", "BAC", "PAC", "AAC", "OAC", "CAL":/
+          S3b-3 C3 a line that was not stored is not read (E8)	telrule.go	s/if t\.l != lSlot && t\.mn == 3/if t.l == lStored \&\& t.mn == 3/
+          S3b-3 C4 a CR NUL ends the slot as placed	telrule.go	s/\t\tif b == '\\n' \{\n\t\t\tt\.endLine\(\)\n\t\t\treturn res\n\t\t\}/\t\tif true {\n\t\t\tt.endLine()\n\t\t\treturn res\n\t\t}/
+          S3b-3 C4 any octet but CR is a slot octet	telrule.go	s/\tcase b >= 0x20 && b <= 0x7E:\n\t\treturn res/\tcase true:\n\t\treturn res/
+          S3b-3 C5 a subnegotiation never ended hides the lines after it (E9)	telrule.go	s/\tif was >= 3 \|\| t\.cst >= 3 \{/\tif false \&\& (was >= 3 || t.cst >= 3) {/
+          S3b-3 X a prompt that arms in an open line leaves it stored	telrule.go	s/\tif t\.l == lStored \{\n\t\tt\.skipLine\(\) \/\/ cover: a prompt arms inside an open line \(X\)\n\t\}\n//
+          S3b-3 X the digest reads no line the rule did not place	content.go	s/\t\tif c\.t\.inc \{\n\t\t\tc\.incomplete = true \/\/ cover: item 8, a line the rule does not place\n\t\t\}/\t\t_ = 0/
+          S3b-3 X the device's own gap or open line is no cause in the digest	content.go	s/\tif c\.t\.inc \{\n\t\tc\.incomplete = true\n\t\}\n\}/}/
+          S3b-3 B4 a chunked client request trusts its length	redact_flow.go	s/\tcase client && chunk:\n\t\tw\.st = hRest[^\n]*\n//
+          S3b-3 B4 a form of unknown length trusts its length	redact_flow.go	s/\tcase client && form && clen < 0:\n\t\tw\.st = hRest\n//
+          S3b-3 B2 a request with Expect trusts its length	redact_flow.go	s/\tcase client && expect:/\tcase false \&\& expect:/
+          S3b-3 B2 a midstream join resumes at the line end	redact_flow.go	s/(func \(fl \*rflow\) midstream\(fromClient bool\) \{\n)\tfl\.gap\(fromClient\)/$1\tif fl.web != nil \&\& fromClient {\n\t\tfl.web.cli.skip = true\n\t\treturn\n\t}\n\tfl.gap(fromClient)/
+          S3b-3 B5 TCP 21, 23 and 80 may be named again	redactcfg.go	s/if !p\.UDP && \(p\.Port == 21 \|\| p\.Port == 23 \|\| p\.Port == 80\) \{/if false {/
+          S3b-3 B5 a port and transport may be named twice	redactcfg.go	s/\tif ports\[k\] \{/\tif false {/
+          S3b-3 N4 a tab after the scheme is no separator	redact_flow.go	s/\t\tcase w\.vs == 0 && \(b == ' ' \|\| b == '\\t'\):/\t\tcase w.vs == 0 \&\& b == ' ':/
+          S3b-3 N4 a tab after the scheme's token is no separator	redact_flow.go	s/\t\tcase w\.vs == 1 && b != ' ' && b != '\\t':/\t\tcase w.vs == 1 \&\& b != ' ':/
+          S3b-3 N4 a tab before the value is part of it	redact_flow.go	s/\t\tcase w\.vs == 2 && \(b == ' ' \|\| b == '\\t'\) && !w\.any:/\t\tcase w.vs == 2 \&\& b == ' ' \&\& !w.any:/
+          S3b-3 N2 a gap in the client's FTP stream is read as usual	redact_flow.go	s/\t\tfl\.ftp\.skipC = true\n/\t\tfl.ftp.skipC = false\n/
+          S3b-3 N2 a cookie token with no = at the line end passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" at the line end/\t\t\t_ = r/
+          S3b-3 N2 a cookie token with no = before a ; passes	redact_flow.go	s/\t\t\tr\.fail\(slot\) \/\/ cover: a cookie token with no \"=\" before a \";\"/\t\t\t_ = r/
+          S3b-3 A1 a WILL ECHO over an armed prompt forgets the q 2	telrule.go	s/\t\tcase 1:\n\t\t\tt\.under = true \/\/ A1[^\n]*\n//
+          S3b-3 A2 an IAC command in a stored line is no cover	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n\t\t\treturn tCover\n//
+          S3b-3 A2 an IAC command in a line not placed marks nothing	telrule.go	s/\t\tcase lSkip:\n\t\t\tt\.mark\(\)\n//
+          S3b-3 A2 the commands from 0xF7 are no erase	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xEC \&\& b <= 0xF6/
+          S3b-3 A2 EOF, SUSP, ABORT and EOR are no erase (R2)	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xF0 \&\& b <= 0xF9/
+          S3b-3 A2 the range starts above EOF (R2)	telrule.go	s/b >= 0xEC && b <= 0xF9/b >= 0xED \&\& b <= 0xF9/
+          S3b-3 A3 STX and ETX after any prompt are kept out of its line	telrule.go	s/&& t\.pe && t\.q == 1 \{/\&\& t.pe {/
+          S3b-3 A4a a control octet in a stored line marks nothing	telrule.go	s/\t\tt\.mark\(\) +\/\/ A4a\n//
+          S3b-3 A4b a control octet in a line not placed is a letter	telrule.go	s/t\.mark\(\) \/\/ A4b[^\n]*\n/t.letter(b)\n/
+          S3b-3 A4c a gap in the client's stream marks nothing	telrule.go	s/\tt\.mark\(\) \/\/ A4c[^\n]*\n//
+          S3b-3 A4d an access command over an armed prompt forgets the q 2	telrule.go	s/\t\tcase 1:\n\t\t\tt\.under = true \/\/ A4d[^\n]*\n//
+          S3b-3 A5 a level prompt after a spent prompt is read as a prompt	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if false {/
+          S3b-3 A5 the level prompt's STX and ETX are not trimmed	telrule.go	s/bytes\.TrimRight\(tail, " \\r\\n\\x02\\x03"\)/bytes.TrimRight(tail, " \\r\\n")/
+          S3b-3 A6 a gap in the device's stream keeps its tail	telrule.go	s/\tt\.tail, t\.pe = t\.tail\[:0\], false[^\n]*\n//
+          S3b-3 A7 a segment above a gap is decoded from the client's state	telrule.go	s/\tvar st uint8\n\tif contig \{\n\t\tst = t\.cst\n\t\}/\tst := t.cst/
+          S3b-3 A7 a CR, LF or NUL is a data octet	telrule.go	s/ && b != '\\r' && b != '\\n' && b != 0 \{/ {/
+          S3b-3 A8 a segment with data and no ACK flag is read	content.go	s/\tif s\.plen > 0 && s\.flags&tcpACK == 0 \{\n\t\tc\.incomplete = true\n\t\}\n//
+          S3b-3 A9 a NUL in a line not placed marks it	telrule.go	s/\t\t\tcase b != '\\n' && b != 0:\n\t\t\t\tif/\t\t\tcase b != '\\n':\n\t\t\t\tif/
+          S3b-3 A10 a segment with no payload makes a flow	redact_flow.go	s/\t\t\tif len\(g\.pay\) == 0 \{\n\t\t\t\treturn \/\/ A10[^\n]*\n\t\t\t\}\n//
+          S3b-3 H1 a client's folded header line is read	redact_flow.go	s/\t\tif client \{\n\t\t\tw\.st = hRest \/\/ H1[^\n]*\n\t\t\treturn\n\t\t\}\n//
+          S3b-3 H2 an empty length is read	redact_flow.go	s/len\(v\) == 0 \|\| len\(v\) > 18/len(v) > 18/
+          S3b-3 H2 a nineteenth digit is read	redact_flow.go	s/len\(v\) > 18 \|\| w\.clen >= 0/len(v) > 19 || w.clen >= 0/
+          S3b-3 H2 a second length is read	redact_flow.go	s/ \|\| w\.clen >= 0\n/\n/
+          S3b-3 H2 a sign or a list in a length is read	redact_flow.go	s/c < '0' \|\| c > '9'/c > '9'/
+          S3b-3 H3 a coding other than chunked is read	redact_flow.go	s/\t\tw\.chunk = true \/\/ H3[^\n]*\n/\t\tif bytes.Contains(v, []byte("chunked")) {\n\t\t\tw.chunk = true\n\t\t}\n/
+          S3b-3 H4 a value past 96 octets is read	redact_flow.go	s/w\.chunk = true \/\/ H4[^\n]*\n/_ = b\n/
+          S3b-3 FT 1 an FTP line that begins with a blank is read	redact_flow.go	s/\(f\.cl == 1 && b == ' '\) \|\| //
+          S3b-3 FT 2 a CR that no LF follows is read	redact_flow.go	s/\(cr && b != '\\n'\) \|\| //
+          S3b-3 FT 3 an octet outside 0x20 to 0x7E in an FTP line is read	redact_flow.go	s/ \|\| \(\(b < 0x20 \|\| b > 0x7E\) && b != '\\r' && !\(b == '\\n' && cr\)\)//
+          S3b-3 C1 la lowered by an old ACK (E10)	telrule.go	s/\tif !t\.hl \|\| int32\(a-t\.la\) > 0 \{\n\t\tt\.la = a\n\t\}/\tt.la = a/
+          S3b-3 LS the last line's spent prompt is never cleared	telrule.go	s/\tt\.ls = t\.lq\n/\tt.ls = t.ls || t.lq\n/
+          S3b-3 A11 a device segment that answers unread octets sets no client data	redact_flow.go	s/\t\t\/\/ A11[^\n]*\n\t\tt\.cd = true\n//
+          S3b-3 A12 a line that reads as an access command spends a prompt for ls	telrule.go	s/\t\tt\.lq = false \/\/ A12[^\n]*\n//
+          S3b-3 A5 a level prompt after a line that spent no prompt is read as a prompt (N-2)	telrule.go	s/if step && t\.q == 2 && t\.ls && levelEnds\(t\.tail\) \{/if step \&\& t.q == 2 \&\& levelEnds(t.tail) {/
+          S3b-3 A2 an IAC command in a stored line marks nothing (N-2)	telrule.go	s/\t\tcase lStored:\n\t\t\tt\.skipLine\(\)\n\t\t\tt\.mark\(\)\n/\t\tcase lStored:\n\t\t\tt.skipLine()\n/
+          S3b-3 C1 a step needs no ACK above la (E10b)	telrule.go	s/\(int32\(t\.a-t\.la\) > 0 && t\.dle\)/t.dle/
+          S3b-3 C1 the slot's CR ACK is the LF's (crAck, E10c)	telrule.go	s/\t\ta = t\.crAck\n/\t\ta = t.a\n/
+          MUTANTS
+      - name: Fuzz, the redaction path, with its coverage condition (S3b part (2))
+        run: |
+          set -eu
+          cov=modules/telemetry/sensor/frames/fuzz/cover.py
+          # campaign DIR TARGET: TARGET fuzzed for 3 minutes, and its corpus
+          # (seeds and finds) put where go test replays it.
+          campaign() {
+            go test -run '^$' -fuzz "^$2\$" -fuzztime 3m "./$1"
+            mkdir -p "$1/testdata/fuzz/$2"
+            c="$(go env GOCACHE)/fuzz/otsec.local/otsec/$1/$2"
+            if [ -d "$c" ]; then cp "$c"/* "$1/testdata/fuzz/$2/"; fi
+            echo "$2: $(ls "$1/testdata/fuzz/$2" | wc -l) inputs in the corpus"
+          }
+          f=modules/telemetry/sensor/frames
+          # S3b part (2): the redaction path, every line redact.go and
+          # redact_flow.go mark "cover:" reached by FuzzRedact's corpus, with
+          # a control (a line no input can reach must be reported).
+          # The seeds alone reach every site, so that the condition does not
+          # rest on what a campaign finds (D7's N1 on #974); then the
+          # campaign's finds are added.
+          go test -count=1 -run '^FuzzRedact$' -coverprofile="$RUNNER_TEMP/redseed.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/redseed.cov" "$f/redact.go" '// cover: ' "$f/redact_flow.go" '// cover: ' "$f/telrule.go" '// cover: '
+          campaign $f FuzzRedact
+          go test -count=1 -run '^FuzzRedact$' -coverprofile="$RUNNER_TEMP/redact.cov" "./$f"
+          python3 -I "$cov" "$RUNNER_TEMP/redact.cov" "$f/redact.go" '// cover: ' "$f/redact_flow.go" '// cover: ' "$f/telrule.go" '// cover: '
+          perl -0pi -e 's/(\tr\.creds, r\.np, r\.npSlot = r\.creds\[:0\], false, rsGeneric\n)/$1\tif len(f) < 0 {\n\t\tr.cover(0, 0) \/\/ cover: never\n\t}\n/' "$f/redact.go"
+          if git diff --quiet -- "$f/redact.go"; then echo "the redaction coverage control did not apply"; exit 1; fi
+          go test -count=1 -run '^FuzzRedact$' -coverprofile="$RUNNER_TEMP/redctl.cov" "./$f"
+          if python3 -I "$cov" "$RUNNER_TEMP/redctl.cov" "$f/redact.go" '// cover: ' "$f/redact_flow.go" '// cover: ' "$f/telrule.go" '// cover: '; then
+            echo "control: an unreachable site in redact.go passed the coverage condition"; exit 1
+          fi
+          echo "control: an unreachable site in redact.go fails the coverage condition"
+          git checkout -- "$f/redact.go"
   # D4 (P4-4-SB-S4 part 2; D1's ruling 4 of 7665190161 on #920): the link
   # agent's pipe 3 half (modules/telemetry/sensor/agent). The mutants its
   # unit tests must kill, each shown failing a named test and not failing

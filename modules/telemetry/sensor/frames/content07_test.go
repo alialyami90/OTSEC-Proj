@@ -29,6 +29,13 @@ type tsess struct {
 }
 
 func newSess(t *testing.T) *tsess {
+	s := newSessBare(t)
+	s.banner()
+	return s
+}
+
+// newSessBare is a session with no octet read from the relay yet.
+func newSessBare(t *testing.T) *tsess {
 	o := newOStage(t, ovlConfig())
 	k := newConn(nodePort, relay, 1000, 7000)
 	return &tsess{o: o, k: k, us: k.handshake(o, 0)}
@@ -66,13 +73,20 @@ func (s *tsess) dev(b []byte) {
 	s.k.snx += uint32(len(b))
 }
 
+// banner is the relay's first octets, read before the node's first line: a
+// line sent before any is typed ahead (D3's section 3, row C1).
+func (s *tsess) banner() { s.dev([]byte("\r\nTERMINAL SERVER\r\n=")) }
+
 func (s *tsess) prompt() { s.dev([]byte("\r\nPassword: ?")) }
 
-// login is the collector's: ACC, the relay's prompt, and the secret.
+// login is the collector's: ACC, the relay's prompt, the secret, and the
+// relay's reply, which the collector reads before it sends another line
+// (a line sent before it is typed ahead: D3's B3 on #974).
 func (s *tsess) login() {
 	s.line([]byte("ACC\r\n"))
 	s.prompt()
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 }
 
 // close is the honest close (the node's FIN, the relay's ACK of it with its
@@ -201,6 +215,18 @@ func TestContentACKAhead(t *testing.T) {
 	if v := s.verdict(s.recs()); v != "match" {
 		t.Errorf("X-13, the relay's close first: %s, want match", v)
 	}
+
+	// The same, with the node's data octet carrying the ACK of the relay's
+	// FIN: the FIN counts one, so the ACK is not ahead of the octets read.
+	s = newSess(t)
+	s.line([]byte("I"))
+	s.put(s.k.finS())
+	s.line([]byte("D\r\n"))
+	s.put(s.k.finC())
+	s.put(tcpSeg(s.k.s, s.k.c, s.k.snx, s.k.cnx, tcpACK, nil))
+	if v := s.verdict(s.recs()); v != "match" {
+		t.Errorf("X-13, the relay's FIN acknowledged on a data octet: %s, want match", v)
+	}
 }
 
 // TestContentBounds: X-14. A copy below the window, and the hold passing
@@ -237,7 +263,7 @@ func TestContentBounds(t *testing.T) {
 	// The memory, on the content path alone, every allocation it makes:
 	// every entry's state from the handshake, its first payload toward the
 	// device (the window, the hold and the presence map), and its first data
-	// octet from the device (the 64-octet tail; D6's B1 on #917).
+	// octet from the device (the promptWindow-octet tail; D6's B1 on #917).
 	cs := make([]*content, MaxOverlapFlows)
 	var m0, m1, m2, m3 runtime.MemStats
 	runtime.ReadMemStats(&m0)
@@ -257,7 +283,7 @@ func TestContentBounds(t *testing.T) {
 	for _, c := range cs {
 		octets += len(c.ring)
 		maps += len(c.have)
-		tails += cap(c.tail)
+		tails += cap(c.t.tail)
 	}
 	all := m3.TotalAlloc - m0.TotalAlloc
 	t.Logf("X-14 at %d entries: window and hold %d octets; presence maps %d; tails %d; hash states and entry state %d; all of the content path %d octets allocated",
@@ -265,8 +291,8 @@ func TestContentBounds(t *testing.T) {
 	if octets > 16<<20 {
 		t.Errorf("X-14: %d octets of window and hold, above 16 MiB", octets)
 	}
-	if tails != 64*len(cs) || m3.TotalAlloc-m2.TotalAlloc < uint64(tails) {
-		t.Errorf("X-14: tails %d octets, %d allocated for them, want %d counted", tails, m3.TotalAlloc-m2.TotalAlloc, 64*len(cs))
+	if tails != promptWindow*len(cs) || m3.TotalAlloc-m2.TotalAlloc < uint64(tails) {
+		t.Errorf("X-14: tails %d octets, %d allocated for them, want %d counted", tails, m3.TotalAlloc-m2.TotalAlloc, promptWindow*len(cs))
 	}
 	if all > 20<<20 {
 		t.Errorf("X-14: the content path allocated %d octets at %d entries, above 20 MiB", all, len(cs))
@@ -291,7 +317,7 @@ func TestContentBounds(t *testing.T) {
 	s.login()
 	var ring, tail []byte
 	for _, e := range s.o.s.ovl.table {
-		ring, tail = e.c.ring, e.c.tail[:cap(e.c.tail)]
+		ring, tail = e.c.ring, e.c.t.tail[:cap(e.c.t.tail)]
 	}
 	if !bytes.Contains(ring, []byte("Test#pw-1")) {
 		t.Fatal("X-14: the window does not hold the slot octets")
@@ -366,13 +392,25 @@ func slotUnplaced(t *testing.T, name string, run func(s *tsess, pw []byte) []pip
 // so no ACK of its own shows it. (d) The relay's FIN not captured and the
 // node's ACK of it: one octet above.
 func TestContentSlotUnplaced(t *testing.T) {
+	// A banner is read before the injected octet, and the octet carries the
+	// banner's end as its ACK: above the previous line's, and not above the
+	// octets read, so neither ACK rule flags it, and only the gap does (D3's
+	// B-2 on #974: an input whose held octet carries the access command's
+	// ACK is flagged by the typed-ahead rule alone, and the check on the
+	// gap is never tried). No line follows the password line: the held octet
+	// makes the ACK a line is read with the banner's end, so a next line would
+	// be flagged by the typed-ahead rule alone, and hide the check again.
 	slotUnplaced(t, "B1 (a) an octet held above a gap at the prompt", func(s *tsess, pw []byte) []pipe3.Record {
 		s.line([]byte("ACC\r\n"))
+		s.dev([]byte("\r\nBanner\r\n"))
 		s.put(badSum(s.seg(s.k.cnx+100, tcpACK, []byte{'X'})))
 		s.prompt()
 		s.secret(pw)
-		s.line([]byte("ID\r\n"))
-		return s.close()
+		// The flow ends with a bare RST: a FIN the relay acknowledges would
+		// carry an ACK above the octets lost, which makes the digest
+		// incomplete by itself (item 7) and hides the rule under test.
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
 	})
 	slotUnplaced(t, "B1 (b) the password segment read before the prompt", func(s *tsess, pw []byte) []pipe3.Record {
 		s.line([]byte("ACC\r\n"))
@@ -394,14 +432,64 @@ func TestContentSlotUnplaced(t *testing.T) {
 		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
 		return s.recs()
 	})
-	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and the node's ACK of it", func(s *tsess, pw []byte) []pipe3.Record {
+	// The same with a banner read between the access command and the lost
+	// prompt, so the password line's ACK is above the previous line's and
+	// only the gap shows the prompt was missed (the ACK rule of D3's B3 on
+	// #974 flags the case above by itself).
+	slotUnplaced(t, "B1 (c) the relay's prompt not captured, a banner read before it", func(s *tsess, pw []byte) []pipe3.Record {
+		s.line([]byte("ACC\r\n"))
+		s.dev([]byte("\r\nBanner\r\n"))
+		read := s.k.snx
+		s.k.snx += uint32(len("\r\nPassword: ?"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, read, tcpACK|0x08, pw))
+		s.k.cnx += uint32(len(pw))
+		s.dev([]byte("\r\n=>"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
+	})
+	// With no access command typed, the rule has no prompt armed, so the
+	// password line is in step and stored; only the gap that the relay's next
+	// segment shows makes the digest incomplete (the device's gap rule, S3).
+	slotUnplaced(t, "B1 (c) the relay's prompt not captured, no access command", func(s *tsess, pw []byte) []pipe3.Record {
+		read := s.k.snx
+		s.k.snx += uint32(len("\r\nPassword: ?"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, read, tcpACK|0x08, pw))
+		s.k.cnx += uint32(len(pw))
+		s.dev([]byte("\r\n=>"))
+		s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+		return s.recs()
+	})
+	slotUnplaced(t, "B1 (d) the relay's FIN not captured, and a line that acknowledges it", func(s *tsess, pw []byte) []pipe3.Record {
 		s.login()
-		s.put(s.k.finC())
 		s.k.snx++
+		s.line([]byte("ID\r\n"))
+		s.put(s.k.finC())
 		s.put(s.k.ack())
 		s.o.send(s.us+11_000_000, other())
 		return s.recs()
 	})
+	// A pure ACK of octets the stage did not read carries no line, so it
+	// sets nothing (D1's 7759954832 item 3, C0); it is the data octet that
+	// does.
+	s := newSess(t)
+	s.login()
+	s.put(s.k.finC())
+	s.k.snx++
+	s.put(s.k.ack())
+	s.o.send(s.us+11_000_000, other())
+	if v := s.verdict(s.recs()); v != "match" {
+		t.Errorf("B1 (d) a pure ACK of the relay's FIN not captured: %s, want match", v)
+	}
+	// One octet above, on a segment with a data octet that does not start a
+	// line (the rest of "ID" after its "I"): only the ACK-ahead rule sees it.
+	s = newSess(t)
+	s.line([]byte("I"))
+	s.k.snx++
+	s.line([]byte("D\r\n"))
+	s.put(tcpSeg(s.k.c, s.k.s, s.k.cnx, 0, tcpRST, nil))
+	if v := s.verdict(s.recs()); v != "unjudged" {
+		t.Errorf("B1 (b) the node read one octet of the relay's that the stage did not, on the rest of a line: %s, want unjudged", v)
+	}
 }
 
 // nodeAt is the node's address at port p.
@@ -572,6 +660,7 @@ func TestContentBenign(t *testing.T) {
 		o := newPRPOStage(t, ovlConfig(), c.entries)
 		k := newConn(nodePort, relay, 1000, 7000)
 		s := &tsess{o: o, k: k, us: k.handshake(o, 0)}
+		s.banner()
 		s.login()
 		s.line([]byte("ID\r\n"))
 		s.put(s.k.finC())
@@ -611,6 +700,7 @@ func TestContentSBCommand(t *testing.T) {
 	s.dev([]byte("\xff\xfa\x18\xff\xfb\x01\r\nPassword: ?"))
 	s.line([]byte{0xff, 0xfe, 0x01})
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("an IAC WILL inside SB, then the prompt: %s, want match", v)
@@ -655,6 +745,7 @@ func TestContentOfferAtPrompt(t *testing.T) {
 	s.dev([]byte("\r\nPassword: ?\xff\xfb\x01"))
 	s.line([]byte{0xff, 0xfe, 0x01})
 	s.secret([]byte("Test#pw-1\r\n"))
+	s.dev([]byte("\r\n=>"))
 	s.line([]byte("ID\r\n"))
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("X-19, an offer at the prompt: %s, want match", v)
@@ -682,6 +773,16 @@ func TestContentFailedLogin(t *testing.T) {
 	s.prompt()
 	if v := s.verdict(s.close()); v != "match" {
 		t.Errorf("X-20: %s, want match", v)
+	}
+
+	// A slot line that the flow's close leaves open (no line end yet) is not
+	// a whole slot: the digest is open, never complete.
+	s = newSess(t)
+	s.line([]byte("ACC\r\n"))
+	s.prompt()
+	s.secret([]byte("Test#pw"))
+	if v := s.verdict(s.close()); v != "unjudged" {
+		t.Errorf("X-20, a slot line with no end: %s, want unjudged", v)
 	}
 }
 
@@ -775,6 +876,16 @@ func FuzzContent(f *testing.F) {
 		cat(op(1, 1, []byte("x")), prompt),
 		cat(op(1|0x40, 0, []byte("x"))),
 		cat(op(8, 0, nil), op(1|0x40, 0, []byte("x"))),
+		// A line typed ahead of the relay's reply (CH-73 section 3.4 item 8),
+		// and a slot line sent with an ACK below the prompt's end.
+		cat(op(1, 0, []byte("a\r\nb"))),
+		cat(op(1, 0, []byte("a\r"))),
+		cat(prompt, op(1|0x80, 0, []byte("pw\r\n"))),
+		cat(op(1, 0, []byte("a\r\n")), prompt, op(1|0x80, 3, []byte("pw\r\n"))),
+		// A prompt the reply disarms with no line filled, and a line that
+		// starts with an ACK below the end of the reply's first octet (D3's
+		// B-1 on #974).
+		cat(prompt, op(0, 0, []byte("\r\n=>")), op(1|0x80, 0, []byte("pw\r\n"))),
 	} {
 		f.Add(s)
 	}
@@ -797,7 +908,7 @@ func FuzzContent(f *testing.F) {
 			}
 			if toDev {
 				s.seq = uint32(1000 + off)
-				s.ack = c.devNext + uint32(kind>>6&1)
+				s.ack = c.devNext + uint32(kind>>6&1) - uint32(kind>>7&1)*2
 			} else {
 				s.seq = c.devNext + uint32(kind>>5&1)
 				s.ack = uint32(1000 + off)
@@ -818,7 +929,7 @@ func FuzzContent(f *testing.F) {
 		if _, form, _ := c.state(false); form > contentIncomplete {
 			t.Fatalf("content %d", form)
 		}
-		ring, tail := c.ring, c.tail[:cap(c.tail)]
+		ring, tail := c.ring, c.t.tail[:cap(c.t.tail)]
 		c.release()
 		if bytes.Count(ring, []byte{0}) != len(ring) {
 			t.Fatal("the ring not zero after release")

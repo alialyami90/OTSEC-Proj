@@ -44,6 +44,9 @@ type Config struct {
 	// Overlap is CH-53's lists and flow_idle_s; with no list, no flow is
 	// tracked.
 	Overlap OverlapConfig
+	// Redaction is the redactor's configuration, from the -redaction file.
+	// Its zero value is the site's default.
+	Redaction RedactConfig
 }
 
 // Validate refuses a configuration outside C13's bounds.
@@ -71,6 +74,9 @@ func (c *Config) Validate() error {
 	}
 	if c.ClockTick < 0 {
 		return errors.New("frames: negative clock tick")
+	}
+	if err := c.Redaction.validate(); err != nil {
+		return err
 	}
 	return c.Overlap.validate()
 }
@@ -132,11 +138,16 @@ type Stage struct {
 	in     map[uint8]*input
 	slots  []uint8
 	prp    *prp
+	red    *Redactor
 	ovl    *overlap // nil when no flow is tracked
 	l2     *l2table // the layer-2 first sights (CH-70, CH-71)
 	tagbuf []byte
 	recbuf []byte
 	p3     []byte
+	// redacted, when set, is told each frame as the redactor left it, with
+	// its number in the stage's count. Tests set it; part (3) writes the
+	// ring from it.
+	redacted func(n uint64, red []byte, reds []Redaction)
 
 	packets, bytes, dropsDecoder, clockFrames, behindClock uint64
 	lastFrameNS                                            uint64
@@ -161,6 +172,10 @@ func NewStage(cfg Config, now func() time.Time, engine Engine, agent Agent) (*St
 		s.slots = append(s.slots, sl.Slot)
 	}
 	s.ovl = newOverlap(cfg.Overlap, s.overlapRecord)
+	s.red = NewRedactor(cfg.Redaction)
+	if s.ovl != nil {
+		s.ovl.prompts = s.red.prompts
+	}
 	t := now()
 	s.l2 = newL2Table(t)
 	s.nextClock, s.nextCounters = t.Add(cfg.ClockTick), t
@@ -322,9 +337,17 @@ func (s *Stage) frame(in *input, r *pipe1.Record) error {
 	if !s.prp.judge(f, int64(r.TimeNS), in.cfg.LAN) {
 		return nil
 	}
+	// The frame as redaction leaves it, for each frame the discard passes
+	// (D1's 7320822731 Q5), whether or not the engine's pipe takes it: the
+	// redactor's flows follow the stream. The ring of S3b part (3) will hold
+	// these octets.
+	red, reds := s.red.Frame(f, min(len(f), pipe3.MaxCapturedLen), int64(r.TimeNS))
+	if s.redacted != nil {
+		s.redacted(s.packets, red, reds)
+	}
 	// A layer-2 first sight, from what pipe 1 carried after the discard,
 	// whether or not the engine's pipe takes the frame (CH-70 section 3.1).
-	if err := s.firstSight(in.cfg.Slot, r.TimeNS, f, wl); err != nil {
+	if err := s.firstSight(in.cfg.Slot, r.TimeNS, f, red, wl); err != nil {
 		return err
 	}
 	// The overlap records due at this frame, and its own, before the

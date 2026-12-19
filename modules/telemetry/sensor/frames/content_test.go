@@ -12,8 +12,8 @@ import (
 // The content path's tests (C13 0.7, X-17 and X-18's slot legs) and the
 // first sight's (C13 0.6, Z-17). Evidence class: desk, on the test clock.
 
-// telnetRun sends a handshake, the relay's prompt, the node's lines, and an
-// RST, and returns the overlap records.
+// telnetRun sends a handshake, the relay's prompt, the node's lines, the
+// relay's reply to the second, and an RST, and returns the overlap records.
 func telnetRun(t *testing.T, lines ...[]byte) []item {
 	o := newOStage(t, ovlConfig())
 	node := netip.AddrPortFrom(nodeA, 40000)
@@ -22,6 +22,11 @@ func telnetRun(t *testing.T, lines ...[]byte) []item {
 	o.send(2, tcpSeg(node, relay, 1001, 7001, tcpACK, nil))
 	seq, rseq := uint32(1001), uint32(7001)
 	us := int64(10)
+	// The relay's banner, read before the node's first line.
+	b := []byte("\r\nTERMINAL SERVER\r\n=")
+	o.send(us, tcpSeg(relay, node, rseq, seq, tcpACK, b))
+	rseq += uint32(len(b))
+	us++
 	for i, l := range lines {
 		if i == 1 {
 			p := []byte("\r\nPassword: ?")
@@ -32,6 +37,14 @@ func telnetRun(t *testing.T, lines ...[]byte) []item {
 		o.send(us, tcpSeg(node, relay, seq, rseq, tcpACK, l))
 		seq += uint32(len(l))
 		us++
+		if i == 1 {
+			// The relay's reply to the password, read before the next line
+			// (a line sent before it is typed ahead: D3's B3 on #974).
+			r := []byte("\r\n=>")
+			o.send(us, tcpSeg(relay, node, rseq, seq, tcpACK, r))
+			rseq += uint32(len(r))
+			us++
+		}
 	}
 	o.send(us, tcpSeg(node, relay, seq, rseq, tcpRST, nil))
 	return o.end()
